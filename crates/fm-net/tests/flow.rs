@@ -1,0 +1,920 @@
+//! 工作流程：用記憶體假伺服器跑斷線、取消、滿碟、沒權限、衝突、續傳、怪檔名、連結、大小寫。
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use common::*;
+use fm_core::net::{Command, Decision, Event, FailKind, ItemState, Question, RemoteKind, Work};
+
+const MB: usize = 1 << 20;
+
+fn upload(files: &[std::path::PathBuf], into: &str) -> Work {
+    Work::Upload {
+        items: files.to_vec(),
+        into: path(into),
+    }
+}
+
+fn read(path: std::path::PathBuf) -> Vec<u8> {
+    std::fs::read(path).unwrap()
+}
+
+#[tokio::test]
+async fn lists_the_start_folder_in_batches() {
+    let mut rig = Rig::new();
+    for i in 0..50_000 {
+        rig.server.file(&format!("/home/f{i:05}"), b"x");
+    }
+    let started = Instant::now();
+    let id = rig.list(None);
+    let (mut total, mut batches, mut first) = (0, 0, None);
+    loop {
+        match rig.event().await {
+            Event::Entries {
+                id: i,
+                path: at,
+                entries,
+            } if i == id => {
+                assert_eq!(at, path("/home"));
+                first.get_or_insert((started.elapsed(), entries.len()));
+                total += entries.len();
+                batches += 1;
+            }
+            Event::Listed { id: i, .. } if i == id => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(total, 50_000);
+    assert!(batches > 10, "{batches}");
+    let (when, size) = first.unwrap();
+    assert!(size <= 1000, "{size}");
+    println!(
+        "第一批 {when:?}，全部 {:?}，{batches} 批",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn uploads_and_downloads_a_tree_without_touching_existing_files() {
+    let mut rig = Rig::new();
+    let big = bytes(3 * MB, 7);
+    rig.temp.file("src/top/big.bin", &big);
+    rig.temp.file("src/top/sub/empty", b"");
+    for i in 0..40 {
+        rig.temp
+            .file(&format!("src/top/sub/{i}"), &bytes(100 + i, 1));
+    }
+    let single = rig.temp.file("src/one.txt", b"new");
+    rig.server.file("/home/one.txt", b"old");
+
+    let items = [rig.temp.0.join("src/top"), single.clone()];
+    let done = rig.work(upload(&items, "/home"), Decision::Skip).await;
+    assert!(
+        matches!(done.items[0].state, ItemState::Done { .. }),
+        "{done:?}"
+    );
+    assert_eq!(done.items[1].state, ItemState::Skipped);
+    assert!(!done.resumable);
+    assert_eq!(rig.server.data("/home/one.txt").unwrap(), b"old");
+    assert_eq!(rig.server.data("/home/top/big.bin").unwrap(), big);
+    assert_eq!(rig.server.data("/home/top/sub/39").unwrap(), bytes(139, 1));
+    assert!(rig.server.leftovers().is_empty());
+
+    // 保留兩者。
+    let done = rig
+        .work(
+            upload(std::slice::from_ref(&single), "/home"),
+            Decision::KeepBoth,
+        )
+        .await;
+    assert!(done.all_done(), "{done:?}");
+    assert_eq!(rig.server.data("/home/one (2).txt").unwrap(), b"new");
+    assert_eq!(rig.server.data("/home/one.txt").unwrap(), b"old");
+
+    // 取代。
+    let done = rig
+        .work(
+            upload(std::slice::from_ref(&single), "/home"),
+            Decision::Replace,
+        )
+        .await;
+    assert!(done.all_done(), "{done:?}");
+    assert_eq!(rig.server.data("/home/one.txt").unwrap(), b"new");
+
+    // 資料夾不能取代：選了取代等於略過。
+    let done = rig
+        .work(
+            upload(&[rig.temp.0.join("src/top")], "/home"),
+            Decision::Replace,
+        )
+        .await;
+    assert_eq!(done.items[0].state, ItemState::Skipped);
+
+    // 下載回來核對。
+    let out = rig.temp.0.join("out");
+    std::fs::create_dir(&out).unwrap();
+    let work = Work::Download {
+        items: vec![rig.target("/home/top")],
+        into: out.clone(),
+    };
+    let done = rig.work(work, Decision::Skip).await;
+    assert!(done.all_done(), "{done:?}");
+    assert_eq!(read(out.join("top/big.bin")), big);
+    assert_eq!(read(out.join("top/sub/5")), bytes(105, 1));
+    assert!(read(out.join("top/sub/empty")).is_empty());
+}
+
+#[tokio::test]
+async fn replacing_without_atomic_rename_keeps_no_backup() {
+    let server = Server::new();
+    server.state().faults.no_replace = true;
+    server.file("/home/a", b"old");
+    let mut rig = Rig::with(Setup {
+        server,
+        ..Default::default()
+    });
+    let file = rig.temp.file("a", b"newer");
+    let done = rig.work(upload(&[file], "/home"), Decision::Replace).await;
+    assert!(done.all_done(), "{done:?}");
+    assert_eq!(rig.server.data("/home/a").unwrap(), b"newer");
+    assert!(rig.server.leftovers().is_empty());
+}
+
+#[tokio::test]
+async fn a_dropped_connection_is_retried_once_then_can_be_continued() {
+    let mut rig = Rig::new();
+    let data = bytes(5 * MB, 3);
+    let file = rig.temp.file("big", &data);
+    rig.server.file("/home/big", b"old");
+    // 斷一次：自動重連接著傳。
+    rig.server.state().faults.cut_after = vec![2 * MB];
+    let done = rig
+        .work(
+            upload(std::slice::from_ref(&file), "/home"),
+            Decision::Replace,
+        )
+        .await;
+    assert!(done.all_done(), "{done:?}");
+    assert_eq!(rig.server.data("/home/big").unwrap(), data);
+    assert_eq!(rig.server.state().connects, 2);
+
+    // 斷兩次：失敗，原檔不變，半檔留著。
+    rig.server.file("/home/big", b"old");
+    rig.server.state().faults.cut_after = vec![2 * MB, 2 * MB];
+    let done = rig
+        .work(
+            upload(std::slice::from_ref(&file), "/home"),
+            Decision::Replace,
+        )
+        .await;
+    assert!(!done.all_done() && done.resumable, "{done:?}");
+    assert_eq!(rig.server.data("/home/big").unwrap(), b"old");
+    let parts = rig.server.parts();
+    assert!(
+        matches!(&parts[..], [p] if p.starts_with("/home/big.")),
+        "{parts:?}"
+    );
+
+    // 再做一次：接著傳，不是從頭。
+    rig.server.state().offsets.clear();
+    let done = rig.work(upload(&[file], "/home"), Decision::Replace).await;
+    assert!(done.all_done(), "{done:?}");
+    assert_eq!(rig.server.data("/home/big").unwrap(), data);
+    assert!(rig.server.state().offsets[0] > MB as u64);
+    assert!(rig.server.leftovers().is_empty());
+}
+
+#[tokio::test]
+async fn a_changed_source_starts_over() {
+    let mut rig = Rig::new();
+    let file = rig.temp.file("big", &bytes(5 * MB, 3));
+    rig.server.state().faults.cut_after = vec![3 * MB, 0];
+    let done = rig
+        .work(upload(std::slice::from_ref(&file), "/home"), Decision::Skip)
+        .await;
+    assert!(done.resumable, "{done:?}");
+    let data = bytes(4 * MB, 9);
+    std::fs::write(&file, &data).unwrap();
+    rig.server.state().offsets.clear();
+    let done = rig.work(upload(&[file], "/home"), Decision::Skip).await;
+    assert!(done.all_done(), "{done:?}");
+    assert_eq!(rig.server.state().offsets[0], 0);
+    assert_eq!(rig.server.data("/home/big").unwrap(), data);
+}
+
+#[tokio::test]
+async fn an_interrupted_folder_is_completed_without_asking_again() {
+    let mut rig = Rig::new();
+    for i in 0..3 {
+        rig.temp.file(&format!("dir/{i}"), &bytes(2 * MB, i));
+    }
+    rig.server.state().faults.cut_after = vec![3 * MB, 0];
+    let dir = rig.temp.0.join("dir");
+    let done = rig
+        .work(upload(std::slice::from_ref(&dir), "/home"), Decision::Skip)
+        .await;
+    assert!(done.resumable, "{done:?}");
+    rig.server.state().faults.cut_after.clear();
+    let (id, event) = rig.prepare(upload(&[dir], "/home")).await;
+    let Event::Prepared { clashes, .. } = event else {
+        panic!("{event:?}");
+    };
+    assert!(clashes.is_empty(), "{clashes:?}");
+    rig.send(Command::Start {
+        id,
+        decisions: Vec::new(),
+    });
+    let done = rig.finish(id).await;
+    assert!(done.all_done(), "{done:?}");
+    for i in 0..3u8 {
+        assert_eq!(
+            rig.server.data(&format!("/home/dir/{i}")).unwrap(),
+            bytes(2 * MB, i)
+        );
+    }
+}
+
+#[tokio::test]
+async fn cancel_and_full_disk_leave_the_old_file_alone() {
+    let mut rig = Rig::new();
+    let file = rig.temp.file("big", &bytes(4 * MB, 1));
+    rig.server.file("/home/big", b"old");
+    rig.server.state().faults.slow = Some(Duration::from_millis(20));
+    let (id, _) = rig
+        .prepare(upload(std::slice::from_ref(&file), "/home"))
+        .await;
+    rig.send(Command::Start {
+        id,
+        decisions: vec![Decision::Replace],
+    });
+    rig.until(|e| match e {
+        Event::Progress { progress, .. } if progress.bytes_done > 0 => Some(()),
+        _ => None,
+    })
+    .await;
+    rig.send(Command::Cancel { id });
+    let done = rig.finish(id).await;
+    assert!(done.cancelled && done.resumable, "{done:?}");
+    assert_eq!(rig.server.data("/home/big").unwrap(), b"old");
+
+    rig.server.state().faults.slow = None;
+    for part in rig.server.parts() {
+        rig.server.state().items.remove(&part);
+    }
+    rig.server.state().faults.capacity = Some(MB);
+    let done = rig
+        .work(
+            upload(std::slice::from_ref(&file), "/home"),
+            Decision::Replace,
+        )
+        .await;
+    assert!(done.failure().contains("滿"), "{done:?}");
+    assert!(done.resumable);
+    assert_eq!(rig.server.data("/home/big").unwrap(), b"old");
+}
+
+#[tokio::test]
+async fn cancelled_download_keeps_the_local_file_and_resumes() {
+    let mut rig = Rig::new();
+    let data = bytes(4 * MB, 5);
+    rig.server.file("/home/big", &data);
+    let out = rig
+        .temp
+        .file("out/big", b"mine")
+        .parent()
+        .unwrap()
+        .to_owned();
+    rig.server.state().faults.slow = Some(Duration::from_millis(20));
+    let work = Work::Download {
+        items: vec![rig.target("/home/big")],
+        into: out.clone(),
+    };
+    let (id, _) = rig.prepare(work.clone()).await;
+    rig.send(Command::Start {
+        id,
+        decisions: vec![Decision::Replace],
+    });
+    rig.until(|e| match e {
+        Event::Progress { progress, .. } if progress.bytes_done > 0 => Some(()),
+        _ => None,
+    })
+    .await;
+    rig.send(Command::Cancel { id });
+    let done = rig.finish(id).await;
+    assert!(done.cancelled, "{done:?}");
+    assert_eq!(read(out.join("big")), b"mine");
+    let parts = local_parts(&out, "big");
+    let part = std::fs::metadata(&parts[0]).unwrap().len();
+    assert!(part > 0 && part < data.len() as u64, "{part}");
+
+    rig.server.state().faults.slow = None;
+    let done = rig.work(work, Decision::Replace).await;
+    assert!(done.all_done(), "{done:?}");
+    assert_eq!(read(out.join("big")), data);
+    // 舊檔在回收筒。
+    assert_eq!(read(rig.temp.0.join("bin/big")), b"mine");
+    assert!(local_parts(&out, "big").is_empty());
+}
+
+#[tokio::test]
+async fn replace_is_not_offered_when_the_old_file_cannot_be_recycled() {
+    let server = Server::new();
+    server.file("/home/a", b"new");
+    let mut rig = Rig::with(Setup {
+        server,
+        bin_refuses: Some("這個磁碟沒有資源回收筒。".into()),
+        ..Default::default()
+    });
+    let out = rig.temp.file("out/a", b"mine").parent().unwrap().to_owned();
+    let work = Work::Download {
+        items: vec![rig.target("/home/a")],
+        into: out.clone(),
+    };
+    let (id, event) = rig.prepare(work).await;
+    let Event::Prepared { clashes, .. } = event else {
+        panic!("{event:?}");
+    };
+    assert!(clashes[0].cannot_replace.is_some());
+    rig.send(Command::Start {
+        id,
+        decisions: vec![Decision::Replace],
+    });
+    let done = rig.finish(id).await;
+    assert_eq!(done.items[0].state, ItemState::Skipped);
+    assert_eq!(read(out.join("a")), b"mine");
+}
+
+#[tokio::test]
+async fn overwrite_is_checked_again_before_it_happens() {
+    let mut rig = Rig::new();
+    let file = rig.temp.file("a", b"new");
+    let (id, event) = rig
+        .prepare(upload(std::slice::from_ref(&file), "/home"))
+        .await;
+    assert!(matches!(event, Event::Prepared { .. }));
+    rig.server.file("/home/a", b"someone else");
+    rig.send(Command::Start {
+        id,
+        decisions: Vec::new(),
+    });
+    let done = rig.finish(id).await;
+    assert!(done.failure().contains("沒有覆蓋"), "{done:?}");
+    assert_eq!(rig.server.data("/home/a").unwrap(), b"someone else");
+
+    let (id, _) = rig.prepare(upload(&[file], "/home")).await;
+    rig.server.file("/home/a", b"changed again!!");
+    rig.send(Command::Start {
+        id,
+        decisions: vec![Decision::Replace],
+    });
+    let done = rig.finish(id).await;
+    assert!(done.failure().contains("又變了"), "{done:?}");
+    assert_eq!(rig.server.data("/home/a").unwrap(), b"changed again!!");
+}
+
+#[tokio::test]
+async fn hostile_names_case_twins_and_links() {
+    let mut rig = Rig::new();
+    rig.server.folder("/home/d");
+    for (name, data) in [
+        ("Readme", "A"),
+        ("README", "B"),
+        ("CON", "con"),
+        ("a:b", "colon"),
+        ("a_b", "underscore"),
+        ("back\\slash", "s"),
+        ("..\\..\\evil", "evil"),
+        ("trail. ", "t"),
+    ] {
+        rig.server.file(&format!("/home/d/{name}"), data.as_bytes());
+    }
+    rig.server.folder("/home/d/x?y");
+    rig.server.file("/home/d/x?y/in:side", b"in");
+    rig.server.put("/home/d/link", RemoteKind::Link, b"");
+    rig.server.state().extra.insert(
+        "/home/d".into(),
+        [&b".."[..], b"../../evil", b"a/b", b"x\r\ny", b"\xff\xfe"]
+            .iter()
+            .map(|n| (n.to_vec(), RemoteKind::File))
+            .collect(),
+    );
+    let out = rig.temp.0.join("deep/er/out");
+    std::fs::create_dir_all(&out).unwrap();
+    let work = Work::Download {
+        items: vec![rig.target("/home/d")],
+        into: out.clone(),
+    };
+    let (id, event) = rig.prepare(work).await;
+    let Event::Prepared {
+        clashes,
+        refused,
+        warnings,
+        ..
+    } = event
+    else {
+        panic!("{event:?}");
+    };
+    assert!(clashes.is_empty(), "{clashes:?}");
+    // 連結，加上四個解不出或不安全的（`..` 直接略過）。
+    assert_eq!(refused.len(), 5, "{refused:#?}");
+    let warning = warnings.join("\n");
+    assert!(warning.starts_with("8 個檔名"), "{warning}");
+    assert_eq!(warning.matches('改').count(), 4, "{warning}");
+    rig.send(Command::Start {
+        id,
+        decisions: Vec::new(),
+    });
+    let done = rig.finish(id).await;
+    assert!(done.all_done(), "{done:?}");
+    let d = out.join("d");
+    for (name, data) in [
+        ("README", "B"),
+        ("Readme (2)", "A"),
+        ("_CON", "con"),
+        ("a_b", "underscore"),
+        ("a_b (2)", "colon"),
+        ("back_slash", "s"),
+        (".._.._evil", "evil"),
+        ("trail", "t"),
+        ("x_y/in_side", "in"),
+    ] {
+        assert_eq!(read(d.join(name)), data.as_bytes(), "{name}");
+    }
+    assert_eq!(std::fs::read_dir(&d).unwrap().count(), 9);
+    // 目的資料夾以外沒有多出東西。
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1);
+    assert_eq!(std::fs::read_dir(out.parent().unwrap()).unwrap().count(), 1);
+}
+
+#[tokio::test]
+async fn a_renamed_download_never_overwrites() {
+    let mut rig = Rig::new();
+    rig.server.file("/home/x:y", b"remote");
+    rig.server.file("/home/README", b"up");
+    rig.server.file("/home/Readme", b"low");
+    let out = rig
+        .temp
+        .file("out/x_y", b"mine")
+        .parent()
+        .unwrap()
+        .to_owned();
+    let work = Work::Download {
+        items: ["/home/x:y", "/home/Readme", "/home/README"]
+            .map(|p| rig.target(p))
+            .to_vec(),
+        into: out.clone(),
+    };
+    let done = rig.work(work, Decision::Replace).await;
+    assert!(done.all_done(), "{done:?}");
+    assert_eq!(read(out.join("x_y")), b"mine");
+    assert_eq!(read(out.join("x_y (2)")), b"remote");
+    assert_eq!(read(out.join("Readme")), b"low");
+    assert_eq!(read(out.join("README (2)")), b"up");
+}
+
+#[tokio::test]
+async fn delete_lists_everything_first_and_only_removes_links_themselves() {
+    let mut rig = Rig::new();
+    rig.server.folder("/home/keep");
+    rig.server.file("/home/keep/precious", b"p");
+    rig.server.folder("/home/d");
+    rig.server.folder("/home/d/sub");
+    rig.server.file("/home/d/sub/f", b"f");
+    rig.server
+        .put("/home/d/link", RemoteKind::Link, b"/home/keep");
+    rig.server.folder("/home/locked");
+    rig.server.folder("/home/locked/no");
+    rig.server
+        .state()
+        .faults
+        .denied
+        .insert("/home/locked/no".into());
+    let work = Work::Delete {
+        items: vec![rig.target("/home/d"), rig.target("/home/locked")],
+    };
+    let (id, event) = rig.prepare(work).await;
+    let Event::Prepared {
+        ready,
+        refused,
+        warnings,
+        ..
+    } = event
+    else {
+        panic!("{event:?}");
+    };
+    assert_eq!((ready, refused.len()), (1, 1), "{refused:?}");
+    assert!(warnings[0].contains("不能復原"), "{warnings:?}");
+    rig.send(Command::Start {
+        id,
+        decisions: Vec::new(),
+    });
+    let done = rig.finish(id).await;
+    assert!(matches!(done.items[0].state, ItemState::Done { now: None }));
+    assert!(!rig.server.exists("/home/d"));
+    assert!(rig.server.exists("/home/keep/precious"));
+    assert!(rig.server.exists("/home/locked/no"));
+}
+
+#[tokio::test]
+async fn changes_are_never_resent_after_the_reply_is_lost() {
+    let mut rig = Rig::new();
+    rig.server.file("/home/a", b"a");
+    rig.server.file("/home/b", b"b");
+    for work in [
+        Work::Rename {
+            item: rig.target("/home/a"),
+            name: "z".into(),
+        },
+        Work::Delete {
+            items: vec![rig.target("/home/b")],
+        },
+        Work::CreateFolder {
+            parent: path("/home"),
+            name: "n".into(),
+        },
+    ] {
+        rig.server.state().log.clear();
+        let (id, _) = rig.prepare(work).await;
+        rig.server.state().faults.lose_changes = 1;
+        rig.send(Command::Start {
+            id,
+            decisions: Vec::new(),
+        });
+        let done = rig.finish(id).await;
+        assert!(
+            matches!(done.items[0].state, ItemState::Uncertain { .. }),
+            "{done:?}"
+        );
+        assert_eq!(rig.server.state().log.len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn move_and_rename_ask_before_touching_anything() {
+    let mut rig = Rig::new();
+    rig.server.folder("/home/to");
+    rig.server.file("/home/a", b"new");
+    rig.server.file("/home/to/a", b"old");
+    let work = Work::Move {
+        items: vec![rig.target("/home/a")],
+        into: path("/home/to"),
+    };
+    let done = rig.work(work.clone(), Decision::Skip).await;
+    assert_eq!(done.items[0].state, ItemState::Skipped);
+    assert_eq!(rig.server.data("/home/to/a").unwrap(), b"old");
+    let done = rig.work(work.clone(), Decision::KeepBoth).await;
+    assert!(done.all_done(), "{done:?}");
+    assert_eq!(rig.server.data("/home/to/a (2)").unwrap(), b"new");
+
+    let (_, event) = rig
+        .prepare(Work::Rename {
+            item: rig.target("/home/to/a"),
+            name: "a (2)".into(),
+        })
+        .await;
+    let Event::Prepared { ready: 0, .. } = event else {
+        panic!("{event:?}");
+    };
+    // 畫面上的資訊過期。
+    let mut stale = rig.target("/home/to/a");
+    stale.size = Some(99);
+    let (_, event) = rig.prepare(Work::Delete { items: vec![stale] }).await;
+    let Event::Prepared { ready: 0, .. } = event else {
+        panic!("{event:?}");
+    };
+}
+
+#[tokio::test]
+async fn a_server_that_allows_one_line_still_works() {
+    for lines in [1, 2] {
+        let server = Server::new();
+        server.state().faults.most_lines = lines;
+        let mut rig = Rig::with(Setup {
+            server,
+            ..Default::default()
+        });
+        let files: Vec<_> = (0..4)
+            .map(|i| rig.temp.file(&format!("{i}"), &bytes(2 * MB, i)))
+            .collect();
+        let id = rig.list(None);
+        rig.until(|e| matches!(e, Event::Listed { id: i, .. } if i == id).then_some(()))
+            .await;
+        let done = rig.work(upload(&files, "/home"), Decision::Skip).await;
+        assert!(done.all_done(), "{lines}: {done:?}");
+    }
+}
+
+#[tokio::test]
+async fn passwords_are_saved_only_after_success_and_only_when_asked_to() {
+    let mut rig = Rig::with(Setup {
+        password: Some("right".into()),
+        ..Default::default()
+    });
+    rig.list(None);
+    let (ask, question) = rig.ask().await;
+    assert!(matches!(
+        question,
+        Question::Secrets {
+            reason: None,
+            can_remember: true,
+            ..
+        }
+    ));
+    rig.answer(ask, "wrong", true);
+    let (ask, question) = rig.ask().await;
+    assert!(matches!(
+        question,
+        Question::Secrets {
+            reason: Some(_),
+            ..
+        }
+    ));
+    assert!(lock(&rig.vault.0).is_empty());
+    rig.answer(ask, "right", true);
+    rig.until(|e| matches!(e, Event::Listed { .. }).then_some(()))
+        .await;
+    let stored = lock(&rig.vault.0)["s1"].clone();
+    let open = |site| fm_net::cred::unseal(&site, &stored).map(|s| s.to_string());
+    assert_eq!(open(common::site()).as_deref(), Some("right"));
+    // 換了主機、埠、協定、帳號或登入方式，存的那份就當作沒有。
+    let changes: [fn(&mut fm_core::net::Site); 5] = [
+        |s| s.host = "other".into(),
+        |s| s.port = 2222,
+        |s| s.protocol = fm_core::net::Protocol::FtpsExplicit,
+        |s| s.user = "someone".into(),
+        |s| s.login = fm_core::net::Login::Key(r"C:\k".into()),
+    ];
+    for change in changes {
+        let mut moved = common::site();
+        change(&mut moved);
+        assert_eq!(open(moved), None);
+    }
+
+    rig.send(Command::Forget { site: "s1".into() });
+    rig.send(Command::Disconnect { site: "s1".into() });
+    rig.until(|e| matches!(e, Event::Disconnected { .. }).then_some(()))
+        .await;
+    assert!(lock(&rig.vault.0).is_empty());
+
+    // 取消就是連線失敗，沒有存任何東西。
+    let id = rig.list(None);
+    let (ask, _) = rig.ask().await;
+    rig.send(Command::Answer {
+        ask,
+        answer: fm_core::net::Answer::Cancel,
+    });
+    let kind = rig
+        .until(|e| match e {
+            Event::Failed { id: i, kind, .. } if i == id => Some(kind),
+            _ => None,
+        })
+        .await;
+    assert_eq!(kind, FailKind::Cancelled);
+}
+
+#[tokio::test]
+async fn idle_is_reported_only_when_nothing_is_pending() {
+    let mut rig = Rig::with(Setup {
+        idle_after: Duration::from_millis(100),
+        ..Default::default()
+    });
+    rig.server.file("/home/a", b"a");
+    let (id, _) = rig
+        .prepare(Work::Delete {
+            items: vec![rig.target("/home/a")],
+        })
+        .await;
+    // 有還沒開始的檢查結果：不能收掉。
+    let quiet = tokio::time::timeout(Duration::from_millis(400), rig.events.recv()).await;
+    assert!(quiet.is_err(), "{quiet:?}");
+    rig.send(Command::Cancel { id });
+    let commands = rig
+        .until(|e| match e {
+            Event::Idle { commands } => Some(commands),
+            _ => None,
+        })
+        .await;
+    assert_eq!(commands, 3);
+}
+
+#[tokio::test]
+async fn a_delete_reports_what_is_inside_each_folder_and_notices_changes() {
+    let mut rig = Rig::new();
+    rig.server.folder("/home/d");
+    rig.server.folder("/home/d/sub");
+    rig.server.file("/home/d/a", b"a");
+    rig.server.file("/home/d/sub/f", b"f");
+    async fn look(rig: &mut Rig) -> fm_core::net::Inside {
+        let work = Work::Delete {
+            items: vec![rig.target("/home/d")],
+        };
+        let (_, event) = rig.prepare(work).await;
+        let Event::Prepared { mut inside, .. } = event else {
+            panic!("{event:?}");
+        };
+        inside.remove(0)
+    }
+    let before = look(&mut rig).await;
+    assert_eq!((before.files, before.folders), (2, 1), "{before:?}");
+    assert_eq!(look(&mut rig).await, before);
+    // 件數沒變、深處的檔案改了大小。
+    rig.server.file("/home/d/sub/f", b"changed");
+    let after = look(&mut rig).await;
+    assert_eq!((after.files, after.folders), (2, 1));
+    assert_ne!(after.digest, before.digest);
+}
+
+#[tokio::test]
+async fn a_delete_that_stops_halfway_says_how_far_it_got() {
+    for lost in [false, true] {
+        let mut rig = Rig::new();
+        rig.server.folder("/home/d");
+        for name in ["a", "b", "c"] {
+            rig.server.file(&format!("/home/d/{name}"), b"x");
+        }
+        let work = Work::Delete {
+            items: vec![rig.target("/home/d")],
+        };
+        let (id, _) = rig.prepare(work).await;
+        {
+            let mut state = rig.server.state();
+            if lost {
+                state.faults.lose_changes = 1;
+            } else {
+                state.faults.denied.insert("/home/d/b".into());
+            }
+        }
+        rig.send(Command::Start {
+            id,
+            decisions: Vec::new(),
+        });
+        let done = rig.finish(id).await;
+        let said = done.failure();
+        assert!(said.contains("資料夾"), "{said}");
+        assert!(said.contains("請重新列出"), "{said}");
+        let count = if lost { "0 個項目" } else { "2 個項目" };
+        assert!(said.contains(count), "{said}");
+        assert!(rig.server.exists("/home/d"));
+    }
+}
+
+#[tokio::test]
+async fn a_cancelled_question_is_taken_back_and_the_next_job_asks_again() {
+    let mut rig = Rig::with(Setup {
+        password: Some("right".into()),
+        ..Default::default()
+    });
+    let first = rig.list(None);
+    let (old, _) = rig.ask().await;
+    let second = rig.list(None);
+    rig.send(Command::Cancel { id: first });
+    let gone = rig
+        .until(|e| match e {
+            Event::AskGone { ask } => Some(ask),
+            _ => None,
+        })
+        .await;
+    assert_eq!(gone, old);
+    let (ask, _) = rig.ask().await;
+    assert_ne!(ask, old);
+    // 舊視窗的回答沒有人收。
+    rig.answer(old, "wrong", false);
+    rig.answer(ask, "right", false);
+    rig.until(|e| matches!(e, Event::Listed { id, .. } if id == second).then_some(()))
+        .await;
+}
+
+#[tokio::test]
+async fn cancelling_while_reconnecting_asks_for_a_password_ends_the_job() {
+    let mut rig = Rig::with(Setup {
+        password: Some("right".into()),
+        ..Default::default()
+    });
+    rig.server.file("/home/a", b"a");
+    rig.server.file("/home/b", b"b");
+    let items = vec![rig.target("/home/a"), rig.target("/home/b")];
+    let id = rig.id();
+    rig.send(Command::Prepare {
+        id,
+        site: "s1".into(),
+        work: Work::Delete { items },
+    });
+    let (ask, _) = rig.ask().await;
+    rig.answer(ask, "right", false);
+    rig.until(|e| matches!(e, Event::Prepared { .. }).then_some(()))
+        .await;
+    // 刪第一個的回覆遺失；刪第二個要重新登入。
+    rig.server.state().faults.lose_changes = 1;
+    rig.send(Command::Start {
+        id,
+        decisions: Vec::new(),
+    });
+    let (asked, _) = rig.ask().await;
+    // 同一條連線上還有別的工作在等。
+    let other = rig.list(None);
+    rig.send(Command::Cancel { id });
+    let mut gone = false;
+    let cancelled = rig
+        .until(|e| match e {
+            Event::AskGone { ask } if ask == asked => {
+                gone = true;
+                None
+            }
+            Event::Finished {
+                id: i, cancelled, ..
+            } if i == id => Some(cancelled),
+            _ => None,
+        })
+        .await;
+    assert!(cancelled && gone);
+    // 別的工作接著自己問，不受影響。
+    let (ask, _) = rig.ask().await;
+    rig.answer(ask, "right", false);
+    rig.until(|e| matches!(e, Event::Listed { id, .. } if id == other).then_some(()))
+        .await;
+    assert!(rig.server.exists("/home/b"));
+}
+
+#[tokio::test]
+async fn cancelling_while_making_folders_asks_for_a_password_ends_the_upload() {
+    let mut rig = Rig::with(Setup {
+        password: Some("right".into()),
+        ..Default::default()
+    });
+    rig.temp.file("one/a", b"a");
+    rig.temp.file("two/b", b"b");
+    let folders = [rig.temp.0.join("one"), rig.temp.0.join("two")];
+    let id = rig.id();
+    rig.send(Command::Prepare {
+        id,
+        site: "s1".into(),
+        work: upload(&folders, "/home"),
+    });
+    let (ask, _) = rig.ask().await;
+    rig.answer(ask, "right", false);
+    rig.until(|e| matches!(e, Event::Prepared { .. }).then_some(()))
+        .await;
+    // 建第一個資料夾的回覆遺失；走到第二個要重新登入。
+    rig.server.state().faults.lose_changes = 1;
+    rig.send(Command::Start {
+        id,
+        decisions: Vec::new(),
+    });
+    let (asked, _) = rig.ask().await;
+    rig.send(Command::Cancel { id });
+    let mut gone = false;
+    let cancelled = rig
+        .until(|e| match e {
+            Event::AskGone { ask } if ask == asked => {
+                gone = true;
+                None
+            }
+            Event::Finished { cancelled, .. } => Some(cancelled),
+            _ => None,
+        })
+        .await;
+    assert!(cancelled && gone);
+    assert!(!rig.server.exists("/home/two"));
+}
+
+#[tokio::test]
+async fn a_half_deleted_folder_lists_what_is_left() {
+    let mut rig = Rig::new();
+    rig.server.folder("/home/d");
+    for name in ["a", "b", "c"] {
+        rig.server.file(&format!("/home/d/{name}"), b"x");
+    }
+    let items = vec![rig.target("/home/d")];
+    let (id, _) = rig.prepare(Work::Delete { items }).await;
+    rig.server.state().faults.denied.insert("/home/d/b".into());
+    rig.send(Command::Start {
+        id,
+        decisions: Vec::new(),
+    });
+    let mut left = rig
+        .until(|e| match e {
+            Event::Finished { left, .. } => Some(left),
+            _ => None,
+        })
+        .await;
+    left.sort();
+    assert_eq!(left, ["/home/d", "/home/d/b"]);
+}
+
+#[tokio::test]
+async fn the_upload_check_notices_local_files_changing() {
+    let mut rig = Rig::new();
+    let temp = Temp::new("digest");
+    temp.file("up/sub/a.txt", b"a");
+    let work = upload(&[temp.0.join("up")], "/home");
+    let digest = |event: Event| match event {
+        Event::Prepared { inside, .. } => (inside[0].files, inside[0].folders, inside[0].digest),
+        other => panic!("{other:?}"),
+    };
+    let first = digest(rig.prepare(work.clone()).await.1);
+    assert_eq!((first.0, first.1), (1, 2));
+    assert_eq!(digest(rig.prepare(work.clone()).await.1), first);
+    temp.file("up/sub/a.txt", b"longer");
+    assert_ne!(digest(rig.prepare(work).await.1).2, first.2);
+}

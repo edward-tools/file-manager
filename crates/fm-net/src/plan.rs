@@ -1,0 +1,1143 @@
+//! `Prepare`：只看不動。找出要做什麼、哪些同名、哪些不能做。
+//!
+//! 資料夾撞名跟本機一樣只能略過或保留兩者（不合併）；例外是上次做到一半、
+//! 由我們自己建的資料夾，再做一次會接著補。
+
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use fm_core::net::{
+    Clash, Event, Facts, Inside, Refused, RemoteEntry, RemoteKind, RemotePath, RemoteTarget, Work,
+    valid_name,
+};
+
+use crate::engine::Shared;
+use crate::local;
+use crate::pool::{Host, Lane, retry};
+use crate::resume::key;
+use crate::run::numbered;
+use crate::session::{Fail, Result, Stat};
+
+/// 資料夾最多這麼多層，再深多半是繞圈。
+const DEEPEST: usize = 100;
+
+#[derive(Clone, Debug)]
+pub enum Origin {
+    Local(PathBuf),
+    Remote(RemotePath),
+}
+
+impl Origin {
+    pub fn shown(&self) -> String {
+        match self {
+            Self::Local(path) => path.display().to_string(),
+            Self::Remote(path) => path.to_string(),
+        }
+    }
+}
+
+/// 要傳的一個檔案或資料夾。
+#[derive(Debug)]
+pub struct Node {
+    pub from: Origin,
+    /// 在目的地的名稱。
+    pub name: String,
+    pub folder: bool,
+    pub size: u64,
+    pub modified: Option<i64>,
+    pub children: Vec<Node>,
+    /// 在 `Plan::clashes` 的位置。
+    pub clash: Option<usize>,
+    /// 詢問時看到的舊檔（大小、時間）；取代前要跟它一樣。
+    pub seen: Option<(Option<u64>, Option<i64>)>,
+    /// 上次已經傳好了。
+    pub same: bool,
+    /// 目的地資料夾是上次我們建的，直接用。
+    pub merge: bool,
+    /// 下載時改過名（Windows 放不下原名）；撞名就加編號，不詢問。
+    pub renamed: bool,
+}
+
+impl Node {
+    fn new(from: Origin, name: String, folder: bool, size: u64, modified: Option<i64>) -> Self {
+        Self {
+            from,
+            name,
+            folder,
+            size,
+            modified,
+            children: Vec::new(),
+            clash: None,
+            seen: None,
+            same: false,
+            merge: false,
+            renamed: false,
+        }
+    }
+
+    fn bytes(&self) -> u64 {
+        if self.same {
+            return 0;
+        }
+        let own = if self.folder { 0 } else { self.size };
+        own + self.children.iter().map(Node::bytes).sum::<u64>()
+    }
+}
+
+/// 頂層的一項；報告是一項一筆。
+#[derive(Debug)]
+pub enum Top<T> {
+    Ready(T),
+    Refused { source: String, message: String },
+}
+
+#[derive(Debug)]
+pub struct Move {
+    pub item: RemoteTarget,
+    pub clash: Option<usize>,
+    pub seen: Option<(Option<u64>, Option<i64>)>,
+}
+
+#[derive(Debug)]
+pub struct Delete {
+    pub item: RemoteTarget,
+    /// 由裡到外：刪的順序。`true` 是資料夾。
+    pub inside: Vec<(RemotePath, bool)>,
+}
+
+#[derive(Debug)]
+pub enum Task {
+    CreateFolder(Top<RemotePath>),
+    Rename(Top<(RemoteTarget, RemotePath)>),
+    Move {
+        items: Vec<Top<Move>>,
+        into: RemotePath,
+    },
+    Delete(Vec<Top<Delete>>),
+    Upload {
+        items: Vec<Top<Node>>,
+        into: RemotePath,
+    },
+    Download {
+        items: Vec<Top<Node>>,
+        into: PathBuf,
+    },
+}
+
+#[derive(Debug)]
+pub struct Plan {
+    pub site: String,
+    pub task: Task,
+    pub clashes: Vec<Clash>,
+    pub refused: Vec<Refused>,
+    pub warnings: Vec<String>,
+    pub inside: Vec<Inside>,
+    /// 已經警告過「取代會直接蓋掉原檔」的資料夾。
+    pub direct: HashSet<RemotePath>,
+    ready: usize,
+    bytes: u64,
+}
+
+impl Plan {
+    pub fn prepared(&self, id: u64) -> Event {
+        Event::Prepared {
+            id,
+            ready: self.ready,
+            bytes: self.bytes,
+            clashes: self.clashes.clone(),
+            refused: self.refused.clone(),
+            warnings: self.warnings.clone(),
+            inside: self.inside.clone(),
+        }
+    }
+}
+
+struct Look<'a> {
+    shared: &'a Arc<Shared>,
+    host: &'a Arc<Host>,
+    lane: Lane,
+    site: String,
+    clashes: Vec<Clash>,
+    refused: Vec<Refused>,
+    warnings: Vec<String>,
+    inside: Vec<Inside>,
+    direct: HashSet<RemotePath>,
+}
+
+/// 資料夾裡的一項：路徑、種類、大小、修改時間。
+type Found = (String, u8, Option<u64>, Option<i64>);
+
+/// 跟伺服器列出的順序無關。
+fn digest(mut found: Vec<Found>) -> u64 {
+    found.sort();
+    let mut hasher = DefaultHasher::new();
+    found.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn unchanged(target: &RemoteTarget, now: &Stat) -> bool {
+    target.kind == now.kind
+        && (target.kind != RemoteKind::File
+            || (target.size.is_none_or(|s| now.size == Some(s))
+                && target
+                    .modified
+                    .is_none_or(|m| now.modified.is_none_or(|n| n == m))))
+}
+
+pub const CHANGED: &str = "這個項目在畫面列出之後變了，請重新整理再試。";
+
+fn facts(path: String, folder: bool, size: Option<u64>, modified: Option<i64>) -> Facts {
+    Facts {
+        path,
+        folder,
+        size: size.filter(|_| !folder),
+        modified,
+    }
+}
+
+impl Look<'_> {
+    async fn stat(&mut self, path: &RemotePath) -> Result<Option<Stat>> {
+        retry!(self.lane, self.host, self.shared, s => s.stat(path))
+    }
+
+    /// 之後要拿來刪、取代或往下走的：分辨得出捷徑的那一種。
+    async fn stat_sure(&mut self, path: &RemotePath) -> Result<Option<Stat>> {
+        retry!(self.lane, self.host, self.shared, s => s.stat_sure(path))
+    }
+
+    /// 目的地現在是什麼。第二個值是「看得到、但認不出是不是捷徑」的原因：那種不能取代。
+    async fn existing(&mut self, dest: &RemotePath) -> Result<(Option<Stat>, Option<String>)> {
+        match self.stat_sure(dest).await {
+            Ok(there) => Ok((there, None)),
+            Err(fail) if !fail.lost => match self.stat(dest).await? {
+                Some(there) => Ok((Some(there), Some(fail.message))),
+                None => Err(fail),
+            },
+            Err(fail) => Err(fail),
+        }
+    }
+
+    async fn modified(&mut self, path: &RemotePath) -> Result<Option<i64>> {
+        retry!(self.lane, self.host, self.shared, s => s.modified(path))
+    }
+
+    /// 清單只給大概時間的下載項目：本機有同名檔要比對時才另外問。
+    async fn fill_time(&mut self, node: &mut Node) -> Result<()> {
+        if !node.folder
+            && node.modified.is_none()
+            && let Origin::Remote(path) = &node.from
+        {
+            let path = path.clone();
+            node.modified = self.modified(&path).await?;
+        }
+        Ok(())
+    }
+
+    async fn list(&mut self, folder: &RemotePath) -> Result<Vec<RemoteEntry>> {
+        let mut again = true;
+        loop {
+            let session = self.lane.session(self.host, self.shared).await?;
+            let mut found = Vec::new();
+            let listed = {
+                let mut sink = |batch: Vec<RemoteEntry>| {
+                    found.extend(batch);
+                    true
+                };
+                session.list(folder, &mut sink).await
+            };
+            match listed {
+                Ok(()) => return Ok(found),
+                Err(fail) if fail.lost && again => {
+                    again = false;
+                    self.lane.reset(self.host).await;
+                }
+                Err(fail) => return Err(fail),
+            }
+        }
+    }
+
+    /// 目的地必須是資料夾（或指向資料夾的連結）。
+    async fn folder(&mut self, path: &RemotePath) -> Result<()> {
+        match self.stat(path).await? {
+            Some(s) if matches!(s.kind, RemoteKind::Folder | RemoteKind::Link) => Ok(()),
+            Some(_) => Err(Fail::other("目的地不是資料夾。")),
+            None => Err(Fail::new(
+                fm_core::net::FailKind::NotFound,
+                "目的地的資料夾不見了。",
+            )),
+        }
+    }
+
+    /// 還是畫面上那一個就回現況；否則回不能做的原因。
+    async fn same_item(
+        &mut self,
+        item: &RemoteTarget,
+    ) -> Result<std::result::Result<Stat, String>> {
+        Ok(match self.stat_sure(&item.path).await? {
+            Some(now) if unchanged(item, &now) => Ok(now),
+            Some(_) => Err(CHANGED.to_owned()),
+            None => Err("伺服器上已經沒有這個項目了。".to_owned()),
+        })
+    }
+
+    fn refuse<T>(&mut self, source: String, message: impl Into<String>) -> Top<T> {
+        let message = message.into();
+        self.refused.push(Refused {
+            path: source.clone(),
+            message: message.clone(),
+            kind: Default::default(),
+        });
+        Top::Refused { source, message }
+    }
+
+    fn note(&mut self, path: impl Into<String>, message: impl Into<String>) {
+        self.refused.push(Refused {
+            path: path.into(),
+            message: message.into(),
+            kind: Default::default(),
+        });
+    }
+
+    fn clash(&mut self, incoming: Facts, existing: Facts, cannot: Option<&str>) -> usize {
+        self.clashes.push(Clash {
+            incoming,
+            existing,
+            cannot_replace: cannot.map(str::to_owned),
+        });
+        self.clashes.len() - 1
+    }
+
+    fn resumed(&self, direction: &str, source: &str, into: &str) -> Option<String> {
+        self.shared
+            .resume
+            .get(&key(&["top", &self.site, direction, source, into]))
+            .map(|r| r.name)
+            .filter(|n| valid_name(n))
+    }
+
+    /// 上傳：跟遠端現有的比。
+    async fn against_remote(
+        &mut self,
+        node: &mut Node,
+        dest: &RemotePath,
+        (existing, unsure): (Option<Stat>, Option<String>),
+        ours: bool,
+    ) -> Result<()> {
+        let Some(there) = existing else {
+            return Ok(());
+        };
+        if ours && node.folder && there.kind == RemoteKind::Folder {
+            node.merge = true;
+            let inside: HashMap<String, Stat> = self
+                .list(dest)
+                .await?
+                .into_iter()
+                .filter_map(|e| {
+                    let name = e.path.as_ref()?.name()?.to_owned();
+                    let stat = Stat {
+                        kind: e.kind,
+                        size: e.size,
+                        modified: e.modified.filter(|_| !e.approximate_time),
+                    };
+                    Some((name, stat))
+                })
+                .collect();
+            let folded: HashSet<String> = inside.keys().map(|n| n.to_lowercase()).collect();
+            for child in &mut node.children {
+                let Some(path) = dest.join(&child.name) else {
+                    continue;
+                };
+                let (found, unsure) = match inside.get(&child.name) {
+                    Some(found) => (Some(found.clone()), None),
+                    // 有些伺服器的清單不列點開頭的檔；有些不分大小寫：另外問。
+                    None if child.name.starts_with('.')
+                        || folded.contains(&child.name.to_lowercase()) =>
+                    {
+                        self.existing(&path).await?
+                    }
+                    None => (None, None),
+                };
+                if let Some(mut found) = found {
+                    // 只有同名的檔才另外問時間，之後「取代」的檢查用的也是同一種時間。
+                    if found.kind == RemoteKind::File && found.modified.is_none() {
+                        found.modified = self.modified(&path).await?;
+                    }
+                    Box::pin(self.against_remote(child, &path, (Some(found), unsure), true))
+                        .await?;
+                }
+            }
+        } else if ours
+            && !node.folder
+            && there.kind == RemoteKind::File
+            && there.size == Some(node.size)
+            && node.modified.is_some()
+            && there.modified == node.modified
+        {
+            node.same = true;
+        } else {
+            let cannot = if node.folder || there.kind == RemoteKind::Folder {
+                Some("資料夾不能取代。")
+            } else if there.kind == RemoteKind::Other {
+                Some("那不是一般檔案，不能取代。")
+            } else {
+                unsure.as_deref()
+            };
+            node.seen = Some((there.size, there.modified));
+            node.clash = Some(self.clash(
+                facts(
+                    node.from.shown(),
+                    node.folder,
+                    Some(node.size),
+                    node.modified,
+                ),
+                facts(
+                    dest.to_string(),
+                    there.kind == RemoteKind::Folder,
+                    there.size,
+                    there.modified,
+                ),
+                cannot,
+            ));
+        }
+        Ok(())
+    }
+
+    /// 下載：跟本機現有的比。
+    async fn against_local(&mut self, node: &mut Node, dest: PathBuf, ours: bool) -> Result<()> {
+        debug_assert!(!node.renamed);
+        let Ok(there) = tokio::fs::symlink_metadata(&dest).await else {
+            return Ok(());
+        };
+        if there.is_file() {
+            self.fill_time(node).await?;
+        }
+        let modified = there.modified().ok().and_then(local::seconds);
+        if ours && node.folder && there.is_dir() {
+            node.merge = true;
+            let mut taken: HashSet<String> = node
+                .children
+                .iter()
+                .map(|c| c.name.to_uppercase())
+                .collect();
+            for child in &mut node.children {
+                if child.renamed {
+                    Box::pin(self.settle_renamed(child, &dest, true, &mut taken)).await?;
+                } else {
+                    let path = dest.join(&child.name);
+                    Box::pin(self.against_local(child, path, true)).await?;
+                }
+            }
+        } else if ours
+            && !node.folder
+            && there.is_file()
+            && there.len() == node.size
+            && node.modified.is_some()
+            && modified == node.modified
+        {
+            node.same = true;
+        } else {
+            let cannot = if node.folder || there.is_dir() {
+                Some("資料夾不能取代。".to_owned())
+            } else if !there.is_file() {
+                Some("那是捷徑連結或特殊檔案，不取代。".to_owned())
+            } else {
+                let (bin, path) = (self.shared.bin.clone(), dest.clone());
+                match tokio::task::spawn_blocking(move || bin.check(&path)).await {
+                    Ok(Ok(warnings)) => {
+                        for warning in warnings {
+                            if !self.warnings.contains(&warning) {
+                                self.warnings.push(warning);
+                            }
+                        }
+                        None
+                    }
+                    Ok(Err(message)) => Some(message),
+                    Err(_) => Some("檢查資源回收筒失敗。".to_owned()),
+                }
+            };
+            node.seen = Some((Some(there.len()), modified));
+            node.clash = Some(self.clash(
+                facts(
+                    node.from.shown(),
+                    node.folder,
+                    Some(node.size),
+                    node.modified,
+                ),
+                facts(
+                    dest.display().to_string(),
+                    there.is_dir(),
+                    Some(there.len()),
+                    modified,
+                ),
+                cannot.as_deref(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// 改過名的項目放進 `folder`：撞到現有的或同批的就加編號，不蓋任何東西。
+    /// `ours` 時，上次做到一半（同樣大小與時間的檔、我們建的資料夾）接著用。
+    async fn settle_renamed(
+        &mut self,
+        node: &mut Node,
+        folder: &Path,
+        ours: bool,
+        taken: &mut HashSet<String>,
+    ) -> Result<()> {
+        let base = node.name.clone();
+        for n in 1..1000 {
+            let name = if n == 1 {
+                base.clone()
+            } else {
+                numbered(&base, node.folder, n)
+            };
+            if n > 1 && taken.contains(&name.to_uppercase()) {
+                continue;
+            }
+            let path = folder.join(&name);
+            let Ok(there) = tokio::fs::symlink_metadata(&path).await else {
+                taken.insert(name.to_uppercase());
+                node.name = name;
+                return Ok(());
+            };
+            if ours && there.is_file() && there.len() == node.size {
+                self.fill_time(node).await?;
+            }
+            let resumable = ours
+                && if node.folder {
+                    there.is_dir()
+                } else {
+                    there.is_file()
+                        && there.len() == node.size
+                        && node.modified.is_some()
+                        && there.modified().ok().and_then(local::seconds) == node.modified
+                };
+            if resumable {
+                taken.insert(name.to_uppercase());
+                node.name = name;
+                node.renamed = false;
+                Box::pin(self.against_local(node, path, true)).await?;
+                node.renamed = true;
+                return Ok(());
+            }
+        }
+        Err(Fail::other("找不到可以用的新名稱。"))
+    }
+
+    async fn upload(&mut self, items: Vec<PathBuf>, into: RemotePath) -> Result<Vec<Top<Node>>> {
+        self.folder(&into).await?;
+        let mut tops = Vec::new();
+        let mut taken = HashSet::new();
+        for path in items {
+            let source = path.display().to_string();
+            let (scanned, skipped) = {
+                let path = path.clone();
+                tokio::task::spawn_blocking(move || {
+                    let mut skipped = Vec::new();
+                    (scan_local(&path, 0, &mut skipped), skipped)
+                })
+                .await
+                .map_err(|_| Fail::other("讀本機資料夾失敗。"))?
+            };
+            self.refused.extend(skipped);
+            let mut node = match scanned {
+                Ok(node) => node,
+                Err(message) => {
+                    tops.push(self.refuse(source, message));
+                    continue;
+                }
+            };
+            // 確認前後本機內容（含資料夾裡的）有沒有變，看這一筆。
+            self.inside.push(local_inside(source.clone(), &node));
+            if !taken.insert(node.name.clone()) {
+                tops.push(self.refuse(source, "選了兩個同名的項目，只能傳第一個。"));
+                continue;
+            }
+            let resumed = self.resumed("up", &source, into.as_str());
+            if let Some(name) = &resumed {
+                node.name.clone_from(name);
+            }
+            let Some(dest) = into.join(&node.name) else {
+                tops.push(self.refuse(source, "這個名稱不能用在伺服器上。"));
+                continue;
+            };
+            let existing = self.existing(&dest).await?;
+            self.against_remote(&mut node, &dest, existing, resumed.is_some())
+                .await?;
+            tops.push(Top::Ready(node));
+        }
+        self.warn_direct(&tops, &into).await?;
+        Ok(tops)
+    }
+
+    /// 不能改名的伺服器上有可以取代的同名檔：選取代之前要先知道後果。
+    async fn warn_direct(&mut self, tops: &[Top<Node>], into: &RemotePath) -> Result<()> {
+        fn folders(
+            node: &Node,
+            parent: &RemotePath,
+            clashes: &[Clash],
+            found: &mut HashSet<RemotePath>,
+            files: &mut Vec<RemotePath>,
+        ) {
+            let Some(path) = parent.join(&node.name) else {
+                return;
+            };
+            if !node.folder
+                && node
+                    .clash
+                    .and_then(|at| clashes.get(at))
+                    .is_some_and(|c| c.cannot_replace.is_none())
+            {
+                found.insert(parent.clone());
+                files.push(path.clone());
+            }
+            for child in &node.children {
+                folders(child, &path, clashes, found, files);
+            }
+        }
+        let mut found = HashSet::new();
+        let mut files = Vec::new();
+        for top in tops {
+            if let Top::Ready(node) = top {
+                folders(node, into, &self.clashes, &mut found, &mut files);
+            }
+        }
+        let host = self.host;
+        for folder in found {
+            if retry!(self.lane, host, self.shared, s => host.direct(s, &folder))? {
+                self.direct.insert(folder);
+            }
+        }
+        let whole = !self.direct.is_empty();
+        files.retain(|file| host.must_overwrite(file));
+        if whole {
+            self.warnings
+                .push("這台伺服器不能改名，取代時會直接蓋掉原檔，中途斷線原檔就不完整。".into());
+        } else if !files.is_empty() {
+            self.warnings.push(
+                "有的檔案伺服器不准用改名取代，取代時會直接蓋掉原檔，中途斷線原檔就不完整。".into(),
+            );
+        }
+        self.direct.extend(files);
+        Ok(())
+    }
+
+    /// 遠端的一個項目與裡面的東西。連結不跟進去。
+    async fn scan_remote(
+        &mut self,
+        node: &mut Node,
+        path: &RemotePath,
+        depth: usize,
+    ) -> Result<()> {
+        if depth > DEEPEST {
+            return Err(Fail::other("資料夾層數太多，停止。"));
+        }
+        let mut entries = self.list(path).await?;
+        // 順序固定，重做時編出來的名稱才一樣。
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut children = Vec::new();
+        for entry in entries {
+            let shown = format!("{path}/{}", entry.name);
+            let Some(child_path) = entry.path else {
+                self.note(shown, "檔名解不出來或不安全，不下載。");
+                continue;
+            };
+            let Some(name) = child_path.name().map(str::to_owned) else {
+                continue;
+            };
+            let folder = match entry.kind {
+                RemoteKind::Folder => true,
+                RemoteKind::File => false,
+                RemoteKind::Link => {
+                    self.note(shown, "是捷徑連結，不跟進去。");
+                    continue;
+                }
+                RemoteKind::Other => {
+                    self.note(shown, "不是一般檔案，不下載。");
+                    continue;
+                }
+            };
+            let modified = entry.modified.filter(|_| !entry.approximate_time);
+            let mut child = Node::new(
+                Origin::Remote(child_path.clone()),
+                name,
+                folder,
+                entry.size.unwrap_or(0),
+                modified,
+            );
+            if folder {
+                Box::pin(self.scan_remote(&mut child, &child_path, depth + 1)).await?;
+            }
+            children.push(child);
+        }
+        windows_names(
+            &mut children.iter_mut().collect::<Vec<_>>(),
+            &mut HashSet::new(),
+        );
+        node.children = children;
+        Ok(())
+    }
+
+    async fn download(&mut self, items: Vec<RemoteTarget>, into: &Path) -> Result<Vec<Top<Node>>> {
+        if !tokio::fs::metadata(into).await.is_ok_and(|m| m.is_dir()) {
+            return Err(Fail::other("本機的目的地資料夾不見了。"));
+        }
+        let into_text = into.display().to_string();
+        let mut tops = Vec::new();
+        let mut taken = HashSet::new();
+        // 上次已經定好名稱的項目在 `tops` 裡的位置。
+        let mut resumed = HashSet::new();
+        for item in items {
+            let source = item.path.to_string();
+            let now = match self.same_item(&item).await? {
+                Ok(now) => now,
+                Err(message) => {
+                    tops.push(self.refuse(source, message));
+                    continue;
+                }
+            };
+            let problem = match now.kind {
+                RemoteKind::Link => Some("是捷徑連結，不下載。"),
+                RemoteKind::Other => Some("不是一般檔案，不下載。"),
+                _ => None,
+            };
+            if let Some(problem) = problem {
+                tops.push(self.refuse(source, problem));
+                continue;
+            }
+            let folder = now.kind == RemoteKind::Folder;
+            let mut node = Node::new(
+                Origin::Remote(item.path.clone()),
+                item.path.name().unwrap_or_default().to_owned(),
+                folder,
+                now.size.unwrap_or(0),
+                now.modified,
+            );
+            if folder {
+                self.scan_remote(&mut node, &item.path, 0).await?;
+            }
+            if let Some(name) = self
+                .resumed("down", &source, &into_text)
+                .filter(|n| local::windows_name(n) == *n)
+            {
+                node.renamed = item.path.name() != Some(name.as_str());
+                node.name = name;
+                taken.insert(node.name.to_uppercase());
+                resumed.insert(tops.len());
+            }
+            tops.push(Top::Ready(node));
+        }
+        // 先讓本來就能用的名稱占位，改名的再繞開。
+        let mut fresh: Vec<&mut Node> = tops
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(at, top)| match top {
+                Top::Ready(node) if !resumed.contains(&at) => Some(node),
+                _ => None,
+            })
+            .collect();
+        windows_names(&mut fresh, &mut taken);
+        for (at, top) in tops.iter_mut().enumerate() {
+            let Top::Ready(node) = top else {
+                continue;
+            };
+            let ours = resumed.contains(&at);
+            if node.renamed {
+                self.settle_renamed(node, into, ours, &mut taken).await?;
+            } else {
+                let dest = into.join(&node.name);
+                self.against_local(node, dest, ours).await?;
+            }
+        }
+        self.tell_renames(&tops);
+        Ok(tops)
+    }
+
+    fn tell_renames(&mut self, tops: &[Top<Node>]) {
+        fn visit(node: &Node, count: &mut usize, examples: &mut Vec<String>) {
+            if node.renamed
+                && let Origin::Remote(path) = &node.from
+            {
+                *count += 1;
+                if examples.len() < 3 {
+                    let old = path.name().unwrap_or_default();
+                    examples.push(format!("「{old}」改成「{}」", node.name));
+                }
+            }
+            for child in &node.children {
+                visit(child, count, examples);
+            }
+        }
+        let (mut count, mut examples) = (0, Vec::new());
+        for top in tops {
+            if let Top::Ready(node) = top {
+                visit(node, &mut count, &mut examples);
+            }
+        }
+        if count > 0 {
+            self.warnings.push(format!(
+                "{count} 個檔名 Windows 不能用（或會互相撞名），會改成別的名稱，例如：{}。",
+                examples.join("、")
+            ));
+        }
+    }
+
+    async fn move_items(
+        &mut self,
+        items: Vec<RemoteTarget>,
+        into: &RemotePath,
+    ) -> Result<Vec<Top<Move>>> {
+        self.folder(into).await?;
+        let mut tops = Vec::new();
+        let mut taken = HashSet::new();
+        for item in items {
+            let source = item.path.to_string();
+            if let Err(message) = self.same_item(&item).await? {
+                tops.push(self.refuse(source, message));
+                continue;
+            }
+            let Some(dest) = item.path.name().and_then(|n| into.join(n)) else {
+                tops.push(self.refuse(source, "這個項目不能搬。"));
+                continue;
+            };
+            let problem = if into.is_under(&item.path) {
+                Some("不能搬到自己裡面。")
+            } else if item.path.parent().as_ref() == Some(into) {
+                Some("已經在這個資料夾了。")
+            } else if !taken.insert(dest.clone()) {
+                Some("選了兩個同名的項目，只能搬第一個。")
+            } else {
+                None
+            };
+            if let Some(problem) = problem {
+                tops.push(self.refuse(source, problem));
+                continue;
+            }
+            let mut moving = Move {
+                item,
+                clash: None,
+                seen: None,
+            };
+            let (there, unsure) = self.existing(&dest).await?;
+            if let Some(there) = there {
+                let folder = moving.item.kind == RemoteKind::Folder;
+                let cannot = if folder || there.kind == RemoteKind::Folder {
+                    Some("資料夾不能取代。")
+                } else {
+                    unsure.as_deref()
+                };
+                moving.seen = Some((there.size, there.modified));
+                moving.clash = Some(self.clash(
+                    facts(source, folder, moving.item.size, moving.item.modified),
+                    facts(
+                        dest.to_string(),
+                        there.kind == RemoteKind::Folder,
+                        there.size,
+                        there.modified,
+                    ),
+                    cannot,
+                ));
+            }
+            tops.push(Top::Ready(moving));
+        }
+        Ok(tops)
+    }
+
+    /// 先把整棵列完整才准刪。
+    async fn tree(
+        &mut self,
+        folder: &RemotePath,
+        inside: &mut Vec<(RemotePath, bool)>,
+        found: &mut Vec<Found>,
+        depth: usize,
+    ) -> Result<()> {
+        if depth > DEEPEST {
+            return Err(Fail::other("資料夾層數太多。"));
+        }
+        for entry in self.list(folder).await? {
+            let path = entry
+                .path
+                .ok_or_else(|| Fail::other("裡面有沒辦法操作的檔名。"))?;
+            let is_folder = entry.kind == RemoteKind::Folder;
+            if is_folder {
+                Box::pin(self.tree(&path, inside, found, depth + 1)).await?;
+            }
+            found.push((
+                path.to_string(),
+                entry.kind as u8,
+                entry.size,
+                entry.modified,
+            ));
+            inside.push((path, is_folder));
+        }
+        Ok(())
+    }
+
+    async fn delete(&mut self, items: Vec<RemoteTarget>) -> Result<Vec<Top<Delete>>> {
+        let mut tops = Vec::new();
+        let (mut files, mut folders) = (0, 0);
+        for item in items {
+            let source = item.path.to_string();
+            if item.path.parent().is_none() {
+                tops.push(self.refuse(source, "最上層資料夾不能刪。"));
+                continue;
+            }
+            let now = match self.same_item(&item).await? {
+                Ok(now) => now,
+                Err(message) => {
+                    tops.push(self.refuse(source, message));
+                    continue;
+                }
+            };
+            let mut inside = Vec::new();
+            let mut found = Vec::new();
+            if now.kind == RemoteKind::Folder {
+                if let Err(fail) = self.tree(&item.path, &mut inside, &mut found, 0).await {
+                    if fail.lost {
+                        return Err(fail);
+                    }
+                    let message = format!("裡面列不完整，整個不刪。{}", fail.message);
+                    tops.push(self.refuse(source, message));
+                    if let Some(refused) = self.refused.last_mut() {
+                        refused.kind = fail.kind;
+                    }
+                    continue;
+                }
+                folders += 1;
+            } else {
+                files += 1;
+            }
+            let inner = inside.iter().filter(|(_, folder)| *folder).count();
+            folders += inner;
+            files += inside.len() - inner;
+            if now.kind == RemoteKind::Folder {
+                self.inside.push(Inside {
+                    path: item.path.to_string(),
+                    files: (inside.len() - inner) as u64,
+                    folders: inner as u64,
+                    digest: digest(found),
+                });
+            }
+            tops.push(Top::Ready(Delete { item, inside }));
+        }
+        if files + folders > 0 {
+            self.warnings.push(format!(
+                "會永久刪除 {files} 個檔案、{folders} 個資料夾，不能復原。"
+            ));
+        }
+        Ok(tops)
+    }
+
+    /// `from` 是改名的原項目。
+    async fn new_name(
+        &mut self,
+        parent: &RemotePath,
+        name: &str,
+        from: Option<&RemotePath>,
+    ) -> Result<Top<RemotePath>> {
+        let source = format!("{}/{name}", parent.as_str().trim_end_matches('/'));
+        Ok(match parent.join(name) {
+            None => self.refuse(source, "名稱不能是空白、「.」「..」，也不能有「/」。"),
+            Some(path) => {
+                let listed = match from {
+                    Some(from) => retry!(
+                        self.lane,
+                        self.host,
+                        self.shared,
+                        s => s.taken_for_case_rename(from, &path)
+                    )?,
+                    None => None,
+                };
+                let taken = match listed {
+                    Some(taken) => taken,
+                    None => self.stat(&path).await?.is_some(),
+                };
+                match taken {
+                    true => self.refuse(source, "已經有同名的項目。"),
+                    false => Top::Ready(path),
+                }
+            }
+        })
+    }
+}
+
+fn count<T>(tops: &[Top<T>]) -> usize {
+    tops.iter().filter(|t| matches!(t, Top::Ready(_))).count()
+}
+
+/// 給同一個目的資料夾裡的項目定名：原名就能用的先占位，其餘換掉不能用的字，
+/// 撞名（含只差大小寫）就加編號。
+fn windows_names(nodes: &mut [&mut Node], taken: &mut HashSet<String>) {
+    let original = |node: &Node| match &node.from {
+        Origin::Remote(path) => path.name().unwrap_or_default().to_owned(),
+        Origin::Local(_) => node.name.clone(),
+    };
+    let exact: Vec<bool> = nodes
+        .iter()
+        .map(|node| {
+            let name = original(node);
+            local::windows_name(&name) == name && taken.insert(name.to_uppercase())
+        })
+        .collect();
+    for (node, exact) in nodes.iter_mut().zip(exact) {
+        if exact {
+            continue;
+        }
+        let old = original(node);
+        let base = local::windows_name(&old);
+        let mut name = base.clone();
+        let mut n = 2;
+        while !taken.insert(name.to_uppercase()) {
+            name = numbered(&base, node.folder, n);
+            n += 1;
+        }
+        node.renamed = name != old;
+        node.name = name;
+    }
+}
+
+/// 本機的一個項目。捷徑連結與 junction 不跟進去。
+/// 一個要上傳的本機項目裡有什麼：路徑、種類、大小、修改時間。
+fn local_inside(path: String, node: &Node) -> Inside {
+    fn walk(at: String, node: &Node, found: &mut Vec<Found>, folders: &mut u64) {
+        for child in &node.children {
+            walk(format!("{at}/{}", child.name), child, found, folders);
+        }
+        *folders += u64::from(node.folder);
+        found.push((at, u8::from(node.folder), Some(node.size), node.modified));
+    }
+    let (mut found, mut folders) = (Vec::new(), 0);
+    walk(path.clone(), node, &mut found, &mut folders);
+    Inside {
+        path,
+        files: found.len() as u64 - folders,
+        folders,
+        digest: digest(found),
+    }
+}
+
+fn scan_local(
+    path: &Path,
+    depth: usize,
+    skipped: &mut Vec<Refused>,
+) -> std::result::Result<Node, String> {
+    let meta = std::fs::symlink_metadata(path).map_err(|e| local::explain(&e))?;
+    if meta.is_symlink() {
+        return Err("是捷徑連結，不跟進去。".into());
+    }
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| valid_name(n))
+        .ok_or("這個名稱不能傳到伺服器。")?;
+    let mut node = Node::new(
+        Origin::Local(path.to_path_buf()),
+        name.to_owned(),
+        meta.is_dir(),
+        if meta.is_dir() { 0 } else { meta.len() },
+        meta.modified().ok().and_then(local::seconds),
+    );
+    if meta.is_dir() {
+        if depth > DEEPEST {
+            return Err("資料夾層數太多。".into());
+        }
+        for child in std::fs::read_dir(path).map_err(|e| local::explain(&e))? {
+            let child = child.map_err(|e| local::explain(&e))?.path();
+            match scan_local(&child, depth + 1, skipped) {
+                Ok(found) => node.children.push(found),
+                Err(message) => skipped.push(Refused {
+                    path: child.display().to_string(),
+                    message,
+                    kind: Default::default(),
+                }),
+            }
+        }
+    }
+    Ok(node)
+}
+
+pub async fn prepare(shared: &Arc<Shared>, host: &Arc<Host>, work: Work) -> Result<Plan> {
+    let mut browse = host.browse.lock().await;
+    let mut look = Look {
+        shared,
+        host,
+        lane: std::mem::take(&mut *browse),
+        site: host.site().id,
+        clashes: Vec::new(),
+        refused: Vec::new(),
+        warnings: Vec::new(),
+        inside: Vec::new(),
+        direct: HashSet::new(),
+    };
+    // 先確定連得上。
+    look.lane.session(host, shared).await?;
+    let mut bytes = 0;
+    let total = |tops: &[Top<Node>]| {
+        tops.iter()
+            .map(|t| match t {
+                Top::Ready(node) => node.bytes(),
+                Top::Refused { .. } => 0,
+            })
+            .sum()
+    };
+    let (task, ready) = match work {
+        Work::CreateFolder { parent, name } => {
+            look.folder(&parent).await?;
+            let top = look.new_name(&parent, &name, None).await?;
+            let ready = count(std::slice::from_ref(&top));
+            (Task::CreateFolder(top), ready)
+        }
+        Work::Rename { item, name } => {
+            let source = item.path.to_string();
+            let top = match (look.same_item(&item).await?, item.path.parent()) {
+                (Err(message), _) => look.refuse(source, message),
+                (_, None) => look.refuse(source, "最上層資料夾不能改名。"),
+                (Ok(_), Some(parent)) => {
+                    match look.new_name(&parent, &name, Some(&item.path)).await? {
+                        Top::Ready(to) => Top::Ready((item, to)),
+                        Top::Refused { source, message } => Top::Refused { source, message },
+                    }
+                }
+            };
+            let ready = count(std::slice::from_ref(&top));
+            (Task::Rename(top), ready)
+        }
+        Work::Move { items, into } => {
+            let items = look.move_items(items, &into).await?;
+            let ready = count(&items);
+            (Task::Move { items, into }, ready)
+        }
+        Work::Delete { items } => {
+            let items = look.delete(items).await?;
+            let ready = count(&items);
+            (Task::Delete(items), ready)
+        }
+        Work::Upload { items, into } => {
+            let items = look.upload(items, into.clone()).await?;
+            bytes = total(&items);
+            let ready = count(&items);
+            (Task::Upload { items, into }, ready)
+        }
+        Work::Download { items, into } => {
+            let items = look.download(items, &into).await?;
+            bytes = total(&items);
+            let ready = count(&items);
+            (Task::Download { items, into }, ready)
+        }
+    };
+    *browse = look.lane;
+    Ok(Plan {
+        site: String::new(),
+        task,
+        clashes: look.clashes,
+        refused: look.refused,
+        warnings: look.warnings,
+        inside: look.inside,
+        direct: look.direct,
+        ready,
+        bytes,
+    })
+}

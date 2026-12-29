@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 檔案總管 FM 的圖示（原創）。資料夾頁籤在右邊，正面是兩列「清單」。32 px 以上用這一份。 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <path fill="#0d7580" d="M32 48 H122 L144 24 H224 Q240 24 240 40 V200 H16 V64 Q16 48 32 48 Z"/>
+  <rect x="8" y="76" width="240" height="156" rx="20" fill="#1fb5a8"/>
+  <rect x="44" y="112" width="32" height="32" rx="8" fill="#ffb02e"/>
+  <rect x="92" y="112" width="124" height="32" rx="10" fill="#ffffff"/>
+  <rect x="44" y="170" width="32" height="32" rx="8" fill="#ffb02e"/>
+  <rect x="92" y="170" width="92" height="32" rx="10" fill="#ffffff"/>
+</svg>

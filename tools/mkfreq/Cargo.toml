@@ -1,0 +1,12 @@
+[package]
+name = "mkfreq"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+encoding_rs = "0.8"
+serde_json = "1"
+zstd = "0.14"

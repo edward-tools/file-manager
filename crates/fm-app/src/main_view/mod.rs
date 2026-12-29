@@ -1,0 +1,836 @@
+//! 主畫面的狀態。指令在 `actions`，向後端要資料在 `loading` 與 `preview`，畫法在 `ui`。
+
+mod actions;
+pub mod ai_jobs;
+pub mod ai_net;
+pub mod archive;
+pub mod batch;
+mod disks;
+pub mod download_url;
+pub mod downloads;
+pub(crate) mod drag;
+mod files;
+mod git;
+pub mod help;
+mod jobs;
+mod loading;
+pub mod menu;
+pub mod net;
+pub mod net_forms;
+pub mod net_work;
+mod netdrive;
+pub mod others;
+mod preview;
+mod remote;
+mod rename;
+pub mod search;
+pub mod sizes;
+pub mod toolbox;
+pub mod tools;
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::future::{Future, poll_fn};
+use std::io;
+use std::path::PathBuf;
+use std::pin::pin;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::task::Poll;
+use std::time::Duration;
+
+use fm_core::api::{Backend, Place};
+use fm_core::archive::{Archives, Discs};
+use fm_core::settings::{Settings, Store, WindowSize};
+use fm_core::shell::Shell;
+use fm_core::shell_menu::ShellMenu;
+use fm_core::tools::Tools;
+use fm_core::workspace::{LEFT, RIGHT, Workspace};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::*;
+
+use crate::Options;
+use crate::images::Images;
+use crate::keys;
+use crate::theme::{self, ThemeChoice};
+
+pub use ai_jobs::{AiPasswordForm, AiRow};
+pub use files::{Dialog, DisconnectAsk, Files, Menu, MenuCommand, Side, Toast, UNAVAILABLE};
+pub use jobs::{JobState, Preparing, Running};
+pub use menu::{ArchiveItem, ArchiveRequest, MenuRow, SubMenu};
+pub use others::{Art, Others};
+pub use preview::{DocView, PreviewBody, PreviewState};
+pub(crate) use preview::{local_time_text, preview_width};
+pub use remote::Ai;
+pub use rename::Rename;
+
+/// 設定變動後隔多久寫檔。
+const SAVE_DELAY: Duration = Duration::from_millis(500);
+/// 多久看一次別的視窗有沒有改設定。
+const SYNC_EVERY: Duration = Duration::from_millis(700);
+const CLOSE_SAVE_WAIT: Duration = Duration::from_secs(2);
+
+/// 每一欄的畫面狀態，跟 `Pane` 用同一個編號對應。
+pub struct PaneUi {
+    pub focus: FocusHandle,
+    pub scroll: UniformListScrollHandle,
+    pub(crate) load: Option<Task<()>>,
+    pub(crate) watch: Option<Task<()>>,
+    /// 網址列打的路徑，確認存在之前清單不換。
+    pub(crate) probe: Option<Task<()>>,
+    /// 列目錄途中又收到變更，列完再來一次。
+    pub(crate) reload_again: bool,
+    /// 不在畫面上的時候資料夾變了，看得到了再重列。
+    pub(crate) stale: bool,
+    /// 監看中斷了，下次重列要重新監看。
+    pub(crate) watch_lost: bool,
+    /// 列目錄途中就監看中斷：列成功了才需要告訴使用者。
+    pub(crate) lost_pending: bool,
+    /// 清單區實際大小（上一次畫面）。
+    pub size: Size<Pixels>,
+    /// 清單區在視窗的位置（拖到上下緣要捲動用）。
+    pub(crate) area: Bounds<Pixels>,
+    /// 縮圖檢視一列幾格。
+    pub per_row: usize,
+    /// 下一次程式自動選取時不要捲動（使用者已經捲到別的地方）。
+    pub(crate) keep_scroll: bool,
+}
+
+/// `Resizing::column` 除了詳細檢視的欄（1、2、3），還有左側欄與預覽窗格的分隔處。
+pub(crate) const SIDEBAR_EDGE: usize = 10;
+pub(crate) const PREVIEW_EDGE: usize = 11;
+
+/// 拖曳中的欄寬。
+#[derive(Clone, Copy)]
+pub(crate) struct Resizing {
+    pub column: usize,
+    pub start_x: Pixels,
+    pub start_width: f32,
+}
+
+/// 測速用：畫完一格時記下時間。
+#[derive(Default)]
+pub(crate) struct Probe {
+    pub enabled: bool,
+    pub render_started: Option<std::time::Instant>,
+    pub painted: Option<std::time::Instant>,
+    pub paint_count: u64,
+    pub render_ms: f64,
+}
+
+pub struct Main {
+    pub backend: Arc<dyn Backend>,
+    /// 右鍵選單的 Windows 功能；`None` 就不顯示那些項目。
+    pub(crate) shell: Option<Arc<dyn Shell>>,
+    /// 其他程式的右鍵項目。
+    pub(crate) shell_menu: Option<Arc<dyn ShellMenu>>,
+    /// 那些項目的圖示：同樣的圖只轉一次。
+    pub(crate) shell_images: others::Pictures,
+    /// 找重複、比較、Git 狀態等只讀的工具。
+    pub(crate) tools: Option<Arc<dyn Tools>>,
+    /// 工具視窗的編號，用來認回背景結果。
+    tool_seq: u64,
+    /// 每一欄的 Git 狀態。
+    git: HashMap<u64, git::GitView>,
+    /// 壓縮、解壓、ISO 的項目要不要顯示（見 `menu::ARCHIVE_MENU`）。
+    pub archive_menu: bool,
+    pub(crate) archives: Option<Arc<dyn Archives>>,
+    pub(crate) discs: Option<Arc<dyn Discs>>,
+    disc_pending: usize,
+    disc_close: Option<Task<()>>,
+    disc_close_timed_out: bool,
+    /// 另開的視窗：不動記住的分頁。
+    secondary: bool,
+    pub ws: Workspace,
+    pub settings: Settings,
+    pub(crate) store: Option<Store>,
+    /// 這個行程上次讀或存時手上的值：跟現在比就知道自己改了什麼。
+    synced: Settings,
+    /// 那時磁碟上的內容：不一樣就是別的視窗改過了。
+    on_disk: Settings,
+    /// 上一次沒存成功。
+    unsaved: bool,
+    settings_busy: bool,
+    save_pending: bool,
+    save_waiters: Vec<async_channel::Sender<()>>,
+    settings_closing: bool,
+    sync_task: Option<Task<()>>,
+    pub panes: HashMap<u64, PaneUi>,
+    pub places: Vec<Place>,
+    pub(crate) disks: disks::Disks,
+    /// 上一格畫面上的資料夾；換掉了就清它的逐檔圖示。
+    pub(crate) shown: Vec<std::path::PathBuf>,
+    /// 常用位置的查詢還沒回來。
+    pub(crate) places_busy: bool,
+    /// 查詢中又要查：做完再查一次。
+    pub(crate) places_next: Option<loading::PlacesWant>,
+    pub address: Entity<InputState>,
+    pub address_editing: bool,
+    /// 上一格量到的路徑列寬度。
+    pub(crate) address_width: f32,
+    pub filter: Entity<InputState>,
+    /// 清單上原地改名用的框。
+    pub rename_input: Entity<InputState>,
+    /// 檔案操作的狀態。
+    pub files: Files,
+    pub finder: search::Finder,
+    pub sizes: sizes::Sizer,
+    pub ai: Ai,
+    pub loads: downloads::Loads,
+    /// 遠端連線。
+    pub net: net::Net,
+    /// 從搜尋結果走過去時的目標：（欄、路徑、目標是資料夾本身）。
+    pub(crate) jump: Option<(u64, PathBuf, bool)>,
+    /// 所有打字框：組字中要吞掉按鍵、AI 不可以打斷。
+    inputs: Rc<RefCell<Vec<WeakEntity<InputState>>>>,
+    /// 狀態列的訊息（錯誤、提示）。
+    pub notice: Option<SharedString>,
+    /// 一定要讓使用者看到的話（設定檔出問題），按掉才消失。
+    pub warning: Option<SharedString>,
+    /// 上一下按在哪一欄的哪個項目，兩下要同一個才算雙擊。
+    pub(crate) last_press: Option<(u64, PathBuf)>,
+    pub(crate) images: Images,
+    pub preview_open: bool,
+    /// 視窗放不下，預覽暫時收著。
+    pub(crate) preview_folded: bool,
+    pub preview: Option<PreviewState>,
+    /// 分頁列放不下時的捲動位置。
+    pub(crate) tab_scroll: ScrollHandle,
+    /// 上次自動捲到作用中分頁時的（第幾個、幾個、視窗寬）；沒變就不打擾使用者自己捲。
+    pub(crate) tabs_shown: (usize, usize, Pixels),
+    /// 預覽面板一行放得下幾個半形字。
+    pub preview_columns: usize,
+    /// 「說明」按鈕畫在哪裡；選單從它下面開。
+    pub(crate) help_box: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    /// 放 `fm.exe` 的資料夾；`docs\` 在它底下。
+    pub program_dir: PathBuf,
+    /// 設定與紀錄的資料夾；`None` 是這次不存檔。
+    pub(crate) config_dir: Option<PathBuf>,
+    pub(crate) resizing: Option<Resizing>,
+    /// 按住左鍵拖項目中（含還沒超過起拖距離）。
+    pub drag: Option<drag::Drag>,
+    pub(crate) drop_zones: drag::Zones,
+    pub(crate) save_task: Option<Task<()>>,
+    pub(crate) probe: Rc<RefCell<Probe>>,
+    pub(crate) theme: ThemeChoice,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Main {
+    pub fn new(options: Options, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let Options {
+            backend,
+            ops,
+            search,
+            sizes,
+            remote,
+            downloads,
+            servers,
+            config_dir,
+            start,
+            theme,
+            shell,
+            shell_menu,
+            tools,
+            secondary,
+            archives,
+            discs,
+            ..
+        } = options;
+        theme::apply(theme, window, cx);
+
+        let mut warning = None;
+        let options_config_dir = config_dir.clone();
+        let mut store = config_dir.map(Store::new);
+        let mut settings = Settings::default();
+        if let Some(found) = &store {
+            match found.load() {
+                Ok((loaded, message)) => {
+                    settings = loaded;
+                    warning = message.map(SharedString::from);
+                }
+                Err(error) => {
+                    // 讀不出來就不要覆寫它。
+                    warning =
+                        Some(format!("讀不到設定檔（{error}），這次不會儲存任何設定。").into());
+                    store = None;
+                }
+            }
+        }
+        // 連線清單是獨立的檔案（好幾個視窗共用）。
+        if let Some(found) = &store {
+            match found.init_sites(std::mem::take(&mut settings.sites)) {
+                Ok((sites, message)) => {
+                    settings.sites = sites;
+                    warning = warning.or(message.map(SharedString::from));
+                }
+                Err(error) => {
+                    warning =
+                        Some(format!("讀不到連線清單（{error}），這次不會儲存任何設定。").into());
+                    store = None;
+                }
+            }
+        }
+        // 另開的視窗只開指定的資料夾，不帶上次的分頁。
+        let saved: &[_] = if secondary { &[] } else { &settings.tabs };
+        let mut ws = Workspace::new(saved, settings.active_tab, settings.show_hidden);
+        let on_disk = Settings {
+            sites: Vec::new(),
+            ..settings.clone()
+        };
+        let mut synced = settings.clone();
+        if !secondary {
+            synced.tabs = ws.saved_tabs();
+            synced.active_tab = ws.active_index();
+        }
+        if let Some(location) = start {
+            // 已經有分頁就另開一個，不蓋掉上次的位置。
+            if saved.is_empty() {
+                ws.pane_mut().location = location;
+            } else {
+                ws.open_tab(location, true);
+            }
+        }
+
+        let address = cx.new(|cx| InputState::new(window, cx).placeholder("輸入路徑後按 Enter"));
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("過濾（Ctrl+F）"));
+        let rename_input = cx.new(|cx| InputState::new(window, cx));
+        let inputs: Rc<RefCell<Vec<WeakEntity<InputState>>>> = Rc::new(RefCell::new(vec![
+            address.downgrade(),
+            filter.downgrade(),
+            rename_input.downgrade(),
+        ]));
+        let mut subscriptions =
+            Self::subscribe(&inputs, &address, &filter, &rename_input, window, cx);
+        subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.check_cut(cx);
+                this.reload_sites(cx);
+                this.refresh_disks(cx);
+            } else {
+                this.cancel_drag(cx);
+            }
+        }));
+        // 拖曳中按 Esc 只取消拖曳，不讓清單收到。
+        let handle = window.window_handle();
+        let dragged = cx.weak_entity();
+        subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() != handle || event.keystroke.key != "escape" {
+                return;
+            }
+            let cancelled = dragged.update(cx, |main, cx| {
+                let active = main.dragging();
+                main.cancel_drag(cx);
+                active
+            });
+            if cancelled.unwrap_or(false) {
+                cx.stop_propagation();
+            }
+        }));
+
+        let weak = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            weak.update(cx, |main, cx| main.request_close(window, cx))
+                .unwrap_or(true)
+        });
+
+        let mut main = Self {
+            backend,
+            shell,
+            shell_menu,
+            shell_images: Default::default(),
+            tools,
+            tool_seq: 0,
+            git: HashMap::new(),
+            archive_menu: menu::ARCHIVE_MENU,
+            archives,
+            discs,
+            disc_pending: 0,
+            disc_close: None,
+            disc_close_timed_out: false,
+            secondary,
+            ws,
+            settings,
+            store,
+            synced,
+            on_disk,
+            unsaved: false,
+            settings_busy: false,
+            save_pending: false,
+            save_waiters: Vec::new(),
+            settings_closing: false,
+            sync_task: None,
+            panes: HashMap::new(),
+            places: Vec::new(),
+            disks: Default::default(),
+            shown: Vec::new(),
+            places_busy: false,
+            places_next: None,
+            address,
+            address_editing: false,
+            address_width: 0.,
+            filter,
+            rename_input,
+            files: Files::new(ops, cx),
+            finder: search::Finder::new(search),
+            sizes: sizes::Sizer::new(sizes),
+            ai: Ai::new(remote),
+            loads: downloads::Loads::new(downloads),
+            net: net::Net::new(servers),
+            jump: None,
+            inputs,
+            notice: None,
+            warning,
+            last_press: None,
+            images: Images::default(),
+            preview_open: false,
+            preview_folded: false,
+            preview: None,
+            tab_scroll: ScrollHandle::new(),
+            tabs_shown: (0, 0, px(0.)),
+            preview_columns: 56,
+            help_box: Default::default(),
+            program_dir: help::program_dir(),
+            config_dir: options_config_dir,
+            resizing: None,
+            drag: None,
+            drop_zones: Rc::default(),
+            save_task: None,
+            probe: Rc::default(),
+            theme,
+            _subscriptions: subscriptions,
+        };
+        main.load_places(cx);
+        main.watch_drives(cx);
+        main.show_tab(window, cx);
+        main.load_unfinished(window, cx);
+        main.start_remote(window, cx);
+        main.start_downloads(window, cx);
+        main.start_servers(window, cx);
+        main.watch_settings(cx);
+        main
+    }
+
+    /// 測試看快取有沒有收下來。
+    #[doc(hidden)]
+    pub fn image_cache_bytes(&self) -> usize {
+        self.images.bytes()
+    }
+
+    pub(crate) fn theme_choice(&self) -> ThemeChoice {
+        self.theme
+    }
+
+    fn subscribe(
+        inputs: &Rc<RefCell<Vec<WeakEntity<InputState>>>>,
+        address: &Entity<InputState>,
+        filter: &Entity<InputState>,
+        rename: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Subscription> {
+        // 組字中的 Enter、Esc、方向鍵與快速鍵一律吞掉。
+        let inputs = inputs.clone();
+        let handle = window.window_handle();
+        let guard = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() != handle || !keys::blocked_while_composing(&event.keystroke)
+            {
+                return;
+            }
+            let composing = inputs
+                .borrow()
+                .iter()
+                .filter_map(|input| input.upgrade())
+                .any(|input| {
+                    let input = input.read(cx);
+                    input.is_composing() && input.focus_handle(cx).is_focused(window)
+                });
+            if composing {
+                cx.stop_propagation();
+            }
+        });
+        vec![
+            guard,
+            // 組字中的注音不會發 Change，選字完成才會。
+            cx.subscribe_in(
+                filter,
+                window,
+                |this, filter, event, window, cx| match event {
+                    InputEvent::Change => {
+                        let text = filter.read(cx).value();
+                        if this.searches_computer(this.active_id()) {
+                            this.search_input(&text, cx);
+                        } else {
+                            this.apply_filter(&text, cx);
+                        }
+                    }
+                    InputEvent::PressEnter { .. } => {
+                        this.focus_pane(window, cx);
+                        if this.ws.pane().listing.cursor_row().is_none() {
+                            this.move_cursor(1, false, cx);
+                        }
+                    }
+                    _ => cx.notify(),
+                },
+            ),
+            cx.subscribe_in(
+                address,
+                window,
+                |this, address, event, window, cx| match event {
+                    InputEvent::PressEnter { .. } => {
+                        let text = address.read(cx).value();
+                        this.submit_address(&text, window, cx);
+                    }
+                    InputEvent::Blur => {
+                        this.address_editing = false;
+                        cx.notify();
+                    }
+                    _ => {}
+                },
+            ),
+            cx.subscribe_in(rename, window, |this, _, event, window, cx| {
+                this.rename_event(event, window, cx);
+            }),
+            cx.observe_window_appearance(window, |this, window, cx| {
+                theme::apply(this.theme, window, cx);
+            }),
+        ]
+    }
+
+    /// 畫面上看得到的欄需要什麼就去要；切換分頁、開雙欄都走這裡。
+    pub(crate) fn show_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let visible: Vec<u64> = self.ws.tab().visible().iter().map(|p| p.id).collect();
+        for id in visible {
+            let known = self.panes.contains_key(&id);
+            self.ensure_pane_ui(id, cx);
+            if !known {
+                self.start_load(id, false, cx);
+                self.start_watch(id, cx);
+            } else {
+                self.catch_up(id, cx);
+            }
+        }
+        self.address_editing = false;
+        self.sync_filter_input(window, cx);
+        self.focus_pane(window, cx);
+        self.update_title(window);
+        self.sync_preview(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn ensure_pane_ui(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.panes.entry(id).or_insert_with(|| PaneUi {
+            focus: cx.focus_handle(),
+            scroll: UniformListScrollHandle::new(),
+            load: None,
+            watch: None,
+            probe: None,
+            reload_again: false,
+            stale: false,
+            watch_lost: false,
+            lost_pending: false,
+            size: Size::default(),
+            area: Bounds::default(),
+            per_row: 1,
+            keep_scroll: false,
+        });
+    }
+
+    pub fn active_id(&self) -> u64 {
+        self.ws.pane().id
+    }
+
+    /// 鍵盤焦點交給作用中的清單。
+    pub fn focus_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.active_id();
+        self.ensure_pane_ui(id, cx);
+        if let Some(ui) = self.panes.get(&id) {
+            ui.focus.clone().focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// 點到另一欄：工具列、網址列、過濾框、預覽都跟著換。
+    pub(crate) fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        debug_assert!(index == LEFT || index == RIGHT);
+        if self.ws.tab().active == index {
+            return;
+        }
+        self.ws.tab_mut().active = index;
+        self.address_editing = false;
+        self.sync_filter_input(window, cx);
+        self.update_title(window);
+        self.sync_preview(cx);
+        self.save_soon(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn sync_filter_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.active_id();
+        let text = match self.finder.results.get(&id) {
+            Some(results) => results.text.clone(),
+            None => self.ws.pane().listing.filter().to_owned(),
+        };
+        let hint = if self.searches_computer(id) {
+            "搜尋整台電腦"
+        } else {
+            "過濾（Ctrl+F）"
+        };
+        self.filter.update(cx, |input, cx| {
+            input.set_placeholder(hint, window, cx);
+            if input.value().as_ref() != text {
+                input.set_value(text, window, cx);
+            }
+        });
+    }
+
+    /// 對話框用的打字框。
+    pub(crate) fn dialog_input(
+        &mut self,
+        hint: &str,
+        value: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let hint = SharedString::from(hint.to_owned());
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+        if !value.is_empty() {
+            let value = value.to_owned();
+            input.update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+        let mut inputs = self.inputs.borrow_mut();
+        inputs.retain(|old| old.upgrade().is_some());
+        inputs.push(input.downgrade());
+        input
+    }
+
+    pub(crate) fn input_focused(&self, window: &Window, cx: &App) -> bool {
+        self.inputs
+            .borrow()
+            .iter()
+            .filter_map(|input| input.upgrade())
+            .any(|input| input.focus_handle(cx).is_focused(window))
+    }
+
+    pub(crate) fn update_title(&self, window: &mut Window) {
+        window.set_window_title(&format!(
+            "{} - 檔案總管",
+            self.title_of(&self.ws.pane().location)
+        ));
+    }
+
+    /// 稍後寫設定；連續變動只寫一次。
+    pub(crate) fn save_soon(&mut self, cx: &mut Context<Self>) {
+        if self.store.is_none() {
+            return;
+        }
+        self.save_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_DELAY).await;
+            let _ = this.update(cx, |main, cx| main.save_now(None, cx));
+        }));
+    }
+
+    /// 別的視窗改了設定就跟上。
+    fn watch_settings(&mut self, cx: &mut Context<Self>) {
+        if self.store.is_none() {
+            return;
+        }
+        self.sync_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(SYNC_EVERY).await;
+                if this
+                    .update(cx, |main, cx| main.start_settings_io(cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// 要求背景存檔。若上一次還沒完成，就在它之後存最新的設定。
+    pub(crate) fn save_now(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        if let Some(window) = window {
+            let bounds = window.window_bounds();
+            let size = bounds.get_bounds().size;
+            self.settings.window = Some(WindowSize {
+                width: size.width.into(),
+                height: size.height.into(),
+                maximized: matches!(bounds, WindowBounds::Maximized(_)),
+            });
+        }
+        self.save_pending = true;
+        self.start_settings_io(cx);
+    }
+
+    fn flush_settings(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> Option<async_channel::Receiver<()>> {
+        self.store.as_ref()?;
+        let (done, wait) = async_channel::bounded(1);
+        self.save_waiters.push(done);
+        self.save_now(window, cx);
+        Some(wait)
+    }
+
+    /// 有設定要存時，先讓視窗繼續回應，存檔完成或逾時再關閉。
+    fn close_after_saving(
+        &mut self,
+        window: &mut Window,
+        quit: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.settings_closing {
+            return false;
+        }
+        // AI 的雜湊、比對、看內容不擋關閉：叫它停。
+        self.ai.rows.iter().for_each(|row| row.job.cancel());
+        self.wipe_secrets(window, cx);
+        let Some(saved) = self.flush_settings(Some(window), cx) else {
+            return true;
+        };
+        self.settings_closing = true;
+        let timer = cx.background_executor().timer(CLOSE_SAVE_WAIT);
+        cx.spawn_in(window, async move |this, cx| {
+            let mut saved = pin!(saved.recv());
+            let mut timer = pin!(timer);
+            poll_fn(|cx| {
+                if saved.as_mut().poll(cx).is_ready() || timer.as_mut().poll(cx).is_ready() {
+                    Poll::Ready(())
+                } else {
+                    Poll::Pending
+                }
+            })
+            .await;
+            let _ = this.update_in(cx, |_, window, cx| {
+                window.remove_window();
+                if quit {
+                    cx.quit();
+                }
+            });
+        })
+        .detach();
+        false
+    }
+
+    fn start_settings_io(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        if self.settings_busy || (self.settings_closing && !self.save_pending) {
+            return;
+        }
+        let force = std::mem::take(&mut self.save_pending) || self.unsaved;
+        let waiters = std::mem::take(&mut self.save_waiters);
+        self.settings_busy = true;
+        let mine = self.settings_snapshot();
+        let base = self.synced.clone();
+        let on_disk = self.on_disk.clone();
+        let saved = cx.background_executor().spawn(async move {
+            if !force && !matches!(store.read(), Ok(Some(now)) if now != on_disk) {
+                return None;
+            }
+            let result = store.update(&base, &mine);
+            Some((mine, result))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = saved.await;
+            let _ = this.update(cx, |main, cx| {
+                main.settings_busy = false;
+                if let Some((mine, result)) = result {
+                    main.settings_saved(mine, result, cx);
+                }
+                if main.save_pending {
+                    main.start_settings_io(cx);
+                }
+            });
+            for done in waiters {
+                let _ = done.try_send(());
+            }
+        })
+        .detach();
+    }
+
+    fn settings_snapshot(&mut self) -> Settings {
+        self.settings.tabs = self.ws.saved_tabs();
+        // 搜尋中的欄借了清單：排序要存原本那一份的。
+        for (saved, tab) in self.settings.tabs.iter_mut().zip(self.ws.tabs()) {
+            for (saved, pane) in saved.panes.iter_mut().zip(&tab.panes) {
+                if let Some(listing) = self.finder.saved_listing(pane.id) {
+                    saved.sort = listing.sort();
+                }
+            }
+        }
+        self.settings.active_tab = self.ws.active_index();
+        self.settings.show_hidden = self.ws.show_hidden();
+        let mut mine = self.settings.clone();
+        // 另開的視窗：分頁與視窗大小當作沒改過，留著磁碟上那一份。
+        if self.secondary {
+            mine.tabs = self.synced.tabs.clone();
+            mine.active_tab = self.synced.active_tab;
+            mine.window = self.synced.window;
+        }
+        mine
+    }
+
+    fn settings_saved(
+        &mut self,
+        mine: Settings,
+        result: io::Result<Settings>,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(merged) => {
+                self.unsaved = false;
+                self.on_disk = Settings {
+                    sites: Vec::new(),
+                    ..merged.clone()
+                };
+                self.synced = Settings {
+                    tabs: mine.tabs.clone(),
+                    active_tab: mine.active_tab,
+                    window: mine.window,
+                    ..merged.clone()
+                };
+                // 存檔途中又有操作，先把這些編輯套在剛合併的設定上。
+                let mut now = self.settings.clone();
+                now.show_hidden = self.ws.show_hidden();
+                self.adopt(Settings::merged(&mine, &now, &merged), cx);
+            }
+            Err(error) => {
+                if !self.unsaved {
+                    self.notice = Some(format!("設定存不進去：{error}").into());
+                    cx.notify();
+                }
+                self.unsaved = true;
+            }
+        }
+    }
+
+    /// 合併出來、跟畫面上不一樣的（別的視窗改的）套進來。分頁與視窗大小各管各的。
+    fn adopt(&mut self, merged: Settings, cx: &mut Context<Self>) {
+        let mut changed = self.settings.pins != merged.pins;
+        self.settings.pins = merged.pins;
+        changed |= self.settings.columns != merged.columns;
+        self.settings.columns = merged.columns;
+        changed |= self.settings.sidebar_width != merged.sidebar_width
+            || self.settings.preview_width != merged.preview_width;
+        self.settings.sidebar_width = merged.sidebar_width;
+        self.settings.preview_width = merged.preview_width;
+        if self.ws.show_hidden() != merged.show_hidden {
+            self.apply_show_hidden(merged.show_hidden, cx);
+            changed = true;
+        }
+        self.settings.show_hidden = merged.show_hidden;
+        if self.settings.remote != merged.remote {
+            self.settings.remote = merged.remote;
+            self.apply_remote(cx);
+            changed = true;
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+}

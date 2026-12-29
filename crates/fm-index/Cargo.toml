@@ -1,0 +1,10 @@
+[package]
+name = "fm-index"
+version.workspace = true
+edition = "2024"
+description = "檔案總管：整機檔名清單的資料結構與查詢（不碰 Windows）"
+publish = false
+
+[dependencies]
+crc32fast = "1"
+memchr = "2"

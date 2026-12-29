@@ -1,0 +1,230 @@
+# 檔案總管 FM
+
+自己做的 Windows 檔案總管，用 Rust 寫（畫面用 [GPUI](https://github.com/zed-industries/zed)）。
+
+*A file manager for Windows written in Rust. The interface and documentation are in Traditional Chinese.*
+
+![主畫面](docs/images/main.png)
+
+## 能做什麼
+
+- **分頁與雙欄**、拖放、復原、批次改名、整台電腦檔名搜尋。
+- **預覽**：圖片、文字、Markdown、CSV、PDF、Word、Excel、PowerPoint（含舊的 .doc、.xls、.ppt）與網頁，不用裝 Office。
+- **遠端連線**：SFTP、FTPS、FTP，類型可以自動判斷；斷線可以接著傳（不准改名的伺服器除外）。
+- **下載**：多條連線、暫停與接續。
+- **壓縮與解壓**、掛載 ISO。
+- **小工具**：找重複檔案、比較資料夾與文字、圖片轉檔、文字編碼、分割與合併、Git 狀態、誰占用檔案。
+- **給 AI 工具用的本機介面**（命令列與 MCP）：預設關閉。看下面「[AI 可以做到哪些事](#ai-可以做到哪些事)」。打開後，本機檔案只能用你允許的資料夾；你存的遠端連線也能用，遠端的改名、刪除、搬移、覆蓋，每次都要你在視窗按確定。
+
+![雙欄與遠端連線](docs/images/remote-dual.png)
+
+## 速度
+
+在同一台電腦實測（Ryzen AI Max+ 395、NVMe 固態硬碟、Windows 11，C、D 槽共 234 萬個檔案和資料夾），數字會隨電腦不同。
+
+**整台電腦搜檔名**
+
+| | 檔案總管 FM |
+|---|---|
+| 搜「報告」 | 約 0.01 秒 |
+| 搜所有 PDF（`*.pdf`） | 約 0.03 秒 |
+| 新增、改名、刪除後多久搜得到 | 約 1 秒 |
+| 第一次建立清單 | 約 42 秒；之後開程式約 0.2 秒就能搜 |
+
+隨機抽 200 個檔案核對，全部搜得到。清單約多用 200 MB 記憶體。只搜本機的固定磁碟（NTFS、ReFS），搜的是檔名，不是內容。
+
+**壓縮與解壓**（三次取中位數，對照 Windows 內建的 `tar.exe`）
+
+| | 檔案總管 FM | `tar.exe` |
+|---|---|---|
+| 5 GB 大檔壓成 ZIP | 65 秒 | 131 秒 |
+| 1 萬個小檔壓成 ZIP | 0.29 秒 | 1.0 秒 |
+| 5 GB 的 ZIP 解開 | 11.3 秒 | 9.8 秒 |
+| 1 萬個小檔的 ZIP 解開 | 2.8 秒 | 1.9 秒 |
+
+壓縮比較快；這兩組解壓都比 `tar.exe` 慢。
+
+程式不會自己連外：沒有更新檢查、沒有回報資料。會連線的只有你自己用的功能（下載、遠端連線、開網路位置）。
+
+## AI 可以做到哪些事
+
+`fm-ai.exe` 讓 Claude Code、Codex、Antigravity 這類 AI 工具，經由你正在用的檔案總管查看與處理檔案、操作遠端連線。預設關閉；在程式裡打開「AI 連線」才有，而且檔案總管要開著。本機檔案只看得到你允許的資料夾。
+
+你可以直接這樣說：
+
+- 「把我選的檔案壓成 zip」「幫我解壓縮這個」
+- 「這兩個資料夾差在哪？」「這裡有沒有重複的檔案？」
+- 「把這些圖片轉成 jpg、寬度縮到 1200」「這個文字檔是亂碼，幫我轉成 UTF-8」
+- 「連到公司的 SFTP，把這個資料夾傳上去」「從 FTP 把昨天的報表抓下來」
+- 「這個檔案為什麼刪不掉？」
+
+### MCP 工具
+
+MCP 是讓 AI 直接呼叫程式功能的標準接法。
+
+| 工具 | 做什麼 |
+|---|---|
+| `state`、`list`、`search`、`open` | 你目前開的資料夾與選取的檔案、列出資料夾、用檔名找檔案、切換到某個位置 |
+| `archive_list`、`extract`、`compress` | 看壓縮檔內容、解壓縮、壓縮 |
+| `mount`、`unmount` | 掛載、退出 ISO |
+| `hash`、`compare`、`duplicates` | 算 SHA-256、比對兩個檔案或兩個資料夾、找重複檔案 |
+| `image`、`encode` | 圖片轉檔、縮放、旋轉；文字編碼與換行轉換 |
+| `split`、`join` | 分割、合併大檔 |
+| `git_status`、`who_locks` | Git 分支與改動；哪些程式開著這個檔案 |
+| `remote_sites`、`remote_add`、`remote_list` | 看、新增遠端連線（SFTP、FTPS、FTP）；列出遠端資料夾 |
+| `remote_download`、`remote_upload` | 下載、上傳 |
+| `remote_rename`、`remote_delete`、`remote_move` | 遠端改名、永久刪除、搬移 |
+| `job` | 查或取消還沒做完的工作 |
+
+- 遠端的改名、刪除、搬移、覆蓋，每次都會跳視窗，你按下去才做。列出資料夾、下載、上傳新檔不會另外問（第一次連線時還是可能問密碼，或請你確認主機身分）。
+- 沒有允許任何資料夾時，AI 看不到本機檔案，但遠端連線還是能用；要完全停用就把「AI 連線」關掉。
+- 本機檔案不能刪除、搬移、改名；解壓縮、壓縮要求取代時會直接取代，不跳視窗，舊檔丟進資源回收筒（回收筒快滿時會先問）。
+- 密碼不經過 AI：需要時由檔案總管的視窗問你。
+
+檔名、路徑（比對檔案時還有差異的內容）與遠端連線的主機和帳號名稱，會交給你接的 AI 工具，用雲端模型的話，可能會送到它的服務。只開放可以給它看的資料夾。
+
+### 範例
+
+回覆的說法依你用的 AI 而不同，檔名與數字只是示範。
+
+**處理你正在看的東西**
+
+> 你：把我選的檔案壓成 zip。
+>
+> AI：（`state` 看你選了什麼 → `compress`）壓好了，3 個檔案，在 D:\work\backup.zip。
+
+**比對兩個資料夾**
+
+> 你：D:\work\a 跟 D:\work\b 差在哪？
+>
+> AI：（`compare`）a 多一個 old.txt，其他 41 個的大小與修改時間都相符。要連內容一起比嗎？
+
+**整理圖片**
+
+> 你：把這個資料夾的照片轉成 jpg，寬度縮到 1200。
+>
+> AI：（`list` → `image`）12 張都轉好了，新檔放在原檔旁邊，原檔沒動。
+
+**傳到伺服器**
+
+> 你：把 D:\work\site 傳到「公司網站」的 /www。
+>
+> AI：（`remote_sites` → `remote_upload`）檔案總管在問密碼，請在那個視窗輸入。
+>
+> AI：（`job`）18 個檔案都傳好了，沒有略過或失敗的。
+
+**刪掉遠端的舊檔**
+
+> 你：把「公司網站」上的 /www/old 刪掉。
+>
+> AI：（`remote_delete`）檔案總管跳出確認視窗，列出 12 個檔案、2 個資料夾，永久刪除不能復原，請你確認。
+>
+> （你按「永久刪除」）
+>
+> AI：（`job`）已經刪除。
+
+**新增一個連線**
+
+> 你：幫我加一台 FTP，主機 ftp.example.com，帳號 amy。
+>
+> AI：（`remote_add`）加好了，類型設成自動判斷。第一次連線時檔案總管會問你密碼。
+
+**沒有 MCP，用命令列**
+
+```powershell
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$fm = "$env:LOCALAPPDATA\Programs\FileManagerFm\fm-ai.exe"
+& $fm state
+& $fm compress 'D:\work\backup.zip' 'D:\work\report-2026.txt' 'D:\work\quotes'
+& $fm compare 'D:\work\a' 'D:\work\b'
+& $fm remote-list 'NAS' '/home/amy'
+```
+
+回覆是一行 JSON；做不到時有 `error.code` 與中文說明（指令打錯則是印出用法）。不在允許的資料夾會回 `not_allowed`，在「AI 連線」加入那個資料夾就可以。
+
+### 接上去
+
+先正常打開檔案總管（不要加 `--demo`），打開「AI 連線」，加入要開放的資料夾。
+
+MCP（以 Claude Code 為例，在 PowerShell 執行）：
+
+```powershell
+claude mcp add --scope user fm -- "$env:LOCALAPPDATA\Programs\FileManagerFm\fm-ai.exe" mcp
+```
+
+上面是用安裝檔裝好的位置。免安裝版換成你解壓縮的位置；自己編譯的換成 `target\release\fm-ai.exe` 的完整路徑，用這一行查：`(Resolve-Path .\target\release\fm-ai.exe).Path`。`fm-ai` 沒有加進 `PATH`，都要用完整路徑。Codex、Antigravity 的做法在 [agent/安裝到AI工具.md](agent/安裝到AI工具.md)。
+
+**技能檔（skill）** [agent/SKILL.md](agent/SKILL.md) 讓 AI 知道什麼時候該用、結果怎麼讀；沒有接 MCP 時，它也會教 AI 改用命令列，例如 `& $fm search '報表'`。每個工具的參數、輸出與錯誤代碼在 [agent/AGENT-GUIDE.md](agent/AGENT-GUIDE.md)。
+
+## 安裝
+
+1. 到 [Releases](https://github.com/edward-tools/file-manager/releases) 下載 `.msi`。
+2. 用發佈頁上的 SHA-256 核對檔案，一樣才往下裝（使用說明裡寫的中文檔名「檔案總管FM-…」是同一個檔案）：
+
+   ```
+   Get-FileHash .\file-manager-fm-1.3.0-x64.msi
+   ```
+
+3. 點兩下安裝。支援 Windows 10、11（x64），只裝給目前的使用者，不需要系統管理員。
+
+不想安裝就下載 `-portable.zip`，整個資料夾解壓縮後執行 `fm.exe`。設定一樣存在 `%LOCALAPPDATA%\FileManagerFm\`。
+
+安裝檔**沒有數位簽章**，所以 Windows 可能顯示「已保護您的電腦」。
+
+用法在[使用說明](docs/安裝與使用說明.html)（下載後用瀏覽器打開；裝好後在程式裡按 F1 也看得到）。給 IT 看的說明在 [docs/給IT的說明.md](docs/給IT的說明.md)。
+
+## 自己編譯
+
+需要 Windows x64、Rust（`x86_64-pc-windows-msvc`）與 Visual Studio Build Tools 的 C++ 工具。
+
+```
+cargo build --release --locked
+target\release\fm.exe --demo
+```
+
+`--demo` 用示範資料（含示範的遠端連線），不讀寫真的檔案與主機。
+
+| crate | 是什麼 |
+|---|---|
+| `fm-core` | 規則與狀態，不呼叫 Windows |
+| `fm-win` | Windows 層；會改檔案的呼叫只在 `src/ops` |
+| `fm-app` | 畫面，產出 `fm.exe` |
+| `fm-index` | 整台電腦檔名清單的資料結構與查詢 |
+| `fm-dl` | 下載引擎 `fm-dl.exe` |
+| `fm-net` | 遠端連線引擎 `fm-net.exe` |
+| `fm-archive` | 壓縮與解壓，跑在獨立的行程 |
+| `fm-preview` | PDF 與 Office 預覽，跑在獨立的行程 |
+| `fm-tools` | 找重複、比較、圖片、編碼、分割合併、Git 狀態 |
+| `fm-ai` | 給 AI 工具的介面 `fm-ai.exe`（命令列與 MCP） |
+
+測試：
+
+```
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+標 `#[ignore]` 的測試要另外準備環境。連真伺服器的那幾組需要 Docker，在 Git Bash 跑（容器只綁本機，帳密每次新建、放在 `target\`）：
+
+```
+bash crates/fm-net/tests/docker/up.sh
+cargo test -p fm-net --release --test sftp_real -- --ignored --test-threads=1
+bash crates/fm-net/tests/docker/down.sh
+```
+
+打包：
+
+```
+powershell -File tools\build-release.ps1
+```
+
+輸出在 `target\release-out\`。MSI 由 `tools\mkmsi\` 產生，不需要另外裝打包工具。打包要在至少有一筆提交的 git 專案裡跑。套件授權頁用 `pwsh tools\licenses.ps1` 重產（需要 Python），手冊用 `tools\manual-shots.ps1` 與 `tools\manual-build.py`（需要 Python 與 Pillow）。
+
+## 更新內容
+
+每一版改了什麼在 [CHANGELOG.md](CHANGELOG.md)。
+
+## 授權
+
+[MIT](LICENSE)。用到的開放原始碼套件與授權全文在 [docs/THIRD-PARTY-LICENSES.html](docs/THIRD-PARTY-LICENSES.html)。測試資料與字頻資料的來源寫在各自資料夾的 `來源.md`、`NOTICE.md`。

@@ -1,0 +1,1106 @@
+//! 遠端的傳輸與改動：檢查 → 問使用者 → 動手 → 結果。
+//!
+//! 拖放（`drag` 分支）要接的是 `upload`、`download`、`remote_move`，
+//! 來源用 `remote_selection`、目的地用 `remote_folder`。
+
+use std::path::PathBuf;
+
+use fm_core::api::Location;
+use fm_core::fileops::{self, Report, ReportLine};
+use fm_core::net::{
+    CHECK_SERVER, Clash, Command, Decision, FailKind, ItemReport, ItemState, LEFT_PARTIAL,
+    MOVED_BUT, ORIGINAL_GONE, Refused, RemoteKind, RemotePath, RemoteTarget, UPLOADED_BUT, Work,
+    WorkProgress, valid_name,
+};
+use fm_core::ops::{Choice, Conflict, Side};
+use fm_core::{path, site};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::*;
+
+use super::Main;
+use super::files::{CLOSING, Dialog};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Checking,
+    /// 等使用者在視窗裡回答。
+    Asking,
+    Running,
+}
+
+pub struct Transfer {
+    pub id: u64,
+    pub site: String,
+    pub title: SharedString,
+    pub(crate) work: Work,
+    /// 送出時所在的欄與位置；做完還在同一處才替使用者選取。
+    pane: u64,
+    location: Location,
+    pub stage: Stage,
+    pub progress: WorkProgress,
+    pub cancelling: bool,
+    /// 從「繼續」來的：還沒動手就失敗或取消時，「繼續」要留著。
+    resumed: bool,
+    /// 上次是直接上傳：「繼續」沒有半檔可接。
+    from_start: bool,
+}
+
+impl Transfer {
+    pub(crate) fn moves_files(&self) -> bool {
+        matches!(self.work, Work::Upload { .. } | Work::Download { .. })
+    }
+}
+
+/// 沒有全部成功時留在畫面上的內容。
+pub struct NetReport {
+    pub report: Report,
+    /// 有做到一半的檔案：可以用同樣的內容再做一次。
+    pub again: Option<(String, Work)>,
+}
+
+/// 程式內複製或剪下的遠端項目。
+pub struct NetClip {
+    pub site: String,
+    pub items: Vec<RemoteTarget>,
+    pub cut: bool,
+    /// 那時 Windows 剪貼簿裡的檔案序號；之後變了代表使用者改複製了別的。
+    pub(crate) windows: Option<u32>,
+}
+
+/// 傳輸與改動的對話框。
+pub enum NetDialog {
+    /// 有不能做的或要先知道的。
+    Confirm {
+        job: u64,
+        ready: usize,
+        refused: Vec<Refused>,
+        warnings: Vec<String>,
+        clashes: Vec<Clash>,
+    },
+    /// 永久刪除前一定問。
+    Delete {
+        job: u64,
+        names: Vec<String>,
+        folders: usize,
+        refused: Vec<Refused>,
+        warnings: Vec<String>,
+    },
+    Conflicts {
+        job: u64,
+        upload: bool,
+        conflicts: Vec<Conflict>,
+        choices: Vec<Choice>,
+    },
+}
+
+impl NetDialog {
+    pub(crate) fn job(&self) -> u64 {
+        match self {
+            Self::Confirm { job, .. } | Self::Delete { job, .. } | Self::Conflicts { job, .. } => {
+                *job
+            }
+        }
+    }
+}
+
+/// 改名與新增資料夾的輸入框。
+pub struct NameForm {
+    pub site: String,
+    pub(crate) rename: Option<RemoteTarget>,
+    pub(crate) parent: RemotePath,
+    pub input: Entity<InputState>,
+    pub error: Option<SharedString>,
+    _subscription: Subscription,
+}
+
+impl NameForm {
+    pub(crate) fn is_rename(&self) -> bool {
+        self.rename.is_some()
+    }
+}
+
+/// 「要下載嗎」。
+pub struct Fetch {
+    pub site: String,
+    pub items: Vec<RemoteTarget>,
+    pub into: PathBuf,
+}
+
+fn name_of(path: &RemotePath) -> &str {
+    path.name().unwrap_or("/")
+}
+
+fn what(items: &[RemoteTarget]) -> String {
+    match items {
+        [one] => format!("「{}」", name_of(&one.path)),
+        _ => format!(" {} 個項目", items.len()),
+    }
+}
+
+fn local_what(items: &[PathBuf]) -> String {
+    match items {
+        [one] => format!("「{}」", fileops::file_name(one)),
+        _ => format!(" {} 個項目", items.len()),
+    }
+}
+
+fn verb(work: &Work) -> &'static str {
+    match work {
+        Work::CreateFolder { .. } => "新增資料夾",
+        Work::Rename { .. } => "改名",
+        Work::Move { .. } => "搬移",
+        Work::Delete { .. } => "刪除",
+        Work::Upload { .. } => "上傳",
+        Work::Download { .. } => "下載",
+    }
+}
+
+pub(super) fn describe(work: &Work) -> String {
+    match work {
+        Work::CreateFolder { name, .. } => format!("新增資料夾「{name}」"),
+        Work::Rename { item, name } => {
+            format!("把「{}」改名為「{name}」", name_of(&item.path))
+        }
+        Work::Move { items, into } => format!("搬移{}到 {into}", what(items)),
+        Work::Delete { items } => format!("刪除{}", what(items)),
+        Work::Upload { items, into } => format!("上傳{}到 {into}", local_what(items)),
+        Work::Download { items, into } => {
+            format!("下載{}到 {}", what(items), into.to_string_lossy())
+        }
+    }
+}
+
+fn side(facts: &fm_core::net::Facts) -> Side {
+    Side {
+        path: facts.path.clone().into(),
+        folder: facts.folder,
+        size: facts.size,
+        modified: facts.modified.map(site::time),
+    }
+}
+
+fn conflicts_of(clashes: Vec<Clash>) -> Vec<Conflict> {
+    clashes
+        .into_iter()
+        .map(|c| Conflict {
+            incoming: side(&c.incoming),
+            existing: side(&c.existing),
+            cannot_replace: c.cannot_replace,
+        })
+        .collect()
+}
+
+const FROM_START: &str = "按「繼續」會再傳沒做完的；直接上傳的檔案要從頭傳。";
+
+/// 舊檔改了名、原檔不在了，或伺服器上可能留下暫存檔、不完整的檔案。
+fn left_on_server(text: &str) -> bool {
+    [
+        ".fmold",
+        ".fmpart",
+        LEFT_PARTIAL,
+        CHECK_SERVER,
+        ORIGINAL_GONE,
+    ]
+    .iter()
+    .any(|mark| text.contains(mark))
+}
+
+fn line(path: impl Into<PathBuf>, text: impl Into<String>, uncertain: bool) -> ReportLine {
+    ReportLine {
+        path: path.into(),
+        text: text.into(),
+        uncertain,
+    }
+}
+
+fn refused_lines(refused: &[Refused]) -> Vec<ReportLine> {
+    refused
+        .iter()
+        .map(|r| line(&r.path, r.message.clone(), false))
+        .collect()
+}
+
+impl Main {
+    /// 上傳本機的檔案與資料夾。拖放直接呼叫這個。
+    pub fn upload(
+        &mut self,
+        items: Vec<PathBuf>,
+        at: String,
+        into: RemotePath,
+        cx: &mut Context<Self>,
+    ) {
+        // 遠端項目的鍵不是本機路徑。
+        if items.iter().any(|p| site::is_key(p)) {
+            return self.say("兩台遠端主機之間不能直接傳，先下載到本機再上傳。", cx);
+        }
+        if !items.is_empty() {
+            self.submit_work(at, Work::Upload { items, into }, cx);
+        }
+    }
+
+    /// 下載到本機資料夾。拖放直接呼叫這個。
+    pub fn download(
+        &mut self,
+        at: String,
+        items: Vec<RemoteTarget>,
+        into: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        if site::is_key(&into) || into.as_os_str().is_empty() {
+            return;
+        }
+        if !items.is_empty() {
+            self.submit_work(at, Work::Download { items, into }, cx);
+        }
+    }
+
+    /// 同一台主機內搬移。拖放直接呼叫這個。
+    pub fn remote_move(
+        &mut self,
+        at: String,
+        items: Vec<RemoteTarget>,
+        into: RemotePath,
+        cx: &mut Context<Self>,
+    ) {
+        // 放回原來的資料夾、放到自己底下：什麼都不做。
+        let items: Vec<RemoteTarget> = items
+            .into_iter()
+            .filter(|i| i.path.parent().as_ref() != Some(&into) && !into.is_under(&i.path))
+            .collect();
+        if !items.is_empty() {
+            self.submit_work(at, Work::Move { items, into }, cx);
+        }
+    }
+
+    /// 這一欄選取的遠端項目。
+    pub fn remote_selection(&self, pane: u64) -> Option<(String, Vec<RemoteTarget>)> {
+        let at = self.remote_pane(pane)?;
+        let listing = &self.ws.pane_by_id(pane)?.listing;
+        let items: Vec<RemoteTarget> = listing
+            .selected_entries()
+            .filter_map(|e| e.remote.as_deref().cloned())
+            .collect();
+        Some((at, items))
+    }
+
+    pub(crate) fn submit_work(&mut self, at: String, work: Work, cx: &mut Context<Self>) {
+        if self.files.dialog.is_some() {
+            return;
+        }
+        if self.closing_started() {
+            return self.say(CLOSING, cx);
+        }
+        if self.net.jobs.iter().any(|j| j.site == at && j.work == work) {
+            return self.say("一樣的動作還在做。", cx);
+        }
+        if !self.define(&at) {
+            return self.say("這筆連線已經不在了。", cx);
+        }
+        self.notice = None;
+        self.net.live.insert(at.clone());
+        let id = self.net.next_id();
+        let pane = self.ws.pane();
+        self.net.jobs.push(Transfer {
+            id,
+            site: at.clone(),
+            title: describe(&work).into(),
+            work: work.clone(),
+            pane: pane.id,
+            location: pane.location.clone(),
+            stage: Stage::Checking,
+            progress: WorkProgress::default(),
+            cancelling: false,
+            resumed: false,
+            from_start: false,
+        });
+        self.net.send(Command::Prepare { id, site: at, work });
+        cx.notify();
+    }
+
+    fn job(&self, id: u64) -> Option<&Transfer> {
+        self.net.jobs.iter().find(|j| j.id == id)
+    }
+
+    fn drop_job(&mut self, id: u64) -> Option<Transfer> {
+        let at = self.net.jobs.iter().position(|j| j.id == id)?;
+        Some(self.net.jobs.remove(at))
+    }
+
+    /// 放棄一個還沒動手的。
+    pub(crate) fn abandon_job(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(job) = self.drop_job(id) {
+            self.net.send(Command::Cancel { id });
+            if job.resumed {
+                self.keep_resumable(job, "已取消。");
+            }
+        }
+        cx.notify();
+    }
+
+    /// 進度清單上的「取消」。
+    pub fn cancel_transfer(&mut self, id: u64, cx: &mut Context<Self>) {
+        match self.job(id).map(|j| j.stage) {
+            Some(Stage::Running) => {
+                self.net.send(Command::Cancel { id });
+                if let Some(job) = self.net.jobs.iter_mut().find(|j| j.id == id) {
+                    job.cancelling = true;
+                }
+            }
+            Some(_) => self.abandon_job(id, cx),
+            None => {}
+        }
+        cx.notify();
+    }
+
+    /// 傳的途中才發現不能改名、記進設定了：結果要講，也要講怎麼取消。
+    pub(crate) fn say_no_rename(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.net.reports.push(NetReport {
+            report: Report {
+                title: format!("已記住這台不能改名：{name}"),
+                lines: vec![line(
+                    "",
+                    "之後直接用正式名稱上傳。可以在連線設定的進階取消。",
+                    false,
+                )],
+            },
+            again: None,
+        });
+        cx.notify();
+    }
+
+    /// `Prepare` 失敗。回傳是哪個連線。
+    pub(crate) fn transfer_failed(
+        &mut self,
+        id: u64,
+        kind: FailKind,
+        message: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let job = self.drop_job(id)?;
+        let site = job.site.clone();
+        if job.resumed {
+            self.keep_resumable(job, message);
+        } else if kind != FailKind::Cancelled {
+            self.net.reports.push(NetReport {
+                report: Report {
+                    title: format!("沒有做任何事：{}", job.title),
+                    lines: vec![line("", message, false)],
+                },
+                again: None,
+            });
+        }
+        cx.notify();
+        Some(site)
+    }
+
+    /// 「繼續」會做什麼。
+    fn resume_hint(from_start: bool) -> &'static str {
+        if from_start {
+            FROM_START
+        } else {
+            "做到一半的檔案留著，按「繼續」可以接著傳。"
+        }
+    }
+
+    /// 「繼續」沒做成（例如伺服器還沒回來）：半檔還在，留著讓使用者再按一次。
+    fn keep_resumable(&mut self, job: Transfer, message: &str) {
+        self.net.reports.push(NetReport {
+            report: Report {
+                title: format!("還沒接著做：{}", job.title),
+                lines: vec![
+                    line("", message, false),
+                    line("", Self::resume_hint(job.from_start), false),
+                ],
+            },
+            again: Some((job.site, job.work)),
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn prepared(
+        &mut self,
+        id: u64,
+        ready: usize,
+        _bytes: u64,
+        clashes: Vec<Clash>,
+        refused: Vec<Refused>,
+        warnings: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(job) = self.net.jobs.iter_mut().find(|j| j.id == id) else {
+            return;
+        };
+        job.stage = Stage::Asking;
+        let (title, work) = (job.title.clone(), job.work.clone());
+        if ready == 0 && clashes.is_empty() {
+            self.drop_job(id);
+            if !refused.is_empty() {
+                self.net.reports.push(NetReport {
+                    report: Report {
+                        title: format!("沒有做任何事：{title}"),
+                        lines: refused_lines(&refused),
+                    },
+                    again: None,
+                });
+            }
+            return;
+        }
+        let dialog = match &work {
+            Work::Delete { items } => Some(NetDialog::Delete {
+                job: id,
+                names: items.iter().map(|i| name_of(&i.path).to_owned()).collect(),
+                folders: items
+                    .iter()
+                    .filter(|i| i.kind == RemoteKind::Folder)
+                    .count(),
+                refused,
+                warnings,
+            }),
+            // 改名與新增不提供取代。
+            Work::Rename { .. } | Work::CreateFolder { .. } if !clashes.is_empty() => {
+                self.drop_job(id);
+                self.net.send(Command::Cancel { id });
+                self.net.reports.push(NetReport {
+                    report: Report {
+                        title: format!("沒有做任何事：{title}"),
+                        lines: vec![line("", "已經有同名的項目。", false)],
+                    },
+                    again: None,
+                });
+                return;
+            }
+            _ if !refused.is_empty() || !warnings.is_empty() => Some(NetDialog::Confirm {
+                job: id,
+                ready,
+                refused,
+                warnings,
+                clashes,
+            }),
+            _ => return self.ask_clashes(id, clashes, window, cx),
+        };
+        if let Some(dialog) = dialog {
+            self.show_dialog(Dialog::Net(Box::new(dialog)), window, cx);
+        }
+    }
+
+    fn ask_clashes(
+        &mut self,
+        id: u64,
+        clashes: Vec<Clash>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if clashes.is_empty() {
+            return self.start_job(id, Vec::new(), cx);
+        }
+        let Some(job) = self.job(id) else {
+            return;
+        };
+        let upload = !matches!(job.work, Work::Download { .. });
+        let conflicts = conflicts_of(clashes);
+        let choices = fileops::default_choices(&conflicts);
+        let dialog = NetDialog::Conflicts {
+            job: id,
+            upload,
+            conflicts,
+            choices,
+        };
+        self.show_dialog(Dialog::Net(Box::new(dialog)), window, cx);
+    }
+
+    /// 傳輸視窗的「繼續」「永久刪除」。
+    pub fn confirm_net(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.files.dialog, Some(Dialog::Net(_))) {
+            return;
+        }
+        let Some(Dialog::Net(dialog)) = self.end_dialog(window, cx) else {
+            return;
+        };
+        if self.closing_started() {
+            return self.say(CLOSING, cx);
+        }
+        match *dialog {
+            NetDialog::Confirm { job, clashes, .. } => self.ask_clashes(job, clashes, window, cx),
+            NetDialog::Delete { job, .. } => self.start_job(job, Vec::new(), cx),
+            NetDialog::Conflicts { job, choices, .. } => {
+                let decisions = choices
+                    .into_iter()
+                    .map(|c| match c {
+                        Choice::Skip => Decision::Skip,
+                        Choice::KeepBoth => Decision::KeepBoth,
+                        Choice::Replace => Decision::Replace,
+                    })
+                    .collect();
+                self.start_job(job, decisions, cx);
+            }
+        }
+    }
+
+    fn start_job(&mut self, id: u64, decisions: Vec<Decision>, cx: &mut Context<Self>) {
+        let Some(job) = self.net.jobs.iter_mut().find(|j| j.id == id) else {
+            return;
+        };
+        job.stage = Stage::Running;
+        if job.moves_files() {
+            self.files.jobs_open = true;
+        }
+        self.net.send(Command::Start { id, decisions });
+        cx.notify();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn transfer_finished(
+        &mut self,
+        id: u64,
+        items: Vec<ItemReport>,
+        cancelled: bool,
+        resumable: bool,
+        from_start: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(job) = self.drop_job(id) else {
+            return;
+        };
+        let mut lines = Vec::new();
+        let (mut done, mut skipped) = (0, 0);
+        for item in &items {
+            match &item.state {
+                ItemState::Done { .. } => done += 1,
+                ItemState::Skipped => skipped += 1,
+                ItemState::Failed { message, .. } => {
+                    lines.push(line(&item.source, message.clone(), false))
+                }
+                ItemState::Uncertain { message } => lines.push(line(
+                    &item.source,
+                    format!("不確定有沒有完成：{message}"),
+                    true,
+                )),
+            }
+        }
+        let again = resumable.then(|| (job.site.clone(), job.work.clone()));
+        let left_behind = lines.iter().any(|l| left_on_server(&l.text));
+        if lines.is_empty() && !resumable {
+            let mut text = match (cancelled, done) {
+                (true, 0) => "已取消".to_owned(),
+                (true, _) => format!("已取消，做完 {done} 個"),
+                (false, _) => format!("已{} {done} 個", verb(&job.work)),
+            };
+            if skipped > 0 {
+                text.push_str(&format!("，略過 {skipped} 個"));
+            }
+            self.show_toast(text, None, cx);
+        } else {
+            let head = if cancelled {
+                "已取消"
+            } else if lines.iter().any(|l| l.text.starts_with("不確定")) {
+                "不確定有沒有完成"
+            } else if lines.iter().all(|l| l.text.starts_with(UPLOADED_BUT)) {
+                if lines.iter().any(|l| l.text.contains(".fmold")) {
+                    "傳好了，但舊檔的備份刪不掉"
+                } else {
+                    "傳好了，但有暫存檔刪不掉"
+                }
+            } else if lines.iter().all(|l| l.text.starts_with(MOVED_BUT)) {
+                "搬好了，但舊檔的備份刪不掉"
+            } else {
+                "沒有全部完成"
+            };
+            if resumable {
+                lines.push(line("", Self::resume_hint(from_start), false));
+            }
+            self.net.reports.push(NetReport {
+                report: Report {
+                    title: format!("{head}：{}", job.title),
+                    lines,
+                },
+                again,
+            });
+        }
+        self.after_work(&job, &items);
+        self.reload_all(cx);
+        if self.files.running.is_empty() && self.net.jobs.is_empty() {
+            self.files.jobs_open = false;
+        }
+        if left_behind {
+            self.stay_open();
+        }
+        self.close_if_done(window, cx);
+    }
+
+    /// AI 的工作在伺服器上多留或少了東西：使用者也要看得到是哪一個。
+    pub(crate) fn say_left_behind(
+        &mut self,
+        title: &str,
+        items: &[ItemReport],
+        cx: &mut Context<Self>,
+    ) {
+        let lines: Vec<ReportLine> = items
+            .iter()
+            .filter_map(|item| match &item.state {
+                ItemState::Failed { message, .. } | ItemState::Uncertain { message }
+                    if left_on_server(message) =>
+                {
+                    Some(line(&item.source, message.clone(), false))
+                }
+                _ => None,
+            })
+            .collect();
+        if lines.is_empty() {
+            return;
+        }
+        self.net.reports.push(NetReport {
+            report: Report {
+                title: format!("沒有全部完成：{}{title}", super::ai_jobs::PREFIX),
+                lines,
+            },
+            again: None,
+        });
+        self.stay_open();
+        cx.notify();
+    }
+
+    /// 正在關視窗的話先不關，讓使用者看得到檔名；再關一次才關。
+    fn stay_open(&mut self) {
+        self.net.closing = false;
+        self.files.closing = false;
+        self.files.stopping = false;
+    }
+
+    /// 看的資料夾被改名、搬走或刪掉就跟過去；新建與改名的選起來。
+    fn after_work(&mut self, job: &Transfer, items: &[ItemReport]) {
+        let done: Vec<(Option<RemotePath>, Option<RemotePath>)> = items
+            .iter()
+            .filter_map(|item| match &item.state {
+                ItemState::Done { now } => Some((
+                    RemotePath::parse(&item.source),
+                    now.as_deref().and_then(RemotePath::parse),
+                )),
+                _ => None,
+            })
+            .collect();
+        if matches!(
+            job.work,
+            Work::Rename { .. } | Work::Move { .. } | Work::Delete { .. }
+        ) {
+            self.follow_moved(&job.site, &done);
+        }
+        if matches!(job.work, Work::Rename { .. } | Work::CreateFolder { .. }) {
+            let keys: Vec<PathBuf> = done
+                .iter()
+                .filter_map(|(_, now)| now.as_ref())
+                .map(|now| site::key(&job.site, now))
+                .collect();
+            if let Some(pane) = self.ws.pane_by_id_mut(job.pane)
+                && pane.location == job.location
+                && !keys.is_empty()
+            {
+                pane.reveal_later(keys);
+            }
+        }
+    }
+
+    /// 正在看的資料夾被改名、搬走或刪掉就跟過去。回傳換了位置的欄：清單清掉了，要重新列。
+    pub(crate) fn follow_moved(
+        &mut self,
+        site: &str,
+        done: &[(Option<RemotePath>, Option<RemotePath>)],
+    ) -> Vec<u64> {
+        let mut followed = Vec::new();
+        let ids: Vec<u64> = self
+            .ws
+            .tabs()
+            .iter()
+            .flat_map(|t| &t.panes)
+            .map(|p| p.id)
+            .collect();
+        for id in ids {
+            let Some((at, folder)) = self.remote_folder(id) else {
+                continue;
+            };
+            if at != site {
+                continue;
+            }
+            let moved = done.iter().find_map(|(from, to)| {
+                let from = from.as_ref()?;
+                if !folder.is_under(from) {
+                    return None;
+                }
+                match to {
+                    Some(to) => {
+                        let rest = &folder.as_str()[from.as_str().len()..];
+                        RemotePath::parse(&format!("{to}{rest}"))
+                    }
+                    None => from.parent(),
+                }
+            });
+            if let (Some(to), Some(pane)) = (moved, self.ws.pane_by_id_mut(id)) {
+                pane.relocate(site::location(&at, Some(to)));
+                followed.push(id);
+            }
+        }
+        followed
+    }
+
+    /// 「繼續」：用同樣的內容再做一次。
+    pub fn resume_report(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.files.dialog.is_some() || index >= self.net.reports.len() {
+            return;
+        }
+        let report = self.net.reports.remove(index);
+        if let Some((at, work)) = report.again.clone() {
+            let jobs = self.net.jobs.len();
+            self.submit_work(at, work, cx);
+            if self.net.jobs.len() > jobs {
+                if let Some(job) = self.net.jobs.last_mut() {
+                    job.resumed = true;
+                    job.from_start = report.report.lines.iter().any(|l| l.text == FROM_START);
+                }
+            } else {
+                // 這次沒送出去（例如一樣的動作還在做）：原本那則放回去。
+                self.net.reports.insert(index, report);
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn close_net_report(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.net.reports.len() {
+            self.net.reports.remove(index);
+            cx.notify();
+        }
+    }
+
+    pub fn choose_net_conflict(
+        &mut self,
+        index: Option<usize>,
+        choice: Choice,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Dialog::Net(dialog)) = &mut self.files.dialog else {
+            return;
+        };
+        if let NetDialog::Conflicts {
+            conflicts, choices, ..
+        } = &mut **dialog
+        {
+            match index {
+                Some(index) => fileops::choose(choices, conflicts, index, choice),
+                None => fileops::choose_all(choices, conflicts, choice),
+            }
+            cx.notify();
+        }
+    }
+
+    /// Delete 鍵與選單的「永久刪除」。先檢查，檢查完一定再問一次。
+    pub(crate) fn delete_remote(&mut self, cx: &mut Context<Self>) {
+        let Some((at, items)) = self.remote_selection(self.active_id()) else {
+            return;
+        };
+        if self.ready_remote(&at, cx) && !items.is_empty() {
+            self.submit_work(at, Work::Delete { items }, cx);
+        }
+    }
+
+    /// 斷線時畫面上的清單只能看。
+    fn ready_remote(&mut self, at: &str, cx: &mut Context<Self>) -> bool {
+        if !self.net.live.contains(at) {
+            self.say("已經中斷連線，先按「重新連線」。", cx);
+            return false;
+        }
+        true
+    }
+
+    pub(crate) fn new_remote_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((at, parent)) = self.remote_folder(self.active_id()) else {
+            return;
+        };
+        if !self.ready_remote(&at, cx) {
+            return;
+        }
+        let names: Vec<_> = self.ws.pane().listing.all_names().cloned().collect();
+        let name = fileops::free_folder_name(&names);
+        self.show_name_form(at, None, parent, &name.to_string_lossy(), window, cx);
+    }
+
+    pub(crate) fn rename_remote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((at, parent)) = self.remote_folder(self.active_id()) else {
+            return;
+        };
+        let Some((_, items)) = self.remote_selection(self.active_id()) else {
+            return;
+        };
+        match &items[..] {
+            [] => {}
+            [item] => {
+                if self.ready_remote(&at, cx) {
+                    let old = name_of(&item.path).to_owned();
+                    self.show_name_form(at, Some(item.clone()), parent, &old, window, cx);
+                }
+            }
+            _ => self.say("遠端一次只能改一個名稱。", cx),
+        }
+    }
+
+    fn show_name_form(
+        &mut self,
+        at: String,
+        rename: Option<RemoteTarget>,
+        parent: RemotePath,
+        value: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.files.dialog.is_some() {
+            return;
+        }
+        if self.closing_started() {
+            return self.say(CLOSING, cx);
+        }
+        let input = self.dialog_input("名稱", value, window, cx);
+        // Enter 由視窗接（`ui::net::name_card`）。
+        let subscription = cx.subscribe_in(&input, window, |this, _, event, _, cx| {
+            if matches!(event, InputEvent::Change)
+                && let Some(Dialog::RemoteName(form)) = &mut this.files.dialog
+            {
+                form.error = None;
+                cx.notify();
+            }
+        });
+        let folder = rename.as_ref().is_none_or(|r| r.kind == RemoteKind::Folder);
+        let selected = 0..fileops::stem_len(value, folder);
+        let form = NameForm {
+            site: at,
+            rename,
+            parent,
+            input: input.clone(),
+            error: None,
+            _subscription: subscription,
+        };
+        self.show_dialog(Dialog::RemoteName(Box::new(form)), window, cx);
+        input.update(cx, |input, cx| {
+            input.set_selected_range(selected, cx);
+            input.focus(window, cx);
+        });
+    }
+
+    pub fn confirm_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Dialog::RemoteName(form)) = &mut self.files.dialog else {
+            return;
+        };
+        let name = form.input.read(cx).value().to_string();
+        if !valid_name(&name) {
+            form.error = Some("名稱不能空白、不能是 . 或 ..，也不能有 /。".into());
+            return cx.notify();
+        }
+        let unchanged = form
+            .rename
+            .as_ref()
+            .is_some_and(|r| r.path.name() == Some(name.as_str()));
+        let at = form.site.clone();
+        let work = match form.rename.clone() {
+            Some(item) => Work::Rename { item, name },
+            None => Work::CreateFolder {
+                parent: form.parent.clone(),
+                name,
+            },
+        };
+        self.end_dialog(window, cx);
+        if !unchanged {
+            self.submit_work(at, work, cx);
+        }
+    }
+
+    /// 問要不要下載到「下載」資料夾。
+    pub(crate) fn ask_fetch(
+        &mut self,
+        items: Vec<RemoteTarget>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(at) = self.active_remote() else {
+            return;
+        };
+        if items.is_empty() || self.files.dialog.is_some() || !self.ready_remote(&at, cx) {
+            return;
+        }
+        let Some(into) = self.downloads_folder() else {
+            return self.say("找不到「下載」資料夾。開雙欄後用「下載到另一欄」。", cx);
+        };
+        let fetch = Fetch {
+            site: at,
+            items,
+            into,
+        };
+        self.show_dialog(Dialog::Fetch(Box::new(fetch)), window, cx);
+    }
+
+    pub fn confirm_fetch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.files.dialog, Some(Dialog::Fetch(_))) {
+            return;
+        }
+        if let Some(Dialog::Fetch(fetch)) = self.end_dialog(window, cx) {
+            self.download(fetch.site, fetch.items, fetch.into, cx);
+        }
+    }
+
+    /// Ctrl+C／Ctrl+X：只記在程式裡。
+    pub(crate) fn copy_remote(&mut self, cut: bool, cx: &mut Context<Self>) {
+        let Some((at, items)) = self.remote_selection(self.active_id()) else {
+            return;
+        };
+        if items.is_empty() {
+            return;
+        }
+        let count = items.len();
+        self.net.clip = Some(NetClip {
+            site: at,
+            items,
+            cut,
+            windows: None,
+        });
+        self.files.cut = None;
+        // 記下 Windows 剪貼簿現在的序號，之後才知道有沒有改複製別的。
+        if let Some(ops) = &self.files.ops {
+            let receiver = ops.clipboard();
+            self.files.clip_task = Some(cx.spawn(async move |this, cx| {
+                let Ok(result) = receiver.recv().await else {
+                    return;
+                };
+                let _ = this.update(cx, |main, _| {
+                    if let Some(clip) = &mut main.net.clip {
+                        clip.windows = result.ok().flatten().map(|c| c.sequence);
+                    }
+                });
+            }));
+        }
+        let text = if cut {
+            format!("已剪下 {count} 個，貼上後才會搬移")
+        } else {
+            format!("已複製 {count} 個，貼到本機資料夾就是下載")
+        };
+        self.say(text, cx);
+    }
+
+    /// Ctrl+V 貼到遠端資料夾：遠端來源是同主機搬移；本機檔案是上傳。
+    pub(crate) fn paste_to_remote(
+        &mut self,
+        pane: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((at, into)) = self.remote_folder(pane) else {
+            return;
+        };
+        if self.files.dialog.is_some() || !self.ready_remote(&at, cx) {
+            return;
+        }
+        self.with_clipboard(window, cx, move |main, local, _, cx| {
+            if let Some((items, cut)) = local {
+                if cut {
+                    main.say("上傳是複製，本機的檔案不會被搬走。", cx);
+                }
+                return main.upload(items, at, into, cx);
+            }
+            let Some(clip) = &main.net.clip else {
+                return main.say("剪貼簿裡沒有檔案。", cx);
+            };
+            if clip.site != at {
+                return main.say("兩台遠端主機之間不能直接傳，先下載到本機再上傳。", cx);
+            }
+            if !clip.cut {
+                return main.say("同一台主機內只能搬移（剪下再貼上），不能複製。", cx);
+            }
+            let items = clip.items.clone();
+            main.net.clip = None;
+            main.remote_move(at, items, into, cx);
+        });
+    }
+
+    /// Ctrl+V 貼到本機資料夾、而程式內記著遠端項目。回傳是否由這裡處理。
+    pub(crate) fn paste_from_remote(
+        &mut self,
+        pane: u64,
+        folder: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.net.clip.is_none() {
+            return false;
+        }
+        self.with_clipboard(window, cx, move |main, local, window, cx| {
+            // Windows 剪貼簿換了別的檔案：照平常貼。
+            if local.is_some() {
+                main.net.clip = None;
+                return main.paste_into(pane, folder, window, cx);
+            }
+            let Some(clip) = &main.net.clip else {
+                return;
+            };
+            let (at, items, cut) = (clip.site.clone(), clip.items.clone(), clip.cut);
+            if cut {
+                main.net.clip = None;
+                main.say("下載是複製，遠端的檔案不會被刪掉。", cx);
+            }
+            main.download(at, items, folder, cx);
+        });
+        true
+    }
+
+    /// 讀 Windows 剪貼簿。`local` 是比程式內那份更新的本機檔案（路徑、是不是剪下）。
+    fn with_clipboard(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Main, Option<(Vec<PathBuf>, bool)>, &mut Window, &mut Context<Main>)
+        + 'static,
+    ) {
+        let Some(ops) = self.files.ops.clone() else {
+            return then(self, None, window, cx);
+        };
+        let receiver = ops.clipboard();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = receiver.recv().await;
+            let _ = this.update_in(cx, |main, window, cx| {
+                let seen = main.net.clip.as_ref().and_then(|c| c.windows);
+                let has_own = main.net.clip.is_some();
+                let local = match result {
+                    Ok(Ok(Some(clip)))
+                        if !clip.items.is_empty() && (!has_own || Some(clip.sequence) != seen) =>
+                    {
+                        let cut = clip.cut;
+                        Some((clip.items.into_iter().map(|t| t.path).collect(), cut))
+                    }
+                    _ => None,
+                };
+                then(main, local, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// 「複製到另一欄」在本機與遠端之間就是上傳、下載。
+    pub(crate) fn send_to_pane(
+        &mut self,
+        move_it: bool,
+        items: Vec<RemoteTarget>,
+        from: String,
+        other: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((at, into)) = self.remote_folder(other) {
+            if at == from && move_it {
+                self.remote_move(from, items, into, cx);
+            }
+        } else if !move_it
+            && let Some(into) = self
+                .ws
+                .pane_by_id(other)
+                .and_then(|p| path::folder(&p.location))
+                .map(PathBuf::from)
+        {
+            self.download(from, items, into, cx);
+        }
+    }
+}

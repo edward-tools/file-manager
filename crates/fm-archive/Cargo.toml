@@ -1,0 +1,31 @@
+[package]
+name = "fm-archive"
+version.workspace = true
+edition = "2024"
+description = "檔案總管：壓縮、解壓、ISO 讀取與寫入規則（不碰畫面與 windows 套件）"
+publish = false
+
+[dependencies]
+fm-core = { path = "../fm-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+encoding_rs = "0.8"
+crc32fast = "1"
+# 版本下限是漏洞修好的版本。
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64", "bzip2", "lzma", "zstd", "aes-crypto", "time"] }
+sevenz-rust2 = "0.30"
+tar = { version = "0.4.47", default-features = false }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+bzip2 = "0.6"
+lzma-rust2 = "0.27"
+zstd = "0.14"
+# 只用讀取；0.13.5 以前有路徑漏洞。
+rars = { version = "0.13.6", default-features = false, features = ["encryption", "cjk-names"] }
+hadris-iso = { version = "2.5", default-features = false, features = ["std", "sync"] }
+hadris-udf = "2.5"
+# 寫完的檔用同一個控制代碼改名（不重開）。
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+sha2 = "0.11"

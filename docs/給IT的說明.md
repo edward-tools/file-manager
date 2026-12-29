@@ -1,0 +1,216 @@
+# 檔案總管 FM（自製）1.3.0：給 IT 的說明
+
+給公司 IT／資安看的。只寫查證過的事；還不知道的列在最後。只有一個版本、一個安裝包。
+
+## 1. 這是什麼
+
+Windows 11 的檔案總管替代品，Rust 寫的，用 MSI 安裝。四個執行檔：
+
+| 檔案 | 做什麼 | 什麼時候跑 |
+|---|---|---|
+| `fm.exe` | 畫面與本機檔案操作 | 使用者開程式時 |
+| `fm-dl.exe` | 下載引擎 | `fm.exe` 在使用下載功能時啟動 |
+| `fm-net.exe` | 遠端連線引擎（SFTP、FTPS、FTP） | `fm.exe` 在使用遠端連線時啟動 |
+| `fm-ai.exe` | 讓使用者的 AI 工具查看與處理檔案（命令列與 MCP） | 使用者自己的 AI 工具啟動；要先在程式裡開啟「AI 連線」（預設關閉） |
+
+另外有使用者看的兩份（`docs\` 子資料夾：`使用說明.html`、`THIRD-PARTY-LICENSES.html`），和三份給 AI 工具看的說明文件（`agent\` 子資料夾）。
+
+`fm.exe` 有時會再開一個自己，做容易當掉或卡住的事。工作管理員裡會看到不只一個 `fm.exe`：
+
+| 啟動參數 | 做什麼 | 什麼時候結束 |
+|---|---|---|
+| `--archive-worker` | 看壓縮檔內容、解壓縮、壓縮。壓縮檔是外來資料，所以跟畫面分開 | 每次操作啟動一個，做完就結束（紀錄上會看到短暫的起停）。主程式不在了或取消後沒停下來，最多再 20 秒強制結束 |
+| `--preview-worker` | 預覽 PDF、Office、網頁。檔案是外來資料，所以跟畫面分開 | 每次預覽啟動一個，畫完就結束；換檔、關掉預覽或超過 10 秒就連同它開的行程一起結束（紀錄上會看到很多短暫的起停） |
+| `--shell-menu-worker` | 右鍵「顯示其他選項」：載入**其他程式**公開的右鍵擴充 | 閒置 60 秒；執行過某一項時，至少再留 30 秒，對方開的視窗關掉才結束 |
+| `--new-window` | 使用者按「開新視窗」 | 使用者關視窗時 |
+
+### `--preview-worker` 要注意的地方
+
+- PDF 與 Office 由程式裡的 Rust 套件解析，不啟動 Office、不執行巨集，電腦不用裝 Office。
+- 網頁（html）用 Windows 內建的 WebView2 在看不見的視窗裡畫成圖，所以會看到 `msedgewebview2.exe` 被啟動。指令碼關閉；網頁要的資源只給同一個資料夾和子資料夾裡的圖片、樣式、字型（不讀上層、不跟隨連結、不下載只在雲端的檔案）；瀏覽器參數把代理指向不通的本機位址並讓主機名稱查不到，不連網路。沒有 WebView2 時顯示原始碼。
+- 放在 Job Object 裡，整個 Job 有記憶體上限。
+
+### `--shell-menu-worker` 要注意的地方
+
+- 使用者把滑鼠移到「顯示其他選項」才啟動，一般右鍵不會。
+- 用 Windows 公開的 Shell 介面（`IContextMenu`、`IExplorerCommand`）取得項目，跟 Windows 檔案總管用的是同一套。
+- 這個行程裡會載入電腦上已安裝程式的 DLL（壓縮軟體、雲端硬碟、防毒等），端點防護可能看到不熟悉的模組載入。
+- 程式本身不注入任何行程、不寫登錄檔、不連網路。載入進來的擴充與它們開的程式做什麼，由那些軟體決定。
+- 放在 Job Object 裡，主程式結束它就跟著結束。
+
+## 2. 裝在哪裡、安裝與移除
+
+- 裝給目前使用者，**不需要系統管理員**：`%LOCALAPPDATA%\Programs\FileManagerFm\`。開始功能表與桌面各一個捷徑。
+- 沒有自訂動作、不裝服務、不開機自動啟動。安裝包只寫 `HKCU\Software\FileManagerFm` 的三個安裝識別值（`Installed`、`AgentInstalled`、`DocsInstalled`，移除時一起刪），Windows Installer 自己的安裝紀錄除外。
+- 因為裝在使用者的資料夾，使用者自己改得到這些檔案。佈署工具要以**使用者身分**執行安裝。
+
+| 要做的事 | 指令（在使用者自己的工作階段） |
+|---|---|
+| 靜默安裝或升級 | `msiexec /i 檔案總管FM-<版本>-x64.msi /qn` |
+| 靜默移除 | `msiexec /x 檔案總管FM-<版本>-x64.msi /qn` |
+| 只解開看內容 | `msiexec /a 檔案總管FM-<版本>-x64.msi TARGETDIR=C:\暫存 /qn` |
+
+- 升級直接裝新版，不用先移除；裝舊版會被擋。
+- 1.3.0 起程式開著也能升級：安裝時先把舊的執行檔移開再複製新的，不關使用者開著的程式，也不會自動重開機（`MSIRESTARTMANAGERCONTROL=DisableShutdown`、`REBOOT=ReallySuppress`）。安裝完成就到位，不用重開機。舊視窗全部關掉再開才用到新版；在那之前舊視窗可能顯示「請重新開啟檔案總管」。
+- 1.1.1 升到 1.2.0 設定會留著。在 1.2.0 用過「精簡」檢視並存了設定後，改裝回 1.1.1 會讀不了設定檔：程式改用預設值，原檔改名保留（`settings.broken-….json`）。
+- 移除只刪自己裝的檔與捷徑；`%LOCALAPPDATA%\FileManagerFm\`（設定、操作紀錄、檔名清單）與認證管理員裡記住的密碼會留著。
+- 1.1.0 以前另外發過裝在 `C:\Program Files\FileManagerFm\` 的安裝包，它的升級代碼不同，**裝這一版不會把它移除**；裝過的電腦要先移除舊的。
+
+## 3. 會連到哪裡
+
+| 程式 | 連線 |
+|---|---|
+| `fm.exe`（含三個工作行程，與預覽用的 WebView2） | 自己不連網際網路，預覽不連網路。使用者輸入或釘選的 `\\伺服器\共用` 走 Windows 內建的 SMB |
+| `fm-dl.exe` | 只連使用者貼上的下載網址（http／https，含網站的轉址），用 Windows 的 WinHTTP |
+| `fm-net.exe` | 只連使用者在「遠端連線」設定的主機。類型選「自動」且埠沒填時，會依序試該主機的 22、21、990；這一步不送帳號、密碼、金鑰。FTP／FTPS 是被動模式，另外連伺服器指定的資料埠。不在本機開任何埠等人連 |
+| `fm-ai.exe` | 不連網路，只透過本機具名管道跟 `fm.exe` 講話。它回給 AI 工具的檔名（比對檔案時還有差異內容），會由那個 AI 工具送到它背後的模型服務 |
+
+程式不自動更新、不回傳任何使用資料。驗證 FTPS 憑證用 Windows 的憑證機制（`crypt32`）。右鍵「其他程式的項目」會不會連網，看那個程式。
+
+## 4. 它會做的其他事
+
+| 行為 | 說明 |
+|---|---|
+| 讀資料夾、檔案、圖示、縮圖 | 使用者點到哪讀到哪，用使用者自己的權限。程式檔（exe）與捷徑顯示自己的圖示 |
+| 複製、搬移、改名、丟資源回收筒 | 只在使用者按下時做（或使用者開了「AI 連線」後，AI 做下面那幾類）。本機刪除一律進資源回收筒；遠端主機上的刪除救不回來，會先確認 |
+| 掃描本機磁碟的檔名 | **使用者第一次用「整台電腦」搜尋才開始**，讀所有固定磁碟的檔名、大小、日期（不讀內容），之後監看變動。這是最容易被偵測規則注意到的行為 |
+| 預覽檔案 | 使用者開著預覽窗格時，讀選到的那個檔案（圖片、文字、PDF、Office、網頁）。只在雲端的檔案不為了預覽下載 |
+| 直接用正式名稱上傳 | 伺服器不准改名或刪除時（SFTP 自動判斷、FTP 改名被拒後記住、或使用者勾選），不寫暫存檔、直接寫目的檔；取代時直接蓋掉原檔，事前在視窗寫明 |
+| 中斷網路磁碟 | 使用者在側欄按「中斷連線」時做（`WNetCancelConnection2`） |
+| 開啟檔案 | 交給 Windows 用預設程式開（`ShellExecuteEx`） |
+| 開終端機 | 使用者按「在終端機開啟」時啟動 Windows 終端機，沒有的話啟動 Windows PowerShell |
+| 以系統管理員身分執行 | 使用者按下時才做，由 Windows 跳 UAC 詢問；`.bat`、`.cmd` 經由 `cmd.exe`。程式本身平常不提高權限（`asInvoker`） |
+| 掛載 ISO | 用 Windows 內建的虛擬光碟功能，唯讀 |
+| 解壓縮、壓縮 | 程式自己做。要壓成 RAR 時，呼叫使用者已安裝的 WinRAR（沒裝就沒有這個選項） |
+| 設成桌布、建立捷徑、傳送到 | 使用者按下時做。設成桌布會改目前使用者的桌布 |
+| 找重複、比較、圖片、編碼、分割合併 | 只處理使用者選的檔案；產生新檔，不改原檔 |
+| Git 狀態 | 只讀 `.git`，不執行 git 與任何 hook |
+| 讀寫剪貼簿 | 使用者按複製、剪下、貼上時 |
+| 記住密碼 | 只有遠端連線、使用者勾「記住密碼」才存進 Windows 認證管理員（名稱 `FileManagerFm:net:…`）。壓縮檔密碼不存 |
+| 下載的來源標記 | 下載完成的檔案加 `Zone.Identifier` 資料流（只記到主機名稱）。目的磁碟存不了資料流（FAT32、exFAT）時照樣完成下載、不帶標記，該筆下載的說明會寫。遠端連線下載的檔案不加標記 |
+| 讀 SSH 的檔案與 ssh-agent | `fm-net.exe` 唯讀 `%USERPROFILE%\.ssh\known_hosts`（只用來告訴使用者這把主機金鑰以前看過）；連線設定選金鑰檔時讀使用者指定的那個檔；選「ssh-agent」登入時連 Windows 的 `\\.\pipe\openssh-ssh-agent` |
+| 列舉行程 | `fm-ai.exe` 連不到檔案總管的管道時，才列一次行程清單，找同一個使用者的 `fm.exe`，用來回答「沒開」還是「AI 連線沒打開」。只讀行程名稱與擁有者 |
+| 讀登錄檔 | 只讀：Windows 版本、資源回收筒設定、WinRAR 裝在哪、套件式程式公開的右鍵項目 |
+| 前景視窗 | 介面程式庫在把自己的視窗帶到前面時，會用 `SendInput` 模擬一次 Alt 鍵的按下與放開；右鍵「其他程式的項目」會用 `AllowSetForegroundWindow`／`SetForegroundWindow` 讓對方的視窗出得來 |
+| AI 連線 | 預設關閉。開了以後，本機檔案：AI 工具在使用者允許的資料夾裡可以查看、解壓縮、壓縮、轉檔、分割合併、掛載 ISO；不能刪除、搬移、改名、執行。遠端伺服器：可以新增連線，用使用者存的遠端連線列出、下載、上傳新的檔案（直接做，工作列看得到、可取消）；改名、刪除、搬移、覆蓋每次跳視窗，使用者按確定才做。密碼不經過 AI，金鑰檔路徑與主機指紋不給 AI |
+
+程式本身：不注入別的程式、不裝鍵盤掛鉤、不載入驅動、不直接讀磁碟磁區、不加殼、不混淆、不改檔案關聯。
+
+**會啟動的子行程**
+
+| 由誰啟動 | 啟動什麼 | 什麼時候 |
+|---|---|---|
+| `fm.exe` | `fm-dl.exe`、`fm-net.exe`（同一個資料夾，用標準輸入輸出溝通） | 用到下載、遠端連線時 |
+| `fm.exe` | `fm.exe`（上面第 1 節的四種參數） | 同上表 |
+| `fm.exe --preview-worker` | Windows 的 WebView2（`msedgewebview2.exe`） | 預覽網頁 |
+| `fm.exe` | Windows 終端機 `wt.exe`，沒有的話 `powershell.exe -NoExit` | 使用者按「在終端機開啟」 |
+| `fm.exe` | 使用者開的檔案與程式（`ShellExecuteEx`，含「以系統管理員身分執行」） | 使用者按下時 |
+| `fm.exe --archive-worker` | 使用者電腦上的 `Rar.exe` | 使用者要壓成 RAR |
+| `fm.exe --shell-menu-worker` | 其他程式的右鍵擴充自己啟動的東西 | 使用者執行那一項 |
+
+`fm-dl.exe`、`fm-net.exe`、`fm-ai.exe` 不啟動別的程式。
+
+**具名管道與具名鎖**
+
+| 名稱 | 誰 | 做什麼 |
+|---|---|---|
+| `\\.\pipe\FileManager.AI.<使用者 SID>` | `fm.exe` 開、`fm-ai.exe` 連 | 「AI 連線」開著時才有；權限只給目前使用者、不收遠端連入，`fm-ai.exe` 連上後會核對服務端行程的擁有者 |
+| `Global\FileManager.AI.<使用者 SID>`（mutex） | `fm.exe` | 分辨是不是另一個視窗已經在服務 |
+| `Local\FM.Iso.…`（mutex） | `fm.exe` | 兩個視窗不同時掛載、退出同一個 ISO |
+| `Local\fm-preview-web-0`～`7`（mutex） | `fm.exe` | 多個視窗分開使用、清理網頁預覽的 `webview2\<編號>\` 暫存資料夾 |
+| `\\.\pipe\openssh-ssh-agent` | `fm-net.exe` 連 | 只有連線設定選 ssh-agent 登入時 |
+
+`fm-dl.exe`、`fm-net.exe` 跟 `fm.exe` 之間用標準輸入輸出，不開管道。
+
+**寫入的位置**
+
+自己的資料都在 `%LOCALAPPDATA%\FileManagerFm\`：
+
+| 檔案或資料夾 | 內容 |
+|---|---|
+| `settings.json`、`sites.json`、`settings.lock`、`sites.lock` | 設定、遠端連線清單（存檔時有短暫的 `*.tmp`；讀不懂的舊檔另存成 `*.broken-….json`） |
+| `journal\` | 檔案操作紀錄（清理沒做完的暫存項目用） |
+| `net\journal\` | `fm-net.exe` 把舊檔丟回收筒時的操作紀錄 |
+| `net-resume.json`、`net-resume.lock`、`net-resume.<編號>.new` | 遠端傳輸的續傳紀錄 |
+| `net-busy\` | 傳輸中佔住目的地的小旗標檔，關閉就自動刪除 |
+| `index\`（`names.fmi`、`names.tmp`、`writer.lock`） | 整台電腦搜尋的檔名清單 |
+| `downloads.json`、`downloads.json.tmp`、`downloads.lock`、`downloads.bad<N>.json` | 下載清單（含未完成下載的網址） |
+| `webview2\<編號>\` | 預覽網頁時 WebView2 的暫存資料；用完就刪，沒清到的下次開程式時清 |
+
+另外，按「說明 → 這一版更新了什麼」時，會在使用者的暫存資料夾（`%TEMP%`）寫一個 `fm-whats-new.html`，用來讓瀏覽器直接跳到手冊的那一段。
+
+使用者的資料夾裡，作業進行中會出現的暫存項目（做完就改名或刪掉；中斷時可能留下）：
+
+| 名稱 | 哪個功能 |
+|---|---|
+| `.fm-extract-…` 資料夾（裡面有 `.fm-part-…`） | 解壓縮 |
+| `.fm-compress-….tmp` | 壓縮 |
+| `.fm-….tmp` | 圖片、編碼、分割合併 |
+| `名稱.fmdl`、`名稱.fmdl.json` | 下載 |
+| `名稱.<短碼>.fmpart`（本機與遠端主機上）、`名稱.fmold<N>`（遠端主機上取代舊檔時） | 遠端傳輸 |
+
+其他寫入都是使用者（或開了「AI 連線」的 AI 工具）要求的結果：複製、搬移、解壓縮、轉檔、下載、上傳、建立捷徑等。`fm-ai.exe` 自己不寫任何檔案。
+
+**支援的壓縮格式**
+
+| 動作 | 格式 |
+|---|---|
+| 看內容、解壓縮 | ZIP、7z、RAR、TAR、TAR.GZ（TGZ）、TAR.BZ2、TAR.XZ、TAR.ZST、GZ、BZ2、XZ、ZST、ISO（UDF 2.50 這類解不開，改用掛載） |
+| 壓縮 | ZIP、7z、TAR.GZ；RAR 要電腦裝了 WinRAR |
+
+**查匯入表時會看到的函式**（挑端點防護常看的；完整清單以執行檔的匯入表為準）：
+
+| 函式 | 為什麼有 |
+|---|---|
+| `RegCreateKeyEx`、`RegSetValueEx`（`fm.exe`） | 介面程式庫的系統通知功能帶進來的，這個程式沒有用到系統通知 |
+| `RegGetValue`、`RegOpenKeyEx`、`RegEnumKeyEx` | 只讀，見上表「讀登錄檔」（`fm-net.exe` 裡的是回收筒設定） |
+| `CreateProcess`（`fm.exe`） | 啟動旁邊的 `fm-dl.exe`、`fm-net.exe`、自己的工作行程、終端機 |
+| `CreateProcess`、`CreateJobObject`（`fm-net.exe`） | 跟 `fm.exe` 共用的檔案操作程式碼帶進來的；`fm-net.exe` 不啟動別的程式 |
+| `ShellExecute`（`fm.exe`） | 用預設程式開啟檔案、以系統管理員身分執行 |
+| `CreateJobObject`、`AssignProcessToJobObject`、`TerminateJobObject`、`TerminateProcess` | 管自己開的工作行程（限制記憶體、跟著主程式結束）；`TerminateProcess` 也是執行階段程式庫帶的 |
+| `CreateToolhelp32Snapshot`、`Process32First`、`Process32Next`（`fm-ai.exe`） | 見上表「列舉行程」 |
+| `GetNamedPipeServerProcessId`、`WaitNamedPipe`、`ConnectNamedPipe` | AI 連線的本機管道 |
+| `CreateMutex` | 上面的具名鎖；另有執行階段程式庫帶的 |
+| `RmStartSession`、`RmGetList`（`fm.exe`） | 「誰占用這個檔案」（Windows 重新啟動管理員，只查詢） |
+| `DeviceIoControl` | 退出 ISO 前鎖住並卸下光碟區，以及讀磁碟資訊 |
+| `ReadDirectoryChangesW`、`SHChangeNotifyRegister` | 監看資料夾變動與磁碟插拔 |
+| `SetFileInformationByHandle` | 對已核對過身分的檔案改名、刪除自己的暫存檔 |
+| `SendInput`、`GetKeyState`、`GetKeyboardState`、`SetForegroundWindow`、`AllowSetForegroundWindow` | 鍵盤輸入與視窗切換，見上表「前景視窗」。沒有 `SetWindowsHookEx`、`GetAsyncKeyState` |
+| `GetClipboardData`、`SetClipboardData` | 複製、剪下、貼上 |
+| `LoadLibrary`、`GetProcAddress`、`IsDebuggerPresent` | 介面與執行階段程式庫帶的一般用法 |
+| `WinHttp…`（`fm-dl.exe`） | 下載 |
+| `Cert…`（`fm-net.exe`） | 驗證 FTPS 憑證 |
+| `connect`、`bind`、`listen`、`accept`、`getaddrinfo`（`fm-net.exe`） | 網路程式庫帶的；這個程式只主動連出去 |
+| `CredRead`、`CredWrite`、`CredDelete` | `fm-net.exe` 存取記住的密碼；`fm.exe` 裡的是介面程式庫帶進來的 |
+| `NetShareEnum`、`WNet…` | 列出使用者自己開的網路磁碟與共用資料夾；查路徑是不是在網路磁碟上 |
+| `CreateNamedPipe`、`OpenProcess`、`OpenProcessToken` | AI 連線的本機管道與對方身分檢查（`fm-ai.exe` 也用 `OpenProcess` 看行程擁有者） |
+| `AttachVirtualDisk`、`DetachVirtualDisk` | 掛載與退出 ISO |
+
+## 5. 核對雜湊
+
+每次發佈附 `發佈清單.txt`：版本、檔案大小、SHA-256、原始碼版本，含安裝包、四個執行檔與五份說明（`docs\` 兩份、`agent\` 三份）。目前**沒有簽章**，Windows 可能顯示「不明的發行者」。收到檔案先核對：
+
+`Get-FileHash 檔案總管FM-<版本>-x64.msi -Algorithm SHA256`
+
+換版本雜湊就會變，要重新核對。清單放在 Releases 頁上那一版。
+
+原始碼與相依套件版本都鎖定，可以提供給 IT 看。第三方套件都是寬鬆授權（MIT、Apache-2.0、BSD、Zlib 等），另有一個小套件 `option-ext` 是 MPL-2.0，沒有修改它；沒有 GPL／AGPL。判斷舊壓縮檔檔名編碼用的字頻表，出處與授權在原始碼 `crates\fm-archive\src\data\NOTICE.md`（jieba：MIT；OpenCC：Apache-2.0）。
+
+## 6. 被防毒或端點防護擋下時
+
+1. 停用，回報版本、雜湊、偵測名稱、時間。不改名、不換位置、不換寫法去繞。
+2. **試用期**要放行時：只對測試群組、只放行這一版的雜湊。不放行整個資料夾，不關閉偵測。
+3. **穩定後**：用公司的程式碼簽章憑證簽，改成依憑證放行。
+
+不能保證不會誤判。
+
+## 7. 測試機要看的（一週）
+
+- 一般瀏覽、複製、改名、復原。
+- 第一次用「整台電腦」搜尋，看防護軟體有沒有反應。
+- 右鍵「顯示其他選項」，看防護軟體有沒有反應。
+- 解壓縮、壓縮、掛載 ISO 各一次。
+- 開公司常用的網路磁碟；網路斷線時不會卡住。
+- 下載、遠端連線、AI 連線各用一次（公司不允許的項目要另外用防火牆或政策擋，程式本身沒有關閉開關）。
+- 遠端桌面下的顯示與注音輸入。
+- 過關：一週內沒有偵測紀錄。

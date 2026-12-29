@@ -1,0 +1,1049 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>檔案總管 FM 1.3 安裝與使用說明</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath fill='%230d7580' d='M32 48H122L144 24H224Q240 24 240 40V200H16V64Q16 48 32 48Z'/%3E%3Crect x='8' y='76' width='240' height='156' rx='20' fill='%231fb5a8'/%3E%3Crect x='44' y='112' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='112' width='124' height='32' rx='10' fill='%23fff'/%3E%3Crect x='44' y='170' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='170' width='92' height='32' rx='10' fill='%23fff'/%3E%3C/svg%3E">
+<style>
+:root{color-scheme:light dark;--bg:#fdfeff;--side:#f3f6fa;--card:#f7f9fc;--fg:#1b2430;--dim:#56627a;--line:#dfe4ec;--accent:#1f66d8;--soft:#dbe9ff;--warn:#fdf3dd;--warnline:#b36b00;--mark:#d6336c}
+@media screen and (prefers-color-scheme:dark){:root{--bg:#171a22;--side:#1f232d;--card:#1c2029;--fg:#e8ecf3;--dim:#a4aec0;--line:#31363f;--accent:#6aa7ff;--soft:#213f6d;--warn:#2d2718;--warnline:#e3b341;--mark:#ff5c93}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.75 "Segoe UI","Microsoft JhengHei","Noto Sans TC",sans-serif;overflow-wrap:anywhere}
+a{color:var(--accent)}
+.layout{display:grid;grid-template-columns:250px minmax(0,1fr)}
+nav{position:sticky;top:0;height:100vh;overflow:auto;background:var(--side);border-right:1px solid var(--line);padding:20px 12px}
+nav .brand{font-weight:700;font-size:17px;margin:0 8px}
+nav small{color:var(--dim);display:block;margin:0 8px 10px}
+nav input{width:100%;font:14.5px "Segoe UI","Microsoft JhengHei",sans-serif;padding:5px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+#hits{margin:6px 0 10px;font-size:14px}
+#hits a{display:block;padding:4px 8px;border-radius:6px;text-decoration:none;color:var(--fg);border:1px solid var(--line);background:var(--bg);margin-bottom:4px;line-height:1.5}
+#hits a small{margin:0;font-size:12.5px}
+#hits p{margin:4px 8px;color:var(--dim)}
+nav ol{list-style:none;margin:8px 0 0;padding:0}
+nav li a{display:block;padding:3px 8px;border-radius:6px;text-decoration:none;color:var(--fg);font-size:14.5px;line-height:1.6}
+nav li a:hover,nav li a:focus-visible{background:var(--soft)}
+nav li.sub a{padding-left:28px;color:var(--dim)}
+main{padding:30px 36px 80px;max-width:980px;min-width:0}
+h1{font-size:27px;margin:0 0 4px;line-height:1.35}
+h2{font-size:22px;margin:52px 0 14px;padding-bottom:6px;border-bottom:2px solid var(--accent)}
+h3{font-size:18px;margin:36px 0 6px}
+h4{font-size:16.5px;margin:24px 0 6px}
+h2,h3,h4{scroll-margin-top:8px}
+p,ul,ol{margin:8px 0 12px}
+ul,ol{padding-left:24px}
+.lead{color:var(--dim)}
+.how{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 14px;margin:10px 0}
+.how p{margin:2px 0}
+.how b:first-child{display:inline-block;min-width:4.5em;color:var(--accent)}
+kbd{font:13px/1.4 Consolas,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 5px;background:var(--side);white-space:nowrap}
+b.ui{font-weight:600;background:var(--soft);border-radius:4px;padding:0 4px}
+code{font:14px Consolas,"Cascadia Mono",monospace;background:var(--side);border-radius:4px;padding:0 4px}
+.box{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:6px;padding:6px 14px;margin:14px 0}
+.box.warn{background:var(--warn);border-left-color:var(--warnline)}
+table{border-collapse:collapse;width:100%;margin:10px 0 16px;font-size:15px}
+th,td{border:1px solid var(--line);padding:5px 9px;text-align:left;vertical-align:top}
+th{background:var(--side)}
+figure{margin:14px 0 18px}
+figcaption{color:var(--dim);font-size:14px;margin-top:6px}
+.zoom{display:block;width:100%;padding:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:none;cursor:zoom-in}
+.zoom img{display:block;width:100%;height:auto}
+.zoom:focus-visible{outline:3px solid var(--mark)}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:0 16px;align-items:start}
+.pair figure{margin:8px 0 14px}
+.annot{position:relative}
+.pin{position:absolute;transform:translate(-50%,-50%);width:24px;height:24px;border-radius:50%;background:var(--mark);color:#fff;font:700 13px/24px "Segoe UI",sans-serif;text-align:center;box-shadow:0 0 0 2px #fff;pointer-events:none}
+ol.legend{list-style:none;padding:0;counter-reset:n;display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:2px 18px}
+ol.legend li{counter-increment:n;position:relative;padding-left:30px}
+ol.legend li::before{content:counter(n);position:absolute;left:0;top:3px;width:21px;height:21px;border-radius:50%;background:var(--mark);color:#fff;font:700 12px/21px "Segoe UI",sans-serif;text-align:center}
+.cmd{margin:8px 0 14px}
+.cmd pre{margin:0;padding:12px 14px;background:var(--side);border:1px solid var(--line);border-radius:8px;white-space:pre-wrap;word-break:break-all;font:13.5px/1.6 Consolas,"Cascadia Mono",monospace;user-select:all}
+.cmd button{display:block;margin:0 0 4px auto;font:13px "Segoe UI","Microsoft JhengHei",sans-serif;padding:2px 14px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
+details{border:1px solid var(--line);border-radius:8px;padding:6px 14px;margin:8px 0}
+summary{cursor:pointer;font-weight:600}
+dialog{border:0;padding:0;margin:auto;max-width:98vw;max-height:96vh;background:var(--bg);border-radius:8px;overflow:auto}
+dialog::backdrop{background:rgba(0,0,0,.8)}
+dialog img{display:block;max-width:96vw;height:auto;cursor:zoom-out}
+dialog.full img{max-width:none}
+dialog .bar{position:sticky;top:0;left:0;display:flex;gap:8px;justify-content:flex-end;padding:6px;background:var(--side)}
+dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:3px 14px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
+@media (max-width:760px){
+ .layout{display:block}
+ nav{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:14px 10px}
+ nav ol{columns:2;column-gap:8px}
+ nav li{break-inside:avoid}
+ nav li.sub a{padding-left:16px}
+ main{padding:18px 14px 60px}
+ table{font-size:14px}
+ .pair{grid-template-columns:1fr}
+ .pin{width:15px;height:15px;font:700 9px/15px "Segoe UI",sans-serif;box-shadow:0 0 0 1px #fff}
+}
+@media print{
+ nav,.cmd button,dialog{display:none!important}
+ .layout{display:block}
+ main{max-width:none;padding:0}
+ figure,table,.cmd,.box,.how,ol.legend{break-inside:avoid}
+ h2,h3,h4{break-after:avoid}
+ .zoom{cursor:default}
+ .zoom img{max-height:120mm;width:100%;object-fit:contain}
+ .annot .zoom img{max-height:none}
+ details::details-content{display:block!important;content-visibility:visible!important}
+ *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav aria-label="目錄">
+<p class="brand">檔案總管 FM</p>
+<small>版本 1.3.0 安裝與使用說明</small>
+<input id="q" type="search" placeholder="搜尋說明" aria-label="搜尋說明" autocomplete="off">
+<div id="hits" aria-live="polite"></div>
+<ol>
+<li><a href="#new">這一版更新了什麼（1.3）</a></li>
+<li><a href="#install">1　安裝、升級、移除</a></li>
+<li class="sub"><a href="#upgrade">升級</a></li>
+<li class="sub"><a href="#remove">移除</a></li>
+<li><a href="#start">2　五分鐘上手</a></li>
+<li><a href="#look">3　看檔案</a></li>
+<li class="sub"><a href="#tabs">3.1 分頁與雙欄</a></li>
+<li class="sub"><a href="#view">3.2 檢視、排序、過濾</a></li>
+<li class="sub"><a href="#resize">3.3 拉寬側欄與預覽</a></li>
+<li class="sub"><a href="#preview">3.4 預覽</a></li>
+<li class="sub"><a href="#search">3.5 整台搜尋</a></li>
+<li><a href="#features">4　檔案操作</a></li>
+<li class="sub"><a href="#context">4.1 右鍵選單</a></li>
+<li class="sub"><a href="#copy">4.2 複製、搬移與衝突</a></li>
+<li class="sub"><a href="#dnd">4.3 拖放</a></li>
+<li class="sub"><a href="#rename">4.4 改名與批次改名</a></li>
+<li class="sub"><a href="#delete">4.5 刪除與復原</a></li>
+<li class="sub"><a href="#toolbox">4.6 檔案小工具</a></li>
+<li><a href="#pack">5　壓縮與光碟</a></li>
+<li class="sub"><a href="#archive">5.1 壓縮與解壓</a></li>
+<li class="sub"><a href="#iso">5.2 ISO 掛載與退出</a></li>
+<li><a href="#remote">6　遠端連線與上傳</a></li>
+<li class="sub"><a href="#remote-auto">自動判斷類型</a></li>
+<li class="sub"><a href="#direct">不能改名或刪除的伺服器</a></li>
+<li class="sub"><a href="#remote-edit">編輯、複製、刪除連線</a></li>
+<li class="sub"><a href="#identity">主機身分變了怎麼辦</a></li>
+<li class="sub"><a href="#synology">在 Synology NAS 上開 SFTP 或 FTPS</a></li>
+<li><a href="#download">7　下載</a></li>
+<li><a href="#nas">8　網路位置與 NAS</a></li>
+<li class="sub"><a href="#disconnect">中斷網路連線</a></li>
+<li><a href="#aiuse">9　給 AI 用</a></li>
+<li class="sub"><a href="#ai">9.1 打開 AI 連線</a></li>
+<li class="sub"><a href="#ai-remote">9.2 讓 AI 操作遠端連線</a></li>
+<li class="sub"><a href="#tools">9.3 接上你的 AI 工具</a></li>
+<li><a href="#keys">10　快速鍵</a></li>
+<li><a href="#limits">11　已知限制</a></li>
+<li><a href="#trouble">12　遇到問題</a></li>
+<li class="sub"><a href="#files">設定與紀錄檔在哪</a></li>
+<li><a href="#version">13　版本與授權</a></li>
+</ol>
+</nav>
+<main>
+<h1>檔案總管 FM 安裝與使用說明</h1>
+<p class="lead">版本 1.3.0。取代 Windows 檔案總管的檔案管理程式。圖片點一下可以放大。圖裡的檔案、主機與連線都是示範資料。</p>
+<h2 id="new">這一版更新了什麼（1.3）</h2>
+<h3>按空白鍵就能看更多種檔案</h3>
+<p>PDF、Word、Excel、PowerPoint（舊格式的 .doc、.xls、.ppt 也可以）、網頁、Markdown、CSV、文字檔，都能直接在右邊看，不用裝 Office。<a href="#preview">怎麼用</a></p>
+<!--shot:preview-pdf|右側預覽窗格顯示示範 PDF 的第一頁，上方有上一頁、下一頁|按空白鍵，右邊就看得到內容。-->
+<h3>AI 可以操作遠端連線，危險的動作先問你</h3>
+<p>AI 工具現在能幫你在遠端伺服器上列出、下載、上傳。要<b>改名、刪除、搬移、覆蓋</b>時，檔案總管會跳出確認視窗，你按了才做。<a href="#ai-remote">細節</a></p>
+<!--shot:ai-delete|確認視窗寫著 AI 要求永久刪除，列出要刪的項目與警告，預設按鈕是取消|AI 要求刪除：列出每一項，你按「永久刪除」才做。-->
+<h3>不能改名或刪除的伺服器也能上傳</h3>
+<p>有些帳號只准寫入、不准改名。這種伺服器現在改成直接用正式名稱上傳。<a href="#direct">細節</a></p>
+<!--shot:ai-upload|確認視窗寫著上傳方式是直接用正式名稱，並警告取代時會直接蓋掉原檔|取代前會先寫明：中途斷線原檔就不完整。-->
+<h3>網路位置可以中斷連線</h3>
+<p>側欄的網路位置按右鍵，有 <b class="ui">中斷連線</b>。<a href="#disconnect">細節</a></p>
+<!--shot:net-disconnect|側欄網路磁碟按右鍵出現開啟、在新分頁開啟、中斷連線|右鍵就能中斷。-->
+<h3>側欄與預覽可以拉寬</h3>
+<p>拖分隔線就能拉寬窄，雙按回到原本寬度。<a href="#resize">細節</a></p>
+<!--shot:resize|側欄被拉寬，旁邊是預覽窗格|側欄拉寬之後，長名稱看得完。-->
+<h3>工具列多了「說明」按鈕</h3>
+<p>最右邊的問號，或按 <kbd>F1</kbd>：使用說明、這一版更新了什麼、關於。</p>
+<!--shot:help|按下說明按鈕出現使用說明、這一版更新了什麼、關於|說明按鈕。-->
+<h3>檔案總管開著也能升級</h3>
+<p>直接執行新版安裝檔就好，不會把你開著的視窗關掉；關掉再開就是新版。要確認是不是新版，按說明 → <b class="ui">關於</b>。<a href="#upgrade">升級步驟</a></p>
+<!--shot:about|關於視窗顯示版本 1.3.0|關於：看得到版本號。-->
+<h2 id="install">1　安裝、升級、移除</h2>
+<ol>
+<li>先核對檔案：在安裝檔所在的資料夾開 PowerShell，打 <code>Get-FileHash .\檔案總管FM-1.3.0-x64.msi</code>，跟隨安裝檔附的 <code>發佈清單.txt</code> 比對，一樣才往下裝。</li>
+<li>點兩下 <code>檔案總管FM-1.3.0-x64.msi</code>。</li>
+<li>裝完後，開始功能表和桌面會有「檔案總管 FM」。</li>
+</ol>
+<ul>
+<li>不需要系統管理員。</li>
+<li>裝在 <code>%LOCALAPPDATA%\Programs\FileManagerFm\</code>。</li>
+</ul>
+<div class="box warn">
+<p><b>安裝檔沒有數位簽章，</b>Windows 認不出是誰做的，所以會跳出警告。核對過檔案再裝：</p>
+<ul>
+<li>出現「Windows 已保護您的電腦」（SmartScreen）：按 <b class="ui">其他資訊</b>，再按 <b class="ui">仍要執行</b>。</li>
+<li>出現「發行者：不明」的詢問：按 <b class="ui">是</b>。</li>
+<li>公司電腦跳出警告或被擋下：交給 IT 處理。</li>
+</ul>
+</div>
+<h3 id="upgrade">升級</h3>
+<p>從舊版直接執行 1.3.0 的安裝檔就好，不用先移除，設定、圖釘、分頁、遠端連線都會留著。檔案總管<b>開著也能裝</b>，不會被強制關掉；<b>全部關掉再開</b>，才會用到新版。裝舊版會被擋下。</p>
+<p>升級後如果舊的視窗某一列寫「請重新開啟檔案總管」，把視窗關掉再開就好。</p>
+<div class="box warn">在 1.2.0 用過 <b class="ui">精簡</b> 檢視、而且設定存過之後，如果又改裝回 1.1.1（要先移除新版），1.1.1 會讀不了設定檔：它改用預設值，原本的檔案改名成 <code>settings.broken-一串數字.json</code> 留著。</div>
+<h3 id="remove">移除</h3>
+<p>到 Windows 的 <b class="ui">設定 → 應用程式</b>，找「檔案總管 FM」解除安裝。</p>
+<p>你的設定會留著，位置是 <code>%LOCALAPPDATA%\FileManagerFm\</code>（設定、遠端連線清單、復原用的操作紀錄、搜尋用的檔名清單、下載清單）。想全部清掉，移除程式後把這個資料夾刪掉。</p>
+<p>勾過 <b class="ui">記住密碼</b> 的遠端連線，密碼存在 Windows 認證管理員，不在那個資料夾。移除前先在程式裡 <a href="#remote-edit">刪掉那些連線</a>，或到認證管理員刪掉名稱以 <code>FileManagerFm:net:</code> 開頭的項目。</p>
+<h2 id="start">2　五分鐘上手</h2>
+<figure class="shot">
+<div class="annot">
+<!--img:main|主畫面：上方是分頁與工具列，左邊是側欄，中間是檔案清單，底部是狀態列-->
+<span class="pin" style="left:11.5%;top:3.2%">1</span>
+<span class="pin" style="left:13.5%;top:40%">2</span>
+<span class="pin" style="left:44%;top:14%">3</span>
+<span class="pin" style="left:46%;top:66%">4</span>
+<span class="pin" style="left:66%;top:96%">5</span>
+<span class="pin" style="left:28%;top:14%">6</span>
+<span class="pin" style="left:61%;top:14%">7</span>
+<span class="pin" style="left:67%;top:14%">8</span>
+<span class="pin" style="left:79.5%;top:14%">9</span>
+<span class="pin" style="left:92%;top:14%">10</span>
+</div>
+<figcaption>主畫面各部分。</figcaption>
+</figure>
+<ol class="legend">
+<li><b>分頁</b>：一個分頁看一個地方。旁邊的 <b class="ui">+</b> 開新分頁。</li>
+<li><b>側欄</b>：常用位置、本機磁碟、網路位置、遠端連線。點一下就過去。</li>
+<li><b>路徑列</b>：點某一層就回到那裡。點空白處可以直接打路徑。</li>
+<li><b>清單</b>：目前資料夾的內容。點兩下開啟。</li>
+<li><b>狀態列</b>：項目數、選了幾個與大小；右邊切換詳細、精簡或縮圖。</li>
+<li><b>移動按鈕</b>：上一頁、下一頁、上一層、重新整理、新增資料夾、復原。</li>
+<li><b>圖釘</b>：把目前資料夾釘到常用位置，或取消。</li>
+<li><b>範圍</b>：<b class="ui">這個資料夾</b> 或 <b class="ui">整台電腦</b>。視窗比較窄時，按鈕寫成 <b class="ui">資料夾</b>、<b class="ui">整台</b>。</li>
+<li><b>過濾／搜尋框</b>。</li>
+<li><b>雙欄、下載、AI 連線、說明</b>四個按鈕（由左到右）。說明也可以按 <kbd>F1</kbd>。</li>
+</ol>
+<p><b>先試這幾件事：</b></p>
+<ol>
+<li>在左側點「下載」。</li>
+<li>點一個檔案，按 <kbd>空白鍵</kbd> 看<a href="#preview">預覽</a>。再按一次關掉。</li>
+<li>按 <kbd>Ctrl</kbd>+<kbd>T</kbd> 開新分頁，按 <kbd>F9</kbd> 變成兩欄。</li>
+<li>改個名字（<kbd>F2</kbd>），再按 <kbd>Ctrl</kbd>+<kbd>Z</kbd> 改回來。</li>
+</ol>
+<h2 id="look">3　看檔案</h2>
+<h3 id="tabs">3.1 分頁與雙欄</h3>
+<div class="how">
+<p><b>做什麼</b>同時開好幾個地方，或左右對照兩個資料夾。</p>
+<p><b>怎麼按</b><kbd>Ctrl</kbd>+<kbd>T</kbd> 開分頁，<kbd>F9</kbd> 雙欄。</p>
+</div>
+<ul>
+<li>新分頁 <kbd>Ctrl</kbd>+<kbd>T</kbd>，關分頁 <kbd>Ctrl</kbd>+<kbd>W</kbd>，切換 <kbd>Ctrl</kbd>+<kbd>Tab</kbd>（反向加 <kbd>Shift</kbd>）。</li>
+<li>用滑鼠中鍵點分頁可以關掉它；中鍵點資料夾或側欄項目，會開在新分頁。</li>
+<li>按 <kbd>F9</kbd> 或工具列的雙欄按鈕，左右各看一個資料夾。上面標藍的那一欄是「目前這欄」。</li>
+<li>雙欄時，右鍵選單多了 <b class="ui">複製到另一欄</b> 與 <b class="ui">搬移到另一欄</b>（另一欄是遠端時叫 <b class="ui">上傳到另一欄</b>）。</li>
+<li>側欄「常用位置」的釘選，滑鼠移上去可以 <b class="ui">往上移</b>、<b class="ui">往下移</b>、<b class="ui">取消釘選</b>。</li>
+</ul>
+<!--shot:dual|雙欄畫面，左右兩個資料夾並排|雙欄：左右各看一個資料夾。-->
+<h3 id="view">3.2 檢視、排序、過濾</h3>
+<div class="how">
+<p><b>做什麼</b>換清單的樣子、排順序、只看符合的。</p>
+<p><b>怎麼按</b>右下角的 <b class="ui">詳細</b>、<b class="ui">精簡</b>、<b class="ui">縮圖</b>；<kbd>Ctrl</kbd>+<kbd>F</kbd> 過濾。</p>
+</div>
+<ul>
+<li>右下角切 <b class="ui">詳細</b>、<b class="ui">精簡</b>（一列比較矮，看得到更多）或 <b class="ui">縮圖</b>。縮圖可選 <b class="ui">小</b>、<b class="ui">中</b>、<b class="ui">大</b>。</li>
+<li>深色或淺色跟著 Windows 的設定。</li>
+<li>側欄的磁碟下面有使用量長條。插拔隨身碟、記憶卡，或掛載 ISO 之後，側欄自己更新，不用按 <kbd>F5</kbd>。網路磁碟一時沒回應時，本機磁碟照常更新，網路那幾項先沿用上次的。</li>
+<li>視窗很窄時：分頁列可以左右捲動；雙欄加預覽放不下時，預覽先收起來，寬度夠了自己回來。收起時按<kbd>空白鍵</kbd>只會提示「拉寬看預覽」。</li>
+<li>點欄位標題 <b class="ui">名稱</b>、<b class="ui">修改日期</b>、<b class="ui">類型</b>、<b class="ui">大小</b> 排序，再點一次反過來。欄寬可以拖。</li>
+<li>隱藏檔用 <kbd>Ctrl</kbd>+<kbd>H</kbd> 顯示或收起。</li>
+<li>過濾：按 <kbd>Ctrl</kbd>+<kbd>F</kbd> 打字，清單只留下名字符合的。</li>
+<li>資料夾大小：按右鍵 → <b class="ui">工具 → 計算大小</b> 或 <b class="ui">工具 → 計算這裡所有資料夾的大小</b>。讀不到的部分會寫「至少」。</li>
+</ul>
+<!--shot:thumbs|縮圖檢視，照片以小圖顯示|縮圖檢視。-->
+<!--shot:filter|過濾框輸入 cargo 後，清單只剩兩個項目|過濾：狀態列會寫顯示幾個、總共幾個。-->
+<h3 id="resize">3.3 拉寬側欄與預覽</h3>
+<div class="how">
+<p><b>做什麼</b>名稱太長看不完、或預覽太窄時，把那一塊拉寬。</p>
+<p><b>怎麼按</b>拖側欄右邊、或預覽窗格左邊的分隔處（游標變成左右箭頭）。</p>
+</div>
+<ul>
+<li><b>雙按</b>分隔處回到原本的寬度。寬度會記住，下次打開還在。</li>
+<li>側欄名稱被截掉時，滑鼠停在上面會顯示完整名稱。</li>
+<li>視窗變小時會先讓出空間給清單，放大後回到你拉的寬度。</li>
+</ul>
+<!--shot:resize-preview|把預覽窗格往左拉寬後的畫面|預覽窗格拉寬之後。-->
+<h3 id="preview">3.4 預覽</h3>
+<div class="how">
+<p><b>做什麼</b>不用打開檔案就看得到內容。</p>
+<p><b>怎麼按</b>選一個檔案按 <kbd>空白鍵</kbd>，右邊出現預覽；<kbd>Esc</kbd> 或再按空白鍵關掉。</p>
+</div>
+<p>預覽開著時，用 <kbd>↑</kbd><kbd>↓</kbd> 換檔案。要用原本的程式打開：點兩下或按 <kbd>Enter</kbd>。</p>
+<table>
+<tr><th>檔案</th><th>看得到什麼</th></tr>
+<tr><td>圖片</td><td>縮放到窗格大小，寫出尺寸。</td></tr>
+<tr><td>文字、程式碼、記錄檔、Markdown（txt、md、log、json、xml、yaml、ini、sql、ps1、bat、py 等）</td><td>文字內容；Markdown 排好版。太大的只顯示開頭；記錄檔可按 <b class="ui">跳到結尾</b>、<b class="ui">開頭</b>。</td></tr>
+<tr><td>CSV、TSV</td><td>用表格顯示（最多 2000 列、30 欄）。</td></tr>
+<tr><td>PDF</td><td>一次看一頁，有 <b class="ui">上一頁</b>、<b class="ui">下一頁</b>；有密碼的只寫「這個 PDF 有密碼」。</td></tr>
+<tr><td>Word（docx、doc、dot）</td><td>標題、段落、清單、表格、圖片。版面跟 Word 不會一模一樣。很舊的 Word 6／95 只有文字。</td></tr>
+<tr><td>Excel（xlsx、xlsm、xls、xlsb）</td><td>表格，可以切換工作表；顯示存檔時算好的值（最多 2000 列、30 欄）。</td></tr>
+<tr><td>PowerPoint（pptx、ppt、pps、pot）</td><td>一張一張看，有 <b class="ui">上一張</b>、<b class="ui">下一張</b>。舊格式（ppt、pps、pot）只顯示文字；PowerPoint 95 以前的看不了。</td></tr>
+<tr><td>網頁（html、htm）</td><td>預設看網頁的樣子，可以切到 <b class="ui">原始碼</b>。不執行指令碼、不連網路，連結不會跳走。</td></tr>
+</table>
+<ul>
+<li>看不到的：影片、聲音、資料夾。</li>
+<li>不會啟動 Office，也不會執行文件裡的巨集。壞掉或讀不懂的檔案只讓那次預覽失敗，會寫原因。</li>
+<li>只在雲端的檔案（清單上有雲朵）不會為了預覽而下載；網路上超過 50 MB 的 PDF、Office、網頁要按 <b class="ui">載入預覽</b> 才讀；超過 256 MB 不預覽。</li>
+</ul>
+<h4>PDF</h4>
+<div class="pair">
+<!--shot:preview-pdf|PDF 預覽顯示第一頁與翻頁按鈕|翻頁看。-->
+<!--shot:preview-pdf-locked|有密碼的 PDF 只顯示提示|有密碼的 PDF。-->
+</div>
+<h4>Word、Excel、PowerPoint</h4>
+<div class="pair">
+<!--shot:preview-docx|Word 文件預覽顯示標題、清單、表格與圖片|Word（docx）。上方提醒：版面以 Word 為準。-->
+<!--shot:preview-doc|舊版 Word 文件預覽|舊格式 .doc 也看得到。-->
+<!--shot:preview-xlsx|Excel 預覽顯示表格與工作表按鈕|Excel，點上方按鈕切工作表。-->
+<!--shot:preview-xls|舊版 Excel 預覽|舊格式 .xls。-->
+<!--shot:preview-pptx|PowerPoint 預覽顯示第一張投影片|PowerPoint，一張一張看。-->
+<!--shot:preview-ppt|舊版 PowerPoint 預覽|舊格式 .ppt。-->
+</div>
+<h4>網頁</h4>
+<div class="pair">
+<!--shot:preview-html|網頁預覽顯示排版後的樣子，上方可切換原始碼|預設看網頁的樣子。-->
+<!--shot:preview-html-src|網頁切到原始碼顯示 HTML 標籤|按「原始碼」看文字。-->
+</div>
+<!--shot:preview-fake|副檔名是 xls 的檔案預覽寫著這個檔案其實是網頁|有些系統匯出的「試算表」其實是網頁，預覽會直接告訴你。-->
+<h4>文字類</h4>
+<div class="pair">
+<!--shot:preview-md|Markdown 預覽排版|Markdown。-->
+<!--shot:preview-csv-real|CSV 預覽用表格顯示|CSV。-->
+<!--shot:preview-txt|文字檔預覽|文字檔。-->
+</div>
+<h4>圖片與深色外觀</h4>
+<!--shot:preview-image-dark|深色外觀下的圖片預覽|圖片預覽。深色外觀跟著 Windows 設定。-->
+<!--shot:preview-pdf-dark|深色外觀下的 PDF 預覽|深色外觀下的 PDF。-->
+<h3 id="search">3.5 整台搜尋</h3>
+<div class="how">
+<p><b>做什麼</b>在整台電腦的硬碟裡找檔名。</p>
+<p><b>怎麼按</b>按 <b class="ui">整台電腦</b> 或 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>。</p>
+</div>
+<ul>
+<li>按 <b class="ui">整台電腦</b> 或 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>，打字就搜。</li>
+<li>第一次用會先掃一遍本機硬碟的檔名。掃的時候就能搜，只是還不完整。</li>
+<li>只找本機硬碟（NTFS、ReFS）的<b>檔名</b>，不找檔案內容，不找 NAS。</li>
+<li>空格表示「都要有」。不分大小寫。可以用 <code>*</code> 和 <code>?</code>。字裡有 <code>\</code> 的，會比對整條路徑。</li>
+<li>最多列 1000 個。結果右鍵可以 <b class="ui">開啟</b>、<b class="ui">開啟所在資料夾</b>、<b class="ui">複製</b>、<b class="ui">複製路徑</b>。要改名或刪除，先開啟所在資料夾。</li>
+<li><kbd>Esc</kbd> 回到原本的資料夾。</li>
+</ul>
+<!--shot:search|整台電腦搜尋「報」，列出名稱與所在資料夾|搜尋結果。上方的提示表示清單還在建立中。-->
+<h2 id="features">4　檔案操作</h2>
+<h3 id="context">4.1 右鍵選單</h3>
+<ul>
+<li>在檔案上按右鍵。最上面一排是 <b class="ui">剪下</b>、<b class="ui">複製</b>、<b class="ui">改名</b>、<b class="ui">刪除</b>（丟到資源回收筒）。</li>
+<li>下面是常用的項目：開啟、用其他程式開啟、以系統管理員身分執行（程式檔）、壓縮與解壓、在終端機開啟、開新視窗、釘選到側欄等。</li>
+<li>有箭頭的項目滑上去會展開：<b class="ui">解壓縮到</b>、<b class="ui">工具</b>、<b class="ui">傳送到</b>、<b class="ui">顯示其他選項</b>、<b class="ui">複製路徑</b>。項目多的時候，壓縮也會收成 <b class="ui">壓縮</b> 子選單。</li>
+<li><b class="ui">傳送到</b> 是 Windows「傳送到」清單；<b class="ui">複製路徑</b> 可以選完整路徑、檔名、不含副檔名。</li>
+<li>在空白處按右鍵：貼上、新增資料夾、在終端機開啟、工具、顯示其他選項、複製路徑、內容。</li>
+<li>鍵盤也能用：上下移動，<kbd>→</kbd> 展開，<kbd>←</kbd> 或 <kbd>Esc</kbd> 回上一層，<kbd>Enter</kbd> 執行。</li>
+<li>遠端資料夾和搜尋結果的選單比較短。</li>
+</ul>
+<!--shot:menu|右鍵選單：最上面是剪下、複製、改名、刪除，下面是開啟、壓縮、工具等項目|右鍵選單（雙欄時）。-->
+<!--shot:archive-light-menu|右鍵選單的解壓縮到子選單展開|展開「解壓縮到」。-->
+<h4 id="others">顯示其他選項（其他程式的右鍵項目）</h4>
+<p>壓縮軟體、雲端硬碟、防毒這些程式加在 Windows 右鍵裡的項目，都在這裡。</p>
+<ul>
+<li>滑到 <b class="ui">顯示其他選項</b> 才去讀，寫「讀取中…」。第一次大約要一秒。</li>
+<li>出現「其他程式沒有回應」或「某個程式的右鍵外掛當掉了」，按 <b class="ui">重試</b>。檔案總管本身不受影響。</li>
+<li>按住 <kbd>Shift</kbd> 再按右鍵，會多列出 Windows 的「延伸」項目。</li>
+<li>搜尋結果和遠端資料夾沒有這一項。</li>
+</ul>
+<!--shot:others-light-menu|顯示其他選項子選單列出其他程式的項目|圖裡是示範用的假項目，你的電腦上看到的是自己裝的程式。-->
+<h3 id="copy">4.2 複製、搬移與衝突</h3>
+<div class="how">
+<p><b>做什麼</b>把檔案複製或搬到別的地方，同名時先問你。</p>
+<p><b>怎麼按</b><kbd>Ctrl</kbd>+<kbd>C</kbd>／<kbd>X</kbd>／<kbd>V</kbd>，或拖放。</p>
+</div>
+<ul>
+<li><kbd>Ctrl</kbd>+<kbd>C</kbd> 複製、<kbd>Ctrl</kbd>+<kbd>X</kbd> 剪下、<kbd>Ctrl</kbd>+<kbd>V</kbd> 貼上，也可以用右鍵選單。剪貼簿跟 Windows 檔案總管相通。</li>
+<li>多選：<kbd>Ctrl</kbd>+點一下加選，<kbd>Shift</kbd>+點一下選一段，<kbd>Ctrl</kbd>+<kbd>A</kbd> 全選。</li>
+<li>也可以直接<a href="#dnd">拖放</a>。</li>
+<li>超過 1 秒的工作會在下方顯示進度，可以 <b class="ui">取消</b>。做完的保留，正在做的那個不會留下半個檔。</li>
+<li>同一個資料夾裡複製，會叫「名稱 - 複製」。</li>
+</ul>
+<p>目的地已經有同名的，會先問你。每一項可以選：</p>
+<table>
+<tr><th>選項</th><th>結果</th></tr>
+<tr><td><b class="ui">略過</b>（預設）</td><td>這一個不動。</td></tr>
+<tr><td><b class="ui">兩個都留</b></td><td>新的改名放進去。</td></tr>
+<tr><td><b class="ui">取代</b></td><td>舊的進資源回收筒。資料夾是整個換掉，不合併。網路位置不能取代。</td></tr>
+</table>
+<p>解壓縮遇到同名時不一樣：資料夾會<b>合併</b>，只換掉同名的檔案（見<a href="#archive">壓縮與解壓</a>）。</p>
+<p>上面的 <b class="ui">全部套用</b> 可以一次選完，再按 <b class="ui">繼續</b>。</p>
+<!--shot:conflict|對話框：有 2 個同名的項目，可選略過、兩個都留、取代|同名衝突。-->
+<p>有些項目本來就不能做（例如把資料夾放進自己裡面），會先列出原因，問其他的要不要繼續。</p>
+<!--shot:blocked|對話框：有些項目不能處理，其他 8 個要繼續嗎|有些不能處理時。-->
+<h3 id="dnd">4.3 拖放</h3>
+<p>按住清單裡的項目移動一點點（5 像素以上）就開始拖，多選會一起拖。游標旁邊會寫「放下去會做什麼」，例如「搬移 3 個項目到 備份」。放開滑鼠才動手。</p>
+<table>
+<tr><th>情況</th><th>沒按任何鍵</th><th>按住 <kbd>Ctrl</kbd></th><th>按住 <kbd>Shift</kbd></th></tr>
+<tr><td>同一顆磁碟</td><td>搬移</td><td>複製</td><td>搬移</td></tr>
+<tr><td>不同磁碟</td><td>複製</td><td>複製</td><td>搬移</td></tr>
+<tr><td>來源或目的地是 NAS、網路磁碟</td><td colspan="3">只能複製</td></tr>
+<tr><td>整台電腦搜尋結果拖出來</td><td colspan="3">只能複製</td></tr>
+<tr><td>本機到遠端、遠端到本機</td><td colspan="3">上傳、下載（都是複製）</td></tr>
+<tr><td>同一台遠端主機裡</td><td colspan="3">只能搬移（主機內不能複製）</td></tr>
+<tr><td>兩台遠端主機之間</td><td colspan="3">不能放</td></tr>
+</table>
+<p><b>可以放的地方：</b></p>
+<ul>
+<li>另一欄的空白處。</li>
+<li>清單裡的資料夾。</li>
+<li>側欄的常用位置、磁碟；拖到遠端連線上是上傳到它的起始位置（必須正在連線中；中斷了或重開程式後要先點它連上）。</li>
+<li>分頁：停大約 0.7 秒會切過去，再放到清單裡。</li>
+<li>停在清單上下邊緣會自動捲動。</li>
+</ul>
+<p><b>取消：</b>拖到一半按 <kbd>Esc</kbd>。放回原來的資料夾、放到自己底下：不能放，什麼都不會發生。</p>
+<p><b>不能和別的程式互拖</b>（例如拖到桌面、拖進 Windows 檔案總管或 Office）。要的話用 <kbd>Ctrl</kbd>+<kbd>C</kbd>／<kbd>V</kbd>（本機檔案的剪貼簿跟 Windows 相通）。</p>
+<p>本機的拖放和右鍵動作走同一套檢查：同名會先問，可以 <kbd>Ctrl</kbd>+<kbd>Z</kbd> 復原。遠端的上傳、下載、搬移沒有復原。</p>
+<!--shot:drag-local|拖著檔案到右欄，游標旁寫著搬移 1 個項目到 目的地|本機拖放：游標旁的字先告訴你會做什麼。-->
+<h3 id="rename">4.4 改名與批次改名</h3>
+<div class="how">
+<p><b>做什麼</b>改一個或一批檔名。</p>
+<p><b>怎麼按</b>選好按 <kbd>F2</kbd>。</p>
+</div>
+<ul>
+<li>選一個檔案按 <kbd>F2</kbd>，直接在清單上改。<kbd>Enter</kbd> 確定，<kbd>Esc</kbd> 取消。</li>
+<li>改到副檔名時會問 <b class="ui">改副檔名？</b>，按 <b class="ui">回去修改</b> 或 <b class="ui">確定要改</b>。</li>
+</ul>
+<!--shot:rename|清單中的檔名變成可以輸入的框|原地改名。-->
+<p>選 2 個以上按 <kbd>F2</kbd> 就是批次改名，有三種做法：</p>
+<ul>
+<li><b class="ui">取代文字</b>：<b class="ui">要找的字</b> 換成 <b class="ui">換成</b> 的字。</li>
+<li><b class="ui">加在前面或後面</b>：<b class="ui">前面加</b>、<b class="ui">後面加</b>。</li>
+<li><b class="ui">編號</b>：<b class="ui">新名稱</b>、<b class="ui">起始號碼</b>、<b class="ui">位數</b>。</li>
+</ul>
+<p>預設勾選 <b class="ui">只改主檔名（副檔名不動）</b>。下面先列出改前改後，看過再按 <b class="ui">確定</b>。</p>
+<!--shot:batch|批次改名視窗，把簡報換成提案，下方列出改名前後對照|批次改名：確定前先看對照表。-->
+<h3 id="delete">4.5 刪除與復原</h3>
+<div class="how">
+<p><b>做什麼</b>丟到資源回收筒，做錯可以復原。</p>
+<p><b>怎麼按</b><kbd>Delete</kbd> 刪除，<kbd>Ctrl</kbd>+<kbd>Z</kbd> 復原。</p>
+</div>
+<ul>
+<li>按 <kbd>Delete</kbd>（或右鍵選單最上面一排的 <b class="ui">刪除</b>）。下方會出現提示，可以直接按 <b class="ui">復原</b>。</li>
+<li><b>本機沒有永久刪除；遠端刪除救不回來。</b>在本機按 <kbd>Shift</kbd>+<kbd>Delete</kbd> 只會告訴你不做；在遠端資料夾會先問你，再永久刪除。</li>
+<li>資源回收筒收不下的情況，程式會拒絕、不動原檔：網路位置、沒有回收筒的磁碟、回收筒設成直接刪除、路徑超過 260 字、超過回收筒容量（或容量查不出來且超過 1 GB）。</li>
+<li>如果回收筒快滿、舊的東西會被清掉，會先提醒。</li>
+</ul>
+<!--shot:toast|下方提示：已丟到資源回收筒 1 個，旁邊有復原按鈕|刪除後可以立刻復原。-->
+<p>沒做成的會留在畫面下方寫原因；不確定有沒有做完的也會直說，請自己看一下兩邊。</p>
+<!--shot:report|下方兩個提醒框：一個檔案正在使用沒有動，一個不確定有沒有做完|沒做成、不確定時的提醒。-->
+<p><b><kbd>Ctrl</kbd>+<kbd>Z</kbd> 能復原什麼</b>（只限這次開程式之後、最近 20 個動作；AI 做的另外算）：</p>
+<table>
+<tr><th>動作</th><th>復原的結果</th></tr>
+<tr><td>新增資料夾</td><td>移除它（裡面已經有東西就不做）</td></tr>
+<tr><td>改名、搬移</td><td>改回原名、搬回原處</td></tr>
+<tr><td>丟到資源回收筒</td><td>從回收筒拿回來</td></tr>
+<tr><td>複製</td><td>把複製出來的那份丟進回收筒</td></tr>
+<tr><td>取代</td><td>換回舊的</td></tr>
+<tr><td>解壓縮、壓縮、轉檔等產生的新檔</td><td>把新產生的丟進回收筒</td></tr>
+</table>
+<p>AI 做的動作不在 <kbd>Ctrl</kbd>+<kbd>Z</kbd> 裡；要復原，按完成提示上的 <b class="ui">復原</b>。</p>
+<p><b>不能復原：</b>關掉程式之前的動作；第 21 個以前的；下載；複製出來的檔案後來被改過；複製到 NAS 的東西；原位置已經被別的東西占走，或認不出是同一個檔案。遇到這些，程式會拒絕，不會硬做。</p>
+<h3 id="toolbox">4.6 檔案小工具</h3>
+<p>右鍵 → <b class="ui">工具</b>。只列出目前選到的東西能用的。會產生新檔的工具都另存，原檔不動。</p>
+<!--shot:tools-light-menu|右鍵選單的工具子選單|工具子選單。-->
+<h4>找重複檔案</h4>
+<ol>
+<li>在資料夾上（或空白處）按右鍵 → <b class="ui">工具 → 找重複檔案</b>。</li>
+<li>結果一組一組列出內容完全相同的檔案，<b>預設都不勾</b>。可以按 <b class="ui">勾選每組較新的</b>。</li>
+<li>按 <b class="ui">丟到資源回收筒</b>。整組都勾的話那份內容一個都不剩，視窗會提醒。掃描之後改過的檔案不會動。</li>
+</ol>
+<!--shot:tools-light-duplicates|找重複檔案的結果|重複檔案。-->
+<h4>比較兩邊資料夾</h4>
+<p>開雙欄（<kbd>F9</kbd>），兩邊各開一個資料夾，右鍵 → <b class="ui">工具 → 比較兩邊資料夾</b>。分成只在左、只在右、內容不同、相同。勾選後按 <b class="ui">← 複製到左邊</b> 或 <b class="ui">複製到右邊 →</b>。不勾 <b class="ui">比對內容</b> 時只比大小與修改時間。</p>
+<!--shot:tools-light-compare|比較兩邊資料夾的視窗|資料夾比較。-->
+<h4>比對這兩個檔案（文字差異）</h4>
+<p>選兩個檔案 → <b class="ui">工具 → 比對這兩個檔案</b>。文字檔會逐行列出不同處，用 <b class="ui">↑ 上一處</b>、<b class="ui">↓ 下一處</b> 跳。不是文字檔或太大時，只告訴你一不一樣。</p>
+<!--shot:tools-light-diff|兩個文字檔的差異|文字差異。-->
+<h4>圖片轉檔、縮放、旋轉</h4>
+<p>選一張或多張圖片 → <b class="ui">工具 → 圖片轉檔、縮放、旋轉…</b>。可以換格式、改大小、旋轉翻轉。手機照片會照拍攝方向擺正。動畫 GIF 只轉第一格。</p>
+<!--shot:tools-light-images|圖片轉檔縮放旋轉的視窗|圖片工具。-->
+<h4>文字編碼轉換</h4>
+<p>舊檔案打開是亂碼時：<b class="ui">工具 → 文字編碼轉換…</b>，看下面的預覽對不對，選 <b class="ui">轉成</b>（通常是 UTF-8），按 <b class="ui">另存新檔</b>。有字寫不出來時按鈕會變成 <b class="ui">仍然另存</b>。</p>
+<!--shot:tools-light-encode|文字編碼轉換視窗與預覽|編碼轉換。-->
+<h4>分割與合併</h4>
+<ul>
+<li><b class="ui">分割…</b>：大檔切成幾片（名稱.001、.002…），另外產生一個 <code>.sha256</code> 核對檔。</li>
+<li><b class="ui">合併…</b>：在任一片上按右鍵。中間缺片就不能合併。</li>
+<li>有 <code>.sha256</code> 會核對，不符就不留下檔案。</li>
+<li><b>旁邊沒有 <code>.sha256</code> 時，沒辦法知道最後面有沒有少片，結果會標「沒有核對」。</b>請自己確認片數和打開檔案看看。</li>
+<li>分割片全部寫完才會改成正式名稱；分割失敗或取消不會留下分割片。斷線之類清不掉的檔案會在結果裡列出來，請自己刪掉。<code>.sha256</code> 在那裡但讀不到（權限、斷線）時不會合併。</li>
+</ul>
+<!--shot:tools-light-split|分割檔案的視窗|分割。-->
+<!--shot:tools-light-join|合併分割檔的視窗|合併。-->
+<h4>Git 狀態</h4>
+<p>開 Git 專案資料夾時，狀態列寫分支和改了幾個，清單上標出哪些改過、新增或沒追蹤。只看，不會改任何東西。</p>
+<!--shot:tools-light-git|清單上有 Git 標記，狀態列顯示分支|Git 狀態。-->
+<h4>其他</h4>
+<ul>
+<li><b class="ui">SHA-256</b>：算出檔案指紋，可以貼上別人給的值比對。</li>
+<li><b class="ui">誰占用這個檔案</b>：刪不掉、改不了名時用。只列出程式，不會關掉它們；系統或別人帳號的程式可能看不到。</li>
+<li><b class="ui">設成桌布</b>、<b class="ui">建立捷徑</b>、<b class="ui">計算大小</b>。</li>
+</ul>
+<h2 id="pack">5　壓縮與光碟</h2>
+<h3 id="archive">5.1 壓縮與解壓</h3>
+<div class="how">
+<p><b>做什麼</b>不用另外裝壓縮軟體。</p>
+<p><b>怎麼按</b>在檔案上按右鍵 → <b class="ui">解壓縮</b> 或 <b class="ui">壓縮…</b>。</p>
+</div>
+<p>能解：ZIP、7z、RAR、TAR 系列（含 .tar.gz）、GZ、BZ2、XZ、ZST、ISO。能壓：ZIP、7z、TAR.GZ；電腦有裝 WinRAR 才能壓 RAR。</p>
+<h4>解壓縮</h4>
+<ol>
+<li>在壓縮檔上按右鍵。</li>
+<li>按 <b class="ui">解壓縮</b>：裡面只有一個檔案或資料夾就直接放在旁邊；有很多個就先包一個和壓縮檔同名的資料夾。</li>
+<li>想自己選地方，滑到 <b class="ui">解壓縮到</b>：<b class="ui">到這裡</b>、<b class="ui">到「名稱」資料夾</b>、<b class="ui">到另一欄</b>、<b class="ui">選擇位置…</b>。</li>
+</ol>
+<!--shot:archive-light-where|解壓縮到指定資料夾的視窗|選擇位置。-->
+<ul>
+<li>下面會顯示進度，可以取消。解完可以按 <b class="ui">復原</b>。</li>
+<li>遇到同名：<b class="ui">略過</b>、<b class="ui">兩個都留</b>、<b class="ui">取代</b>。取代時舊檔進資源回收筒；資料夾是合併，只換同名檔。</li>
+<li>取代到一半按取消：已經取代的保持新的（可以復原），還沒做到的不動。結果會寫取代了幾個、幾個沒有取代。</li>
+<li>網路下載的壓縮檔，解出來的檔案仍然標記「來自網際網路」。</li>
+<li>解開後超過 1 GB 而且超過壓縮檔的 100 倍，或超過 10 萬個項目，會先問 <b class="ui">要繼續解壓縮嗎？</b></li>
+<li>名稱有問題（例如想跳出目的資料夾）或連結類的項目不解，會列出原因。</li>
+<li>遠端主機上的壓縮檔要先下載再解。</li>
+</ul>
+<!--shot:archive-light-conflict|解壓縮遇到同名檔案的視窗|解壓縮時遇到同名。-->
+<!--shot:archive-light-report|解壓縮完成後的提示與結果|解完的結果。-->
+<h4>一次解很多個（批次解壓）</h4>
+<p>選好幾個壓縮檔，右鍵按 <b class="ui">各自解壓縮</b>。一個接一個解。有密碼時，程式會先拿上一次成功的密碼試。</p>
+<h4>有密碼的壓縮檔</h4>
+<p>會跳出 <b class="ui">輸入密碼</b>。打錯會寫「密碼不對，請再試一次。」。密碼只在這次使用，不會存起來。</p>
+<!--shot:archive-light-password|輸入壓縮檔密碼的視窗，寫著密碼不對|輸入密碼。-->
+<h4>只看裡面有什麼</h4>
+<ol>
+<li>右鍵 <b class="ui">解壓縮到 → 看內容</b>。</li>
+<li>可以進資料夾、打字過濾。檔名是亂碼時換 <b class="ui">檔名編碼</b>（舊壓縮檔才有這一格）。</li>
+<li>選幾個（<kbd>空白鍵</kbd>、<kbd>Ctrl</kbd>+點一下、<kbd>Shift</kbd>+點一下），按 <b class="ui">解壓縮選取的項目</b>。</li>
+</ol>
+<!--shot:archive-light-browse|看內容視窗列出壓縮檔裡的項目|看內容。-->
+<h4>壓縮</h4>
+<ul>
+<li>最快：選好檔案，右鍵按 <b class="ui">壓縮成「名稱.zip」</b>。</li>
+<li>要選格式或設密碼：按 <b class="ui">壓縮…</b>。可選 <b class="ui">格式</b>、<b class="ui">檔名</b>、<b class="ui">位置</b>、<b class="ui">壓縮程度</b>（快、標準、最小）、<b class="ui">密碼</b>。</li>
+<li>只有 ZIP 和 7z 能設密碼。有密碼的 ZIP，Windows 內建的功能可能打不開。</li>
+<li>同名不會蓋掉舊檔，會取名「名稱 (2).zip」。捷徑式連結不會壓進去。</li>
+</ul>
+<!--shot:archive-light-pack|壓縮視窗：格式、檔名、位置、壓縮程度、密碼|壓縮視窗。-->
+<h3 id="iso">5.2 ISO 掛載與退出</h3>
+<ul>
+<li>在 .iso 上按右鍵 → <b class="ui">掛載</b>。側欄和「本機」會多一台光碟機，裡面是唯讀的。</li>
+<li>看完在 .iso 或那台光碟機上按右鍵 → <b class="ui">退出</b>。還有檔案開著時退不出來。</li>
+<li>關掉檔案總管，掛著的光碟還在。</li>
+<li>不想掛載，也可以按 <b class="ui">解開到「名稱」資料夾</b>。有些光碟（UDF 2.50 之類）解不開，程式會請你改用掛載。</li>
+</ul>
+<!--shot:archive-light-menu-iso|ISO 檔的右鍵選單有掛載|ISO 的右鍵選單。-->
+<!--shot:archive-light-mounted|掛載後側欄多出一台光碟機|掛載之後。-->
+<h2 id="remote">6　遠端連線與上傳</h2>
+<p>連到別台主機的檔案（SFTP、FTPS、FTP）。遠端資料夾就是一般分頁：可以雙欄、排序、過濾、釘選。圖裡的主機名稱都是示範用的。</p>
+<h3>新增連線</h3>
+<ol>
+<li>在側欄「遠端連線」按 <b class="ui">新增連線</b>。</li>
+<li>填 <b class="ui">名稱</b>、<b class="ui">主機</b>、<b class="ui">帳號</b>。主機只填名稱或 IP，不要打 <code>sftp://</code>。<b class="ui">類型</b> 留在 <b class="ui">自動</b>、<b class="ui">埠</b> 空著就好；知道是哪一種的話也可以自己選。</li>
+<li><b class="ui">自動</b> 與 <b class="ui">SFTP</b> 可以選 <b class="ui">登入方式</b>：<b class="ui">密碼</b>、<b class="ui">金鑰檔</b>（OpenSSH、PEM、PuTTY 的 PPK）或 <b class="ui">Windows 的 SSH 代理程式</b>。</li>
+<li><b class="ui">開啟位置</b> 是連上後開的資料夾（用 <code>/</code> 開頭）；不填就開伺服器給的位置。</li>
+<li>按 <b class="ui">儲存</b>。之後點一下側欄就連，中鍵點會開在新分頁。</li>
+</ol>
+<table>
+<tr><th>類型</th><th>什麼時候用</th></tr>
+<tr><td><b class="ui">自動</b>（預設，埠不填）</td><td>不確定主機開的是哪一種時。</td></tr>
+<tr><td><b class="ui">SFTP</b>（埠 22）</td><td>NAS、Linux 主機有開 SSH 或 SFTP 時。<b>優先用它。</b></td></tr>
+<tr><td><b class="ui">FTPS</b>（埠 21）</td><td>主機只提供 FTP，但有開 SSL/TLS 加密時。NAS 上最常見的 FTPS 是這一種。</td></tr>
+<tr><td><b class="ui">FTPS（990）</b></td><td>管理者說是「隱含式」FTPS、或指定埠 990 時。</td></tr>
+<tr><td><b class="ui">FTP</b>（埠 21）</td><td>真的沒別的辦法才用。<b>沒有加密。</b></td></tr>
+</table>
+<p>家裡的 NAS 建議用 SFTP 或 FTPS（怎麼開見<a href="#synology">下面</a>）。</p>
+<!--shot:remote-new|新增連線視窗：名稱、類型、主機、埠、帳號、登入方式、開啟位置|新增連線。密碼不在這裡填，連線時才問。-->
+<h3 id="remote-auto">自動判斷類型</h3>
+<p>按下側欄的連線時，程式先看主機開了什麼，<b>這一步不送帳號、密碼、金鑰</b>。認出來就把類型與埠存進連線設定，之後直接連、不再判斷；打開 <b class="ui">編輯</b> 看到的就是認出來的類型。想重新判斷就再選一次 <b class="ui">自動</b> 後儲存。</p>
+<ul>
+<li>埠不填：依序試 SFTP（22）、FTPS（21）、FTPS（990），加密的都沒有才會考慮一般 FTP。有填埠就只試那一個。</li>
+<li>只找得到沒有加密的 FTP 時，會先問 <b class="ui">這台只有沒有加密的 FTP</b>。有填埠時標題是 <b class="ui">這個埠只有沒有加密的 FTP</b>。按 <b class="ui">還是要用</b> 才會連；<b class="ui">取消</b>（預設）就不連，類型仍是 <b class="ui">自動</b>。</li>
+<li>只有伺服器明確說不支援加密才算沒有加密。斷線、太久沒回應、回的內容看不懂，都會停下來說明原因。</li>
+<li>認出來是加密連線的主機，以後不加密了會被擋下，不會自動改成不加密。</li>
+<li>用金鑰檔或 SSH 代理程式登入時只接受 SFTP。</li>
+<li>埠沒填、主機開了 SSH 卻沒開 SFTP（NAS 常見）：接著找 FTPS，指紋與憑證重新確認、密碼重新打一次。打密碼之後就取消的話，類型會停在 SFTP，把類型改回 <b class="ui">自動</b> 或直接選 <b class="ui">FTPS</b> 即可。</li>
+<li>主機完全沒回應的埠要等幾秒到二十秒左右；FTPS 開在 990 以外的埠，第一次大約要等 10 秒。等的時候可以按側欄那個連線的 <b class="ui">中斷連線</b> 取消。</li>
+</ul>
+<div class="box warn"><b>一般 FTP 沒有加密</b>：密碼和檔案內容在路上都看得到。手動選 FTP 的話要自己勾 <b class="ui">我知道，還是要用</b>，否則不能儲存。能用 SFTP 或 FTPS 就不要用它。</div>
+<!--shot:remote-ftp|選 FTP 時出現沒有加密的警告框和勾選項目|選 FTP 時的警告。-->
+<p><b class="ui">進階</b> 裡還有：<b class="ui">檔名編碼</b>（預設 <b class="ui">UTF-8</b>；舊主機的中文檔名變亂碼時改 <b class="ui">Big5</b> 或 <b class="ui">GBK</b>）、FTPS 的 <b class="ui">TLS 版本</b>（有些伺服器需要 1.2，程式會自動改成 <b class="ui">只用 1.2</b>；選 <b class="ui">自動</b> 可改回）、記住的主機身分。</p>
+<h3>第一次連線：確認主機身分</h3>
+<p>第一次連一台 SFTP 主機，或 FTPS 主機的憑證不受 Windows 信任（NAS 常見的自簽憑證），程式會顯示<b>指紋</b>請你確認一次。指紋是這台主機的「身分證號碼」：一樣代表你連到的是真的那台，不一樣可能有人在中間冒充。<b>沒核對過就不要按信任。</b>按 <b class="ui">取消</b> 不會送出密碼。</p>
+<ul>
+<li><b>SFTP：</b>請主機的管理者（或你自己在主機上）執行下面這行，比對同一種金鑰類型那一行的 <code>SHA256:…</code>。畫面寫 <code>ssh-ed25519</code> 就看 ed25519 那個檔。
+<div class="cmd"><pre>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</pre></div></li>
+<li><b>FTPS：</b>畫面的指紋是一串兩位一組、用冒號分開的十六進位字。跟主機上那張憑證的 SHA-256 指紋比對（向管理者要，或在 NAS 的管理頁面查看憑證）。如果連不到這些資訊，只在你確定是在自己家裡的網路、而且主機位址沒打錯時才接受。</li>
+<li>你的 <code>known_hosts</code> 裡有同一把 SFTP 金鑰時，畫面會說「已經有同一把」。</li>
+</ul>
+<!--shot:remote-hostkey|要信任這台主機嗎，顯示主機、金鑰類型與 SHA-256 指紋|SFTP 第一次連線：核對指紋。預設是取消。-->
+<!--shot:remote-cert|要信任這張憑證嗎，顯示發給、發行者、有效期間與指紋|FTPS 自簽憑證：同樣要核對。-->
+<h3>密碼與「記住密碼」</h3>
+<ul>
+<li>連線時才問密碼（或金鑰通行碼）。勾 <b class="ui">記住密碼</b>，登入成功後才存進 <b>Windows 認證管理員</b>；下次不用再打。沒勾就每次問。</li>
+<li>兩步驟驗證碼每次都會問，不能記住。</li>
+<li>老實說：同一個 Windows 帳號底下的其他程式，理論上讀得到認證管理員裡的東西。不放心就不要勾。</li>
+<li>要刪掉存的密碼，到連線的 <b class="ui">編輯</b> 視窗按 <b class="ui">清除記住的密碼</b>。刪掉連線時，密碼也會一起刪。</li>
+<li>密碼不會寫進設定檔、紀錄或錯誤訊息。</li>
+</ul>
+<!--shot:remote-password|輸入密碼的視窗，有記住密碼勾選|連線時問密碼。-->
+<h3>瀏覽、上傳、下載</h3>
+<p>左邊開本機資料夾、右邊點遠端連線（按 <kbd>F9</kbd> 開雙欄），傳檔有三種做法：</p>
+<ol>
+<li><b>拖放：</b>從一欄拖到另一欄、資料夾，或拖到側欄的遠端連線。</li>
+<li><b>右鍵：</b>本機欄的 <b class="ui">上傳到另一欄</b>、遠端欄的 <b class="ui">下載到另一欄</b>（另一欄要是本機資料夾）。遠端欄另有 <b class="ui">下載到「下載」資料夾</b>。</li>
+<li><b><kbd>Ctrl</kbd>+<kbd>C</kbd> 再 <kbd>Ctrl</kbd>+<kbd>V</kbd>：</b>在本機複製、貼到遠端是上傳；在遠端複製、貼到本機是下載。遠端項目的剪貼只記在這個程式裡，不會貼到別的程式。</li>
+</ol>
+<p>在遠端檔案上點兩下（或按 <kbd>Enter</kbd>）不會直接打開，會先問 <b class="ui">要下載嗎？</b>，下載到「下載」資料夾，不自動開啟。本機「剪下」再貼到遠端是上傳，本機檔案不會被搬走。</p>
+<!--shot:remote-dual|左欄本機資料夾，右欄遠端資料夾|雙欄：左邊本機、右邊遠端。-->
+<!--shot:remote-drag|把本機檔案拖到右欄，游標旁寫上傳 1 個項目到 demo|拖過去就是上傳。-->
+<!--shot:remote-menu|遠端檔案的右鍵選單：開啟、剪下、複製、貼上、下載到下載資料夾、改名、永久刪除等|遠端項目的右鍵選單。-->
+<p>傳輸會出現在下方：進度、速度、剩餘時間、<b class="ui">取消</b>。同時傳 2 個檔案（SFTP 傳很多 1 MB 以下的小檔時，同時最多 8 個）。</p>
+<!--shot:remote-progress|下方顯示下載進度、速度、剩餘時間與取消|傳輸中。-->
+<p>同名會先問：<b class="ui">略過</b>（預設）、<b class="ui">兩個都留</b>、<b class="ui">取代</b>。<b>上傳選「取代」，遠端原本的檔案會消失、不能復原</b>；下載選「取代」，電腦裡舊的進資源回收筒。資料夾不能取代。只有一個例外：同一個資料夾上次上傳沒傳完，再傳到同一個地方會併進去接著傳，大小和修改時間一樣的檔案當作已經傳好。</p>
+<!--shot:remote-conflict|有 1 個同名的項目：略過、兩個都留、取代|下載時遇到同名。-->
+<p>下載時，Windows 不能用的檔名（例如 <code>CON</code>、含 <code>:</code>）或只差大小寫的同名，會先列出會改成什麼名稱，看過按 <b class="ui">繼續</b>。</p>
+<h3 id="direct">不能改名或刪除的伺服器</h3>
+<p>平常上傳先寫一個暫存名稱，大小對了才改成正式名稱。有些伺服器的帳號只准寫入、不准改名或刪除，這時改成<b>直接用正式名稱上傳</b>。</p>
+<ul>
+<li><b>SFTP</b> 會自己判斷，判斷過程不會在伺服器上留下任何東西。</li>
+<li><b>FTP</b> 第一次改名被拒後，會把這筆連線記成直接上傳，並告訴你「已記住這台不能改名」。</li>
+<li>也可以自己勾：連線設定 → <b class="ui">進階</b> → <b class="ui">直接用正式名稱上傳（伺服器不准改名或刪除時用）</b>。預設是關的。</li>
+<li>取消勾選可以回到原本的做法。</li>
+</ul>
+<div class="box warn">直接上傳<b>沒有續傳</b>。選 <b class="ui">取代</b> 時是直接蓋掉原檔，<b>中途斷線原檔就不完整</b>，視窗上會先寫明。</div>
+<p><b>傳到一半出問題時，程式怎麼處理伺服器上的檔案：</b></p>
+<ul>
+<li><b>確定不完整或不對</b>（還沒送完、伺服器明確回報錯誤、傳的途中電腦裡的檔案改了；或伺服器說傳完了，一查大小卻不對）：試著刪掉。刪不掉會寫出那個不完整檔案的路徑。</li>
+<li><b>整個檔案都送完了，但沒收到伺服器說「完成」</b>（大檔傳很久時可能碰到）：程式會重新連線比對大小，一樣就算成功。</li>
+<li><b>沒辦法確定</b>（沒收到伺服器說傳完了，斷線後重新連上去看，查不到或大小還不一樣；或伺服器說傳完了，但不讓查、找不到檔案）：<b>不刪</b>，結果寫「檔案已經傳完，但……還沒核對」和伺服器上的路徑。請自己到伺服器上看一下那個檔案。</li>
+</ul>
+<h3>中斷與續傳</h3>
+<ul>
+<li>傳檔時先寫成 <code>名稱.一串代碼.fmpart</code>（代碼看來源、連到哪一台、傳到哪裡），大小核對過才改成正式名稱，所以中途失敗不會弄壞原本的檔案。程式只會刪自己的半檔，別的 <code>.fmpart</code> 檔不動。</li>
+<li>取消、斷線或失敗後，畫面下方有 <b class="ui">繼續</b>：來源的大小和修改時間沒變，就接著傳，否則重傳。問不到確切的修改時間（很舊的 FTP 伺服器）、或伺服器不讓人接著寫時，整個重傳。</li>
+<li>同一個目的地同時只能有一個工作在寫；另一個會直接告訴你，不會互相蓋掉。</li>
+<li>看到 <code>&lt;檔名&gt;.fmold1</code> 這種檔，是取代途中斷線留下的舊檔：確認新檔沒問題再刪掉它，或把名字改回來。</li>
+<li>改名、刪除、搬移斷線後不會自己重送；不確定有沒有完成時會直說，請重新整理看一下。</li>
+<li>關視窗時還在傳，會先問 <b class="ui">停止並關閉</b> 或 <b class="ui">不關了</b>。視窗上寫明停下來會怎樣：一般傳到一半的檔案會留著、下次可以接著傳；直接上傳的會刪掉傳到一半的檔案（正在蓋掉的原檔會不完整或不見）；剛開始上傳的還不確定能不能接著傳；正在刪除、改名、搬移的會停在一半，已經做完的不會復原。</li>
+</ul>
+<!--shot:remote-report|下方提示：已取消下載，旁邊有繼續按鈕|取消後可以按「繼續」。-->
+<h3>改名、搬移、新增資料夾、刪除</h3>
+<ul>
+<li><b>改名</b> <kbd>F2</kbd>（一次一個）。<b>新增資料夾</b> <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>。</li>
+<li><b>搬移</b>（同一台主機內）：剪下再貼上，或直接拖到另一個資料夾。主機內不能複製，兩台遠端主機之間也不能直接傳（先下載再上傳）。</li>
+<li><b>刪除</b> <kbd>Delete</kbd>（右鍵叫 <b class="ui">永久刪除</b>）：先問一次。</li>
+</ul>
+<div class="box warn"><b>遠端刪除救不回來。</b>遠端沒有資源回收筒，資料夾連裡面的東西一起刪，<kbd>Ctrl</kbd>+<kbd>Z</kbd> 也沒有用。確認清單再按。</div>
+<!--shot:remote-delete|確認視窗：永久刪除 1 個項目，遠端沒有資源回收筒|刪除前一定問。-->
+<h3 id="remote-edit">編輯、複製、刪除連線</h3>
+<ul>
+<li>滑鼠移到側欄的連線上，有 <b class="ui">中斷連線</b>（連著時）、<b class="ui">編輯</b>、<b class="ui">複製</b>、<b class="ui">刪除</b>。</li>
+<li>改了主機、埠或類型，記住的主機身分會清掉，下次重新確認。改完若連著，要按 <b class="ui">重新連線</b>。</li>
+<li><b class="ui">複製</b> 出來的連線不會帶密碼。</li>
+<li>記住了密碼的連線，<b class="ui">編輯</b> 視窗裡有 <b class="ui">清除記住的密碼</b>，按下去馬上刪掉，下次連線再問。</li>
+<li><b class="ui">刪除</b> 會一起刪存的密碼，遠端主機上的檔案不動。還有傳輸沒做完時不能刪。</li>
+<li>重開程式後，遠端分頁不會自己連，按 <b class="ui">按這裡連線</b>。</li>
+</ul>
+<h3 id="identity">主機身分變了怎麼辦</h3>
+<p>指紋跟上次記下的不同，程式會停下來、不送帳號密碼，也沒有「仍然繼續」。可能是主機重灌或換了憑證，也可能有人冒充。<b>先向管理者確認</b>；確定沒問題，在警告視窗按 <b class="ui">開啟連線設定</b>（或編輯這個連線、展開 <b class="ui">進階</b>），按 <b class="ui">清除記住的主機身分</b>，按 <b class="ui">儲存</b> 後再連一次，核對新指紋。</p>
+<!--shot:remote-changed|主機的身分變了，已經停下來|身分不一樣時只能停下來。-->
+<h3 id="synology">在 Synology NAS 上開 SFTP 或 FTPS</h3>
+<p>要在 NAS 上自己開（依 Synology 官方說明，DSM 7 系列）。</p>
+<ol>
+<li>用屬於 administrators 群組的帳號登入 DSM，到 <b class="ui">控制台 → 檔案服務 → FTP</b>。</li>
+<li>勾需要的項目：<b class="ui">啟動 SSH FTP 服務 (SFTP)</b>（埠 22）或 <b class="ui">啟動 FTP SSL/TLS 加密服務 (FTPS)</b>（埠 21）。不要勾 <b class="ui">啟動 FTP 服務 (未加密)</b>。</li>
+<li>按 <b class="ui">套用</b>。</li>
+<li>登入用的帳號要能讀寫那個共用資料夾：<b class="ui">控制台 → 使用者＆群組</b> 選帳號按 <b class="ui">編輯</b>，在 <b class="ui">權限</b> 勾讀寫，在 <b class="ui">應用程式</b> 確認 FTP 有勾 <b class="ui">允許</b>。</li>
+<li>只在家裡內網用不必在路由器開連接埠。要從外面連是另一回事，先想清楚風險再做。</li>
+</ol>
+<p>官方說明：<a href="https://kb.synology.com/zh-tw/DSM/tutorial/How_to_access_files_on_Synology_NAS_via_FTP" target="_blank" rel="noopener noreferrer">如何透過 FTP 存取 Synology NAS 上的檔案？</a></p>
+<h2 id="download">7　下載</h2>
+<ol>
+<li>按工具列的下載按鈕。清單是空的會直接跳出下載視窗；有東西時會打開下載清單，再按 <b class="ui">新增下載</b>。</li>
+<li>貼上 <b class="ui">網址</b>（剪貼簿裡已經是網址會自動帶入；只支援 http、https），確認 <b class="ui">存到哪</b>（要是這台電腦的磁碟，隨身碟、記憶卡也可以）。</li>
+<li><b class="ui">連線數</b> 用 <b class="ui">自動</b> 就好（從 4 條開始，最多 16）；<b class="ui">指定</b> 可填 1～32。</li>
+<li>網站有給 <b class="ui">SHA-256</b> 才填。</li>
+<li>按 <b class="ui">開始下載</b>。</li>
+</ol>
+<!--shot:download-new|下載檔案視窗：網址、存到哪、連線數、SHA-256|新增下載。-->
+<ul>
+<li>可以 <b class="ui">暫停</b>、<b class="ui">繼續</b>。<b class="ui">取消</b> 會刪掉暫存檔。</li>
+<li>沒下完的檔案名字是 <code>名稱.fmdl</code>。同名會自動加 <code> (1)</code>。</li>
+<li>同時最多下載 3 個，其他排隊。</li>
+<li>下載好的不會自動打開，並標記為「來自網際網路」，讓 Windows 與防毒照常檢查。</li>
+<li>FAT32、exFAT 的隨身碟或記憶卡存不了這個標記：照樣下載完成，那一筆下面會寫明，打開前請自己確認來源。</li>
+<li>FAT32 的磁碟單一檔案最大 4 GB，更大的檔案下載不了，請改存到別顆磁碟。</li>
+<li>下載到 FAT32、exFAT 的磁碟時只用一條連線（這種磁碟只能從頭一段一段寫），「連線數」指定幾條都一樣。</li>
+<li>關掉程式會停下下載。下次開啟列出來，要自己按 <b class="ui">繼續</b>。</li>
+<li>標「未加密」的是 http 網址，內容可能在路上被看到或改掉。</li>
+<li>開了多個視窗時，只有一個能下載。</li>
+</ul>
+<!--shot:download-panel|下載清單：下載中、已暫停、網站上的檔案換過了、失敗四種狀態|下載清單。圖裡是四種常見狀態。-->
+<h2 id="nas">8　網路位置與 NAS</h2>
+<ul>
+<li>在路徑列打 <code>\\伺服器\共用資料夾</code>，再按圖釘，它就會留在側欄「網路位置」。也可以用 Windows 已經連好的網路磁碟機代號。</li>
+<li><b>可以：</b>瀏覽、複製進出、新增資料夾、改名、中斷連線（見下面）。</li>
+<li><b>不可以：</b>刪除、搬移（剪下再貼上）、取代同名檔。要刪 NAS 上的檔案，請用 NAS 自己的管理頁或 Windows 檔案總管。</li>
+<li>連不上時會寫原因和錯誤碼，不會讓整個程式卡住。</li>
+</ul>
+<!--shot:nas|瀏覽網路位置 nas 的共用資料夾|瀏覽 NAS。-->
+<!--shot:offline|連不上網路位置時顯示錯誤訊息與錯誤碼|連不上時。-->
+<!--shot:dark-main|深色外觀的主畫面|深色外觀。-->
+<h3 id="disconnect">中斷網路連線</h3>
+<div class="how">
+<p><b>做什麼</b>不用再連某個網路磁碟或共用資料夾時，把它中斷。</p>
+<p><b>怎麼按</b>側欄「網路位置」或「本機」裡的網路磁碟機，按右鍵 → <b class="ui">中斷連線</b>。</p>
+</div>
+<ul>
+<li>有磁碟機代號的，中斷後下次登入也不會自動連回。</li>
+<li>沒有代號、只是連著的共用，只中斷這一次。這種一律先問：Windows 不會告訴程式有沒有檔案開著，請自己先存檔。</li>
+<li>不會刪掉 Windows 記住的帳號密碼。自己釘選的網路位置用 <b class="ui">取消釘選</b>。</li>
+<li>還有檔案開著，或檔案總管還有工作在用它（複製、傳輸、下載，也包括 AI 要求、正在做或等你回答的上傳與下載）時，會先問，你按了才強制中斷（沒存的內容可能遺失）。詢問視窗開著的時候工作又變多，會用新的數字再問一次。</li>
+<li>中斷的位置正開在分頁裡時，那個分頁會回到「本機」。</li>
+</ul>
+<h2 id="aiuse">9　給 AI 用</h2>
+<h3 id="ai">9.1 打開 AI 連線</h3>
+<p>讓 Claude Code 這類 AI 工具知道你在看哪裡、幫你找檔名、在你允許的資料夾裡處理檔案。<b>預設關閉。</b></p>
+<ol>
+<li>切到要開放的資料夾（「本機」不是資料夾，不能加）。</li>
+<li>按工具列的「AI 連線」按鈕。</li>
+<li><b class="ui">讓 AI 連線</b> 選 <b class="ui">開啟</b>。</li>
+<li>按 <b class="ui">加入目前資料夾</b>，資料夾出現在清單裡才算加好。清單是空的，AI 看不到任何本機檔案；遠端連線還是能用。要完全停用，請選「關閉」。</li>
+</ol>
+<table>
+<tr><th>本機檔案：AI 可以</th><th>本機檔案：AI 不可以</th></tr>
+<tr><td>知道目前資料夾與選取的檔案<br>在允許的資料夾裡列出、搜尋檔名<br>讓檔案總管切到某個位置<br>看壓縮檔內容、解壓縮、壓縮<br>掛載與退出 ISO<br>算 SHA-256、比對、找重複（只列出）<br>圖片轉檔、編碼轉換、分割合併（另存新檔）<br>看 Git 狀態、查誰占用檔案</td><td>刪除、改名、搬移、複製<br>執行或下載<br>輸入或設定壓縮檔密碼<br>讀整個檔案的內容（比對時只看得到差異的字）<br>看允許清單以外的資料夾</td></tr>
+</table>
+<div class="box warn">檔名（比對檔案時還有差異的內容）會送到 AI 工具背後的模型服務。只開放可以給它看的資料夾。</div>
+<ul>
+<li><b>密碼不經過 AI。</b>要密碼時是檔案總管自己問你，視窗寫「AI 要求。密碼只在這裡使用，不會交給 AI。」。</li>
+<li>AI 做的事在下面的工作列標著「AI 要求」，你可以取消。已經掛上或退出的光碟，取消後仍照實際結果回報。</li>
+<li>AI 只有在你明確要求時才該取代同名檔；取代掉的舊檔在資源回收筒。</li>
+</ul>
+<p><b class="ui">最近的要求</b> 列出 AI 問過什麼、哪些被擋（最多 50 筆，關掉程式就清掉）。要全部停掉，選 <b class="ui">關閉</b>。</p>
+<!--shot:ai|AI 連線視窗：開關、允許的資料夾、安裝指令、最近的要求|AI 連線視窗。-->
+<h3 id="ai-remote">9.2 讓 AI 操作遠端連線</h3>
+<p>AI 連線開著時，AI 工具也能用你設定好的遠端連線：列出連線與資料夾、下載到允許的資料夾、從允許的資料夾上傳、新增連線。</p>
+<table>
+<tr><th>遠端：AI 要做的事</th><th>會怎樣</th></tr>
+<tr><td>列出、下載、上傳新的檔案</td><td>直接做；下面工作列標「AI 要求」，可以取消。</td></tr>
+<tr><td>改名、刪除、搬移、上傳時覆蓋同名檔</td><td><b>每一次</b>都跳出確認視窗，你按了才做。沒有「以後都允許」。</td></tr>
+<tr><td>第一次連一台主機、輸入密碼</td><td>指紋與密碼由<b>你</b>在視窗確認與輸入，不經過 AI。</td></tr>
+</table>
+<ul>
+<li>確認視窗寫明哪一台連線、完整路徑、會蓋掉什麼。刪除資料夾時寫出裡面有幾個檔案、幾個資料夾。</li>
+<li>預設按鈕是 <b class="ui">取消</b>；視窗剛跳出來時，按 <kbd>Enter</kbd> 或 <kbd>Esc</kbd> 都等於取消。</li>
+<li>你按了 <b class="ui">改名</b>、<b class="ui">永久刪除</b>、<b class="ui">搬移</b> 或 <b class="ui">覆蓋</b> 之後，動手之前會再核對一次，檔案變了就不做。</li>
+<li>遠端刪除救不回來（伺服器上沒有資源回收筒）。</li>
+</ul>
+<!--shot:ai-delete|AI 要求永久刪除的確認視窗|刪除前的確認。-->
+<h3 id="tools">9.3 接上你的 AI 工具</h3>
+<p>先照上面的 <a href="#ai">9.1</a> 打開。用 AI 工具時檔案總管要開著。下面的指令在 PowerShell 執行。</p>
+<p>有兩種接法，可以一起裝：<b>MCP</b>（建議，AI 直接看到 27 個工具）；<b>技能檔</b> <code>SKILL.md</code>（讓 AI 知道什麼時候該用）。</p>
+<h4>Claude Code</h4>
+<div class="cmd"><pre>claude mcp add --scope user fm -- "$env:LOCALAPPDATA\Programs\FileManagerFm\fm-ai.exe" mcp</pre></div>
+<p>技能檔：</p>
+<div class="cmd"><pre>New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills\file-manager-fm"
+Copy-Item "$env:LOCALAPPDATA\Programs\FileManagerFm\agent\SKILL.md" "$env:USERPROFILE\.claude\skills\file-manager-fm\"</pre></div>
+<p>拿掉：<code>claude mcp remove fm --scope user</code>，再刪掉 <code>file-manager-fm</code> 資料夾。</p>
+<h4>Codex</h4>
+<div class="cmd"><pre>codex mcp add fm -- "$env:LOCALAPPDATA\Programs\FileManagerFm\fm-ai.exe" mcp</pre></div>
+<p>技能檔：</p>
+<div class="cmd"><pre>New-Item -ItemType Directory -Force "$env:USERPROFILE\.agents\skills\file-manager-fm"
+Copy-Item "$env:LOCALAPPDATA\Programs\FileManagerFm\agent\SKILL.md" "$env:USERPROFILE\.agents\skills\file-manager-fm\"</pre></div>
+<p>Codex CLI 0.176.0 起，技能清單預設不給說明。要讓它自動使用技能，在 <code>%USERPROFILE%\.codex\config.toml</code> 加上下面兩行後重開 Codex（已經有 <code>[features]</code> 就只加第二行）：</p>
+<div class="cmd"><pre>[features]
+omit_skill_descriptions = false</pre></div>
+<p>Codex 的沙盒可能讓命令列連不到檔案總管（回 <code>not_running</code>），請用 MCP。拿掉：<code>codex mcp remove fm</code>。</p>
+<h4>Antigravity（agy）</h4>
+<div class="cmd"><pre>agy mcp add fm -- "$env:LOCALAPPDATA\Programs\FileManagerFm\fm-ai.exe" mcp</pre></div>
+<p>技能檔跟 Codex 放同一個地方，複製過就不用再做。拿掉：<code>agy mcp remove fm</code>。</p>
+<p>不想每次按同意，或要用不能互動的 <code>agy -p</code>，在 <code>%USERPROFILE%\.gemini\antigravity-cli\settings.json</code> 的 <code>permissions.allow</code> 加一條（檔案裡已有別的內容時只加這一條）：</p>
+<div class="cmd"><pre>{
+  "permissions": {
+    "allow": ["mcp(fm/*)"]
+  }
+}</pre></div>
+<p>之後 AI 新增連線、下載、上傳新檔不會再問，只有改名、刪除、搬移、覆蓋會跳視窗。</p>
+<p>其他工具與手動改設定檔的寫法，見安裝資料夾裡的 <code>agent\安裝到AI工具.md</code>。</p>
+<h2 id="keys">10　快速鍵</h2>
+<table>
+<tr><th>按鍵</th><th>做什麼</th></tr>
+<tr><td><kbd>F1</kbd></td><td>使用說明（這份文件）</td></tr>
+<tr><td><kbd>Enter</kbd></td><td>開啟</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd></td><td>資料夾開在新分頁</td></tr>
+<tr><td><kbd>Alt</kbd>+<kbd>←</kbd>／<kbd>→</kbd></td><td>上一頁／下一頁（滑鼠側鍵也可以）</td></tr>
+<tr><td><kbd>Alt</kbd>+<kbd>↑</kbd>、<kbd>Backspace</kbd></td><td>上一層</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>L</kbd></td><td>輸入路徑</td></tr>
+<tr><td><kbd>F5</kbd></td><td>重新整理</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>T</kbd>／<kbd>W</kbd></td><td>新分頁／關分頁</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Tab</kbd>／<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>下一個／上一個分頁</td></tr>
+<tr><td><kbd>F9</kbd></td><td>雙欄</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>H</kbd></td><td>顯示隱藏檔</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>過濾目前資料夾</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></td><td>搜尋整台電腦</td></tr>
+<tr><td><kbd>空白鍵</kbd></td><td>開關預覽</td></tr>
+<tr><td>預覽開著時按 <kbd>↑</kbd><kbd>↓</kbd></td><td>換看上一個、下一個檔案</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>拖放中：取消拖放。否則依序：關預覽、離開搜尋結果、取消選取</td></tr>
+<tr><td>拖放時按住 <kbd>Ctrl</kbd>／<kbd>Shift</kbd></td><td>複製／搬移（見<a href="#dnd">拖放</a>）</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>A</kbd></td><td>全選</td></tr>
+<tr><td><kbd>↑</kbd><kbd>↓</kbd>、<kbd>Home</kbd>、<kbd>End</kbd>、<kbd>PageUp</kbd>、<kbd>PageDown</kbd></td><td>移動；加 <kbd>Shift</kbd> 是連選。縮圖檢視也能用 <kbd>←</kbd><kbd>→</kbd></td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>C</kbd>／<kbd>X</kbd>／<kbd>V</kbd></td><td>複製／剪下／貼上</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd></td><td>複製路徑</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>復原</td></tr>
+<tr><td><kbd>F2</kbd></td><td>改名（選 2 個以上是批次改名）</td></tr>
+<tr><td><kbd>Delete</kbd></td><td>丟到資源回收筒。<b>遠端資料夾是永久刪除</b>（會先問）</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd></td><td>新增資料夾</td></tr>
+<tr><td><kbd>Shift</kbd>+按右鍵</td><td>「顯示其他選項」多列出延伸項目</td></tr>
+<tr><td>右鍵選單裡 <kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd><kbd>←</kbd><kbd>Enter</kbd><kbd>Esc</kbd></td><td>移動、展開、返回、執行、關閉</td></tr>
+<tr><td>「看內容」視窗裡 <kbd>空白鍵</kbd>／<kbd>Ctrl</kbd>+<kbd>A</kbd></td><td>選或不選／全選</td></tr>
+<tr><td>「看內容」視窗裡 <kbd>Enter</kbd>／<kbd>Backspace</kbd></td><td>進資料夾／回上一層</td></tr>
+</table>
+<p>快速鍵沒反應時：先點一下檔案清單；注音還在組字時，快速鍵不會作用。</p>
+<h2 id="limits">11　已知限制</h2>
+<ul>
+<li><b>超過 260 字的路徑：</b>不能複製，也不能丟資源回收筒，原檔不動，程式會寫原因。同一顆磁碟內可以搬移、改名。</li>
+<li><b>資料夾裡有捷徑式連結：</b>不能整個複製或跨磁碟搬移。裡面有以空格或句點結尾的名稱也會擋下。</li>
+<li><b>NAS 不能刪除、不能搬移、不能取代。</b>程式是拒絕，不是永久刪除。</li>
+<li><b>本機沒有永久刪除；遠端刪除救不回來。</b></li>
+<li><b>拖放只在視窗內</b>，不能和別的程式互拖。複製、搬移時資料夾不會合併（解壓縮的取代才會合併）。</li>
+<li>用右鍵 <b class="ui">開新視窗</b> 開的視窗，它的分頁與視窗大小不會存下來。從開始功能表另外開兩次程式時，下次的分頁以最後存的那個視窗為準。</li>
+<li><b>壓縮：</b>壓 RAR 要裝 WinRAR。TAR.GZ 不能設密碼。密碼不會記住。</li>
+<li><b>ISO：</b>少數格式（UDF 2.50 之類）不能直接解開，要用掛載。</li>
+<li><b>圖片：</b>邊長上限 JPG 65535、WebP 16383、ICO 256；動畫 GIF 只轉第一格。</li>
+<li><b>合併分割檔</b>沒有 <code>.sha256</code> 時，沒辦法確認最後面有沒有少片。</li>
+<li><b>Git 狀態</b>只看不改，不看子模組。</li>
+<li><b>整台搜尋</b>只找本機硬碟的檔名，不找內容、不找 NAS，最多列 1000 個。</li>
+<li><b>預覽</b>不支援影音、資料夾；Word、PowerPoint 只顯示內容，版面跟原本程式不一樣；試算表最多 2000 列、30 欄；PowerPoint 95 以前的簡報看不了；網頁不執行指令碼、不連網路。</li>
+<li><b>復原</b>只記這次開程式後最近 20 個動作（AI 做的另外記 20 個，要從完成提示復原）。</li>
+<li><b>下載</b>到 FAT32、exFAT 的磁碟不會帶「來自網際網路」標記；FAT32 單一檔案最大 4 GB。</li>
+<li><b>下載</b>只支援 http／https 的直接網址：不能下影音網站、BT、要登入的檔案；畫面上沒有限速設定。伺服器不支援分段時只能一條、不能續傳。</li>
+<li><b>沒有數位簽章</b>，安裝時會有警告。</li>
+<li><b>沒有自動更新</b>，新版要自己裝。</li>
+<li><b>遠端資料夾沒有</b>預覽、縮圖、整台電腦搜尋、大小統計、<kbd>Ctrl</kbd>+<kbd>Z</kbd> 復原、Windows 剪貼簿；遠端檔案不能直接打開（要先下載）。</li>
+<li><b>直接用正式名稱上傳</b>的連線沒有續傳；取代時直接蓋掉原檔。</li>
+<li><b>兩台遠端主機之間不能直接傳</b>；同一台主機內只能搬移、不能複製。</li>
+<li><b>FTP／FTPS 只有被動模式</b>，只能用密碼登入。</li>
+<li>FTP 的檔案清單格式看不懂的行只顯示、不能操作，含這種項目的資料夾不能整個刪。比較舊的 FTP 伺服器（不支援 <code>MLSD</code>），顯示的時間只是大概。</li>
+<li>不支援舊的不安全加密（SSH 的 SHA-1、CBC、DSA；TLS 1.0／1.1）。</li>
+<li>名稱解不出來的檔案只顯示、不能操作（可改 <b class="ui">檔名編碼</b>）。</li>
+<li>從遠端下載的檔案不會加上「來自網際網路」標記，打開前自己確認來源。</li>
+<li>沒有遠端檔案改完自動傳回、改權限、限速、同步、掛成磁碟機。</li>
+</ul>
+<h2 id="trouble">12　遇到問題</h2>
+<details open><summary>程式打不開</summary>
+<ol>
+<li>從開始功能表開一次。若被 SmartScreen 或防毒擋下，照<a href="#install">安裝</a>的說明處理，或看防毒的隔離清單。</li>
+<li>還是不行：重新安裝同一版。仍然不行，把 <code>%LOCALAPPDATA%\FileManagerFm\settings.json</code> 改名成別的再開（設定會回到預設）。</li>
+</ol></details>
+<details open><summary>遠端連不上</summary>
+<ol>
+<li>看錯誤訊息。「連不上伺服器」：檢查主機名稱、埠、網路，以及 NAS 或主機有沒有開 SFTP／FTPS 服務。</li>
+<li>「自動判斷找不到能用的服務」：訊息會列出試過的埠與結果；服務開在別的埠就把埠填上，或自己選類型。</li>
+<li>「開了 SSH，但沒有開 SFTP」：在主機上打開 SFTP，或把類型改選 <b class="ui">FTPS</b>。</li>
+<li>類型和埠要對得上：SFTP 通常 22，FTPS 21（隱含式 990）。</li>
+<li>FTP／FTPS 連得上但列不出目錄：伺服器或防火牆要放行被動模式的連接埠範圍。</li>
+<li>訊息說伺服器只提供舊的加密方式：要更新伺服器。</li>
+</ol></details>
+<details open><summary>密碼不對</summary>
+<ol>
+<li>畫面會寫「密碼不對」再問一次；確認帳號、大小寫、輸入法。</li>
+<li>NAS 上檢查這個帳號能不能用 FTP／SFTP（見<a href="#synology">上面</a>）。</li>
+<li>改過密碼：重新輸入並勾 <b class="ui">記住密碼</b>，舊的會被換掉。</li>
+</ol></details>
+<details open><summary>「主機的身分變了」或憑證變了</summary>
+<ol>
+<li>不要硬連。先問主機管理者是不是重灌過、換過憑證。</li>
+<li>確認沒問題，到連線設定的 <b class="ui">進階</b> 清除記住的主機身分再連一次（見<a href="#remote">遠端連線</a>）。</li>
+</ol></details>
+<details open><summary>傳到一半停住</summary>
+<ol>
+<li>等一下：斷線時程式會自己重連一次；線路很慢時不會馬上判定失敗。</li>
+<li>下方出現失敗或已取消：確認網路、伺服器、磁碟空間後按 <b class="ui">繼續</b>。</li>
+<li>不確定改名或刪除有沒有完成：按 <kbd>F5</kbd> 重新整理看。</li>
+</ol></details>
+<details open><summary>「顯示其他選項」沒回應或點了沒反應</summary>
+<ol>
+<li>看到「其他程式沒有回應」或「某個程式的右鍵外掛當掉了」，按 <b class="ui">重試</b>。</li>
+<li>看到「檔案已經變了，請重新打開選單」，關掉選單再按一次右鍵。</li>
+<li>執行某一項之後它卡住：檔案總管本身可以照常用。那個背景的 <code>fm.exe</code> 要等它自己結束，或關掉檔案總管。</li>
+</ol></details>
+<details open><summary>解壓縮不了</summary>
+<ol>
+<li>看下面的原因。密碼不對就重打；「壓縮檔已經變了」請重新操作。</li>
+<li>ISO 寫要改用掛載的，右鍵按 <b class="ui">掛載</b>。</li>
+<li>確認目的地的磁碟空間夠。</li>
+</ol></details>
+<details open><summary>搜尋找不到</summary>
+<ol>
+<li>確認選的是 <b class="ui">整台電腦</b>，看上方提示是不是還在建立清單。</li>
+<li>確認檔案在本機硬碟（不是 NAS），而且你打的是檔名的一部分，不是內容。</li>
+<li>出現「清單建不起來」：關掉程式，刪掉 <code>%LOCALAPPDATA%\FileManagerFm\index\</code> 再開，重新建。</li>
+</ol></details>
+<details open><summary>下載停住</summary>
+<ol>
+<li>看那一列的說明：「網站要求慢一點」等一下就好；「網站上的檔案換過了」按 <b class="ui">重新下載</b>；「失敗」按 <b class="ui">繼續</b> 或 <b class="ui">重新下載</b>。</li>
+<li>確認磁碟空間夠。一直失敗就換用瀏覽器下載（網站可能需要登入）。</li>
+</ol></details>
+<details open><summary>預覽是空白、或只看到原始碼</summary>
+<ol>
+<li>看窗格裡寫的原因：有密碼、檔案讀不懂、太久（超過 10 秒）就停。按 <kbd>Enter</kbd> 用原本的程式開。</li>
+<li>網頁只看到原始碼：這台電腦沒有 Windows 的網頁顯示元件（WebView2），或畫不出來。</li>
+<li>雲朵標記的檔案不會為了預覽而下載；網路上超過 50 MB 的 PDF、Office、網頁要自己按 <b class="ui">載入預覽</b>；超過 256 MB 不預覽。</li>
+</ol></details>
+<details open><summary>升級後出現「請重新開啟檔案總管」</summary>
+<ol>
+<li>舊的視窗還開著。把檔案總管全部關掉再開一次。</li>
+</ol></details>
+<details open><summary>AI 連不上</summary>
+<ol>
+<li>檔案總管要開著，而且「AI 連線」是 <b class="ui">開啟</b>。要處理本機檔案（包括下載、上傳），允許的資料夾不能是空的。</li>
+<li>AI 回覆「檔案總管已經更新，請使用者把檔案總管關掉再打開」：剛升級過、舊的程式還開著。把檔案總管全部關掉再開，然後請 AI 再做一次。</li>
+<li>重開 AI 工具。還是不行就先移除再加一次（指令見<a href="#tools">接上你的 AI 工具</a>）。</li>
+</ol></details>
+<h3 id="files">設定與紀錄檔在哪</h3>
+<p>全部在 <code>%LOCALAPPDATA%\FileManagerFm\</code>。在路徑列貼上完整路徑就能打開。密碼不在這裡，在 Windows 認證管理員。</p>
+<table>
+<tr><th>名稱</th><th>內容</th></tr>
+<tr><td><code>settings.json</code></td><td>設定</td></tr>
+<tr><td><code>sites.json</code></td><td>遠端連線清單（名稱、主機、埠、帳號、記住的指紋；<b>裡面沒有密碼</b>）</td></tr>
+<tr><td><code>net-resume.json</code></td><td>接著傳需要的紀錄（沒有密碼）</td></tr>
+<tr><td><code>journal\</code></td><td>操作紀錄（復原與「上次沒做完」用），保留 30 天</td></tr>
+<tr><td><code>index\</code></td><td>整台搜尋的檔名清單</td></tr>
+<tr><td><code>downloads.json</code></td><td>下載清單</td></tr>
+</table>
+<h2 id="version">13　版本與授權</h2>
+<ul>
+<li><b>目前版本：1.3.0</b>。在工具列的說明 → <b class="ui">關於</b> 看得到版本，也可以複製版本資訊給協助你的人。</li>
+<li><b>授權：MIT。</b>程式用到的其他套件與它們的授權，在 <b class="ui">關於</b> 視窗可以打開清單，也放在安裝資料夾的 <code>docs</code> 裡。</li>
+<li>沒有自動更新，新版要自己裝。安裝檔還沒有數位簽章，安裝時會有警告。</li>
+</ul>
+<table>
+<tr><th>版本</th><th>重點</th></tr>
+<tr><td>1.3</td><td>預覽 PDF、Office、網頁；AI 可操作遠端連線；直接上傳；中斷網路連線；側欄與預覽可拉寬；說明按鈕；開著也能升級。</td></tr>
+<tr><td>1.2</td><td>壓縮與解壓、ISO 掛載、新的右鍵選單、檔案小工具、精簡檢視、新外觀。</td></tr>
+<tr><td>1.1</td><td>遠端連線（SFTP、FTPS、FTP）、視窗內拖放。</td></tr>
+<tr><td>1.0</td><td>分頁、雙欄、預覽、檔案操作與復原、整台搜尋、下載、AI 連線。</td></tr>
+</table>
+</main>
+</div>
+<dialog id="viewer" aria-label="放大的圖片">
+<div class="bar"><button type="button" data-act="size">原始大小</button><button type="button" data-act="close">關閉</button></div>
+<img alt="">
+</dialog>
+<script>
+(function () {
+  var viewer = document.getElementById("viewer");
+  var big = viewer.querySelector("img");
+  var sizeButton = viewer.querySelector('[data-act="size"]');
+  document.querySelectorAll(".zoom").forEach(function (button) {
+    button.addEventListener("click", function () {
+      var small = button.querySelector("img");
+      big.src = small.src;
+      big.alt = small.alt;
+      viewer.classList.remove("full");
+      sizeButton.textContent = "原始大小";
+      viewer.showModal();
+    });
+  });
+  viewer.addEventListener("click", function (event) {
+    if (event.target === sizeButton) {
+      var full = viewer.classList.toggle("full");
+      sizeButton.textContent = full ? "符合畫面" : "原始大小";
+    } else if (event.target === viewer || event.target === big || event.target.dataset.act === "close") {
+      viewer.close();
+    }
+  });
+  // 搜尋：每個標題到下一個標題是一段，段落裡有全部的字就列出來。
+  var sections = [];
+  var current = null;
+  var chapter = "";
+  Array.prototype.forEach.call(document.querySelector("main").children, function (node) {
+    if (/^H[234]$/.test(node.tagName)) {
+      if (node.tagName === "H2") { chapter = node.textContent; }
+      current = { head: node, chapter: node.tagName === "H2" ? "" : chapter, text: node.textContent };
+      sections.push(current);
+    } else if (current) {
+      current.text += " " + node.textContent + " " + Array.prototype.map.call(
+        node.querySelectorAll("img"), function (i) { return i.alt; }).join(" ");
+    }
+  });
+  var box = document.getElementById("q");
+  var hits = document.getElementById("hits");
+  box.addEventListener("input", function () {
+    var words = box.value.toLowerCase().split(/\s+/).filter(Boolean);
+    hits.textContent = "";
+    if (!words.length) { return; }
+    var found = sections.filter(function (s) {
+      var text = s.text.toLowerCase();
+      return words.every(function (w) { return text.indexOf(w) >= 0; });
+    });
+    if (!found.length) {
+      var none = document.createElement("p");
+      none.textContent = "找不到。換個說法試試。";
+      hits.appendChild(none);
+      return;
+    }
+    found.forEach(function (s, index) {
+      if (!s.head.id) { s.head.id = "s" + sections.indexOf(s); }
+      var link = document.createElement("a");
+      link.href = "#" + s.head.id;
+      link.textContent = s.head.textContent;
+      if (s.chapter) {
+        var where = document.createElement("small");
+        where.textContent = s.chapter;
+        link.appendChild(where);
+      }
+      link.addEventListener("click", function () {
+        s.head.parentNode.querySelectorAll("details").forEach(function (d) { d.open = true; });
+      });
+      hits.appendChild(link);
+    });
+  });
+  // 列印時問答全部展開，印完收回去。
+  var closed = [];
+  window.addEventListener("beforeprint", function () {
+    closed = Array.prototype.slice.call(document.querySelectorAll("details:not([open])"));
+    closed.forEach(function (d) { d.open = true; });
+  });
+  window.addEventListener("afterprint", function () {
+    closed.forEach(function (d) { d.open = false; });
+  });
+  document.querySelectorAll(".cmd").forEach(function (box) {
+    var pre = box.querySelector("pre");
+    var button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "複製";
+    box.insertBefore(button, pre);
+    function select() {
+      var range = document.createRange();
+      range.selectNodeContents(pre);
+      var selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      button.textContent = "已選取，按 Ctrl+C";
+    }
+    button.addEventListener("click", function () {
+      if (!navigator.clipboard) { select(); return; }
+      navigator.clipboard.writeText(pre.textContent).then(function () {
+        button.textContent = "已複製";
+        setTimeout(function () { button.textContent = "複製"; }, 2000);
+      }, select);
+    });
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,761 @@
+//! 設定檔。整個程式只有這個模組會寫檔，而且只寫自己的設定資料夾。
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::api::Location;
+use crate::listing::Sort;
+use crate::net::{RemotePath, Site};
+use crate::pane::{ThumbSize, ViewMode};
+use crate::remote::RemoteSettings;
+
+const FILE_NAME: &str = "settings.json";
+const SITES_NAME: &str = "sites.json";
+const SITES_LOCK: &str = "sites.lock";
+const SETTINGS_LOCK: &str = "settings.lock";
+const LOCK_WAIT: Duration = Duration::from_secs(1);
+const LOCK_RETRY: Duration = Duration::from_millis(25);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SavedLocation {
+    ThisPc,
+    Server(String),
+    Folder(String),
+    /// 「遠端連線」的資料夾。
+    Remote {
+        site: String,
+        path: Option<RemotePath>,
+    },
+}
+
+impl From<&Location> for SavedLocation {
+    fn from(location: &Location) -> Self {
+        match location {
+            Location::ThisPc => Self::ThisPc,
+            Location::Server(server) => Self::Server(server.clone()),
+            Location::Folder(path) => Self::Folder(path.to_string_lossy().into_owned()),
+            Location::Site { id, path } => Self::Remote {
+                site: id.clone(),
+                path: path.clone(),
+            },
+        }
+    }
+}
+
+impl From<&SavedLocation> for Location {
+    fn from(saved: &SavedLocation) -> Self {
+        match saved {
+            SavedLocation::ThisPc => Self::ThisPc,
+            SavedLocation::Server(server) => Self::Server(server.clone()),
+            SavedLocation::Folder(path) => Self::Folder(path.into()),
+            SavedLocation::Remote { site, path } => Self::Site {
+                id: site.clone(),
+                path: path.clone(),
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedPane {
+    pub location: SavedLocation,
+    pub sort: Sort,
+    pub view: ViewMode,
+    pub thumb: ThumbSize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedTab {
+    pub panes: [SavedPane; 2],
+    pub dual: bool,
+    pub active: usize,
+}
+
+/// 詳細檢視三個固定欄的寬度；名稱欄吃掉剩下的空間。
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Columns {
+    pub modified: f32,
+    pub kind: f32,
+    pub size: f32,
+}
+
+impl Default for Columns {
+    fn default() -> Self {
+        Self {
+            modified: 132.0,
+            kind: 112.0,
+            size: 84.0,
+        }
+    }
+}
+
+impl Columns {
+    pub const MIN: f32 = 56.0;
+    pub const MAX: f32 = 480.0;
+
+    pub fn clamp(width: f32) -> f32 {
+        width.clamp(Self::MIN, Self::MAX)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowSize {
+    pub width: f32,
+    pub height: f32,
+    pub maximized: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub pins: Vec<SavedLocation>,
+    pub columns: Columns,
+    /// 使用者拖過的左側欄、預覽窗格寬度；`None` 就是預設（跟著視窗走）。
+    pub sidebar_width: Option<f32>,
+    pub preview_width: Option<f32>,
+    pub window: Option<WindowSize>,
+    pub tabs: Vec<SavedTab>,
+    pub active_tab: usize,
+    pub show_hidden: bool,
+    /// AI 連線：開關與允許的資料夾。
+    pub remote: RemoteSettings,
+    /// 「遠端連線」的清單（記憶體裡的一份）。存在 `sites.json`，不寫進 `settings.json`；
+    /// 讀得到是為了把開發版寫在這裡的搬過去。不含任何密碼（存在 Windows 認證管理員）。
+    #[serde(skip_serializing)]
+    pub sites: Vec<Site>,
+}
+
+impl Settings {
+    pub fn is_pinned(&self, location: &Location) -> bool {
+        self.pins.contains(&location.into())
+    }
+
+    pub fn toggle_pin(&mut self, location: &Location) {
+        let saved = SavedLocation::from(location);
+        match self.pins.iter().position(|p| *p == saved) {
+            Some(index) => {
+                self.pins.remove(index);
+            }
+            None => self.pins.push(saved),
+        }
+    }
+
+    /// 釘選往上（-1）或往下（+1）移一格。
+    pub fn move_pin(&mut self, index: usize, step: isize) {
+        let Some(target) = index.checked_add_signed(step) else {
+            return;
+        };
+        if index < self.pins.len() && target < self.pins.len() {
+            self.pins.swap(index, target);
+        }
+    }
+}
+
+/// 清單的三方合併：以磁碟上的（`theirs`）為底，只套用自 `base` 以來自己的增減與換位置。
+fn merged_list<T: Clone + PartialEq>(base: &[T], mine: &[T], theirs: &[T]) -> Vec<T> {
+    if mine == base {
+        return theirs.to_vec();
+    }
+    let removed = |item: &T| base.contains(item) && !mine.contains(item);
+    let mut out: Vec<T> = theirs.iter().filter(|i| !removed(i)).cloned().collect();
+    for item in mine {
+        if !base.contains(item) && !out.contains(item) {
+            out.push(item.clone());
+        }
+    }
+    // 自己換過順序的話，共同的項目照自己的順序排，位置不變。
+    let kept: Vec<&T> = base.iter().filter(|i| mine.contains(i)).collect();
+    let now: Vec<&T> = mine.iter().filter(|i| base.contains(i)).collect();
+    if kept != now {
+        let mut order = now.into_iter().filter(|i| out.contains(i)).cloned();
+        let slots: Vec<usize> = (0..out.len())
+            .filter(|&at| base.contains(&out[at]) && mine.contains(&out[at]))
+            .collect();
+        let ordered: Vec<T> = order.by_ref().collect();
+        for (at, item) in slots.into_iter().zip(ordered) {
+            out[at] = item;
+        }
+    }
+    out
+}
+
+fn pick<T: Clone + PartialEq>(base: &T, mine: &T, theirs: &T) -> T {
+    if mine == base { theirs } else { mine }.clone()
+}
+
+impl Settings {
+    /// 兩個以上的行程共用設定檔：`base` 是這個行程上次讀或存時的值，`mine` 是現在的，
+    /// `theirs` 是磁碟上的。只有自己真的改過的欄位蓋過去。
+    pub fn merged(base: &Self, mine: &Self, theirs: &Self) -> Self {
+        Self {
+            pins: merged_list(&base.pins, &mine.pins, &theirs.pins),
+            columns: Columns {
+                modified: pick(
+                    &base.columns.modified,
+                    &mine.columns.modified,
+                    &theirs.columns.modified,
+                ),
+                kind: pick(&base.columns.kind, &mine.columns.kind, &theirs.columns.kind),
+                size: pick(&base.columns.size, &mine.columns.size, &theirs.columns.size),
+            },
+            sidebar_width: pick(
+                &base.sidebar_width,
+                &mine.sidebar_width,
+                &theirs.sidebar_width,
+            ),
+            preview_width: pick(
+                &base.preview_width,
+                &mine.preview_width,
+                &theirs.preview_width,
+            ),
+            window: pick(&base.window, &mine.window, &theirs.window),
+            tabs: pick(&base.tabs, &mine.tabs, &theirs.tabs),
+            active_tab: pick(&base.active_tab, &mine.active_tab, &theirs.active_tab),
+            show_hidden: pick(&base.show_hidden, &mine.show_hidden, &theirs.show_hidden),
+            remote: RemoteSettings {
+                enabled: pick(
+                    &base.remote.enabled,
+                    &mine.remote.enabled,
+                    &theirs.remote.enabled,
+                ),
+                folders: merged_list(
+                    &base.remote.folders,
+                    &mine.remote.folders,
+                    &theirs.remote.folders,
+                ),
+            },
+            sites: mine.sites.clone(),
+        }
+    }
+}
+
+/// 設定資料夾。
+#[derive(Clone)]
+pub struct Store {
+    folder: PathBuf,
+}
+
+impl Store {
+    pub fn new(folder: impl Into<PathBuf>) -> Self {
+        Self {
+            folder: folder.into(),
+        }
+    }
+
+    pub fn file(&self) -> PathBuf {
+        self.folder.join(FILE_NAME)
+    }
+
+    /// 只看上次的視窗大小。壞掉的檔案原封不動，留給 `load` 處理並告訴使用者。
+    pub fn window_size(&self) -> Option<WindowSize> {
+        let bytes = fs::read(self.file()).ok()?;
+        serde_json::from_slice::<Settings>(&bytes).ok()?.window
+    }
+
+    /// 讀設定。沒有檔案用預設值；內容壞掉就改名保留、用預設值。
+    /// 第二個值是要告訴使用者的話。讀不出來（例如沒權限）時回錯誤，呼叫端不可以覆寫它。
+    pub fn load(&self) -> io::Result<(Settings, Option<String>)> {
+        let bytes = match fs::read(self.file()) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok((Settings::default(), None));
+            }
+            Err(error) => return Err(error),
+        };
+        match serde_json::from_slice(&bytes) {
+            Ok(settings) => Ok((settings, None)),
+            Err(_) => {
+                let kept = self.keep_broken()?;
+                let message = format!("設定檔讀不懂，已改用預設值；原檔保留在 {}", kept.display());
+                Ok((Settings::default(), Some(message)))
+            }
+        }
+    }
+
+    fn keep_broken(&self) -> io::Result<PathBuf> {
+        self.set_aside(&self.file(), "settings")
+    }
+
+    fn set_aside(&self, file: &Path, stem: &str) -> io::Result<PathBuf> {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        let kept = self.folder.join(format!("{stem}.broken-{stamp}.json"));
+        fs::rename(file, &kept)?;
+        Ok(kept)
+    }
+
+    pub fn sites_file(&self) -> PathBuf {
+        self.folder.join(SITES_NAME)
+    }
+
+    /// 連線清單由好幾個視窗共用：讀寫都先鎖住。放掉回傳值就解鎖。
+    fn lock_sites(&self) -> io::Result<fs::File> {
+        self.lock(SITES_LOCK)
+    }
+
+    fn lock(&self, name: &str) -> io::Result<fs::File> {
+        fs::create_dir_all(&self.folder)?;
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.folder.join(name))?;
+        let deadline = Instant::now() + LOCK_WAIT;
+        loop {
+            match lock.try_lock() {
+                Ok(()) => return Ok(lock),
+                Err(fs::TryLockError::WouldBlock) => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "等候設定檔鎖定逾時",
+                        ));
+                    }
+                    std::thread::sleep(left.min(LOCK_RETRY));
+                }
+                Err(fs::TryLockError::Error(error)) => return Err(error),
+            }
+        }
+    }
+
+    /// 呼叫前要先鎖住。沒有檔案是 `None`；內容讀不懂是 `InvalidData`。
+    fn parse_sites(&self) -> io::Result<Option<Vec<Site>>> {
+        match fs::read(self.sites_file()) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn write_sites(&self, sites: &[Site]) -> io::Result<()> {
+        let temp = self
+            .folder
+            .join(format!("{SITES_NAME}.{}.tmp", std::process::id()));
+        fs::write(
+            &temp,
+            serde_json::to_vec_pretty(sites).map_err(io::Error::other)?,
+        )?;
+        fs::rename(&temp, self.sites_file())
+    }
+
+    /// 開程式時讀連線清單。還沒有 `sites.json` 時，把 `legacy`（以前寫在設定檔裡的）搬過去。
+    /// 內容壞掉和設定檔一樣：改名保留、用空清單、告訴使用者。
+    pub fn init_sites(&self, legacy: Vec<Site>) -> io::Result<(Vec<Site>, Option<String>)> {
+        let _lock = self.lock_sites()?;
+        match self.parse_sites() {
+            Ok(Some(sites)) => Ok((sites, None)),
+            Ok(None) => {
+                if !legacy.is_empty() {
+                    self.write_sites(&legacy)?;
+                }
+                Ok((legacy, None))
+            }
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                let kept = self.set_aside(&self.sites_file(), "sites")?;
+                let message = format!("連線清單讀不懂，原檔保留在 {}", kept.display());
+                Ok((Vec::new(), Some(message)))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// 另一個視窗可能改過：重讀。還沒有檔案是 `None`。
+    pub fn read_sites(&self) -> io::Result<Option<Vec<Site>>> {
+        let _lock = self.lock_sites()?;
+        self.parse_sites()
+    }
+
+    /// 鎖住、重讀、讓 `change` 只改它要改的那一筆、換檔。回傳改完的整份清單。
+    /// 讀不了或讀不懂時回錯誤，檔案原封不動。
+    pub fn update_sites(&self, change: impl FnOnce(&mut Vec<Site>)) -> io::Result<Vec<Site>> {
+        let _lock = self.lock_sites()?;
+        let before = self.parse_sites()?.unwrap_or_default();
+        let mut after = before.clone();
+        change(&mut after);
+        if after != before {
+            self.write_sites(&after)?;
+        }
+        Ok(after)
+    }
+
+    /// 先寫暫存檔再改名，寫到一半斷電也不會留下半個設定檔。
+    pub fn save(&self, settings: &Settings) -> io::Result<()> {
+        fs::create_dir_all(&self.folder)?;
+        // 暫存檔名帶行程編號，兩個視窗同時存檔不會互相踩到。
+        let temp = self
+            .folder
+            .join(format!("{FILE_NAME}.{}.tmp", std::process::id()));
+        let json = serde_json::to_vec_pretty(settings).map_err(io::Error::other)?;
+        fs::write(&temp, json)?;
+        fs::rename(&temp, self.file())
+    }
+
+    /// 磁碟上現在的設定。沒有檔案是 `None`；內容讀不懂是 `InvalidData`，檔案原封不動。
+    pub fn read(&self) -> io::Result<Option<Settings>> {
+        match fs::read(self.file()) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// 鎖住、重讀、只套用自己改過的部分、換檔。回傳合併後的整份。
+    /// 重讀失敗（檔案壞掉、被占用）回錯誤，什麼都不寫。
+    pub fn update(&self, base: &Settings, mine: &Settings) -> io::Result<Settings> {
+        let _lock = self.lock(SETTINGS_LOCK)?;
+        let theirs = self.read()?;
+        let merged = Settings::merged(base, mine, theirs.as_ref().unwrap_or(base));
+        // `sites` 不在這個檔案裡，比較時不算。
+        let written = theirs.map(|t| Settings {
+            sites: merged.sites.clone(),
+            ..t
+        });
+        if written.as_ref() != Some(&merged) {
+            self.save(&merged)?;
+        }
+        Ok(merged)
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 測試資料一律放在 workspace 的 target 底下。
+    fn scratch(name: &str) -> PathBuf {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/testdata/settings")
+            .join(format!("{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        folder
+    }
+
+    #[test]
+    fn save_and_load() {
+        let store = Store::new(scratch("round"));
+        assert_eq!(store.load().unwrap(), (Settings::default(), None));
+        let mut settings = Settings::default();
+        settings.toggle_pin(&Location::Folder(r"D:\a".into()));
+        settings.columns.kind = 200.0;
+        store.save(&settings).unwrap();
+        store.save(&settings).unwrap();
+        assert_eq!(store.load().unwrap().0, settings);
+        assert_eq!(fs::read_dir(store.folder()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn view_modes_survive_and_old_files_still_load() {
+        let store = Store::new(scratch("views"));
+        let pane = |view| SavedPane {
+            location: SavedLocation::ThisPc,
+            sort: Sort::default(),
+            view,
+            thumb: ThumbSize::Medium,
+        };
+        let settings = Settings {
+            tabs: vec![SavedTab {
+                panes: [pane(ViewMode::Compact), pane(ViewMode::Details)],
+                dual: true,
+                active: 0,
+            }],
+            ..Settings::default()
+        };
+        store.save(&settings).unwrap();
+        assert_eq!(store.load().unwrap().0, settings);
+
+        // 舊版寫的檔案只有「詳細」與「縮圖」。
+        let old = serde_json::to_string(&settings)
+            .unwrap()
+            .replace("\"Compact\"", "\"Thumbnails\"");
+        let loaded: Settings = serde_json::from_str(&old).unwrap();
+        assert_eq!(loaded.tabs[0].panes[0].view, ViewMode::Thumbnails);
+        assert_eq!(loaded.tabs[0].panes[1].view, ViewMode::Details);
+    }
+
+    #[test]
+    fn two_windows_save_different_column_widths() {
+        let store = Store::new(scratch("columns"));
+        let base = Settings::default();
+        store.save(&base).unwrap();
+        let mut first = base.clone();
+        first.columns.modified = 180.0;
+        store.update(&base, &first).unwrap();
+        let mut second = base.clone();
+        second.columns.size = 125.0;
+        let merged = store.update(&base, &second).unwrap();
+        assert_eq!(merged.columns.modified, 180.0);
+        assert_eq!(merged.columns.size, 125.0);
+        assert_eq!(store.read().unwrap().unwrap().columns, merged.columns);
+    }
+
+    /// 舊設定檔沒有寬度欄位照樣讀得進來；兩個視窗各拉一邊，都留著。
+    #[test]
+    fn side_widths_default_and_merge() {
+        let old: Settings = serde_json::from_str(r#"{"show_hidden":true}"#).unwrap();
+        assert_eq!((old.sidebar_width, old.preview_width), (None, None));
+        let store = Store::new(scratch("side-widths"));
+        let base = Settings::default();
+        store.save(&base).unwrap();
+        let mut first = base.clone();
+        first.sidebar_width = Some(300.0);
+        store.update(&base, &first).unwrap();
+        let mut second = base.clone();
+        second.preview_width = Some(420.0);
+        let merged = store.update(&base, &second).unwrap();
+        assert_eq!(merged.sidebar_width, Some(300.0));
+        assert_eq!(merged.preview_width, Some(420.0));
+        assert_eq!(store.load().unwrap().0, merged);
+        // 雙按回預設：清掉也要存得下去。
+        let mut reset = merged.clone();
+        reset.sidebar_width = None;
+        assert_eq!(store.update(&merged, &reset).unwrap().sidebar_width, None);
+    }
+
+    #[test]
+    fn waiting_for_a_settings_lock_times_out() {
+        use std::time::{Duration, Instant};
+
+        let store = Store::new(scratch("lock-timeout"));
+        let held = store.lock(SETTINGS_LOCK).unwrap();
+        let (release, wait) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let _ = wait.recv_timeout(Duration::from_secs(4));
+            drop(held);
+        });
+        let started = Instant::now();
+        let result = store.lock(SETTINGS_LOCK);
+        let _ = release.send(());
+        holder.join().unwrap();
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(store.lock(SETTINGS_LOCK).is_ok());
+    }
+
+    #[test]
+    fn old_files_still_load_and_remote_tabs_round_trip() {
+        // 1.0 寫的檔案沒有 `sites`。
+        let old = r#"{"pins":["ThisPc",{"Folder":"D:\\a"}],"show_hidden":true}"#;
+        let settings: Settings = serde_json::from_str(old).unwrap();
+        assert_eq!(settings.sites, Vec::new());
+        assert_eq!(settings.pins.len(), 2);
+        let location = Location::Site {
+            id: "a".into(),
+            path: crate::net::RemotePath::parse("/x"),
+        };
+        let saved = SavedLocation::from(&location);
+        let json = serde_json::to_string(&saved).unwrap();
+        let again: SavedLocation = serde_json::from_str(&json).unwrap();
+        assert_eq!(Location::from(&again), location);
+    }
+
+    #[test]
+    fn broken_file_is_kept_and_defaults_used() {
+        let store = Store::new(scratch("broken"));
+        fs::create_dir_all(store.folder()).unwrap();
+        fs::write(store.file(), b"{ not json").unwrap();
+        let (settings, message) = store.load().unwrap();
+        assert_eq!(settings, Settings::default());
+        assert!(message.unwrap().contains("保留"));
+        assert!(!store.file().exists());
+        let kept = fs::read_dir(store.folder())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        assert_eq!(fs::read(kept.path()).unwrap(), b"{ not json");
+    }
+
+    #[test]
+    fn another_process_temp_file_does_not_get_in_the_way() {
+        let store = Store::new(scratch("temp"));
+        // 別的行程佔著不帶編號的暫存檔名。
+        fs::create_dir_all(store.folder().join("settings.json.tmp")).unwrap();
+        store.save(&Settings::default()).unwrap();
+        assert!(store.file().is_file());
+    }
+
+    #[test]
+    fn peeking_the_window_size_keeps_a_broken_file_for_load() {
+        let store = Store::new(scratch("peek"));
+        fs::create_dir_all(store.folder()).unwrap();
+        fs::write(store.file(), b"{ not json").unwrap();
+        assert_eq!(store.window_size(), None);
+        assert!(store.load().unwrap().1.is_some());
+    }
+
+    fn site(id: &str) -> Site {
+        let json = format!(
+            r#"{{"id":"{id}","name":"n","protocol":"Sftp","host":"h","port":22,"user":"u"}}"#
+        );
+        serde_json::from_str(&json)
+            .or_else(|_| serde_json::from_str(&json.replace("\"Sftp\"", "\"sftp\"")))
+            .unwrap()
+    }
+
+    fn ids(sites: &[Site]) -> Vec<&str> {
+        sites.iter().map(|s| s.id.as_str()).collect()
+    }
+
+    #[test]
+    fn two_stores_change_one_site_each_without_overwriting() {
+        let folder = scratch("sites-two");
+        let (first, second) = (Store::new(&folder), Store::new(&folder));
+        first.update_sites(|list| list.push(site("a"))).unwrap();
+        second.update_sites(|list| list.push(site("b"))).unwrap();
+        first
+            .update_sites(|list| list.retain(|s| s.id != "a"))
+            .unwrap();
+        // 另一邊只改自己那一筆；刪掉的不會回來。
+        let now = second
+            .update_sites(|list| {
+                for found in list.iter_mut().filter(|s| s.id == "a" || s.id == "b") {
+                    found.name = "新名字".into();
+                }
+            })
+            .unwrap();
+        assert_eq!(ids(&now), ["b"]);
+        assert_eq!(first.read_sites().unwrap().unwrap(), now);
+        // 很多次同時寫也不掉。
+        let threads: Vec<_> = (0..8)
+            .map(|n| {
+                let folder = folder.clone();
+                std::thread::spawn(move || {
+                    let store = Store::new(folder);
+                    store
+                        .update_sites(|list| list.push(site(&format!("t{n}"))))
+                        .unwrap();
+                })
+            })
+            .collect();
+        threads.into_iter().for_each(|t| t.join().unwrap());
+        assert_eq!(first.read_sites().unwrap().unwrap().len(), 9);
+    }
+
+    #[test]
+    fn sites_move_out_of_settings_once_and_a_bad_list_is_not_overwritten() {
+        let store = Store::new(scratch("sites-move"));
+        let (list, _) = store.init_sites(vec![site("a")]).unwrap();
+        assert_eq!(ids(&list), ["a"]);
+        store.update_sites(|list| list.clear()).unwrap();
+        // 已經有 sites.json：舊設定檔裡的不再搬，刪掉的不會回來。
+        assert!(store.init_sites(vec![site("a")]).unwrap().0.is_empty());
+        let settings = Settings {
+            sites: vec![site("a")],
+            ..Settings::default()
+        };
+        store.save(&settings).unwrap();
+        assert!(store.load().unwrap().0.sites.is_empty());
+
+        fs::write(store.sites_file(), b"[ broken").unwrap();
+        assert!(store.update_sites(|list| list.push(site("b"))).is_err());
+        assert!(store.read_sites().is_err());
+        assert_eq!(fs::read(store.sites_file()).unwrap(), b"[ broken");
+        let (list, message) = store.init_sites(Vec::new()).unwrap();
+        assert!(list.is_empty() && message.unwrap().contains("保留"));
+        assert!(!store.sites_file().exists());
+    }
+
+    fn folder(name: &str) -> SavedLocation {
+        SavedLocation::Folder(name.into())
+    }
+
+    #[test]
+    fn lists_merge_by_what_was_added_and_removed() {
+        let list = |names: &[&str]| names.iter().map(|n| folder(n)).collect::<Vec<_>>();
+        let merge = |base: &[&str], mine: &[&str], theirs: &[&str]| {
+            merged_list(&list(base), &list(mine), &list(theirs))
+        };
+        assert_eq!(merge(&["a"], &["a"], &["a", "b"]), list(&["a", "b"]));
+        assert_eq!(merge(&["a"], &["a", "c"], &["b"]), list(&["b", "c"]));
+        assert_eq!(
+            merge(&["a", "b"], &["b"], &["a", "b", "c"]),
+            list(&["b", "c"])
+        );
+        // 自己換順序、別人同時新增。
+        assert_eq!(
+            merge(&["a", "b"], &["b", "a"], &["a", "b", "c"]),
+            list(&["b", "a", "c"])
+        );
+        // 別人刪掉的不會因為自己換順序而回來。
+        assert_eq!(merge(&["a", "b"], &["b", "a"], &["a"]), list(&["a"]));
+    }
+
+    #[test]
+    fn update_keeps_the_other_processes_changes() {
+        let folder_path = scratch("update");
+        let (first, second) = (Store::new(&folder_path), Store::new(&folder_path));
+        let mut base = Settings::default();
+        base.remote.enabled = true;
+        first.save(&base).unwrap();
+
+        let mut theirs = base.clone();
+        theirs.pins.push(folder("p"));
+        second.update(&base, &theirs).unwrap();
+        let mut off = base.clone();
+        off.remote.enabled = false;
+        let merged = first.update(&base, &off).unwrap();
+        assert_eq!(merged.pins, [folder("p")]);
+        assert!(!merged.remote.enabled);
+        // 第二個行程還以為開著，但它沒改過這一欄。
+        let mut again = theirs.clone();
+        again.show_hidden = true;
+        let merged = second.update(&theirs, &again).unwrap();
+        assert!(!merged.remote.enabled && merged.show_hidden);
+        assert_eq!(first.load().unwrap().0, merged);
+    }
+
+    #[test]
+    fn update_never_writes_over_what_it_cannot_read() {
+        let store = Store::new(scratch("unreadable"));
+        fs::create_dir_all(store.folder()).unwrap();
+        fs::write(store.file(), b"{ half").unwrap();
+        let mine = Settings {
+            show_hidden: true,
+            ..Settings::default()
+        };
+        assert!(store.update(&Settings::default(), &mine).is_err());
+        assert_eq!(fs::read(store.file()).unwrap(), b"{ half");
+        // 被占用（不讓讀）也一樣。
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            store.save(&Settings::default()).unwrap();
+            let held = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(store.file())
+                .unwrap();
+            assert!(store.update(&Settings::default(), &mine).is_err());
+            drop(held);
+            assert_eq!(store.load().unwrap().0, Settings::default());
+        }
+    }
+
+    #[test]
+    fn pins_reorder() {
+        let mut settings = Settings::default();
+        let a = Location::Folder("a".into());
+        let b = Location::Folder("b".into());
+        settings.toggle_pin(&a);
+        settings.toggle_pin(&b);
+        settings.move_pin(1, -1);
+        assert_eq!(settings.pins[0], (&b).into());
+        settings.move_pin(0, -1);
+        settings.toggle_pin(&b);
+        assert_eq!(settings.pins, vec![(&a).into()]);
+    }
+}

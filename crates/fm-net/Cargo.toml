@@ -1,0 +1,57 @@
+[package]
+name = "fm-net"
+version.workspace = true
+edition = "2024"
+description = "檔案總管：遠端連線引擎（獨立執行檔，SFTP、FTPS、FTP）"
+publish = false
+
+[dependencies]
+fm-core = { path = "../fm-core" }
+# 本機被取代的舊檔進資源回收筒，用同一套檢查。
+fm-win = { path = "../fm-win" }
+async-channel = "2"
+async-trait = "0.1"
+encoding_rs = "0.8"
+russh = { version = "=0.67.1", default-features = false, features = [
+    "aws-lc-rs",
+    "flate2",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "kex-ecdh",
+    "kex-mlkem",
+    "kex-mlkem-nistp",
+    "key-ecdsa",
+    "key-rsa",
+    "key-encryption",
+] }
+russh-sftp = { version = "=4.0.0", features = ["raw-string"] }
+# FTP／FTPS 用（`src/ftp*`）。跟 SSH 一樣用 aws-lc-rs、tokio。
+# no-log：suppaftp 在追蹤層級會記下 PASS 指令，整個關掉。
+suppaftp = { version = "=13.1.0", features = ["deprecated", "tokio-rustls-aws-lc-rs", "no-log"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["std", "tls12", "aws_lc_rs", "prefer-post-quantum"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["tls12", "aws_lc_rs"] }
+rustls-platform-verifier = "0.7"
+# 半檔名的短雜湊、憑證指紋；詢問視窗要顯示的主旨與到期日。
+sha2 = "0.11"
+x509-parser = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio-util = "0.7"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "io-util", "io-std", "sync", "time"] }
+zeroize = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Security_Credentials",
+    "Win32_Storage_FileSystem",
+] }
+
+[dev-dependencies]
+# 假 FTPS 伺服器的憑證。
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+# 假時鐘：等上限的測試不用真的等。
+tokio = { version = "1", features = ["test-util"] }
+
+[target."cfg(windows)".build-dependencies]
+winresource = "=0.1.34"

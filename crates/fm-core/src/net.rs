@@ -1,0 +1,677 @@
+//! 遠端連線（SFTP、FTPS、FTP）：檔案總管與 `fm-net.exe` 之間的接口。
+//! 兩邊用標準輸入輸出，一行一個 JSON，做法跟 `download` 相同。AI 連線在 `remote`，跟這裡無關。
+//!
+//! 規則：
+//! - 密碼與金鑰通行碼**不**放進 `Site`、設定檔、紀錄或錯誤說明；存在 Windows 認證管理員，
+//!   由 `fm-net.exe` 依 `Site::id` 自己拿。只有當場問使用者時才經過 `Answer`。
+//! - 遠端路徑只用 `RemotePath`，不放進 `PathBuf`。
+//! - 改名、刪除、搬移斷線後不自動重送；不確定就回 `ItemState::Uncertain`。
+
+use std::fmt;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::api::Receiver;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Protocol {
+    /// 第一次連線時判斷；認出來就改成下面某一種。
+    Auto,
+    Sftp,
+    /// 先連 21，再用 AUTH TLS 加密。
+    FtpsExplicit,
+    /// 一連上就加密，通常是 990。
+    FtpsImplicit,
+    /// 沒有加密。
+    Ftp,
+}
+
+impl Protocol {
+    pub fn default_port(self) -> u16 {
+        match self {
+            // 不填：自己找。
+            Self::Auto => 0,
+            Self::Sftp => 22,
+            Self::FtpsExplicit | Self::Ftp => 21,
+            Self::FtpsImplicit => 990,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Login {
+    /// 也包含伺服器一題一題問（鍵盤互動、兩步驟驗證）。
+    #[default]
+    Password,
+    /// 金鑰檔；有通行碼時才問。只有 SFTP。
+    Key(PathBuf),
+    /// Windows 的 ssh-agent。只有 SFTP。
+    Agent,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NameEncoding {
+    #[default]
+    Utf8,
+    Big5,
+    Gbk,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TlsVersion {
+    /// 1.3 優先；伺服器要求沿用而 1.3 做不到時自動改 1.2。
+    #[default]
+    Auto,
+    /// 自動改過之後記在這裡，下次直接用。使用者可以改回 `Auto`。
+    Only12,
+}
+
+/// 一筆存起來的連線。整筆寫進設定檔，所以不含任何密碼。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Site {
+    /// 由畫面產生，不重複、不再變；認證管理員用它當名稱的一部分。
+    pub id: String,
+    pub name: String,
+    pub protocol: Protocol,
+    pub host: String,
+    /// 0 只用在 `Protocol::Auto`，代表沒有填。
+    pub port: u16,
+    pub user: String,
+    #[serde(default)]
+    pub login: Login,
+    /// 連上後開的資料夾；空的是伺服器給的起始位置。
+    #[serde(default)]
+    pub start: String,
+    #[serde(default)]
+    pub remember: bool,
+    #[serde(default)]
+    pub encoding: NameEncoding,
+    #[serde(default)]
+    pub tls: TlsVersion,
+    /// 使用者確認過的主機身分：SSH 主機金鑰或 TLS 憑證的 SHA-256，格式 `SHA256:…`。
+    /// 憑證本來就受 Windows 信任時是 `None`。
+    #[serde(default)]
+    pub trusted: Option<String>,
+    /// 使用者看過「沒有加密」的警告。
+    #[serde(default)]
+    pub plain_accepted: bool,
+    /// 伺服器不准改名或刪除：上傳直接用正式名稱，不經過 `.fmpart`。
+    #[serde(default)]
+    pub direct: bool,
+    /// 類型原本是「自動」，連線時認出來的。AI 新增「自動」的連線時，只跟這種或還沒認出來的比重複。
+    #[serde(default)]
+    pub detected: bool,
+}
+
+/// 伺服器上的絕對路徑：`/` 開頭、`/` 分隔、分大小寫。已經解成文字；解不出來的檔名不會做成這個。
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct RemotePath(String);
+
+impl RemotePath {
+    pub fn root() -> Self {
+        Self("/".into())
+    }
+
+    /// 多餘的 `/` 與 `.` 會整理掉；含 `..`、控制字元或不是絕對路徑的不收。
+    pub fn parse(text: &str) -> Option<Self> {
+        if !text.starts_with('/') || text.chars().any(char::is_control) {
+            return None;
+        }
+        let parts: Vec<&str> = text
+            .split('/')
+            .filter(|part| !part.is_empty() && *part != ".")
+            .collect();
+        if parts.contains(&"..") {
+            return None;
+        }
+        Some(Self(format!("/{}", parts.join("/"))))
+    }
+
+    /// 伺服器給的名稱不可信：`/`、`..`、控制字元這類一律不收。
+    pub fn join(&self, name: &str) -> Option<Self> {
+        valid_name(name).then(|| Self(format!("{}/{name}", self.0.trim_end_matches('/'))))
+    }
+
+    pub fn parent(&self) -> Option<Self> {
+        let (parent, name) = self.0.rsplit_once('/')?;
+        (!name.is_empty()).then(|| Self(if parent.is_empty() { "/" } else { parent }.into()))
+    }
+
+    /// 根目錄沒有名稱。
+    pub fn name(&self) -> Option<&str> {
+        self.0.rsplit('/').next().filter(|name| !name.is_empty())
+    }
+
+    /// 自己或底下。
+    pub fn is_under(&self, base: &Self) -> bool {
+        self == base
+            || self
+                .0
+                .strip_prefix(base.0.trim_end_matches('/'))
+                .is_some_and(|rest| rest.starts_with('/'))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for RemotePath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl TryFrom<String> for RemotePath {
+    type Error = &'static str;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        Self::parse(&text).ok_or("不是有效的遠端路徑")
+    }
+}
+
+impl From<RemotePath> for String {
+    fn from(path: RemotePath) -> Self {
+        path.0
+    }
+}
+
+/// 可以當遠端檔名。`\` 在 Linux 合法，但下載到 Windows 會變成路徑，由下載那邊另外擋。
+pub fn valid_name(name: &str) -> bool {
+    !matches!(name, "" | "." | "..") && !name.contains('/') && !name.chars().any(char::is_control)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteKind {
+    Folder,
+    File,
+    /// 不跟進去；刪除只刪連結本身。
+    Link,
+    /// 裝置、管線等，只顯示。
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteEntry {
+    /// 顯示用；解不出來的字用替代字元。
+    pub name: String,
+    /// 不能操作的（檔名解不出來或不安全）是 `None`。
+    pub path: Option<RemotePath>,
+    pub kind: RemoteKind,
+    pub size: Option<u64>,
+    /// UTC，1970 起的秒數。
+    pub modified: Option<i64>,
+    /// 時間只有大概（`LIST` 來的），只能顯示，不能拿來比對。
+    pub approximate_time: bool,
+}
+
+/// 動手時確認還是畫面上那一個。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteTarget {
+    pub path: RemotePath,
+    pub kind: RemoteKind,
+    pub size: Option<u64>,
+    pub modified: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Work {
+    CreateFolder {
+        parent: RemotePath,
+        name: String,
+    },
+    Rename {
+        item: RemoteTarget,
+        name: String,
+    },
+    /// 同一台主機內搬移（用改名）；不會退回成複製再刪除。
+    Move {
+        items: Vec<RemoteTarget>,
+        into: RemotePath,
+    },
+    /// 永久刪除，不能復原。資料夾連內容一起。
+    Delete {
+        items: Vec<RemoteTarget>,
+    },
+    Upload {
+        items: Vec<PathBuf>,
+        into: RemotePath,
+    },
+    Download {
+        items: Vec<RemoteTarget>,
+        into: PathBuf,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    #[default]
+    Skip,
+    KeepBoth,
+    /// 遠端的舊檔會消失，不能復原；本機的舊檔先進資源回收筒。資料夾不能取代。
+    Replace,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Clash {
+    pub incoming: Facts,
+    pub existing: Facts,
+    pub cannot_replace: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Facts {
+    /// 本機或遠端路徑的文字，只供顯示。
+    pub path: String,
+    pub folder: bool,
+    pub size: Option<u64>,
+    pub modified: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refused {
+    pub path: String,
+    pub message: String,
+    #[serde(default)]
+    pub kind: FailKind,
+}
+
+/// 要刪除的資料夾（或要上傳的本機項目）裡面的東西。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Inside {
+    pub path: String,
+    pub files: u64,
+    pub folders: u64,
+    /// 裡面每一項的路徑、種類、大小、修改時間算成的摘要；確認前後不一樣就是內容變了。
+    /// 上傳的每一個本機項目也有一筆（含自己）。
+    pub digest: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum Command {
+    /// 新增或改過的連線。用到之前一定先送；同一個 `id` 再送一次就換成新的內容，舊連線關掉。
+    Site { site: Box<Site> },
+    /// 沒連線就先連。結果是一串 `Entries`，最後 `Listed` 或 `Failed`。
+    List {
+        id: u64,
+        site: String,
+        /// `None` 是連線設定的起始位置。
+        path: Option<RemotePath>,
+    },
+    /// 只檢查，不改動任何東西。回 `Prepared` 或 `Failed`。
+    Prepare { id: u64, site: String, work: Work },
+    /// `id` 是 `Prepare` 的那個，只能用一次；`decisions` 與 `clashes` 一一對應，少的當作略過。
+    Start { id: u64, decisions: Vec<Decision> },
+    /// 停止列出、檢查或動作。
+    Cancel { id: u64 },
+    /// 回答 `Ask`。
+    Answer { ask: u64, answer: Answer },
+    /// 關掉連線；進行中的動作會停下來。
+    Disconnect { site: String },
+    /// 把認證管理員裡這個連線的密碼刪掉。
+    Forget { site: String },
+}
+
+/// `Debug` 不會印出內容。
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(pub String);
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(…)")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    /// 與 `Question::Secrets` 的 `prompts` 一一對應。登入成功而且 `remember` 才存。
+    Secrets { values: Vec<Secret>, remember: bool },
+    /// 接受這個主機身分，或答應用沒有加密的 FTP。
+    Trust,
+    /// 取消，這次連線失敗。
+    Cancel,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Prompt {
+    pub text: String,
+    /// 可以顯示打的字（例如帳號）；密碼與驗證碼是 `false`。
+    pub echo: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Question {
+    Secrets {
+        prompts: Vec<Prompt>,
+        /// 上一次為什麼不行，例如「密碼不對」。
+        reason: Option<String>,
+        /// 可以記住（密碼、金鑰通行碼）；驗證碼不行。
+        can_remember: bool,
+    },
+    /// 判斷的結果是只有沒加密的 FTP；回 `Trust` 才用。
+    PlainOnly { port: u16 },
+    /// 第一次連這台 SSH 主機。
+    HostKey {
+        algorithm: String,
+        fingerprint: String,
+        /// 使用者的 `known_hosts` 裡有同一把。
+        known: bool,
+    },
+    /// 憑證不受 Windows 信任（例如 NAS 自簽）。
+    Certificate {
+        fingerprint: String,
+        subject: String,
+        issuer: String,
+        /// UTC 秒數。
+        not_before: i64,
+        not_after: i64,
+        /// 為什麼不受信任。
+        reason: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailKind {
+    NotFound,
+    Denied,
+    Unreachable,
+    /// 帳號、密碼或金鑰不對。
+    Login,
+    /// 主機身分跟記下的不同。**不可以**在這裡提供「仍然繼續」。
+    IdentityChanged,
+    /// 加密談不成；不會退回明文。
+    Encryption,
+    /// 憑證被撤銷，或資料連線的憑證被擋下來。
+    Certificate,
+    /// 金鑰檔讀不到或不是文字檔；訊息裡有本機路徑。
+    KeyFile,
+    Cancelled,
+    Unsupported,
+    #[default]
+    Other,
+}
+
+/// 給 AI 與活動紀錄的文字，由錯誤的種類決定。`message` 帶金鑰檔路徑、指紋等細節，
+/// 只給視窗看；沒有分類到、但看起來帶本機路徑或指紋的，換成一句通用的說法。
+pub fn ai_text(kind: FailKind, message: &str) -> String {
+    let fixed = match kind {
+        FailKind::IdentityChanged => "主機的身分跟上次不一樣，請使用者在檔案總管確認。",
+        FailKind::Certificate => "伺服器的憑證有問題，請使用者在檔案總管確認。",
+        FailKind::KeyFile => "金鑰檔讀不到，請使用者檢查連線設定。",
+        FailKind::Encryption => "加密連線沒有建立，請使用者在檔案總管查看原因。",
+        _ if private(message) => "沒有做成，詳細原因請使用者在檔案總管查看。",
+        _ => message,
+    };
+    fixed.to_owned()
+}
+
+/// 有指紋、磁碟機路徑或網路路徑。
+fn private(message: &str) -> bool {
+    let drive = message
+        .as_bytes()
+        .windows(3)
+        .any(|w| w[0].is_ascii_alphabetic() && w[1] == b':' && w[2] == b'\\');
+    drive || message.contains("\\\\") || message.contains("SHA256:")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Event {
+    /// 要使用者決定；沒回答前那條連線停在這裡，還沒送出密碼。
+    Ask {
+        ask: u64,
+        site: String,
+        question: Question,
+    },
+    /// 認出了類型、使用者接受了身分或自動改了 TLS 版本，畫面要存進設定。
+    /// 類型或埠變了的話，舊的 `trusted` 一併清掉。
+    SiteChanged {
+        site: String,
+        /// 引擎這次連的主機。存著的那一筆已經改到別台的話，整個事件不算數。
+        host: String,
+        protocol: Protocol,
+        port: u16,
+        trusted: Option<String>,
+        tls: TlsVersion,
+        plain_accepted: bool,
+    },
+    /// 這台伺服器不能改名，改用正式名稱直接上傳了；畫面要把那筆連線的 `direct` 存起來。
+    NoRename {
+        site: String,
+        /// 意義同 `SiteChanged::host`。
+        host: String,
+    },
+    /// `path` 是實際列出的位置（起始位置要靠它知道）。
+    Entries {
+        id: u64,
+        path: RemotePath,
+        entries: Vec<RemoteEntry>,
+    },
+    Listed {
+        id: u64,
+        path: RemotePath,
+    },
+    Prepared {
+        id: u64,
+        ready: usize,
+        bytes: u64,
+        clashes: Vec<Clash>,
+        refused: Vec<Refused>,
+        warnings: Vec<String>,
+        /// 要刪的每個資料夾裡面有什麼（只有刪除有）。
+        #[serde(default)]
+        inside: Vec<Inside>,
+    },
+    /// 這個詢問沒有人在等了（要求它的工作取消了）：視窗收掉。
+    AskGone {
+        ask: u64,
+    },
+    Progress {
+        id: u64,
+        progress: WorkProgress,
+    },
+    /// 這個 `id` 的最後一個事件。
+    Finished {
+        id: u64,
+        items: Vec<ItemReport>,
+        cancelled: bool,
+        /// 有做到一半的檔案，用同樣的 `Work` 再做一次就會接著傳。
+        resumable: bool,
+        /// 刪資料夾做到一半停下來時，還沒刪掉的路徑。
+        #[serde(default)]
+        left: Vec<String>,
+        /// 有直接用正式名稱上傳的：沒有半檔可接，「繼續」是重新傳。
+        from_start: bool,
+    },
+    /// `List` 或 `Prepare` 失敗；也是最後一個事件。
+    Failed {
+        id: u64,
+        kind: FailKind,
+        message: String,
+    },
+    Disconnected {
+        site: String,
+        /// 為什麼斷的；給 AI 的文字只看這個。
+        #[serde(default)]
+        kind: FailKind,
+        message: Option<String>,
+    },
+    /// 引擎本身的問題。
+    Trouble {
+        message: String,
+    },
+    /// 跟 `download::Event::Idle` 相同。
+    Idle {
+        commands: u64,
+    },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkProgress {
+    pub items_done: usize,
+    pub items_total: usize,
+    pub bytes_done: u64,
+    /// 還不知道時是 0。
+    pub bytes_total: u64,
+    pub bytes_per_second: u64,
+    pub current: String,
+    /// 正在重新連線等，要讓使用者知道的事。
+    pub note: Option<String>,
+    /// 這個工作有直接用正式名稱上傳的：停下來沒有半檔可接。
+    #[serde(default)]
+    pub direct: bool,
+    /// 正在直接蓋掉原檔。
+    #[serde(default)]
+    pub overwriting: bool,
+}
+
+/// 直接上傳留下東西時訊息裡固定的字，畫面靠它決定標題與要不要自動關窗。
+pub const LEFT_PARTIAL: &str = "伺服器上留下不完整的檔案：";
+pub const UPLOADED_BUT: &str = "檔案已經傳好了。";
+pub const CHECK_SERVER: &str = "請到伺服器上檢查：";
+/// 直接取代沒做完：原本的檔不在了（或只剩不完整的）。後面接完整路徑。
+pub const ORIGINAL_GONE: &str = "原檔已經不在：";
+/// 開頭是這句：搬好了，只是伺服器上多留了舊檔的備份。
+pub const MOVED_BUT: &str = "已經搬好了。";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemReport {
+    pub source: String,
+    /// 給 AI 的說法。伺服器上多留或少了東西時才有：固定的字加遠端路徑，
+    /// 不帶原因的原文（原文可能有伺服器回話或本機路徑，只給視窗看）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<String>,
+    pub state: ItemState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ItemState {
+    Done {
+        /// 現在的位置；刪掉的沒有。
+        now: Option<String>,
+    },
+    Skipped,
+    Failed {
+        message: String,
+        #[serde(default)]
+        kind: FailKind,
+    },
+    Uncertain {
+        message: String,
+    },
+}
+
+/// 沒有 `fm-net.exe` 就沒有這個服務，畫面不顯示「遠端連線」。
+pub trait Servers: Send + Sync + 'static {
+    /// 需要時才啟動 `fm-net.exe`。
+    fn send(&self, command: Command);
+    /// 只能取一次。
+    fn events(&self) -> Receiver<Event>;
+    /// 正在進行的傳輸與改動數量，關視窗前要問。
+    fn active(&self) -> usize;
+    /// 停下來並結束，最多等 5 秒。半檔保留，之後可以接著傳。
+    fn shut_down(&self) -> Receiver<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn path(text: &str) -> RemotePath {
+        RemotePath::parse(text).unwrap()
+    }
+
+    #[test]
+    fn the_kind_decides_what_the_ai_is_told() {
+        let detail = r"讀不到金鑰檔「C:\Users\amy\.ssh\id」，現在是 SHA256:abc。";
+        for kind in [
+            FailKind::IdentityChanged,
+            FailKind::Certificate,
+            FailKind::KeyFile,
+            FailKind::Encryption,
+            FailKind::Login,
+            FailKind::Other,
+        ] {
+            let said = ai_text(kind, detail);
+            assert!(
+                !said.contains("SHA256:") && !said.contains("amy"),
+                "{kind:?} {said}"
+            );
+        }
+        // 伺服器的回話裡有指紋字樣不算換鑰。
+        assert!(!ai_text(FailKind::Other, "伺服器回了錯誤（SHA256: x）。").contains("身分"));
+        assert!(!ai_text(FailKind::Other, r"讀不到 \\nas\share\x").contains("nas"));
+        for said in [
+            "沒有權限。",
+            "伺服器拒絕（550 /home/a: Permission denied）。",
+        ] {
+            assert_eq!(ai_text(FailKind::Denied, said), said);
+        }
+    }
+
+    #[test]
+    fn paths_are_cleaned_and_unsafe_ones_refused() {
+        assert_eq!(path("/a//b/./c/").as_str(), "/a/b/c");
+        assert_eq!(path("//"), RemotePath::root());
+        for bad in ["", "a/b", "/a/../b", "/a\nb", "/a\0"] {
+            assert_eq!(RemotePath::parse(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn names_from_the_server_cannot_escape() {
+        let base = path("/home");
+        assert_eq!(base.join("a b").unwrap().as_str(), "/home/a b");
+        assert_eq!(RemotePath::root().join("x").unwrap().as_str(), "/x");
+        for bad in ["", ".", "..", "a/b", "/etc", "a\r\nDELE b"] {
+            assert_eq!(base.join(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn parents_names_and_containment() {
+        assert_eq!(path("/a/b").parent(), Some(path("/a")));
+        assert_eq!(path("/a").parent(), Some(RemotePath::root()));
+        assert_eq!(RemotePath::root().parent(), None);
+        assert_eq!(path("/a/b").name(), Some("b"));
+        assert_eq!(RemotePath::root().name(), None);
+        assert!(path("/a/b").is_under(&path("/a")));
+        assert!(path("/a").is_under(&RemotePath::root()));
+        assert!(!path("/ab").is_under(&path("/a")));
+    }
+
+    #[test]
+    fn a_path_on_the_wire_is_checked_again() {
+        assert!(serde_json::from_str::<RemotePath>(r#""/a/../b""#).is_err());
+        assert_eq!(serde_json::to_string(&path("/a")).unwrap(), r#""/a""#);
+    }
+
+    #[test]
+    fn secrets_never_show_up_in_debug_output() {
+        let command = Command::Answer {
+            ask: 1,
+            answer: Answer::Secrets {
+                values: vec![Secret("hunter2".into())],
+                remember: true,
+            },
+        };
+        assert!(!format!("{command:?}").contains("hunter2"));
+        let line = serde_json::to_string(&command).unwrap();
+        assert_eq!(serde_json::from_str::<Command>(&line).unwrap(), command);
+    }
+}

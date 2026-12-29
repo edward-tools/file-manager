@@ -1,0 +1,793 @@
+//! AI 介面：`fm-ai.exe` 經具名管道問檔案總管。
+//!
+//! 查詢、切換資料夾，解壓、壓縮、掛載，以及遠端連線（SFTP／FTP）的新增、列出、下載、上傳；
+//! 改檔案的部分一律走檔案總管自己的引擎與工作列（工作的型別在 [`crate::ai_job`]）。
+//! 這個檔名的 remote 是「AI 連線」，不是 SFTP；遠端連線的型別在 [`crate::net`]。
+//! 白名單的檢查全部在管道伺服器那一側做完，畫面只收到已經允許的要求。
+//! 密碼不在任何一個型別裡：要密碼時由檔案總管視窗問使用者。
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use async_channel::Sender;
+use serde::{Deserialize, Serialize};
+
+pub use crate::ai_job::{AiJob, AiTicket, JobInfo, JobProgress, JobStatus};
+use crate::api::{Receiver, Reply};
+use crate::archive::{PackFormat, Secret};
+use crate::net::{Protocol, RemoteKind, RemotePath};
+use crate::tools::Make;
+
+/// 一行一個 JSON。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Ask {
+    State,
+    List {
+        folder: String,
+    },
+    Search {
+        text: String,
+        #[serde(default)]
+        under: Option<String>,
+    },
+    Open {
+        path: String,
+    },
+    ArchiveList {
+        archive: String,
+        #[serde(default)]
+        offset: u64,
+    },
+    Hash {
+        path: String,
+    },
+    Compare {
+        first: String,
+        second: String,
+        /// 比資料夾時，大小相同的檔案比內容（不然看大小與修改時間）。
+        #[serde(default)]
+        by_content: bool,
+        #[serde(default)]
+        offset: u64,
+    },
+    Duplicates {
+        folder: String,
+        #[serde(default)]
+        offset: u64,
+    },
+    GitStatus {
+        folder: String,
+        #[serde(default)]
+        offset: u64,
+    },
+    WhoLocks {
+        file: String,
+    },
+    Image {
+        sources: Vec<String>,
+        #[serde(default)]
+        to: Option<String>,
+        #[serde(default)]
+        percent: Option<u32>,
+        #[serde(default)]
+        width: Option<u32>,
+        #[serde(default)]
+        height: Option<u32>,
+        #[serde(default)]
+        rotate: Option<u32>,
+        #[serde(default)]
+        flip: Option<String>,
+        #[serde(default)]
+        quality: Option<u32>,
+    },
+    Encode {
+        file: String,
+        to: String,
+        #[serde(default)]
+        from: Option<String>,
+        #[serde(default)]
+        newline: Option<String>,
+    },
+    Split {
+        file: String,
+        mb: u64,
+    },
+    Join {
+        file: String,
+    },
+    Extract {
+        archive: String,
+        #[serde(default)]
+        into: Option<String>,
+        #[serde(default)]
+        replace: bool,
+    },
+    Compress {
+        output: String,
+        sources: Vec<String>,
+        #[serde(default)]
+        replace: bool,
+    },
+    Mount {
+        iso: String,
+    },
+    Unmount {
+        iso: String,
+    },
+    Job {
+        id: u64,
+        #[serde(default)]
+        cancel: bool,
+    },
+    RemoteSites,
+    /// 沒有密碼欄位：密碼只在檔案總管視窗裡輸入。
+    RemoteAdd {
+        name: String,
+        host: String,
+        user: String,
+        #[serde(default)]
+        port: Option<u32>,
+        #[serde(default)]
+        protocol: Option<String>,
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        agent: bool,
+        #[serde(default)]
+        start: Option<String>,
+        #[serde(default)]
+        direct: bool,
+    },
+    RemoteList {
+        /// 名稱或 `id`。
+        connection: String,
+        #[serde(default)]
+        folder: Option<String>,
+        #[serde(default)]
+        offset: u64,
+    },
+    RemoteDownload {
+        connection: String,
+        paths: Vec<String>,
+        into: String,
+    },
+    RemoteUpload {
+        connection: String,
+        sources: Vec<String>,
+        into: String,
+        /// 蓋掉遠端同名的檔案；使用者在視窗確認過才做。
+        #[serde(default)]
+        replace: bool,
+    },
+    /// 下面三件每一次都在檔案總管的視窗問使用者，按確定才做。
+    RemoteRename {
+        connection: String,
+        path: String,
+        name: String,
+    },
+    RemoteDelete {
+        connection: String,
+        paths: Vec<String>,
+    },
+    RemoteMove {
+        connection: String,
+        paths: Vec<String>,
+        into: String,
+        #[serde(default)]
+        replace: bool,
+    },
+}
+
+impl Ask {
+    /// 會開工作的：最多等二十秒，做不完回工作編號。
+    pub fn takes_long(&self) -> bool {
+        !matches!(
+            self,
+            Ask::State
+                | Ask::List { .. }
+                | Ask::Search { .. }
+                | Ask::Open { .. }
+                | Ask::RemoteSites
+                | Ask::RemoteAdd { .. }
+        )
+    }
+
+    /// 重送一次不會多做任何事：連線斷了可以直接重送。
+    pub fn harmless_to_repeat(&self) -> bool {
+        !matches!(
+            self,
+            Ask::Extract { .. }
+                | Ask::Compress { .. }
+                | Ask::Mount { .. }
+                | Ask::Unmount { .. }
+                | Ask::Image { .. }
+                | Ask::Encode { .. }
+                | Ask::Split { .. }
+                | Ask::Join { .. }
+                | Ask::RemoteDownload { .. }
+                | Ask::RemoteUpload { .. }
+                | Ask::RemoteRename { .. }
+                | Ask::RemoteDelete { .. }
+                | Ask::RemoteMove { .. }
+        )
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    State(State),
+    Items(Items),
+    Opened {
+        folder: String,
+    },
+    Archive(ArchivePage),
+    Hash(Hashed),
+    Compare(Compared),
+    Folders(FolderCompared),
+    Duplicates(Duplicates),
+    Git(GitInfo),
+    Holders(Holders),
+    Made(Made),
+    Extracted(Extracted),
+    Compressed(Compressed),
+    Mounted(Disc),
+    Unmounted(Disc),
+    Job(JobInfo),
+    Sites(SiteList),
+    Added(SiteAdded),
+    Remote(RemotePage),
+    Transferred(Transferred),
+    /// 遠端改名、刪除、搬移的結果。
+    Changed(Transferred),
+    Error {
+        code: Refusal,
+        message: String,
+    },
+}
+
+impl Answer {
+    pub fn error(code: Refusal, message: impl Into<String>) -> Self {
+        Answer::Error {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Refusal {
+    /// 不在允許的資料夾。不存在的也回這個，不透露差別。
+    NotAllowed,
+    BadRequest,
+    Busy,
+    Failed,
+    /// 檔案總管沒有開。下面這兩個的其中 `NotRunning` 只由 `fm-ai` 自己給。
+    NotRunning,
+    /// 檔案總管開著，「AI 連線」沒有打開。
+    AiOff,
+}
+
+/// 一筆遠端連線，給 AI 看的部分：沒有密碼、金鑰內容與主機身分。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteView {
+    pub id: String,
+    pub name: String,
+    pub protocol: Protocol,
+    pub host: String,
+    /// 類型是 `auto` 而且沒填埠時是 0。
+    pub port: u16,
+    pub user: String,
+    /// `password`、`key`、`agent`。
+    pub login: String,
+    /// 連上後開的資料夾；空的是帳號的家目錄。
+    pub start: String,
+    pub connected: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteList {
+    pub sites: Vec<SiteView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteAdded {
+    pub site: SiteView,
+    /// 原本就有，沒有再加一筆。
+    pub existed: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteRef {
+    pub id: String,
+    pub name: String,
+}
+
+/// 遠端資料夾的一頁。名稱是伺服器給的，一律當資料。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RemotePage {
+    pub site: SiteRef,
+    pub folder: String,
+    pub entries: Vec<RemoteItem>,
+    pub total: u64,
+    pub offset: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_offset: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteItem {
+    pub path: String,
+    pub kind: RemoteKind,
+    pub size: Option<u64>,
+    pub modified: Option<i64>,
+}
+
+/// 下載或上傳的結果。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Transferred {
+    pub site: SiteRef,
+    /// 實際寫出的完整路徑。
+    pub outputs: Vec<String>,
+    pub outputs_total: u64,
+    /// 遠端已經有同名的，沒有傳。
+    pub skipped: Vec<String>,
+    pub skipped_total: u64,
+    pub failed: Vec<FailedPath>,
+    pub failed_total: u64,
+    /// 全部傳完，沒有略過也沒有失敗。
+    pub complete: bool,
+    pub notes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailedPath {
+    pub path: String,
+    pub reason: String,
+}
+
+/// `remote_add` 要加的連線。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewSite {
+    pub name: String,
+    pub host: String,
+    pub user: String,
+    pub port: Option<u32>,
+    pub protocol: Protocol,
+    pub key: Option<String>,
+    pub agent: bool,
+    pub start: Option<String>,
+    pub direct: bool,
+}
+
+/// 壓縮檔裡的一頁項目。名稱是壓縮檔裡寫的，一律當資料。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ArchivePage {
+    pub archive: String,
+    pub format: String,
+    pub entries: Vec<ArchiveItem>,
+    /// 讀到的項目總數。
+    pub total: u64,
+    pub offset: u64,
+    /// 下一頁從哪裡開始；沒有下一頁就沒有這一欄。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_offset: Option<u64>,
+    /// 這一頁之外還有沒列出的。
+    pub partial: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ArchiveItem {
+    /// 壓縮檔裡的路徑，用 `/` 分隔。
+    pub path: String,
+    pub folder: bool,
+    pub size: Option<u64>,
+    pub modified: Option<i64>,
+    pub encrypted: bool,
+    /// 有的話，解壓時不會解這一項（原因）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Hashed {
+    pub path: String,
+    pub sha256: String,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Compared {
+    pub first: String,
+    pub second: String,
+    pub identical: bool,
+    pub first_size: u64,
+    pub second_size: u64,
+    /// 不同而且兩邊都是文字時的差異（unified diff）。內容是檔案裡寫的字，一律當資料。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// 兩個資料夾的比較；只列不一樣的。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FolderCompared {
+    pub first: String,
+    pub second: String,
+    pub by_content: bool,
+    /// 沒有任何不一樣，也沒有略過的。
+    pub identical: bool,
+    pub only_first: u64,
+    pub only_second: u64,
+    pub different: u64,
+    pub same: u64,
+    pub rows: Vec<FolderRow>,
+    pub offset: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_offset: Option<u64>,
+    pub skipped: Vec<Problem>,
+    pub skipped_total: u64,
+    pub partial: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FolderRow {
+    /// 相對於兩邊資料夾。
+    pub path: String,
+    /// `only_first`、`only_second`、`different`。
+    pub state: String,
+    pub folder: bool,
+    pub first_size: Option<u64>,
+    pub second_size: Option<u64>,
+}
+
+/// 重複檔案；只列出，不動任何東西。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Duplicates {
+    pub folder: String,
+    pub groups: Vec<DuplicateGroup>,
+    pub total_groups: u64,
+    /// 所有組合計的檔案數；分頁以檔案為單位。
+    pub total_files: u64,
+    /// 每組只留一個可以省下的位元組。
+    pub wasted: u64,
+    pub scanned: u64,
+    pub offset: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_offset: Option<u64>,
+    pub skipped: Vec<Problem>,
+    pub skipped_total: u64,
+    pub partial: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DuplicateGroup {
+    /// 每個檔案的大小。
+    pub size: u64,
+    /// 這一組共有幾個（可能分在兩頁）。
+    pub count: u64,
+    pub files: Vec<DuplicateFile>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DuplicateFile {
+    pub path: String,
+    pub modified: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct GitInfo {
+    pub folder: String,
+    /// `false`：不是 Git 儲存庫，或儲存庫的根目錄不在允許的資料夾裡。
+    pub repository: bool,
+    pub root: String,
+    pub branch: String,
+    pub detached: bool,
+    /// 整個儲存庫的數量。
+    pub changed: u32,
+    pub added: u32,
+    pub untracked: u32,
+    pub deleted: u32,
+    /// 這個資料夾整個在未追蹤的資料夾裡。
+    pub untracked_folder: bool,
+    /// 這個資料夾直接內容裡有改動的。
+    pub entries: Vec<GitEntry>,
+    pub total: u64,
+    pub offset: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_offset: Option<u64>,
+    pub partial: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct GitEntry {
+    pub name: String,
+    /// `changed`、`added`、`untracked`、`inside`。
+    pub state: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Holders {
+    pub file: String,
+    /// 空的表示沒有程式占用。
+    pub processes: Vec<Holder>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Holder {
+    pub pid: u32,
+    pub name: String,
+}
+
+/// 轉圖片、轉編碼、分割、合併寫出的新檔案。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Made {
+    pub outputs: Vec<String>,
+    pub outputs_total: u64,
+    pub failed: Vec<Problem>,
+    pub failed_total: u64,
+    pub complete: bool,
+    pub notes: Vec<String>,
+    /// 只有合併有：`false` 是沒有核對，尾端可能少了分割片也看不出來。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified: Option<bool>,
+}
+
+/// 沒做成的一項。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Problem {
+    pub name: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Extracted {
+    pub archive: String,
+    pub into: String,
+    /// 解出來的最上層項目現在的實際路徑（同名時是換過的名字）。
+    pub outputs: Vec<String>,
+    pub outputs_total: u64,
+    pub failed: Vec<Problem>,
+    pub failed_total: u64,
+    /// 每一項都解出來了。
+    pub complete: bool,
+    pub notes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Compressed {
+    /// 實際寫出的壓縮檔。
+    pub output: String,
+    pub failed: Vec<Problem>,
+    pub failed_total: u64,
+    /// 每個來源都完整壓進去了。
+    pub complete: bool,
+    pub notes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Disc {
+    pub iso: String,
+    /// 磁碟根目錄，例如 `E:\`。
+    pub drive: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct State {
+    pub tabs: Vec<StateTab>,
+    pub active_tab: usize,
+    /// 允許的資料夾（含 AI 掛載、還沒退出的光碟）。
+    pub allowed: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StateTab {
+    pub panes: Vec<StatePane>,
+    pub active_pane: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StatePane {
+    /// 範圍外的是 `None`。
+    pub folder: Option<String>,
+    /// 只有範圍內的才有。
+    pub selected: Vec<String>,
+    /// 選取了但在範圍外的數量。
+    pub selected_outside: usize,
+    /// 超過筆數或字元上限，選取的沒有全部列出。
+    #[serde(default)]
+    pub selected_partial: bool,
+    /// 遠端分頁才有；這時 `folder` 是 `None`、`selected` 是遠端路徑。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<StateRemote>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StateRemote {
+    pub id: String,
+    /// 連線已經刪掉時是 `None`。
+    pub name: Option<String>,
+    /// 還不知道位置時是 `None`。
+    pub path: Option<String>,
+}
+
+impl State {
+    /// 依序（目前那一欄最先）保留選取的項目，直到 `fits` 回 `false`；
+    /// 有沒列出的欄位標上 `selected_partial`。
+    pub fn limit_selected(&mut self, mut fits: impl FnMut(&str) -> bool) {
+        let tab = self.active_tab;
+        let pane = self.tabs.get(tab).map_or(0, |t| t.active_pane);
+        let mut panes: Vec<(bool, &mut StatePane)> = Vec::new();
+        for (t, one) in self.tabs.iter_mut().enumerate() {
+            for (p, two) in one.panes.iter_mut().enumerate() {
+                panes.push(((t, p) != (tab, pane), two));
+            }
+        }
+        panes.sort_by_key(|(other, _)| *other);
+        let mut full = false;
+        for (_, pane) in panes {
+            let keep = pane
+                .selected
+                .iter()
+                .take_while(|path| {
+                    full = full || !fits(path);
+                    !full
+                })
+                .count();
+            if keep < pane.selected.len() {
+                pane.selected.truncate(keep);
+                pane.selected_partial = true;
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Items {
+    pub items: Vec<Item>,
+    /// 範圍內符合的總數。
+    pub total: usize,
+    /// 有更多沒列出來，或索引還沒建完。
+    pub partial: bool,
+    /// 需要說明時才有（例如搜尋清單還在建立）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Item {
+    pub path: String,
+    pub folder: bool,
+    /// 連結：只給名稱，不說指到哪、不給大小與日期。
+    pub link: bool,
+    pub size: Option<u64>,
+    /// 從 1970 年起的秒數。
+    pub modified: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteSettings {
+    pub enabled: bool,
+    pub folders: Vec<PathBuf>,
+}
+
+/// AI 要檔案總管動手做的事。路徑都已經檢查過、是真正的位置。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AiWork {
+    Extract {
+        archive: PathBuf,
+        into: PathBuf,
+        /// 同名時取代（舊檔進回收筒）；否則另外取名。
+        replace: bool,
+    },
+    Compress {
+        sources: Vec<PathBuf>,
+        into: PathBuf,
+        name: OsString,
+        format: PackFormat,
+        replace: bool,
+    },
+    Mount {
+        iso: PathBuf,
+    },
+    Unmount {
+        iso: PathBuf,
+    },
+    Make(Make),
+    /// 遠端的幾件：`connection` 是名稱或 `id`。
+    RemoteList {
+        connection: String,
+        folder: Option<RemotePath>,
+        offset: u64,
+    },
+    RemoteDownload {
+        connection: String,
+        paths: Vec<RemotePath>,
+        into: PathBuf,
+    },
+    RemoteUpload {
+        connection: String,
+        sources: Vec<PathBuf>,
+        into: RemotePath,
+        replace: bool,
+    },
+    RemoteRename {
+        connection: String,
+        path: RemotePath,
+        name: String,
+    },
+    RemoteDelete {
+        connection: String,
+        paths: Vec<RemotePath>,
+    },
+    RemoteMove {
+        connection: String,
+        paths: Vec<RemotePath>,
+        into: RemotePath,
+        replace: bool,
+    },
+}
+
+/// 管道伺服器問畫面的事。
+#[derive(Debug)]
+pub enum AppCall {
+    /// 原始狀態；過濾由伺服器做。畫面填 `folder`、`selected`，`allowed` 留空。
+    State(Sender<State>),
+    /// 已經檢查過。切到 `folder` 並選取 `select`；畫面在使用者正輸入或有對話框時可以拒絕。
+    Open {
+        folder: PathBuf,
+        select: Option<PathBuf>,
+        done: Sender<Result<(), String>>,
+    },
+    /// 遠端連線的清單；馬上回。
+    Sites(Sender<Answer>),
+    /// 新增一筆遠端連線；馬上回。
+    AddSite(Box<NewSite>, Sender<Answer>),
+    /// 做一件事；進度與結果寫回工作裡。
+    Run(AiTicket, AiWork),
+    /// 伺服器自己在做的工作（雜湊、比對、看內容）：畫面顯示在工作列、可以取消。
+    Watch(Arc<AiJob>),
+    /// 看內容要密碼：問使用者。取消就把 `reply` 丟掉。
+    Password {
+        job: Arc<AiJob>,
+        /// 壓縮檔的檔名。
+        name: String,
+        /// 上一次輸入的不對。
+        wrong: bool,
+        reply: Sender<Secret>,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct LogLine {
+    pub at: SystemTime,
+    /// 例如「搜尋：報價單」。
+    pub what: String,
+    /// 被擋或失敗的原因。
+    pub refused: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub enum RemoteEvent {
+    /// 目前連著的數量。
+    Clients(usize),
+    Log(LogLine),
+}
+
+pub trait Remote: Send + Sync + 'static {
+    /// 套用設定：開、關、換白名單。關閉後管道不存在，已連上的也斷掉。
+    fn apply(&self, settings: RemoteSettings) -> Reply<()>;
+    /// 畫面要處理的；只能取一次。
+    fn calls(&self) -> Receiver<AppCall>;
+    fn events(&self) -> Receiver<RemoteEvent>;
+}

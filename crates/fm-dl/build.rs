@@ -1,0 +1,18 @@
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../../assets/fm.ico");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    // 版本號由 Cargo.toml 帶入。
+    let mut resource = winresource::WindowsResource::new();
+    resource
+        .set_language(0x0404) // 繁體中文（台灣）
+        .set("FileDescription", "檔案總管 FM：下載引擎")
+        .set("ProductName", "檔案總管 FM")
+        .set("CompanyName", "Edward")
+        .set("InternalName", "fm-dl")
+        .set("OriginalFilename", "fm-dl.exe")
+        .set_icon("../../assets/fm.ico");
+    resource.compile_for("fm-dl").expect("嵌入版本資訊失敗");
+}

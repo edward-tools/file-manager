@@ -1,0 +1,259 @@
+//! 狀態列上方的部分：進度、做完的那一行、沒成功的逐項原因。
+
+use fm_core::ai_job::{AiJob, JobStatus};
+use fm_core::fileops::{self, Report};
+use gpui_kit::assets::IconName;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::{icon, line, progress_bar, text_button};
+use crate::main_view::ai_jobs::PREFIX;
+use crate::main_view::{JobState, Main, Running};
+use crate::theme::{self, Palette, SMALL};
+
+fn percent(running: &Running) -> Option<u64> {
+    let p = &running.progress;
+    (p.bytes_done.min(p.bytes_total) * 100)
+        .checked_div(p.bytes_total)
+        .or_else(|| (p.items_total > 1).then(|| (p.items_done * 100 / p.items_total) as u64))
+}
+
+/// 一個工作現在的狀況。
+pub fn job_status(running: &Running) -> String {
+    match running.state {
+        JobState::Stalled => "沒有回應，還不確定有沒有做完".into(),
+        _ if running.cancelling => "正在停止…".into(),
+        JobState::Queued => "排隊中".into(),
+        JobState::Running => {
+            let p = &running.progress;
+            let mut text = percent(running).map_or_else(|| "進行中".into(), |n| format!("{n}%"));
+            if p.items_total > 1 {
+                text.push_str(&format!("（{}／{}）", p.items_done, p.items_total));
+            }
+            text
+        }
+    }
+}
+
+/// AI 的看內容、雜湊、比對、掛載、退出。
+fn ai_status(job: &AiJob) -> String {
+    let info = job.info();
+    if job.cancelled() {
+        return "正在停止…".into();
+    }
+    if info.status == JobStatus::WaitingUser {
+        return "等你回答".into();
+    }
+    info.progress.filter(|p| p.bytes_total > 0).map_or_else(
+        || "進行中".into(),
+        |p| format!("{}%", p.bytes_done.min(p.bytes_total) * 100 / p.bytes_total),
+    )
+}
+
+pub(super) fn band(colors: Palette) -> Div {
+    div()
+        .flex_shrink_0()
+        .mx(px(theme::ROW_INSET))
+        .mb(px(6.))
+        .py(px(2.))
+        .rounded(px(theme::ITEM_RADIUS))
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.card_solid)
+        .text_size(px(SMALL))
+}
+
+pub(super) fn row() -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(10.))
+        .py(px(3.))
+}
+
+impl Main {
+    /// 有超過一秒的工作時，狀態列上的摘要。
+    pub(super) fn job_summary(
+        &self,
+        tight: bool,
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let shown: Vec<&Running> = self.files.running.iter().filter(|r| r.show).collect();
+        let preparing = self.files.preparing.iter().find(|p| p.show);
+        let ai = self.ai.rows.iter().find(|row| row.shown());
+        let first = shown
+            .iter()
+            .find(|r| r.state != JobState::Queued)
+            .or(shown.first());
+        let text = match (first, preparing, ai) {
+            (Some(job), ..) => format!("正在{}：{}", job.title, job_status(job)),
+            (None, Some(check), _) => format!("正在檢查：{}", check.title),
+            (None, None, Some(row)) => {
+                format!("{PREFIX}{}：{}", row.job.title, ai_status(&row.job))
+            }
+            (None, None, None) => return None,
+        };
+        let more = self.files.running.len()
+            + self.files.preparing.len()
+            + self.ai.rows.iter().filter(|row| row.shown()).count();
+        let label = match (self.files.jobs_open, more) {
+            (true, _) => "收起".to_owned(),
+            // 窄的時候省掉件數。
+            (false, n) if n > 1 && !tight => format!("展開（{n}）"),
+            (false, _) => "展開".to_owned(),
+        };
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                // 只讓字截尾；整段不可以縮到比按鈕還窄。
+                .min_w(px(if tight { 52. } else { 96. }))
+                .overflow_hidden()
+                .child(line(text).max_w(px(420.)).text_color(colors.accent))
+                .child(
+                    text_button("jobs-toggle", label, self.files.jobs_open, colors)
+                        .on_click(cx.listener(|m, _, _, cx| {
+                            m.files.jobs_open = !m.files.jobs_open;
+                            cx.notify();
+                        }))
+                        .test_support(),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// 進度清單、結果面板、成功的那一行。
+    pub(super) fn activity(&self, colors: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut parts = Vec::new();
+        if self.files.jobs_open && self.job_summary(false, colors, cx).is_some() {
+            parts.push(self.job_list(colors, cx));
+        }
+        for (index, report) in self.files.reports.iter().enumerate() {
+            parts.push(report_panel(index, report, colors, cx));
+        }
+        if let Some(toast) = &self.files.toast {
+            let undo = toast.undo.filter(|&id| self.files.undo.contains(id));
+            let line_box = row()
+                .child(icon(IconName::Check, 14., colors.accent))
+                .child(line(toast.text.clone()))
+                .when_some(undo, |this, id| {
+                    this.child(
+                        text_button("toast-undo", "復原", false, colors)
+                            .on_click(cx.listener(move |m, _, w, cx| m.undo(id, w, cx)))
+                            .test_support(),
+                    )
+                });
+            parts.push(
+                band(colors)
+                    .id("toast")
+                    .child(line_box)
+                    .test_support()
+                    .into_any_element(),
+            );
+        }
+        parts
+    }
+
+    fn job_list(&self, colors: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let mut list = band(colors)
+            .id("job-list")
+            .max_h(px(160.))
+            .overflow_y_scroll();
+        for running in &self.files.running {
+            let key = running.key;
+            let current = fileops::file_name(&running.progress.current);
+            let fraction = percent(running).map(|n| n as f32 / 100.);
+            list = list.child(
+                row()
+                    .child(line(running.title.clone()).flex_1())
+                    .child(line(current).w(px(140.)).text_color(colors.muted))
+                    .when_some(fraction, |this, fraction| {
+                        this.child(progress_bar(90., Some(fraction), colors))
+                    })
+                    .child(div().flex_shrink_0().child(job_status(running)))
+                    .child(
+                        text_button(("cancel-job", key as usize), "取消", false, colors)
+                            .on_click(cx.listener(move |m, _, _, cx| m.cancel_job(key, cx)))
+                            .test_support(),
+                    ),
+            );
+        }
+        for check in &self.files.preparing {
+            let key = check.key;
+            list = list.child(
+                row()
+                    .child(line(check.title.clone()).flex_1())
+                    .child(div().flex_shrink_0().child("正在檢查"))
+                    .child(
+                        text_button(("cancel-check", key as usize), "取消", false, colors)
+                            .on_click(
+                                cx.listener(move |m, _, w, cx| m.cancel_preparing(key, w, cx)),
+                            )
+                            .test_support(),
+                    ),
+            );
+        }
+        for row_of in self.ai.rows.iter().filter(|row| row.shown()) {
+            let id = row_of.job.id;
+            list = list.child(
+                row()
+                    .child(line(format!("{PREFIX}{}", row_of.job.title)).flex_1())
+                    .child(div().flex_shrink_0().child(ai_status(&row_of.job)))
+                    .child(
+                        text_button(("cancel-ai", id as usize), "取消", false, colors)
+                            .on_click(cx.listener(move |m, _, _, cx| m.cancel_ai_job(id, cx)))
+                            .test_support(),
+                    ),
+            );
+        }
+        list.test_support().into_any_element()
+    }
+}
+
+fn report_panel(
+    index: usize,
+    report: &Report,
+    colors: Palette,
+    cx: &mut Context<Main>,
+) -> AnyElement {
+    let mut lines = div()
+        .id(("report-lines", index))
+        .max_h(px(108.))
+        .overflow_y_scroll()
+        .px(px(30.))
+        .pb(px(4.));
+    for item in &report.lines {
+        let name = fileops::file_name(&item.path);
+        let text = if name.is_empty() {
+            item.text.clone()
+        } else {
+            format!("{name}：{}", item.text)
+        };
+        lines = lines.child(
+            div()
+                .flex_shrink_0()
+                .py(px(1.))
+                .when(item.uncertain, |this| this.text_color(colors.warning))
+                .child(text),
+        );
+    }
+    band(colors)
+        .id(("report", index))
+        .border_color(colors.warning)
+        .child(
+            row()
+                .child(icon(IconName::TriangleAlert, 14., colors.warning))
+                .child(div().flex_1().min_w_0().child(report.title.clone()))
+                .child(
+                    text_button(("report-close", index), "關閉", false, colors)
+                        .on_click(cx.listener(move |m, _, _, cx| m.close_report(index, cx)))
+                        .test_support(),
+                ),
+        )
+        .child(lines)
+        .test_support()
+        .into_any_element()
+}

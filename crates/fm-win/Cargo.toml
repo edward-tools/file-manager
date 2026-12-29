@@ -1,0 +1,98 @@
+[package]
+name = "fm-win"
+version.workspace = true
+edition = "2024"
+description = "檔案總管：Windows 層（會改檔案的部分只在 src/ops）"
+publish = false
+
+[dependencies]
+fm-tools = { path = "../fm-tools" }
+roxmltree = "0.21"
+async-channel = "2"
+encoding_rs = "0.8"
+# 管道兩端共用的部分（名稱、SID、訊息框）放在 `fm_ai::wire`。
+fm-ai = { path = "../fm-ai" }
+fm-archive = { path = "../fm-archive" }
+fm-core = { path = "../fm-core" }
+fm-index = { path = "../fm-index" }
+fm-preview = { path = "../fm-preview" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+similar = "2"
+sha2 = "0.11"
+zeroize = "1"
+
+[target.'cfg(windows)'.dependencies]
+# `#[implement]` 產生的程式碼直接引用 windows_core；版本與 windows 相同，鎖定檔裡本來就有。
+windows-core = "=0.62.2"
+# 網頁預覽（Windows 11 內建的 WebView2）。
+webview2-com = "=0.39.1"
+base64 = "0.22"
+windows = { version = "=0.62.2", features = [
+    "Foundation",
+    "UI_ViewManagement",
+    "Win32_UI_Accessibility",
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_NetworkManagement_NetManagement",
+    "Win32_NetworkManagement_WNet",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_Storage_Vhd",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_Ioctl",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Pipes",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_RestartManager",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_System_WindowsProgramming",
+    "Win32_UI_Controls",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+# 做測試樣本用。
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+sevenz-rust2 = "0.30"
+sha2 = "0.11"
+tar = { version = "0.4.47", default-features = false }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs", "aes-crypto", "time"] }
+
+# 測試用的假 Rar.exe（要寫檔，所以放在 tests 底下）。
+[[example]]
+name = "fake-rar"
+path = "tests/fake-rar/fake_rar.rs"
+
+[[example]]
+name = "fm-worker"
+path = "examples/fm-worker.rs"
+
+[[example]]
+name = "probe"
+path = "examples/probe.rs"
+
+[[example]]
+name = "menu-probe"
+path = "examples/menu-probe.rs"
+
+# 測試用的工作行程：處理常式是自己做的假選單。
+[[example]]
+name = "menu-worker"
+path = "tests/fake-menu/menu_worker.rs"

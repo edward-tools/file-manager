@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 16、20、24 px 用的簡化版：格線對齊到 16 px，免得兩列清單糊在一起。 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <path fill="#0d7580" d="M1 3 H8 L9 1 H14 Q15 1 15 2 V12 H1 Z"/>
+  <rect x="0" y="4" width="16" height="12" rx="1.5" fill="#1fb5a8"/>
+  <rect x="3" y="7" width="2" height="2" fill="#ffb02e"/>
+  <rect x="6" y="7" width="8" height="2" fill="#ffffff"/>
+  <rect x="3" y="11" width="2" height="2" fill="#ffb02e"/>
+  <rect x="6" y="11" width="6" height="2" fill="#ffffff"/>
+</svg>

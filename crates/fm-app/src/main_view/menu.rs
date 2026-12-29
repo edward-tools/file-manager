@@ -1,0 +1,1151 @@
+//! 右鍵選單放哪些東西、子選單怎麼開、鍵盤怎麼走。畫法在 `ui::overlay`。
+//!
+//! 打開選單時只用清單裡已經有的資料（種類、副檔名），不讀檔、不碰磁碟。
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use fm_core::api::{EntryKind, Location};
+use fm_core::shell::SendTarget;
+use gpui_kit::*;
+
+use super::others::{Art, Level, Others};
+use super::toolbox::ToolItem;
+use super::{Main, Menu, MenuCommand, Side};
+
+/// 壓縮、解壓、ISO 的項目要不要顯示。
+pub const ARCHIVE_MENU: bool = true;
+
+/// 第一層最多幾列。
+pub const MAX_ROWS: usize = 14;
+
+/// 滑鼠停多久展開子選單。
+pub const HOVER_OPEN: Duration = Duration::from_millis(250);
+/// 移到別的列之後子選單多留多久（斜著移過去不會立刻收掉）。
+const HOVER_CLOSE: Duration = Duration::from_millis(350);
+
+/// 壓縮、解壓、ISO 的選單項目。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArchiveItem {
+    /// 智慧解壓。
+    ExtractSmart,
+    /// 多個壓縮檔各自解。
+    ExtractEach,
+    ExtractHere,
+    /// 到「檔名」資料夾。
+    ExtractNamed,
+    ExtractOther,
+    ExtractChoose,
+    Browse,
+    /// 壓縮成「名稱.zip」，不再問。
+    CompressNamed,
+    /// 「壓縮…」：格式、名稱、位置、程度、密碼。
+    CompressAsk,
+    Mount,
+    /// 不掛載，解開到「檔名」資料夾。
+    UnpackIso,
+    OpenDisc,
+    /// 退出光碟（ISO 檔或光碟機）。
+    Eject,
+}
+
+/// 交給壓縮引擎的要求。內容在打開選單時就固定了。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArchiveRequest {
+    pub item: ArchiveItem,
+    /// 按下時所在的欄。
+    pub pane: u64,
+    /// 壓縮檔、ISO、要壓的項目，或要退出的光碟機。
+    pub sources: Vec<PathBuf>,
+    /// 目前資料夾。
+    pub folder: Option<PathBuf>,
+    /// 雙欄時另一欄的資料夾。
+    pub other: Option<PathBuf>,
+    /// 預設名稱（不含 `.zip`、也不含原本的副檔名）。
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubMenu {
+    Extract,
+    Compress,
+    Tools,
+    SendTo,
+    CopyPath,
+    /// 「顯示其他選項」。
+    Others,
+    /// 其他程式的某一項自己的子選單（清單裡的第幾個）。
+    Nested(usize),
+}
+
+impl SubMenu {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Extract => "解壓縮到",
+            Self::Compress => "壓縮",
+            Self::Tools => "工具",
+            Self::SendTo => "傳送到",
+            Self::CopyPath => "複製路徑",
+            Self::Others => "顯示其他選項",
+            Self::Nested(_) => "",
+        }
+    }
+}
+
+/// 選單上的一列。
+#[derive(Clone, Debug)]
+pub struct MenuRow {
+    pub id: SharedString,
+    pub label: SharedString,
+    pub keys: &'static str,
+    /// `None`：子選單的入口，或只是一句說明。
+    pub command: Option<MenuCommand>,
+    pub sub: Option<SubMenu>,
+    pub enabled: bool,
+    /// 其他程式的項目才有：圖示、勾選。
+    pub art: Option<Art>,
+}
+
+impl MenuRow {
+    /// 鍵盤走得到、按得下去。
+    pub fn actionable(&self) -> bool {
+        self.enabled && (self.command.is_some() || self.sub.is_some())
+    }
+}
+
+pub type Groups = Vec<Vec<MenuRow>>;
+
+#[derive(Clone, Debug)]
+pub enum SendList {
+    Loading,
+    Ready(Vec<SendTarget>),
+    Failed(SharedString),
+}
+
+/// 打開中的選單目前停在哪裡。
+#[derive(Default)]
+pub struct MenuNav {
+    /// 第一層反白的那一列。
+    pub cursor: Option<SharedString>,
+    pub sub: Option<SubMenu>,
+    pub sub_cursor: Option<SharedString>,
+    /// 子選單是用鍵盤打開的：清單還沒來也算停在裡面。
+    pub(crate) sub_keys: bool,
+    pub(crate) hover: Option<Task<()>>,
+    pub send_to: Option<SendList>,
+    pub(crate) send_task: Option<Task<()>>,
+    pub others: Option<Others>,
+    pub(crate) others_task: Option<Task<()>>,
+    /// 第三層以下打開著的子選單。
+    pub deeper: Vec<Level>,
+    pub scroll: ScrollHandle,
+    pub sub_scroll: ScrollHandle,
+}
+
+fn extension(path: &Path) -> String {
+    path.extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+/// 看副檔名就知道要當壓縮檔的。
+pub fn is_archive(path: &Path) -> bool {
+    matches!(
+        extension(path).as_str(),
+        "zip"
+            | "7z"
+            | "rar"
+            | "tar"
+            | "gz"
+            | "tgz"
+            | "bz2"
+            | "tbz2"
+            | "xz"
+            | "txz"
+            | "zst"
+            | "tzst"
+    )
+}
+
+pub fn is_iso(path: &Path) -> bool {
+    extension(path) == "iso"
+}
+
+/// 能「以系統管理員身分執行」的。
+pub fn is_program(path: &Path) -> bool {
+    matches!(extension(path).as_str(), "exe" | "bat" | "cmd" | "com")
+}
+
+/// 能設成桌布的。
+pub fn is_picture(path: &Path) -> bool {
+    matches!(
+        extension(path).as_str(),
+        "jpg" | "jpeg" | "png" | "bmp" | "gif" | "tif" | "tiff"
+    )
+}
+
+impl Menu {
+    /// 只選了一個（含磁碟機、共用資料夾）。
+    pub(crate) fn single(&self) -> Option<(&Path, EntryKind)> {
+        match &self.items[..] {
+            [(path, kind)] => Some((path, *kind)),
+            _ => None,
+        }
+    }
+
+    fn single_file(&self) -> Option<&Path> {
+        self.single()
+            .filter(|(_, kind)| *kind == EntryKind::File)
+            .map(|(path, _)| path)
+    }
+
+    /// 單一的資料夾、磁碟機或共用資料夾。
+    pub(crate) fn single_folder(&self) -> Option<&Path> {
+        self.single()
+            .filter(|(_, kind)| *kind != EntryKind::File)
+            .map(|(path, _)| path)
+    }
+
+    /// 在終端機開啟、開新視窗的對象：選的那個資料夾；按在空白處是目前資料夾。
+    pub(crate) fn place(&self) -> Option<&Path> {
+        if self.items.is_empty() {
+            self.folder.as_deref()
+        } else {
+            self.single_folder()
+        }
+    }
+
+    /// 內容視窗的對象。
+    pub(crate) fn described(&self) -> Vec<PathBuf> {
+        if self.items.is_empty() {
+            self.folder.iter().cloned().collect()
+        } else {
+            self.items.iter().map(|(path, _)| path.clone()).collect()
+        }
+    }
+
+    /// 複製路徑、檔名用的對象。
+    pub(crate) fn copied(&self) -> Vec<(PathBuf, EntryKind)> {
+        if self.items.is_empty() {
+            let folder = self.folder.iter();
+            folder.map(|f| (f.clone(), EntryKind::Folder)).collect()
+        } else {
+            self.items.clone()
+        }
+    }
+
+    fn all_files(&self, test: fn(&Path) -> bool) -> bool {
+        !self.items.is_empty()
+            && self
+                .items
+                .iter()
+                .all(|(path, kind)| *kind == EntryKind::File && test(path))
+    }
+
+    /// 壓縮、解壓的預設名稱：一個項目用它的名字，多個用所在資料夾的名字。
+    pub(crate) fn archive_name(&self) -> String {
+        let named = match self.single() {
+            Some((path, EntryKind::File)) => path.file_stem(),
+            Some((path, _)) => path.file_name(),
+            None => self.folder.as_deref().and_then(Path::file_name),
+        };
+        match named {
+            Some(name) => name.to_string_lossy().into_owned(),
+            // 磁碟機根目錄。
+            None => {
+                let text = self.folder.as_deref().map(Path::to_string_lossy);
+                text.and_then(|t| t.chars().next())
+                    .map_or_else(|| "壓縮檔".to_owned(), String::from)
+            }
+        }
+    }
+}
+
+/// 檔名與主檔名；沒有名字的（磁碟機）是 `None`。
+pub(crate) fn name_of(path: &Path, kind: EntryKind, stem: bool) -> Option<String> {
+    let name = if stem && kind == EntryKind::File {
+        path.file_stem()
+    } else {
+        path.file_name()
+    };
+    name.map(|n| n.to_string_lossy().into_owned())
+}
+
+fn drop_empty(groups: Groups) -> Groups {
+    groups.into_iter().filter(|g| !g.is_empty()).collect()
+}
+
+fn count(groups: &Groups) -> usize {
+    groups.iter().map(Vec::len).sum()
+}
+
+/// 從第一層拿走這些指令的列。
+fn take(groups: &mut Groups, wanted: impl Fn(MenuCommand) -> bool) -> Vec<MenuRow> {
+    let mut taken = Vec::new();
+    for group in groups.iter_mut() {
+        group.retain(|row| {
+            let out = row.command.is_some_and(&wanted);
+            if out {
+                taken.push(row.clone());
+            }
+            !out
+        });
+    }
+    taken
+}
+
+/// 第一層太長時收進子選單的東西。
+#[derive(Default)]
+struct Folded {
+    compress: Vec<MenuRow>,
+    tools: Vec<MenuRow>,
+}
+
+impl Main {
+    fn row(&self, menu: &Menu, command: MenuCommand, label: &str, keys: &'static str) -> MenuRow {
+        MenuRow {
+            id: SharedString::from(label.to_owned()),
+            label: SharedString::from(label.to_owned()),
+            keys,
+            command: Some(command),
+            sub: None,
+            enabled: self.menu_enabled(menu, command),
+            art: None,
+        }
+    }
+
+    /// 只留現在能用的。
+    fn usable(&self, menu: &Menu, rows: &[(MenuCommand, &str, &'static str)]) -> Vec<MenuRow> {
+        rows.iter()
+            .map(|&(command, label, keys)| self.row(menu, command, label, keys))
+            .filter(|row| row.enabled)
+            .collect()
+    }
+
+    fn opener(sub: SubMenu) -> MenuRow {
+        MenuRow {
+            id: format!("sub-{}", sub.label()).into(),
+            label: sub.label().into(),
+            keys: "",
+            command: None,
+            sub: Some(sub),
+            enabled: true,
+            art: None,
+        }
+    }
+
+    /// 第一層。搜尋結果與遠端維持原本的樣子（不能用的變淡）；本機的只列能用的。
+    pub fn menu_groups(&self, menu: &Menu) -> Groups {
+        if let Some(side) = &menu.side {
+            return self.side_groups(menu, side);
+        }
+        if menu.results || menu.remote.is_some() {
+            return self.plain_groups(menu);
+        }
+        self.local_menu(menu).0
+    }
+
+    /// 左側欄項目的選單。
+    fn side_groups(&self, menu: &Menu, side: &Side) -> Groups {
+        use MenuCommand::*;
+        if matches!(side, Side::Help) {
+            return vec![self.usable(
+                menu,
+                &[
+                    (Manual, "使用說明", "F1"),
+                    (WhatsNew, "這一版更新了什麼", ""),
+                    (About, "關於", ""),
+                ],
+            )];
+        }
+        let mut groups =
+            vec![self.usable(menu, &[(Open, "開啟", ""), (NewTab, "在新分頁開啟", "")])];
+        if matches!(side, Side::Place(Location::Folder(_))) {
+            groups.push(self.usable(
+                menu,
+                &[
+                    (Disconnect, "中斷連線", ""),
+                    (Archive(ArchiveItem::Eject), "退出", ""),
+                ],
+            ));
+        }
+        drop_empty(groups)
+    }
+
+    fn plain_groups(&self, menu: &Menu) -> Groups {
+        use MenuCommand::*;
+        let build = |groups: &[&[(MenuCommand, &str, &'static str)]]| -> Groups {
+            groups
+                .iter()
+                .map(|g| {
+                    g.iter()
+                        .map(|&(command, label, keys)| self.row(menu, command, label, keys))
+                        .collect()
+                })
+                .collect()
+        };
+        let Some(remote) = menu.remote.as_ref().filter(|_| !menu.results) else {
+            // 搜尋結果只能開啟與複製。
+            return build(&[
+                &[
+                    (Open, "開啟", "Enter"),
+                    (OpenContaining, "開啟所在資料夾", ""),
+                ],
+                &[
+                    (Copy, "複製", "Ctrl+C"),
+                    (CopyPath, "複製路徑", "Ctrl+Shift+C"),
+                ],
+            ]);
+        };
+        let mut groups = build(&[
+            &[(Open, "開啟", "Enter")],
+            &[
+                (Cut, "剪下", "Ctrl+X"),
+                (Copy, "複製", "Ctrl+C"),
+                (Paste, "貼上", "Ctrl+V"),
+            ],
+        ]);
+        if menu.dual {
+            groups.extend(build(&[&[(CopyToOther, "下載到另一欄", "")]]));
+        }
+        if !remote.items.is_empty() {
+            groups.extend(build(&[&[(Download, "下載到「下載」資料夾", "")]]));
+        }
+        groups.extend(build(&[
+            &[
+                (Rename, "改名", "F2"),
+                (Recycle, "永久刪除", "Delete"),
+                (NewFolder, "新增資料夾", "Ctrl+Shift+N"),
+            ],
+            &[(CopyPath, "複製路徑", "Ctrl+Shift+C")],
+        ]));
+        groups
+    }
+
+    fn local_menu(&self, menu: &Menu) -> (Groups, Folded) {
+        use MenuCommand::*;
+        let archive = |item| MenuCommand::Archive(item);
+        let mut folded = Folded::default();
+        let paste = (Paste, "貼上", "Ctrl+V");
+        let new_folder = (NewFolder, "新增資料夾", "Ctrl+Shift+N");
+
+        if menu.items.is_empty() {
+            let mut groups = vec![
+                self.usable(menu, &[paste]),
+                self.usable(menu, &[new_folder, (Terminal, "在終端機開啟", "")]),
+            ];
+            let mut last = Vec::new();
+            if !self.tool_rows(menu, &folded).is_empty() {
+                last.push(Self::opener(SubMenu::Tools));
+            }
+            if self.can_ask_others(menu) {
+                last.push(Self::opener(SubMenu::Others));
+            }
+            last.push(Self::opener(SubMenu::CopyPath));
+            last.extend(self.usable(menu, &[(Properties, "內容", "")]));
+            groups.push(last);
+            return (drop_empty(groups), folded);
+        }
+
+        // 壓縮檔、ISO 的項目放最上面。
+        let mut top = Vec::new();
+        if menu.all_files(is_archive) {
+            if menu.items.len() == 1 {
+                top = self.usable(menu, &[(archive(ArchiveItem::ExtractSmart), "解壓縮", "")]);
+                if !self.extract_rows(menu).is_empty() {
+                    top.push(Self::opener(SubMenu::Extract));
+                }
+            } else {
+                top = self.usable(
+                    menu,
+                    &[(archive(ArchiveItem::ExtractEach), "各自解壓縮", "")],
+                );
+            }
+        } else if menu.single_file().is_some_and(is_iso) {
+            let unpack = format!(
+                "解開到「{}」資料夾",
+                crate::ui::fit_middle(&menu.archive_name(), 90.)
+            );
+            top = if menu.mounted {
+                self.usable(
+                    menu,
+                    &[
+                        (archive(ArchiveItem::OpenDisc), "開啟光碟", ""),
+                        (archive(ArchiveItem::Eject), "退出", ""),
+                    ],
+                )
+            } else {
+                self.usable(
+                    menu,
+                    &[
+                        (archive(ArchiveItem::Mount), "掛載", ""),
+                        (archive(ArchiveItem::UnpackIso), &unpack, ""),
+                    ],
+                )
+            };
+        } else if menu.optical {
+            top = self.usable(menu, &[(archive(ArchiveItem::Eject), "退出", "")]);
+        } else if matches!(menu.single(), Some((_, EntryKind::Drive))) {
+            // 「本機」頁的網路磁碟機。
+            top = self.usable(menu, &[(Disconnect, "中斷連線", "")]);
+        }
+
+        let pinned = menu
+            .single_folder()
+            .is_some_and(|f| self.settings.is_pinned(&Location::Folder(f.into())));
+        let pin = if pinned {
+            "從側欄取消釘選"
+        } else {
+            "釘選到側欄"
+        };
+        let open = self.usable(
+            menu,
+            &[
+                (Open, "開啟", "Enter"),
+                (OpenWith, "用其他程式開啟", ""),
+                (RunAsAdmin, "以系統管理員身分執行", ""),
+                (NewTab, "在新分頁開啟", "Ctrl+Enter"),
+                (NewWindow, "開新視窗", ""),
+                (Terminal, "在終端機開啟", ""),
+                (Pin, pin, ""),
+            ],
+        );
+        let clipboard = self.usable(
+            menu,
+            &[(Cut, "剪下", "Ctrl+X"), (Copy, "複製", "Ctrl+C"), paste],
+        );
+        let other = if menu.other_remote {
+            self.usable(menu, &[(CopyToOther, "上傳到另一欄", "")])
+        } else if menu.dual {
+            self.usable(
+                menu,
+                &[
+                    (CopyToOther, "複製到另一欄", ""),
+                    (MoveToOther, "搬移到另一欄", ""),
+                ],
+            )
+        } else {
+            Vec::new()
+        };
+        let change = self.usable(
+            menu,
+            &[
+                (Rename, "改名", "F2"),
+                (Recycle, "丟到資源回收筒", "Delete"),
+                new_folder,
+            ],
+        );
+        let zip = format!(
+            "壓縮成「{}.zip」",
+            crate::ui::fit_middle(&menu.archive_name(), 90.)
+        );
+        let compress = self.usable(
+            menu,
+            &[
+                (archive(ArchiveItem::CompressNamed), &zip, ""),
+                (archive(ArchiveItem::CompressAsk), "壓縮…", ""),
+            ],
+        );
+
+        let mut last = Vec::new();
+        if !self.tool_rows(menu, &folded).is_empty() {
+            last.push(Self::opener(SubMenu::Tools));
+        }
+        if self.can_send(menu) {
+            last.push(Self::opener(SubMenu::SendTo));
+        }
+        if self.can_ask_others(menu) {
+            last.push(Self::opener(SubMenu::Others));
+        }
+        last.push(Self::opener(SubMenu::CopyPath));
+        last.extend(self.usable(menu, &[(Properties, "內容", "")]));
+
+        let mut groups = vec![top, open, clipboard, other, change, compress, last];
+        // 超過上限時只收這次新加的；原本就有的（新增資料夾、另一欄……）留在第一層。
+        if count(&groups) > MAX_ROWS {
+            folded.compress = take(&mut groups, |c| {
+                matches!(
+                    c,
+                    Archive(ArchiveItem::CompressNamed | ArchiveItem::CompressAsk)
+                )
+            });
+            if !folded.compress.is_empty() {
+                groups[5] = vec![Self::opener(SubMenu::Compress)];
+            }
+        }
+        for new in [
+            NewWindow, Pin, Terminal, NewTab, RunAsAdmin, OpenWith, Properties,
+        ] {
+            if count(&groups) <= MAX_ROWS {
+                break;
+            }
+            let taken = take(&mut groups, |c| c == new);
+            if taken.is_empty() {
+                continue;
+            }
+            folded.tools.extend(taken);
+            let has_tools = groups
+                .iter()
+                .flatten()
+                .any(|r| r.sub == Some(SubMenu::Tools));
+            if !has_tools {
+                groups[6].insert(0, Self::opener(SubMenu::Tools));
+            }
+        }
+        // 雙欄、剪貼簿有檔案、又是壓縮檔時連「壓縮 ▸」也放不下。
+        if count(&groups) > MAX_ROWS && !folded.compress.is_empty() {
+            groups[5].clear();
+            folded.tools.append(&mut folded.compress);
+        }
+        (drop_empty(groups), folded)
+    }
+
+    fn can_send(&self, menu: &Menu) -> bool {
+        menu.shell && self.can_change_files() && !menu.targets.is_empty()
+    }
+
+    fn extract_rows(&self, menu: &Menu) -> Vec<MenuRow> {
+        use ArchiveItem::*;
+        let named = format!(
+            "到「{}」資料夾",
+            crate::ui::fit_middle(&menu.archive_name(), 110.)
+        );
+        let archive = MenuCommand::Archive;
+        self.usable(
+            menu,
+            &[
+                (archive(ExtractHere), "到這裡", ""),
+                (archive(ExtractNamed), &named, ""),
+                (archive(ExtractOther), "到另一欄", ""),
+                (archive(ExtractChoose), "選擇位置…", ""),
+                (archive(Browse), "看內容", ""),
+            ],
+        )
+    }
+
+    fn tool_rows(&self, menu: &Menu, folded: &Folded) -> Groups {
+        use MenuCommand::*;
+        let sizes: &[_] = if self.can_measure() {
+            &[
+                (CalcSize, "計算大小", ""),
+                (CalcAllSizes, "計算這裡所有資料夾的大小", ""),
+                (StopSizes, "停止計算大小", ""),
+            ]
+        } else {
+            &[]
+        };
+        drop_empty(vec![
+            folded.tools.clone(),
+            self.usable(
+                menu,
+                &[
+                    (Hash, "SHA-256", ""),
+                    (Tool(ToolItem::CompareFiles), "比對這兩個檔案", ""),
+                    (Tool(ToolItem::CompareFolders), "比較兩邊資料夾", ""),
+                    (Tool(ToolItem::Duplicates), "找重複檔案", ""),
+                    (Holders, "誰占用這個檔案", ""),
+                ],
+            ),
+            self.usable(
+                menu,
+                &[
+                    (Tool(ToolItem::Images), "圖片轉檔、縮放、旋轉…", ""),
+                    (Wallpaper, "設成桌布", ""),
+                ],
+            ),
+            self.usable(
+                menu,
+                &[
+                    (Tool(ToolItem::Encoding), "文字編碼轉換…", ""),
+                    (Tool(ToolItem::Split), "分割…", ""),
+                    (Tool(ToolItem::Join), "合併…", ""),
+                ],
+            ),
+            self.usable(menu, &[(CreateShortcut, "建立捷徑", "")]),
+            self.usable(menu, sizes),
+        ])
+    }
+
+    /// 某個子選單的內容。
+    pub fn submenu_groups(&self, menu: &Menu, sub: SubMenu) -> Groups {
+        use MenuCommand::*;
+        if menu.results || menu.remote.is_some() {
+            return Vec::new();
+        }
+        let (_, folded) = self.local_menu(menu);
+        match sub {
+            SubMenu::Others => self.others_groups(menu, None),
+            SubMenu::Nested(node) => self.others_groups(menu, Some(node)),
+            SubMenu::Extract => drop_empty(vec![self.extract_rows(menu)]),
+            SubMenu::Compress => drop_empty(vec![folded.compress]),
+            SubMenu::Tools => self.tool_rows(menu, &folded),
+            SubMenu::CopyPath => drop_empty(vec![self.usable(
+                menu,
+                &[
+                    (CopyPath, "完整路徑", "Ctrl+Shift+C"),
+                    (CopyName, "檔名", ""),
+                    (CopyStem, "不含副檔名", ""),
+                ],
+            )]),
+            SubMenu::SendTo => {
+                let note = |text: SharedString| MenuRow {
+                    id: "send-to-note".into(),
+                    label: text,
+                    keys: "",
+                    command: None,
+                    sub: None,
+                    enabled: false,
+                    art: None,
+                };
+                let targets = match &menu.nav.send_to {
+                    None | Some(SendList::Loading) => vec![note("載入中…".into())],
+                    Some(SendList::Failed(why)) => vec![note(why.clone())],
+                    Some(SendList::Ready(list)) if list.is_empty() => {
+                        vec![note("「傳送到」沒有項目".into())]
+                    }
+                    Some(SendList::Ready(list)) => list
+                        .iter()
+                        .enumerate()
+                        .map(|(index, target)| {
+                            let mut row = self.row(menu, SendTo(index), &target.name, "");
+                            // 名稱可能跟別的列一樣。
+                            row.id = format!("send-{index}").into();
+                            row.label = crate::ui::fit_middle(&target.name, 190.).into();
+                            row
+                        })
+                        .collect(),
+                };
+                drop_empty(vec![targets])
+            }
+        }
+    }
+
+    // ---- 子選單的開關與鍵盤 ----
+
+    /// 展開子選單。`keyboard` 時反白停在它的第一列。
+    pub fn open_submenu(&mut self, sub: SubMenu, keyboard: bool, cx: &mut Context<Self>) {
+        let Some(menu) = &mut self.files.menu else {
+            return;
+        };
+        menu.nav.hover = None;
+        menu.nav.cursor = Some(Self::opener(sub).id);
+        if keyboard {
+            menu.nav.sub_keys = true;
+        }
+        if menu.nav.sub != Some(sub) {
+            menu.nav.deeper.clear();
+            menu.nav.sub_keys = keyboard;
+            menu.nav.sub = Some(sub);
+            menu.nav.sub_cursor = None;
+            menu.nav.sub_scroll = ScrollHandle::new();
+        }
+        match sub {
+            SubMenu::SendTo => self.load_send_to(cx),
+            SubMenu::Others => self.load_others(cx),
+            _ => {}
+        }
+        if keyboard {
+            self.focus_first_in_submenu();
+        }
+        cx.notify();
+    }
+
+    /// 反白停在子選單第一個能用的列。
+    pub(crate) fn focus_first_in_submenu(&mut self) {
+        let Some(menu) = &self.files.menu else {
+            return;
+        };
+        let Some(sub) = menu.nav.sub else {
+            return;
+        };
+        let first = self
+            .submenu_groups(menu, sub)
+            .into_iter()
+            .flatten()
+            .find(MenuRow::actionable)
+            .map(|r| r.id);
+        if let Some(menu) = &mut self.files.menu {
+            menu.nav.sub_cursor = first;
+        }
+    }
+
+    fn close_submenu(&mut self, cx: &mut Context<Self>) {
+        if let Some(menu) = &mut self.files.menu {
+            menu.nav.hover = None;
+            menu.nav.sub = None;
+            menu.nav.sub_cursor = None;
+            menu.nav.sub_keys = false;
+            menu.nav.deeper.clear();
+            cx.notify();
+        }
+    }
+
+    /// 某一層的列：0 是第一層。
+    fn rows_at(&self, menu: &Menu, depth: usize) -> Groups {
+        match depth {
+            0 => self.menu_groups(menu),
+            1 => menu
+                .nav
+                .sub
+                .map(|sub| self.submenu_groups(menu, sub))
+                .unwrap_or_default(),
+            _ => menu
+                .nav
+                .deeper
+                .get(depth - 2)
+                .map(|level| self.submenu_groups(menu, SubMenu::Nested(level.node)))
+                .unwrap_or_default(),
+        }
+    }
+
+    /// 打開其他程式項目的子選單。`parent` 是開它的那一列在第幾層。
+    pub(crate) fn open_nested(
+        &mut self,
+        parent: usize,
+        node: usize,
+        keyboard: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(menu) = &mut self.files.menu else {
+            return;
+        };
+        menu.nav.hover = None;
+        let keep = parent.saturating_sub(1);
+        let open = menu.nav.deeper.get(keep).map(|l| l.node) == Some(node);
+        if !open {
+            menu.nav.deeper.truncate(keep);
+            menu.nav.deeper.push(Level {
+                node,
+                keys: keyboard,
+                ..Level::default()
+            });
+        }
+        if keyboard {
+            let first = self.files.menu.as_ref().and_then(|menu| {
+                let rows = self.rows_at(menu, keep + 2);
+                rows.into_iter()
+                    .flatten()
+                    .find(MenuRow::actionable)
+                    .map(|r| r.id)
+            });
+            if let Some(level) = self
+                .files
+                .menu
+                .as_mut()
+                .and_then(|m| m.nav.deeper.get_mut(keep))
+            {
+                level.keys = true;
+                level.cursor = first;
+            }
+        }
+        cx.notify();
+    }
+
+    /// 滑鼠移到某一列上。
+    pub(crate) fn menu_hover(
+        &mut self,
+        depth: usize,
+        row: &MenuRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if depth > 0 {
+            return self.submenu_hover(depth, row, window, cx);
+        }
+        let Some(menu) = &mut self.files.menu else {
+            return;
+        };
+        // 反白已經在這一列（鍵盤移過來、Esc 收起後）：子選單沒開就還是要排定。
+        if menu.nav.cursor.as_ref() == Some(&row.id)
+            && (row.sub == menu.nav.sub || menu.nav.hover.is_some())
+        {
+            return;
+        }
+        menu.nav.cursor = Some(row.id.clone());
+        menu.nav.sub_cursor = None;
+        menu.nav.sub_keys = false;
+        let sub = row.sub;
+        let open = menu.nav.sub;
+        menu.nav.hover = (sub != open).then(|| {
+            let delay = if sub.is_some() && open.is_none() {
+                HOVER_OPEN
+            } else {
+                HOVER_CLOSE
+            };
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = this.update(cx, |main, cx| match sub {
+                    Some(sub) => main.open_submenu(sub, false, cx),
+                    None => main.close_submenu(cx),
+                });
+            })
+        });
+        cx.notify();
+    }
+
+    /// 滑鼠在子選單（第 `depth` 層）的某一列上。
+    fn submenu_hover(
+        &mut self,
+        depth: usize,
+        row: &MenuRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(menu) = &mut self.files.menu else {
+            return;
+        };
+        // 進了子選單就不收了。
+        menu.nav.cursor = menu.nav.sub.map(|s| Self::opener(s).id);
+        // 上面各層的反白停在打開下一層的那一列。
+        for level in 1..depth {
+            let Some(child) = menu.nav.deeper.get(level - 1).map(|l| l.node) else {
+                break;
+            };
+            let id = SharedString::from(format!("other-{child}"));
+            match level {
+                1 => menu.nav.sub_cursor = Some(id),
+                _ => {
+                    if let Some(above) = menu.nav.deeper.get_mut(level - 2) {
+                        above.cursor = Some(id);
+                    }
+                }
+            }
+        }
+        let cursor = match depth {
+            1 => Some(&mut menu.nav.sub_cursor),
+            _ => menu.nav.deeper.get_mut(depth - 2).map(|l| &mut l.cursor),
+        };
+        let Some(cursor) = cursor else {
+            return;
+        };
+        let moved = cursor.as_ref() != Some(&row.id);
+        *cursor = Some(row.id.clone());
+        let wanted = match row.sub {
+            Some(SubMenu::Nested(node)) if row.enabled => Some(node),
+            _ => None,
+        };
+        let open = menu.nav.deeper.get(depth - 1).map(|l| l.node);
+        if wanted == open {
+            menu.nav.hover = None;
+            menu.nav.deeper.truncate(depth);
+        } else if moved || menu.nav.hover.is_none() {
+            let delay = if wanted.is_some() && open.is_none() {
+                HOVER_OPEN
+            } else {
+                HOVER_CLOSE
+            };
+            menu.nav.hover = Some(cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = this.update(cx, |main, cx| match wanted {
+                    Some(node) => main.open_nested(depth, node, false, cx),
+                    None => {
+                        if let Some(menu) = &mut main.files.menu {
+                            menu.nav.hover = None;
+                            menu.nav.deeper.truncate(depth - 1);
+                            cx.notify();
+                        }
+                    }
+                });
+            }));
+        }
+        cx.notify();
+    }
+
+    fn load_send_to(&mut self, cx: &mut Context<Self>) {
+        let Some(shell) = self.shell.clone() else {
+            return;
+        };
+        let Some(menu) = &mut self.files.menu else {
+            return;
+        };
+        if menu.nav.send_to.is_some() {
+            return;
+        }
+        menu.nav.send_to = Some(SendList::Loading);
+        let receiver = shell.send_to_targets();
+        menu.nav.send_task = Some(cx.spawn(async move |this, cx| {
+            let Ok(result) = receiver.recv().await else {
+                return;
+            };
+            let _ = this.update(cx, |main, cx| {
+                if let Some(menu) = &mut main.files.menu {
+                    menu.nav.send_to = Some(match result {
+                        Ok(list) => SendList::Ready(list),
+                        Err(error) => SendList::Failed(
+                            format!("讀不到：{}", fm_core::format::error_text(&error)).into(),
+                        ),
+                    });
+                    let waiting = menu.nav.sub == Some(SubMenu::SendTo)
+                        && menu.nav.sub_keys
+                        && menu.nav.sub_cursor.is_none();
+                    if waiting {
+                        main.focus_first_in_submenu();
+                    }
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// 目前鍵盤在哪一層（0 是第一層）、那一層能按的列。
+    fn level(&self) -> Option<(usize, Vec<MenuRow>)> {
+        let menu = self.files.menu.as_ref()?;
+        let deep = menu
+            .nav
+            .deeper
+            .iter()
+            .rposition(|l| l.keys || l.cursor.is_some());
+        let in_sub = menu.nav.sub.is_some() && (menu.nav.sub_cursor.is_some() || menu.nav.sub_keys);
+        let depth = match deep {
+            Some(at) => at + 2,
+            None => usize::from(in_sub),
+        };
+        let groups = self.rows_at(menu, depth);
+        let rows = groups.into_iter().flatten().filter(MenuRow::actionable);
+        Some((depth, rows.collect()))
+    }
+
+    fn cursor_at(menu: &Menu, depth: usize) -> Option<&SharedString> {
+        match depth {
+            0 => menu.nav.cursor.as_ref(),
+            1 => menu.nav.sub_cursor.as_ref(),
+            _ => menu.nav.deeper.get(depth - 2)?.cursor.as_ref(),
+        }
+    }
+
+    fn current_row(&self) -> Option<(usize, MenuRow)> {
+        let (depth, rows) = self.level()?;
+        let menu = self.files.menu.as_ref()?;
+        let cursor = Self::cursor_at(menu, depth)?;
+        let row = rows.into_iter().find(|r| &r.id == cursor)?;
+        Some((depth, row))
+    }
+
+    /// 上下鍵：到頭了繞回去。
+    pub fn menu_move(&mut self, step: isize, cx: &mut Context<Self>) {
+        let Some((depth, rows)) = self.level() else {
+            return;
+        };
+        if rows.is_empty() {
+            return;
+        }
+        let Some(menu) = &mut self.files.menu else {
+            return;
+        };
+        let at = Self::cursor_at(menu, depth).and_then(|c| rows.iter().position(|r| &r.id == c));
+        let length = rows.len() as isize;
+        let next = match at {
+            Some(at) => (at as isize + step).rem_euclid(length),
+            None if step > 0 => 0,
+            None => length - 1,
+        } as usize;
+        menu.nav.hover = None;
+        let id = rows[next].id.clone();
+        // 移到別列，更深的子選單收掉。
+        menu.nav.deeper.truncate(depth.saturating_sub(1));
+        match depth {
+            0 => {
+                menu.nav.cursor = Some(id);
+                menu.nav.sub = None;
+            }
+            1 => menu.nav.sub_cursor = Some(id),
+            _ => {
+                if let Some(level) = menu.nav.deeper.get_mut(depth - 2) {
+                    level.cursor = Some(id);
+                }
+            }
+        }
+        self.scroll_to_cursor();
+        cx.notify();
+    }
+
+    /// 選單比視窗高時，讓反白那一列看得到。
+    fn scroll_to_cursor(&mut self) {
+        let Some(menu) = &self.files.menu else {
+            return;
+        };
+        if let Some(at) = menu.nav.deeper.iter().rposition(|l| l.cursor.is_some()) {
+            let level = &menu.nav.deeper[at];
+            if let Some(cursor) = &level.cursor {
+                Self::scroll_to(&self.rows_at(menu, at + 2), cursor, &level.scroll);
+            }
+            return;
+        }
+        let (groups, cursor, scroll) = match (menu.nav.sub, &menu.nav.sub_cursor) {
+            (Some(sub), Some(cursor)) => {
+                (self.submenu_groups(menu, sub), cursor, &menu.nav.sub_scroll)
+            }
+            _ => {
+                let Some(cursor) = &menu.nav.cursor else {
+                    return;
+                };
+                (self.menu_groups(menu), cursor, &menu.nav.scroll)
+            }
+        };
+        Self::scroll_to(&groups, cursor, scroll);
+    }
+
+    fn scroll_to(groups: &Groups, cursor: &SharedString, scroll: &ScrollHandle) {
+        // 子元素是列與組之間的分隔線。
+        let mut index = 0;
+        for (number, group) in groups.iter().enumerate() {
+            index += usize::from(number > 0);
+            for row in group {
+                if &row.id == cursor {
+                    scroll.scroll_to_item(index);
+                    return;
+                }
+                index += 1;
+            }
+        }
+    }
+
+    /// 右鍵：打開反白那一列的子選單。
+    pub fn menu_right(&mut self, cx: &mut Context<Self>) {
+        if let Some((depth, row)) = self.current_row() {
+            match row.sub {
+                Some(SubMenu::Nested(node)) => self.open_nested(depth, node, true, cx),
+                Some(sub) if depth == 0 => self.open_submenu(sub, true, cx),
+                _ => {}
+            }
+        }
+    }
+
+    /// 左鍵：收掉子選單。
+    pub fn menu_left(&mut self, cx: &mut Context<Self>) {
+        match &mut self.files.menu {
+            Some(menu) if !menu.nav.deeper.is_empty() => {
+                menu.nav.hover = None;
+                menu.nav.deeper.pop();
+                cx.notify();
+            }
+            _ => self.close_submenu(cx),
+        }
+    }
+
+    pub fn menu_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((depth, row)) = self.current_row() else {
+            return;
+        };
+        match (row.sub, row.command) {
+            (Some(SubMenu::Nested(node)), _) => self.open_nested(depth, node, true, cx),
+            (Some(sub), _) => self.open_submenu(sub, true, cx),
+            (None, Some(command)) => self.run_menu(command, window, cx),
+            (None, None) => {}
+        }
+    }
+
+    /// Esc：一層一層關。
+    pub fn menu_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .files
+            .menu
+            .as_ref()
+            .is_some_and(|m| m.nav.sub.is_some())
+        {
+            self.menu_left(cx);
+        } else {
+            self.close_menu(window, cx);
+        }
+    }
+}

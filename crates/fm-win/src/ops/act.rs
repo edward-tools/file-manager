@@ -1,0 +1,654 @@
+//! 動手：新增、改名、複製、搬移、丟回收筒、取代。每一步做完都用磁碟上的實況判斷結果。
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, OpenOptions};
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::Ordering;
+
+use fm_core::api::{ErrorKind, FmError};
+use fm_core::ops::{Choice, ItemResult};
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Storage::FileSystem::{
+    FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle,
+};
+
+use super::identity::{self, Stamp};
+use super::journal::Journal;
+use super::shell::{self, Control, Report, Verb};
+use super::step::{Known, PerVolume, Transfer};
+use super::undo::{self, Undo};
+use super::{check, names, prepare, tree};
+use crate::error;
+
+/// 一個項目做完的結果，以及怎麼復原。
+pub(crate) struct Did {
+    pub result: ItemResult,
+    pub undo: Option<Undo>,
+}
+
+impl Did {
+    pub(crate) fn failed(error: FmError) -> Self {
+        Self::of(ItemResult::Failed(error))
+    }
+
+    pub(crate) fn of(result: ItemResult) -> Self {
+        Self { result, undo: None }
+    }
+
+    fn done(now: Option<PathBuf>, undo: Option<Undo>) -> Self {
+        Self {
+            result: ItemResult::Done { now },
+            undo,
+        }
+    }
+}
+
+/// 做某一個項目時需要的東西。
+pub(crate) struct Context<'a> {
+    pub control: Rc<dyn Control>,
+    pub journal: &'a Journal,
+    pub op: u64,
+    pub index: usize,
+    /// 這次動作已經丟進回收筒的大小：加起來超過上限，先丟的（含被取代的舊檔）會被清掉。
+    pub binned: &'a RefCell<PerVolume>,
+    /// 使用者按確定前已經看過「回收筒會清掉舊項目」的磁碟區。
+    pub warned: &'a BTreeSet<u64>,
+    /// 回收筒裡還有這一批等著救回的舊檔：丟了會清掉舊項目的就不丟。
+    pub keep_old: bool,
+}
+
+impl Context<'_> {
+    pub(crate) fn cancelled(&self) -> bool {
+        self.control.cancelled().load(Ordering::Acquire)
+    }
+
+    pub(crate) fn note(&self, text: &str) -> Result<(), FmError> {
+        self.journal.note(self.op, self.index, text)
+    }
+}
+
+fn other(message: impl Into<String>) -> FmError {
+    error::new(ErrorKind::Other, message)
+}
+
+pub(crate) fn create_folder(parent: &Known, name: &OsStr) -> Did {
+    let path = parent.path.join(name);
+    let made = identity::expect_folder(&parent.path, &parent.stamp)
+        .and_then(|()| identity::verbatim(&path))
+        .and_then(|verbatim| {
+            fs::create_dir(verbatim).map_err(|e| match e.raw_os_error() {
+                Some(80 | 183) => prepare::exists_error(name),
+                _ => error::from_io(&e),
+            })
+        });
+    if let Err(failure) = made {
+        return Did::failed(failure);
+    }
+    let undo = identity::stamp(&path).ok().map(|stamp| {
+        Undo::CreatedFolder(Known {
+            path: path.clone(),
+            stamp,
+        })
+    });
+    Did::done(Some(path), undo)
+}
+
+const DELETE: u32 = 0x0001_0000;
+const READ_ATTRIBUTES: u32 = 0x80;
+const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+
+/// 用核對過 ID 的 handle 改名／同磁碟搬移，絕不取代既有的（實測 5）。
+/// 回傳改名後的樣子，從同一個 handle 取：用新路徑重開的話可能已經換成別的檔。
+/// `None` 是改好了但取不到。
+pub(crate) fn rename_no_replace(from: &Known, to: &Path) -> Result<Option<Stamp>, FmError> {
+    let file = OpenOptions::new()
+        .access_mode(DELETE | READ_ATTRIBUTES)
+        .share_mode(identity::SHARE_ALL)
+        .custom_flags(BACKUP_SEMANTICS | identity::OPEN_REPARSE_POINT)
+        .open(identity::verbatim(&from.path)?)
+        .map_err(|e| in_use(error::from_io(&e)))?;
+    if !from.stamp.same_item(&identity::stamp_handle(&file)?) {
+        return Err(identity::changed());
+    }
+    let name: Vec<u16> = identity::verbatim(to)?.as_os_str().encode_wide().collect();
+    let size = std::mem::offset_of!(FILE_RENAME_INFO, FileName) + name.len() * 2 + 2;
+    // u64 保證對齊；多出的部分是 0，名稱因此有結尾。
+    let mut buffer = vec![0u64; size.max(size_of::<FILE_RENAME_INFO>()).div_ceil(8)];
+    let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    // SAFETY: buffer 夠大且對齊；全 0 是合法的 FILE_RENAME_INFO（不取代、沒有根目錄）。
+    let renamed = unsafe {
+        (*info).Anonymous.ReplaceIfExists = false;
+        (*info).FileNameLength = (name.len() * 2) as u32;
+        std::ptr::copy_nonoverlapping(
+            name.as_ptr(),
+            (&raw mut (*info).FileName).cast::<u16>(),
+            name.len(),
+        );
+        SetFileInformationByHandle(
+            HANDLE(file.as_raw_handle()),
+            FileRenameInfo,
+            info.cast(),
+            size as u32,
+        )
+    };
+    renamed.map_err(|e| in_use(error::from_windows(&e)))?;
+    Ok(identity::stamp_handle(&file).ok())
+}
+
+fn in_use(mut failure: FmError) -> FmError {
+    match failure.code {
+        Some(32 | 33) => failure.kind = ErrorKind::InUse,
+        Some(80 | 183) => {
+            failure.kind = ErrorKind::Exists;
+            failure.message = "目的地已經有同名的，沒有動它。".to_string();
+        }
+        _ => {}
+    }
+    failure
+}
+
+pub(crate) fn rename(source: &Known, name: &OsStr) -> Did {
+    let target = source.path.with_file_name(name);
+    let renamed =
+        prepare::name_free(source, name).and_then(|()| rename_no_replace(source, &target));
+    // FAT 改名後 ID 會變，所以要的是改名之後取的。
+    let stamp = match renamed {
+        Ok(stamp) => stamp,
+        Err(failure) => return Did::failed(failure),
+    };
+    let undo = stamp.map(|stamp| Undo::Renamed {
+        from: source.path.clone(),
+        now: Known {
+            path: target.clone(),
+            stamp,
+        },
+    });
+    Did::done(Some(target), undo)
+}
+
+const NOT_TOLD: &str = "回收筒快滿了，Windows 會清掉最舊的項目；再做一次會先問你。";
+
+/// 丟到資源回收筒，回傳它在回收筒裡的位置。沒丟成回傳該項目的結果。
+pub(crate) fn recycle(item: &Known, context: &Context) -> Result<Known, ItemResult> {
+    let failed = ItemResult::Failed;
+    identity::expect(&item.path, &item.stamp).map_err(failed)?;
+    let cancelled = || context.cancelled();
+    let (size, purges) =
+        check::recyclable_after(item, &context.binned.borrow(), &cancelled).map_err(failed)?;
+    if purges {
+        let refusal = if context.keep_old {
+            Some(undo::WOULD_PURGE)
+        } else {
+            (!context.warned.contains(&item.volume())).then_some(NOT_TOLD)
+        };
+        if let Some(why) = refusal {
+            return Err(failed(error::new(ErrorKind::NotRecyclable, why)));
+        }
+    }
+    // 動手前最後一刻：還是同一個，檔案大小也沒在檢查之後改變。
+    let verify = || {
+        let now = identity::stamp(&item.path)?;
+        let grown = !now.folder && !now.link && now.size != size;
+        if grown || !item.stamp.same_item(&now) {
+            return Err(identity::changed());
+        }
+        Ok(())
+    };
+    let report = shell::perform(Verb::Recycle, &item.path, context.control.clone(), &verify)
+        .map_err(failed)?;
+    if report.refused {
+        return Err(failed(error::new(
+            ErrorKind::NotRecyclable,
+            "Windows 表示這個項目不會進資源回收筒，所以沒有刪除。",
+        )));
+    }
+    if identity::exists(&item.path).map_err(failed)? {
+        return Err(if report.cancelled {
+            ItemResult::Skipped
+        } else {
+            failed(shell::explain(report.error))
+        });
+    }
+    let found = report.new.and_then(|path| {
+        let stamp = identity::stamp(&path).ok()?;
+        item.stamp
+            .same_item(&stamp)
+            .then_some(Known { path, stamp })
+    });
+    let mut binned = context.binned.borrow_mut();
+    let total = binned.entry(item.volume()).or_default();
+    *total = total.saturating_add(size);
+    drop(binned);
+    found.ok_or_else(|| {
+        ItemResult::Uncertain(
+            "原位置已經沒有了，但無法確認它在資源回收筒裡，請打開資源回收筒看一下。".to_string(),
+        )
+    })
+}
+
+pub(crate) fn recycle_item(item: &Known, context: &Context) -> Did {
+    let home = home(&item.path);
+    match recycle(item, context) {
+        Ok(bin) => Did::done(
+            None,
+            Some(Undo::Recycled {
+                original: item.path.clone(),
+                bin,
+                home,
+            }),
+        ),
+        Err(result) => Did::of(result),
+    }
+}
+
+/// 第一個沒人用的名稱。
+pub(crate) fn free_name(
+    folder: &Path,
+    make: impl Fn(u32) -> OsString,
+    first: u32,
+) -> Result<OsString, FmError> {
+    for n in first..first + 10_000 {
+        let name = make(n);
+        if !identity::exists(&folder.join(&name))? {
+            return Ok(name);
+        }
+    }
+    Err(other("找不到可以用的名稱。"))
+}
+
+pub(crate) fn transfer(item: &Transfer, choice: Choice, context: &Context) -> Did {
+    if item.conflict.is_some() && choice == Choice::Skip {
+        return Did::of(ItemResult::Skipped);
+    }
+    try_transfer(item, choice, context).unwrap_or_else(Did::failed)
+}
+
+fn try_transfer(item: &Transfer, choice: Choice, context: &Context) -> Result<Did, FmError> {
+    identity::expect(&item.source.path, &item.source.stamp)?;
+    identity::expect_folder(&item.into.path, &item.into.stamp)?;
+    let (into, folder) = (&item.into.path, item.source.stamp.folder);
+    if item.duplicate {
+        let name = free_name(into, |n| names::duplicate(&item.name, folder, n), 1)?;
+        return place(item, &name, context);
+    }
+    // 準備之後才冒出來的同名項目也走這裡：兩個都留。
+    if !identity::exists(&into.join(&item.name))? {
+        return place(item, &item.name, context);
+    }
+    if choice == Choice::Replace
+        && let Some((_, existing)) = &item.conflict
+    {
+        let old = existing
+            .as_ref()
+            .ok_or_else(|| other("同名的另一個也是這次要處理的，不能互相取代。"))?;
+        return replace(item, old, context);
+    }
+    let name = free_name(into, |n| names::numbered(&item.name, folder, n), 2)?;
+    place(item, &name, context)
+}
+
+/// 複製或搬到 `into\name`。
+fn place(item: &Transfer, name: &OsStr, context: &Context) -> Result<Did, FmError> {
+    let stamp = &item.source.stamp;
+    let whole_folder = stamp.folder && !stamp.link && (!item.moving || item.cross);
+    let cancelled = || context.cancelled();
+    let before = if whole_folder {
+        Some(check::copyable(&item.source.path, &cancelled)?)
+    } else {
+        None
+    };
+    if context.cancelled() {
+        return Ok(Did::of(ItemResult::Skipped));
+    }
+    let into = item.into.path.as_path();
+    // Shell 開不了超過上限的路徑；同磁碟搬移就是改名，改用 handle（一樣不取代）。
+    let target = into.join(name);
+    let too_long =
+        check::length(&item.source.path).max(check::length(&target)) > check::LONGEST_PATH;
+    if item.moving && !item.cross && too_long {
+        identity::expect_folder(into, &item.into.stamp)?;
+        return Ok(moved_by_rename(item, target));
+    }
+    let verb = if item.moving {
+        Verb::Move { into, name }
+    } else {
+        Verb::Copy { into, name }
+    };
+    let verify = || {
+        identity::expect(&item.source.path, &item.source.stamp)?;
+        identity::expect_folder(into, &item.into.stamp)
+    };
+    let report = shell::perform(verb, &item.source.path, context.control.clone(), &verify)?;
+    Ok(judge(item, before.as_ref(), report))
+}
+
+fn moved_by_rename(item: &Transfer, target: PathBuf) -> Did {
+    let stamp = match rename_no_replace(&item.source, &target) {
+        Ok(stamp) => stamp,
+        Err(failure) => return Did::failed(failure),
+    };
+    let undo = stamp.map(|stamp| Undo::Moved {
+        from: item.source.path.clone(),
+        home: home(&item.source.path),
+        now: Known {
+            path: target.clone(),
+            stamp,
+        },
+    });
+    Did::done(Some(target), undo)
+}
+
+/// 目的地那一份是不是完整的；回傳 (完整, 目的地清單, 缺的檔案數)。
+fn complete(
+    item: &Transfer,
+    before: Option<&tree::Tree>,
+    new: &Known,
+    report: &Report,
+) -> Result<(bool, Option<tree::Manifest>, usize), FmError> {
+    Ok(if let Some(before) = before {
+        let after = tree::scan(&new.path, &|| false)?;
+        let missing = tree::missing(&before.manifest, &after.manifest);
+        (
+            missing == 0 && report.failed == 0,
+            Some(after.manifest),
+            missing,
+        )
+    } else if item.moving && !item.cross {
+        (item.source.stamp.same_item(&new.stamp), None, 0)
+    } else {
+        let same = new.stamp.size == item.source.stamp.size && report.failed == 0;
+        (same, None, usize::from(!same))
+    })
+}
+
+fn judge(item: &Transfer, before: Option<&tree::Tree>, report: Report) -> Did {
+    let source = &item.source.path;
+    let left = match identity::exists(source) {
+        Ok(left) => left,
+        Err(failure) => return Did::of(ItemResult::Uncertain(failure.message)),
+    };
+    // Windows 說放好了、我們卻核對不到（例如 NAS 這時斷線）：不知道，不說成失敗。
+    let unverified = |path: &Path, failure: FmError| {
+        Did::of(ItemResult::Uncertain(format!(
+            "Windows 回報已經放到 {}，但沒辦法核對（{}），請看一下兩邊。",
+            path.display(),
+            failure.message
+        )))
+    };
+    let new = match report.new.clone() {
+        None => None,
+        Some(path) => match identity::stamp(&path) {
+            Ok(stamp) => Some(Known { path, stamp }),
+            Err(failure) => return unverified(&path, failure),
+        },
+    };
+    let Some(new) = new else {
+        return if !left {
+            Did::of(ItemResult::Uncertain(
+                "來源已經不在原位置，但找不到它的新位置，請到目的地看一下。".to_string(),
+            ))
+        } else if report.cancelled {
+            Did::of(ItemResult::Skipped)
+        } else {
+            Did::failed(shell::explain(report.error))
+        };
+    };
+    let (whole, manifest, missing) = match complete(item, before, &new, &report) {
+        Ok(found) => found,
+        Err(failure) => return unverified(&new.path, failure),
+    };
+    let undo = if item.moving && !left {
+        Some(Undo::Moved {
+            from: source.clone(),
+            home: home(source),
+            now: new.clone(),
+        })
+    } else if !item.moving {
+        Some(Undo::Copied {
+            now: new.clone(),
+            manifest,
+        })
+    } else if !report.moved.is_empty() {
+        Some(partial_move(&item.source, &new.path, &report.moved))
+    } else if whole {
+        Some(Undo::Copied {
+            now: new.clone(),
+            manifest,
+        })
+    } else {
+        None
+    };
+    if whole && !(item.moving && left) {
+        return Did::done(Some(new.path), undo);
+    }
+    let failure = partly(item, before, &new.path, missing, left, &report);
+    Did {
+        result: ItemResult::Failed(failure),
+        undo,
+    }
+}
+
+/// 只做了一部分時，說清楚做了多少、檔案現在在哪。
+fn partly(
+    item: &Transfer,
+    before: Option<&tree::Tree>,
+    new: &Path,
+    missing: usize,
+    left: bool,
+    report: &Report,
+) -> FmError {
+    let reason = if report.cancelled {
+        "已取消".to_string()
+    } else {
+        shell::explain(report.error).message
+    };
+    let mut text = match before {
+        Some(tree) => format!(
+            "{reason}：{} 個檔案裡有 {} 個完成，在 {}。",
+            tree.files,
+            tree.files.saturating_sub(missing),
+            new.display()
+        ),
+        None => format!("{reason}：{} 可能不完整。", new.display()),
+    };
+    if item.moving && left {
+        text.push_str(&format!("還沒搬走的留在 {}。", item.source.path.display()));
+    }
+    other(text)
+}
+
+/// 原本所在的資料夾，復原時要確認還是它。
+fn home(source: &Path) -> Known {
+    let path = source.parent().unwrap_or(source).to_path_buf();
+    let stamp = identity::stamp_folder(&path).unwrap_or(Stamp {
+        id: None,
+        folder: true,
+        link: false,
+        size: 0,
+        modified: 0,
+    });
+    Known { path, stamp }
+}
+
+fn partial_move(source: &Known, made: &Path, moved: &[(PathBuf, PathBuf)]) -> Undo {
+    let files = moved
+        .iter()
+        .filter_map(|(from, to)| {
+            let stamp = identity::stamp(to).ok()?;
+            Some((
+                from.clone(),
+                Known {
+                    path: to.clone(),
+                    stamp,
+                },
+            ))
+        })
+        .collect();
+    // 此刻目的地只有這次搬過去的：來源已經沒有的子資料夾就是被帶走的。
+    let folders = tree::scan(made, &|| false)
+        .map(|found| found.manifest)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(relative, item)| {
+            item.folder && identity::exists(&source.path.join(relative)).is_ok_and(|there| !there)
+        })
+        .map(|(relative, _)| relative)
+        .collect();
+    Undo::PartialMove {
+        folders,
+        top: source.clone(),
+        home: home(&source.path),
+        made: made.to_path_buf(),
+        files,
+    }
+}
+
+/// 舊的先進回收筒，確認進去了才放新的；新的沒放成功就把舊的放回去。
+fn replace(item: &Transfer, old: &Known, context: &Context) -> Result<Did, FmError> {
+    let network = check::is_network(&item.into.path);
+    let cancelled = || context.cancelled();
+    if let Some(reason) = prepare::cannot_replace(&item.source, old, network, &cancelled) {
+        return Err(error::new(ErrorKind::NotRecyclable, reason));
+    }
+    identity::expect(&old.path, &old.stamp)?;
+    context.note(&format!(
+        "取代：準備把舊的 {} 丟到資源回收筒",
+        old.path.display()
+    ))?;
+    let bin = match recycle(old, context) {
+        Ok(bin) => bin,
+        Err(result) => return Ok(Did::of(not_replaced(result))),
+    };
+    let note = format!(
+        "取代：舊的 {} 現在在資源回收筒（{}）",
+        old.path.display(),
+        bin.path.display()
+    );
+    let did = match context.note(&note) {
+        Ok(()) => place(item, &item.name, context).unwrap_or_else(Did::failed),
+        Err(failure) => Did::failed(failure),
+    };
+    Ok(finish_replace(old, bin, item.into.clone(), did))
+}
+
+pub(crate) fn not_replaced(result: ItemResult) -> ItemResult {
+    match result {
+        ItemResult::Failed(mut failure) => {
+            failure.message = format!(
+                "舊的沒辦法丟到資源回收筒，所以沒有取代。{}",
+                failure.message
+            );
+            ItemResult::Failed(failure)
+        }
+        other => other,
+    }
+}
+
+pub(crate) fn finish_replace(old: &Known, bin: Known, home: Known, did: Did) -> Did {
+    let recycled = Undo::Recycled {
+        original: old.path.clone(),
+        bin: bin.clone(),
+        home,
+    };
+    let replaced = |new: Undo| Undo::Replaced {
+        new: Box::new(new),
+        old: Box::new(recycled.clone()),
+    };
+    if matches!(did.result, ItemResult::Done { .. }) {
+        return Did {
+            undo: did.undo.map(replaced),
+            result: did.result,
+        };
+    }
+    let empty = identity::exists(&old.path).is_ok_and(|there| !there);
+    let restored = empty && rename_no_replace(&bin, &old.path).is_ok();
+    let tail = if restored {
+        "舊的已經放回原位。".to_string()
+    } else {
+        format!("舊的現在在資源回收筒（原位置 {}）。", old.path.display())
+    };
+    let result = match did.result {
+        ItemResult::Failed(mut failure) => {
+            failure.message.push_str(&tail);
+            ItemResult::Failed(failure)
+        }
+        ItemResult::Uncertain(text) => ItemResult::Uncertain(format!("{text}{tail}")),
+        ItemResult::Skipped if restored => ItemResult::Skipped,
+        _ => ItemResult::Failed(other(tail)),
+    };
+    let undo = match (restored, did.undo) {
+        (true, undo) => undo,
+        (false, Some(new)) => Some(replaced(new)),
+        (false, None) => Some(recycled),
+    };
+    Did { result, undo }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(path: &str) -> Known {
+        Known {
+            path: path.into(),
+            stamp: Stamp {
+                id: None,
+                folder: false,
+                link: false,
+                size: 1,
+                modified: 1,
+            },
+        }
+    }
+
+    #[test]
+    fn a_rename_reports_the_item_it_renamed() {
+        let folder = std::env::temp_dir().join(format!("fm-act-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let [before, after, aside] = ["a.txt", "b.txt", "c.txt"].map(|n| folder.join(n));
+        std::fs::write(&before, "mine").unwrap();
+        let known = Known {
+            path: before.clone(),
+            stamp: identity::stamp(&before).unwrap(),
+        };
+        let stamp = rename_no_replace(&known, &after).unwrap().unwrap();
+        // 改名之後別的程式把那個路徑換掉：記下的仍是改名的那一個。
+        std::fs::rename(&after, &aside).unwrap();
+        std::fs::write(&after, "someone else").unwrap();
+        assert!(stamp.same_item(&identity::stamp(&aside).unwrap()));
+        assert!(!stamp.same_item(&identity::stamp(&after).unwrap()));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// 複製到網路位置後斷線：Windows 說好了，核對不到。
+    #[test]
+    fn a_copy_that_cannot_be_checked_is_uncertain_not_failed() {
+        let source = std::env::current_exe().unwrap();
+        let item = Transfer {
+            source: file(&source.to_string_lossy()),
+            into: file(r"\\localhost\fm-no-such-share"),
+            name: "x".into(),
+            moving: false,
+            cross: true,
+            duplicate: false,
+            conflict: None,
+            bytes: 1,
+        };
+        let report = Report {
+            new: Some(r"\\localhost\fm-no-such-share\x".into()),
+            ..Report::default()
+        };
+        let did = judge(&item, None, report);
+        assert!(
+            matches!(did.result, ItemResult::Uncertain(_)),
+            "{:?}",
+            did.result
+        );
+    }
+}

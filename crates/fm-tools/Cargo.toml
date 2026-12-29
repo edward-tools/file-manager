@@ -1,0 +1,24 @@
+[package]
+name = "fm-tools"
+version.workspace = true
+edition = "2024"
+description = "檔案總管：工具（找重複、圖片、編碼、差異、比較、分割合併、Git 狀態）的核心，不碰畫面"
+publish = false
+
+[dependencies]
+async-channel = "2"
+fm-core = { path = "../fm-core" }
+# 舊中文編碼的評分與 `\\?\` 長路徑沿用壓縮那一套。
+fm-archive = { path = "../fm-archive" }
+sha2 = "0.11"
+encoding_rs = "0.8"
+# 2.7 是畫面元件已經帶進來的版本，不多一份。
+similar = "2.7"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif", "tiff", "ico", "tga", "qoi"] }
+# 只讀儲存庫：不開預設功能（沒有網路、沒有寫入用的東西）。
+gix = { version = "0.91", default-features = false, features = ["status", "sha1", "parallel"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]

@@ -1,0 +1,508 @@
+//! 一台主機的連線：一條登入好的 `Link`，上面一條瀏覽線、最多兩條傳輸線。
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use fm_core::net::{Event, FailKind, Protocol, RemotePath, Site};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio_util::sync::CancellationToken;
+
+use crate::engine::Shared;
+use crate::login::Login;
+use crate::resume::tag;
+use crate::session::{Fail, Link, Result, Session};
+
+pub const TRANSFER_LINES: usize = 2;
+
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[derive(Default)]
+struct Current {
+    link: Option<(u64, Arc<dyn Link>)>,
+    /// 最後一次連線失敗：排在後面等的不要再問使用者一次。
+    failed: Option<(u64, Fail)>,
+}
+
+pub struct Host {
+    site: Arc<Mutex<Site>>,
+    current: tokio::sync::Mutex<Current>,
+    attempts: AtomicU64,
+    pub browse: tokio::sync::Mutex<Lane>,
+    slots: Arc<Semaphore>,
+    idle: Mutex<Vec<(u64, Box<dyn Session>)>>,
+    working: AtomicUsize,
+    /// 這條連線上試過的資料夾 → 能不能改名。重新連線就重試。
+    renames: Mutex<HashMap<RemotePath, bool>>,
+    /// 改得了名、但伺服器不准用改名取代的檔（例如別人的）。重新連線就重試。
+    overwrite: Mutex<HashSet<RemotePath>>,
+}
+
+impl Host {
+    pub fn new(site: Site) -> Arc<Self> {
+        Arc::new(Self {
+            site: Arc::new(Mutex::new(site)),
+            current: Default::default(),
+            attempts: AtomicU64::new(1),
+            browse: Default::default(),
+            slots: Arc::new(Semaphore::new(TRANSFER_LINES)),
+            idle: Default::default(),
+            working: AtomicUsize::new(0),
+            renames: Default::default(),
+            overwrite: Default::default(),
+        })
+    }
+
+    pub fn site(&self) -> Site {
+        lock(&self.site).clone()
+    }
+
+    /// 目前的連線；沒有或斷了就重新連。
+    async fn link(&self, shared: &Shared) -> Result<(u64, Arc<dyn Link>)> {
+        let before = self.attempts.load(Ordering::SeqCst);
+        let mut current = self.current.lock().await;
+        if let Some((number, link)) = &current.link {
+            if !link.is_closed() {
+                return Ok((*number, link.clone()));
+            }
+            current.link = None;
+        }
+        if let Some((number, fail)) = &current.failed
+            && *number >= before
+        {
+            return Err(fail.clone());
+        }
+        let number = self.attempts.fetch_add(1, Ordering::SeqCst);
+        let mut login = Login::new(self.site(), shared.ui(), shared.vault.clone());
+        // 認出的類型當場記下：連到一半被取消，下次也不再判斷。
+        login.mirror = Some(self.site.clone());
+        let connected = shared.connect.connect(&mut login).await;
+        // 接受過的身分即使後來失敗也留著。
+        self.keep(&login.site);
+        match connected {
+            Ok(link) => {
+                if let Err(fail) = login.succeeded() {
+                    shared.send(Event::Trouble {
+                        message: fail.message,
+                    });
+                }
+                self.keep(&login.site);
+                lock(&self.renames).clear();
+                lock(&self.overwrite).clear();
+                current.link = Some((number, link.clone()));
+                current.failed = None;
+                Ok((number, link))
+            }
+            Err(fail) => {
+                current.failed = Some((number, fail.clone()));
+                Err(fail)
+            }
+        }
+    }
+
+    /// 存回連線時用的設定；連線途中才發現的「不能改名」不要被蓋掉。
+    fn keep(&self, used: &Site) {
+        let mut site = lock(&self.site);
+        let direct = site.direct;
+        *site = used.clone();
+        site.direct |= direct;
+    }
+
+    /// 上傳到這個資料夾要不要直接用正式名稱。設定沒勾的 SFTP 先試：把一個不存在的
+    /// 名稱改成另一個不存在的名稱，不會留下任何東西。FTP 不試。
+    pub async fn direct(
+        &self,
+        session: &mut Box<dyn Session>,
+        folder: &RemotePath,
+    ) -> Result<bool> {
+        let site = self.site();
+        if site.direct || site.protocol != Protocol::Sftp {
+            return Ok(site.direct);
+        }
+        if let Some(&can) = lock(&self.renames).get(folder) {
+            return Ok(!can);
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let name = format!("fmprobe.{}", tag(&[&now.to_string(), folder.as_str()]));
+        let (Some(from), Some(to)) = (
+            folder.join(&format!("{name}.a")),
+            folder.join(&format!("{name}.b")),
+        ) else {
+            return Ok(false);
+        };
+        let can = match session.rename(&from, &to).await {
+            Err(fail) if fail.lost => return Err(fail),
+            Err(fail) => !matches!(fail.kind, FailKind::Denied | FailKind::Unsupported),
+            Ok(()) => true,
+        };
+        lock(&self.renames).insert(folder.clone(), can);
+        Ok(!can)
+    }
+
+    /// 傳完才發現不能改名。SFTP 試一下很便宜，只在這次連線記住這個資料夾；
+    /// FTP 沒辦法先試，記進設定、請畫面存起來。
+    pub fn found_no_rename(&self, shared: &Shared, folder: &RemotePath) {
+        let mut site = lock(&self.site);
+        if site.protocol == Protocol::Sftp {
+            lock(&self.renames).insert(folder.clone(), false);
+        } else if !site.direct {
+            site.direct = true;
+            shared.send(Event::NoRename {
+                site: site.id.clone(),
+                host: site.host.clone(),
+            });
+        }
+    }
+
+    /// 只有這一個檔要直接蓋掉才取代得了；同資料夾其他檔照舊。
+    pub fn found_no_replace(&self, file: &RemotePath) {
+        lock(&self.overwrite).insert(file.clone());
+    }
+
+    pub fn must_overwrite(&self, file: &RemotePath) -> bool {
+        lock(&self.overwrite).contains(file)
+    }
+
+    /// 清理用的另一條線。`reconnect` 是假時只用現在還活著的連線，不重新登入。
+    pub async fn another(&self, shared: &Shared, reconnect: bool) -> Result<Box<dyn Session>> {
+        if reconnect {
+            return Ok(self.open_new(shared).await?.1);
+        }
+        match &self.current.lock().await.link {
+            Some((_, link)) if !link.is_closed() => link.open().await,
+            _ => Err(Fail::lost("連線已經中斷。")),
+        }
+    }
+
+    /// 閒著的線只有在它那條連線還活著時才能再用。
+    async fn alive(&self, number: u64) -> bool {
+        let current = self.current.lock().await;
+        current
+            .link
+            .as_ref()
+            .is_some_and(|(n, link)| *n == number && !link.is_closed())
+    }
+
+    async fn drop_link(&self, number: u64) {
+        let mut current = self.current.lock().await;
+        if current.link.as_ref().is_some_and(|(n, _)| *n == number)
+            && let Some((_, link)) = current.link.take()
+        {
+            drop(current);
+            link.close().await;
+        }
+    }
+
+    /// 一條閒著、而且連線還活著的傳輸線。
+    async fn spare(&self) -> Option<(u64, Box<dyn Session>)> {
+        loop {
+            let (number, session) = lock(&self.idle).pop()?;
+            if self.alive(number).await {
+                return Some((number, session));
+            }
+        }
+    }
+
+    /// 給一條線：先用閒著的，沒有才開新的。只准一條連線的伺服器，閒著的那條占著名額。
+    async fn open(&self, shared: &Shared) -> Result<(u64, Box<dyn Session>)> {
+        if let Some(found) = self.spare().await {
+            return Ok(found);
+        }
+        let mut tries = 0;
+        loop {
+            let refused = match self.open_new(shared).await {
+                Err(fail) if !fail.lost && fail.kind == FailKind::Other => fail,
+                other => return other,
+            };
+            // 有傳輸在做的話是真的只能開這麼多，由呼叫端少開一條。
+            if self.working.load(Ordering::SeqCst) > 0 || tries == 6 {
+                return Err(refused);
+            }
+            tries += 1;
+            // 關掉閒著的（包含瀏覽那條），伺服器收掉舊連線要一點時間。
+            lock(&self.idle).clear();
+            if let Ok(mut browse) = self.browse.try_lock() {
+                browse.session = None;
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    }
+
+    /// 開一條新的線；舊連線已經死了就重連一次。
+    async fn open_new(&self, shared: &Shared) -> Result<(u64, Box<dyn Session>)> {
+        let (number, link) = self.link(shared).await?;
+        match link.open().await {
+            Ok(session) => Ok((number, session)),
+            Err(fail) if fail.lost => {
+                self.drop_link(number).await;
+                let (number, link) = self.link(shared).await?;
+                Ok((number, link.open().await?))
+            }
+            Err(fail) => Err(fail),
+        }
+    }
+
+    pub async fn close(&self) {
+        lock(&self.idle).clear();
+        let link = self.current.lock().await.link.take();
+        if let Ok(mut browse) = self.browse.try_lock() {
+            browse.session = None;
+        }
+        if let Some((_, link)) = link {
+            link.close().await;
+        }
+    }
+
+    /// 一條傳輸線；沒有空位就等。伺服器不肯開第二條時自動降為一條。
+    pub async fn transfer(self: &Arc<Self>, shared: &Shared) -> Result<TransferLane> {
+        let mut freed = false;
+        loop {
+            let permit = self
+                .slots
+                .clone()
+                .acquire_owned()
+                .await
+                .map_err(|_| Fail::other("連線已經關閉。"))?;
+            let mut lane = Lane::default();
+            match lane.session(self, shared).await.map(|_| ()) {
+                Ok(()) => {
+                    self.working.fetch_add(1, Ordering::SeqCst);
+                    return Ok(TransferLane {
+                        host: self.clone(),
+                        lane,
+                        stop: CancellationToken::new(),
+                        _permit: permit,
+                    });
+                }
+                Err(fail) if fail.lost || fail.kind != FailKind::Other => return Err(fail),
+                Err(_) if self.working.load(Ordering::SeqCst) > 0 => permit.forget(),
+                // 只准一條線的伺服器：把瀏覽那條讓出來。
+                Err(fail) => match self.browse.try_lock() {
+                    Ok(mut browse) if !freed && browse.session.is_some() => {
+                        browse.session = None;
+                        freed = true;
+                    }
+                    _ => return Err(fail),
+                },
+            }
+        }
+    }
+}
+
+/// 一條線的位置：用到才開，壞了丟掉重開。
+#[derive(Default)]
+pub struct Lane {
+    session: Option<Box<dyn Session>>,
+    number: u64,
+}
+
+impl Lane {
+    pub async fn session(&mut self, host: &Host, shared: &Shared) -> Result<&mut Box<dyn Session>> {
+        if self.session.is_none() {
+            let (number, session) = host.open(shared).await?;
+            self.number = number;
+            self.session = Some(session);
+        }
+        self.session
+            .as_mut()
+            .ok_or_else(|| Fail::other("連線已經關閉。"))
+    }
+
+    /// 傳輸取消或出錯之後，這條線不再用。
+    pub fn discard(&mut self) {
+        self.session = None;
+    }
+
+    /// 連線中斷：整條連線重來。
+    pub async fn reset(&mut self, host: &Host) {
+        self.session = None;
+        host.drop_link(self.number).await;
+    }
+}
+
+pub struct TransferLane {
+    host: Arc<Host>,
+    pub lane: Lane,
+    /// 工作的取消旗標：重新連線（可能正在問使用者）要停得下來。
+    pub stop: CancellationToken,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl TransferLane {
+    pub async fn session(&mut self, shared: &Shared) -> Result<&mut Box<dyn Session>> {
+        tokio::select! {
+            biased;
+            () = self.stop.cancelled() => Err(Fail::cancelled()),
+            session = self.lane.session(&self.host, shared) => session,
+        }
+    }
+
+    pub async fn reset(&mut self) {
+        self.lane.reset(&self.host).await;
+    }
+}
+
+impl Drop for TransferLane {
+    fn drop(&mut self) {
+        self.host.working.fetch_sub(1, Ordering::SeqCst);
+        if let Some(session) = self.lane.session.take() {
+            lock(&self.host.idle).push((self.lane.number, session));
+        }
+    }
+}
+
+/// 對一條線做一件可以重來的事（讀取）：連線中斷就重連再做一次。
+macro_rules! retry {
+    ($lane:expr, $host:expr, $shared:expr, $s:ident => $call:expr) => {{
+        let mut again = true;
+        loop {
+            let $s = match $lane.session($host, $shared).await {
+                Ok(session) => session,
+                Err(fail) => break Err(fail),
+            };
+            match $call.await {
+                Err(fail) if fail.lost && again => {
+                    again = false;
+                    $lane.reset($host).await;
+                }
+                other => break other,
+            }
+        }
+    }};
+}
+pub(crate) use retry;
+
+#[cfg(test)]
+mod tests {
+    use async_trait::async_trait;
+
+    use super::*;
+    use crate::session::{Reader, Sink, Stat, Writer};
+
+    /// 只會回答改名的假線。
+    struct Renaming {
+        answer: Result<()>,
+    }
+
+    #[async_trait]
+    impl Session for Renaming {
+        async fn rename(&mut self, _: &RemotePath, _: &RemotePath) -> Result<()> {
+            self.answer.clone()
+        }
+        async fn home(&mut self) -> Result<RemotePath> {
+            unimplemented!()
+        }
+        async fn list(&mut self, _: &RemotePath, _: &mut Sink<'_>) -> Result<()> {
+            unimplemented!()
+        }
+        async fn stat(&mut self, _: &RemotePath) -> Result<Option<Stat>> {
+            unimplemented!()
+        }
+        async fn make_folder(&mut self, _: &RemotePath) -> Result<()> {
+            unimplemented!()
+        }
+        fn can_replace(&self) -> bool {
+            unimplemented!()
+        }
+        async fn replace(&mut self, _: &RemotePath, _: &RemotePath) -> Result<()> {
+            unimplemented!()
+        }
+        async fn remove_file(&mut self, _: &RemotePath) -> Result<()> {
+            unimplemented!()
+        }
+        async fn remove_folder(&mut self, _: &RemotePath) -> Result<()> {
+            unimplemented!()
+        }
+        async fn reader(&mut self, _: &RemotePath, _: u64) -> Result<Box<dyn Reader>> {
+            unimplemented!()
+        }
+        async fn writer(&mut self, _: &RemotePath, _: u64) -> Result<Box<dyn Writer>> {
+            unimplemented!()
+        }
+        async fn set_modified(&mut self, _: &RemotePath, _: i64) -> Result<()> {
+            unimplemented!()
+        }
+    }
+
+    fn host(protocol: Protocol, direct: bool) -> Arc<Host> {
+        Host::new(Site {
+            id: "a".into(),
+            name: "n".into(),
+            protocol,
+            host: "h".into(),
+            port: 22,
+            user: "u".into(),
+            login: Default::default(),
+            start: String::new(),
+            remember: false,
+            encoding: Default::default(),
+            tls: Default::default(),
+            trusted: None,
+            plain_accepted: false,
+            direct,
+            detected: false,
+        })
+    }
+
+    fn fake(answer: Result<()>) -> Box<dyn Session> {
+        Box::new(Renaming { answer })
+    }
+
+    #[tokio::test]
+    async fn only_denied_or_unsupported_means_no_rename() {
+        for (kind, direct) in [
+            (FailKind::Denied, true),
+            (FailKind::Unsupported, true),
+            (FailKind::NotFound, false),
+            (FailKind::Other, false),
+        ] {
+            let host = host(Protocol::Sftp, false);
+            let folder = RemotePath::root();
+            let mut session = fake(Err(Fail::new(kind, "x")));
+            assert_eq!(
+                host.direct(&mut session, &folder).await,
+                Ok(direct),
+                "{kind:?}"
+            );
+            // 同一個資料夾不再問伺服器：換一條一問就看得出來的線。
+            let mut session = fake(Err(Fail::lost("不該問")));
+            assert_eq!(
+                host.direct(&mut session, &folder).await,
+                Ok(direct),
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_setting_and_ftp_are_not_probed() {
+        for (host, direct) in [
+            (host(Protocol::Sftp, true), true),
+            (host(Protocol::Ftp, false), false),
+            (host(Protocol::Ftp, true), true),
+        ] {
+            let mut session = fake(Err(Fail::lost("不該問")));
+            let folder = RemotePath::root();
+            assert_eq!(host.direct(&mut session, &folder).await, Ok(direct));
+        }
+    }
+
+    /// 連線中斷不是答案：往上回、下次再試。
+    #[tokio::test]
+    async fn a_lost_connection_is_not_remembered() {
+        let host = host(Protocol::Sftp, false);
+        let folder = RemotePath::root();
+        for (answer, expected) in [
+            (Err(Fail::lost("斷")), None),
+            (Err(Fail::new(FailKind::Denied, "x")), Some(true)),
+        ] {
+            let mut session = fake(answer);
+            assert_eq!(host.direct(&mut session, &folder).await.ok(), expected);
+        }
+    }
+}
