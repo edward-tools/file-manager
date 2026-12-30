@@ -16,7 +16,7 @@ use async_channel::Sender;
 use fm_ai::wire::{self, Channel, Failure, Handle};
 use fm_core::api::{Backend, ErrorKind, FmError};
 use fm_core::archive::Archives;
-use fm_core::remote::{Answer, AppCall, Ask, LogLine, Refusal, RemoteEvent};
+use fm_core::remote::{AiSwitches, Answer, AppCall, Ask, LogLine, Refusal, RemoteEvent};
 use fm_core::search::Search;
 use fm_core::settings::Store;
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HLOCAL, LocalFree};
@@ -57,15 +57,15 @@ pub(super) struct Shared {
     pub calls: Sender<AppCall>,
     events: Sender<RemoteEvent>,
     /// 目前的白名單與它是第幾版。
-    folders: RwLock<(u64, Folders)>,
+    folders: RwLock<(u64, Folders, AiSwitches)>,
     generation: AtomicU64,
     stopping: AtomicBool,
     clients: AtomicUsize,
     handlers: AtomicUsize,
     /// 共用設定檔所在的資料夾（見 `WindowsRemote::follow`）。
     pub(super) follow: OnceLock<PathBuf>,
-    /// 設定檔最後一次讀到的（開關、資料夾）；讀不到時用它。
-    seen: Mutex<Option<(bool, Folders)>>,
+    /// 設定檔最後一次讀到的（總開關、資料夾、四個開關）；讀不到時用它。
+    seen: Mutex<Option<(bool, Folders, AiSwitches)>>,
     pub jobs: Jobs,
     /// 看壓縮檔內容的；沒有另外給就用系統的。
     pub(super) archives: OnceLock<Arc<dyn Archives>>,
@@ -100,18 +100,26 @@ impl Shared {
         }
     }
 
-    pub(super) fn configure(&self, folders: Folders) {
+    pub(super) fn configure(&self, folders: Folders, allow: AiSwitches) {
         let removed = {
             let mut current = self.folders.write().unwrap_or_else(PoisonError::into_inner);
             let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
             let removed = current.1.iter().any(|f| !folders.contains(f));
-            *current = (generation, folders.clone());
+            *current = (generation, folders.clone(), allow);
             // 畫面剛套用的比記著的新。
             *self.seen.lock().unwrap_or_else(PoisonError::into_inner) = None;
             removed
         };
         if removed {
             self.cancel_outside(&folders);
+        }
+        self.cancel_switched_off(allow);
+    }
+
+    /// 關掉的那幾類，還沒做完的工作停掉（排隊、等確認的也是）。
+    fn cancel_switched_off(&self, allow: AiSwitches) {
+        if !allow.all_on() {
+            self.jobs.cancel_tools(|tool| allow.refusal(tool).is_some());
         }
     }
 
@@ -137,8 +145,12 @@ impl Shared {
             .clone();
         match applied(self).1 {
             None => self.jobs.revoke_all(),
-            Some(now) if configured.iter().any(|f| !now.contains(f)) => self.cancel_outside(&now),
-            Some(_) => {}
+            Some((now, allow)) => {
+                if configured.iter().any(|f| !now.contains(f)) {
+                    self.cancel_outside(&now);
+                }
+                self.cancel_switched_off(allow);
+            }
         }
     }
 
@@ -371,9 +383,13 @@ fn bad(message: &str) -> Answer {
     }
 }
 
-/// 共用設定檔裡現在還准哪些：把 `folders` 收緊，功能被關掉回 `false`。
+/// 共用設定檔裡現在還准哪些：把 `folders`、`allow` 收緊，功能被關掉回 `false`。
 /// 讀不了就用最後一次讀到的；下一次要求會再讀。
-pub(super) fn still_allowed(shared: &Shared, folders: &mut Folders) -> bool {
+pub(super) fn still_allowed(
+    shared: &Shared,
+    folders: &mut Folders,
+    allow: &mut AiSwitches,
+) -> bool {
     let Some(dir) = shared.follow.get() else {
         return true;
     };
@@ -382,7 +398,7 @@ pub(super) fn still_allowed(shared: &Shared, folders: &mut Folders) -> bool {
     for attempt in 0.. {
         match store.read() {
             Ok(now) => {
-                read = now.map(|s| (s.remote.enabled, s.remote.folders));
+                read = now.map(|s| (s.remote.enabled, s.remote.folders, s.remote.allow));
                 break;
             }
             // 剛好在換檔。
@@ -395,45 +411,54 @@ pub(super) fn still_allowed(shared: &Shared, folders: &mut Folders) -> bool {
         *seen = read;
     }
     match &*seen {
-        Some((enabled, now)) => {
+        Some((enabled, now, switches)) => {
             folders.retain(|folder| now.contains(folder));
+            *allow = allow.narrowed(*switches);
             *enabled
         }
         None => true,
     }
 }
 
-/// 現在套用的資料夾（畫面給的，再用設定檔收緊）；功能關掉了回 `None`。
-fn applied(shared: &Shared) -> (u64, Option<Folders>) {
-    let (generation, mut folders) = shared
+/// 現在套用的資料夾與開關（畫面給的，再用設定檔收緊）；功能關掉了回 `None`。
+fn applied(shared: &Shared) -> (u64, Option<(Folders, AiSwitches)>) {
+    let (generation, mut folders, mut allow) = shared
         .folders
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    let enabled = still_allowed(shared, &mut folders);
-    (generation, enabled.then_some(folders))
+    let enabled = still_allowed(shared, &mut folders, &mut allow);
+    (generation, enabled.then_some((folders, allow)))
 }
 
 /// `None`：功能關掉了或正在收掉，什麼都不回。
 fn respond(shared: &Arc<Shared>, line: &[u8]) -> Option<Answer> {
-    let (generation, folders) = applied(shared);
-    let folders = folders?;
+    let (generation, current) = applied(shared);
+    let (folders, allow) = current?;
     let (what, answer) = match serde_json::from_slice::<Ask>(line) {
         Ok(ask) => {
             let what = answer::describe(&ask);
             let created = Cell::new(None);
-            let answer = handle(shared, ask, generation, folders.clone(), &created);
+            let tool = ask.tool();
+            let answer = match allow.refusal(tool) {
+                Some(why) => Answer::error(Refusal::NotAllowed, why),
+                None => handle(shared, ask, generation, (folders.clone(), allow), &created),
+            };
             // 回覆前再核對一次：做的途中（這個或別的視窗）撤掉了就不給。
             let revoked = match applied(shared).1 {
                 None => Some(Answer::error(
                     Refusal::AiOff,
                     "「AI 連線」剛剛關掉了，沒有提供結果。",
                 )),
-                Some(now) if folders.iter().any(|f| !now.contains(f)) => Some(Answer::error(
+                Some((now, _)) if folders.iter().any(|f| !now.contains(f)) => Some(Answer::error(
                     Refusal::NotAllowed,
                     "允許的資料夾剛剛改過，沒有提供結果；請再試一次。",
                 )),
-                Some(_) => None,
+                // 做的途中把這一類關掉了。
+                Some((_, now)) => now
+                    .refusal(tool)
+                    .filter(|_| allow.refusal(tool).is_none())
+                    .map(|why| Answer::error(Refusal::NotAllowed, why)),
             };
             if revoked.is_some()
                 && let Some(job) = created.get().and_then(|id| shared.jobs.get(id))
@@ -459,7 +484,7 @@ fn handle(
     shared: &Arc<Shared>,
     ask: Ask,
     generation: u64,
-    mut folders: Folders,
+    (mut folders, allow): (Folders, AiSwitches),
     created: &Cell<Option<u64>>,
 ) -> Answer {
     let busy = |message: &str| Answer::Error {
@@ -485,6 +510,7 @@ fn handle(
             shared: &worker,
             generation,
             folders: &folders,
+            allow,
             deadline,
             created: &cell,
         };

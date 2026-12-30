@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use async_channel::{Receiver, TryRecvError};
 use fm_core::api::{Entry, EntryKind, ListEvent, Location};
-use fm_core::remote::{Answer, AppCall, Ask, Item, Items, Refusal, State, StatePane};
+use fm_core::remote::{AiSwitches, Answer, AppCall, Ask, Item, Items, Refusal, State, StatePane};
 use fm_core::search::{Query, Scope};
 
 use super::extra::ImageAsk;
@@ -32,6 +32,8 @@ pub(super) struct Request<'a> {
     /// 收到要求時的設定版本；中途改了就不做也不回。
     pub generation: u64,
     pub folders: &'a [PathBuf],
+    /// 四個開關現在開著哪些。
+    pub allow: AiSwitches,
     pub deadline: Instant,
     /// 這次要求開的工作：回覆前設定撤掉了就停掉它。
     pub created: &'a Cell<Option<u64>>,

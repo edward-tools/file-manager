@@ -29,6 +29,7 @@ pub(super) fn site(id: &str, host: &str, login: Login) -> Site {
         plain_accepted: false,
         direct: false,
         detected: false,
+        ai: Default::default(),
     }
 }
 
@@ -581,6 +582,10 @@ fn remote_items_never_reach_local_paths(cx: &mut TestAppContext) {
     assert!(net.app.fake.demo.opened.lock().unwrap().is_empty());
     assert!(net.app.ops.prepared().is_empty());
     assert_eq!(net.app.ops.log.lock().unwrap().clipboard, 0);
+    // AI 總開關關著時遠端欄位整個不給；這裡要看的是開著時給了什麼。
+    net.app
+        .main
+        .update(&mut net.app.cx, |m, cx| m.set_ai_enabled(true, cx));
     let state = remote.ask_state();
     net.app.settle();
     let state = state.try_recv().unwrap();
@@ -1461,4 +1466,51 @@ fn a_remote_folder_can_be_boxed_too(cx: &mut TestAppContext) {
     net.app.hold_drag(from, last.center(), none);
     net.app.up(last.center(), none);
     assert_eq!(net.app.selected(), 2);
+}
+
+#[gpui_kit::test]
+fn the_form_limits_what_ai_can_use(cx: &mut TestAppContext) {
+    let config = seed("site-ai", sites());
+    let servers = Arc::new(DemoServers::new(true));
+    let backend = servers.clone();
+    let app = open_extra(cx, PROJECT, Some(config.clone()), move |_, options| {
+        options.servers = Some(backend);
+        options.remote = Some(Arc::new(DemoRemote::new(true)));
+    });
+    let mut net = Net { app, servers };
+    let of = |folder: &Path| stored(folder).into_iter().find(|s| s.id == "a").unwrap();
+    net.open_form("a");
+    assert!(net.app.has("site-ai"));
+    net.fill(6, "home/demo");
+    net.app.click("site-save");
+    assert!(net.app.has("site-error"), "要用 / 開頭");
+    net.fill(6, "/home/demo/../x");
+    net.app.click("site-save");
+    assert!(net.app.has("site-error"));
+    net.fill(6, " /home/demo/文件/ ");
+    net.app.click("site-save");
+    assert!(net.no_dialog());
+    assert_eq!(of(&config).ai.root, "/home/demo/文件");
+    assert!(of(&config).ai.allowed);
+    net.open_form("a");
+    net.app.click("site-ai");
+    net.app.click("site-save");
+    assert!(!of(&config).ai.allowed);
+    assert_eq!(of(&config).ai.root, "/home/demo/文件", "勾掉不清掉資料夾");
+    // 填錯之後勾掉：欄位藏起來了，照樣存得了，原本的值留著。
+    net.open_form("a");
+    net.app.click("site-ai");
+    net.fill(6, "不是路徑");
+    net.app.click("site-ai");
+    net.app.click("site-save");
+    assert!(net.no_dialog());
+    assert!(!of(&config).ai.allowed);
+    assert_eq!(of(&config).ai.root, "/home/demo/文件");
+}
+
+#[gpui_kit::test]
+fn without_ai_the_connection_form_has_no_ai_fields(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.open_form("a");
+    assert!(!net.app.has("site-ai"));
 }

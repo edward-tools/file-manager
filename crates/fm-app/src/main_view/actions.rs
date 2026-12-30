@@ -324,6 +324,7 @@ impl Main {
         self.notice = None;
         self.want(&self.ws.pane().location.clone());
         self.images.retry_failed();
+        self.refresh_tree(cx);
         self.load_places(cx);
         if self.finder.results.contains_key(&self.active_id()) {
             self.run_query(self.active_id(), cx);
@@ -390,6 +391,9 @@ impl Main {
         let id = self.active_id();
         if self.remote_pane(id).is_some() {
             return self.say("遠端的項目沒有「內容」。", cx);
+        }
+        if self.in_bin(id) {
+            return self.say(super::recycle::NOT_IN_BIN, cx);
         }
         let mut items = self.ws.pane().listing.selected_paths();
         items.retain(|p| !site::is_key(p));
@@ -721,6 +725,9 @@ impl Main {
         let Some(entry) = self.ws.pane().listing.cursor_entry().cloned() else {
             return;
         };
+        if self.active_in_bin() {
+            return self.say(super::recycle::NOT_IN_BIN, cx);
+        }
         if let Some(location) = self.recent_remote(&entry.location) {
             return self.go(location, window, cx);
         }
@@ -921,6 +928,9 @@ impl Main {
 
     /// Ctrl+Enter、中鍵：資料夾（含指向資料夾的捷徑）開到新分頁。
     pub(crate) fn entry_to_new_tab(&mut self, entry: &Entry, cx: &mut Context<Self>) {
+        if self.active_in_bin() {
+            return;
+        }
         if entry.kind == EntryKind::Folder
             && let Some(location) = self.recent_remote(&entry.location)
         {
@@ -939,6 +949,9 @@ impl Main {
     /// Ctrl+Shift+C：選取項目的完整路徑；沒選就複製目前資料夾。
     pub fn copy_path(&mut self, cx: &mut Context<Self>) {
         if self.results_stale(self.active_id()) {
+            return;
+        }
+        if self.active_in_bin() {
             return;
         }
         if let Some((_, items)) = self.remote_selection(self.active_id()) {
@@ -987,7 +1000,10 @@ impl Main {
 
     pub fn toggle_pin(&mut self, cx: &mut Context<Self>) {
         let location = self.ws.pane().location.clone();
-        if !matches!(location, Location::ThisPc | Location::Recent) {
+        if !matches!(
+            location,
+            Location::ThisPc | Location::Recent | Location::RecycleBin
+        ) {
             self.settings.toggle_pin(&location);
             self.save_soon(cx);
             cx.notify();

@@ -1,8 +1,25 @@
 # 檔案總管 FM：給 AI Agent 的說明
 
-`fm-ai.exe` 讓你經由使用者正在用的檔案總管，查看與處理他允許的資料夾裡的檔案，以及經他的遠端連線（SFTP、FTPS、FTP）列出、下載、上傳，與經使用者確認後改名、刪除、搬移、覆蓋。由使用者決定開不開、開放哪些資料夾；「AI 連線」開著，下面的工具就全部能用。
+`fm-ai.exe` 讓你經由使用者正在用的檔案總管，查看與處理他允許的資料夾裡的檔案，以及經他的遠端連線（SFTP、FTPS、FTP）列出、下載、上傳，與經使用者確認後改名、刪除、搬移、覆蓋。由使用者決定開不開、開放哪些資料夾、哪幾類可以做（見「使用者可能沒有開放」）。
 
-目錄：能做與不能做、安全規則、什麼時候直接做、怎麼執行、state、list、search、open、archive_list、hash、compare、duplicates、git_status、who_locks、extract、compress、image、encode、split 與 join、mount 與 unmount、job、遠端連線、工作與等待、錯誤處理、典型流程
+目錄：使用者可能沒有開放、能做與不能做、安全規則、什麼時候直接做、怎麼執行、state、list、search、open、archive_list、hash、compare、duplicates、git_status、who_locks、extract、compress、image、encode、split 與 join、mount 與 unmount、job、遠端連線、工作與等待、錯誤處理、典型流程
+
+## 使用者可能沒有開放
+
+工具清單一律列出全部工具，但使用者可以在「AI 連線」視窗分別關掉下面四類（預設全開）：
+
+| 視窗上的開關 | 工具 |
+|---|---|
+| 看本機檔案 | `state`、`list`、`search`、`open`、`archive_list`、`hash`、`compare`、`duplicates`、`git_status`、`who_locks` |
+| 在本機新增檔案 | `extract`、`compress`、`image`、`encode`、`split`、`join`、`mount`、`unmount` |
+| 從遠端下載 | `remote_list`、`remote_download`、`remote_sites` |
+| 上傳與修改遠端 | `remote_upload`、`remote_rename`、`remote_delete`、`remote_move`、`remote_add`、`remote_sites` |
+
+`remote_sites` 兩個遠端開關有一個開著就能用。`job` 看它查的那件工作是哪個工具開的；那一類關掉後，還沒做完的工作會停下來，也不給結果。
+
+每一筆遠端連線另外有兩項設定（在那個連線的編輯視窗）：「AI 可以用」，以及「AI 只能用這個資料夾底下」（留空＝不限）。沒開放的連線不在 `remote_sites` 裡（回覆的 `note` 說有幾個）。限定了資料夾時：列出、下載、上傳、改名、刪除、搬移的來源與目的都要在那個資料夾底下（分大小寫）；資料夾本身不能改名、刪除、搬走；路上是捷徑連結的不做；`remote_list` 不給 `folder` 就列限定的那個資料夾。
+
+碰到沒開放的回 `not_allowed`，`message` 說是哪一項、在哪裡打開。照著告訴使用者，不要重試，也不要換工具或用你自己的方式繞過。
 
 ## 能做與不能做
 
@@ -536,7 +553,7 @@ fm-ai remote-move 'NAS' '/home/amy/a.pdf' --into '/home/amy/docs'
 |---|---|---|---|
 | `not_running` | 3 | 檔案總管沒有開 | 請使用者打開檔案總管 |
 | `ai_off` | 4 | 檔案總管開著，「AI 連線」沒打開 | 請使用者按工具列的「AI 連線」按鈕，選「開啟」（要處理本機檔案再加入資料夾） |
-| `not_allowed` | 5 | 不在允許的資料夾；不存在的路徑也是這個 | 停下來，請使用者加入資料夾，或確認路徑 |
+| `not_allowed` | 5 | 不在允許的資料夾（不存在的路徑也是這個），或那一類、那個遠端連線沒有開放 | 停下來，照 `message` 請使用者打開或加入資料夾，或確認路徑 |
 | `busy` | 1 | 同時太多要求，或超過時間 | 等幾秒再試一次；還是不行就告訴使用者 |
 | `bad_request` | 1 | 要求內容不對（例如搜尋文字是空的、輸出檔名不是支援的格式） | 修正參數 |
 | `failed` | 1 | 其他失敗 | 把 `message` 告訴使用者；`open` 失敗不要連續重試 |

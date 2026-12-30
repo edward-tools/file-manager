@@ -64,6 +64,18 @@ pub(crate) enum Step {
     Recycle {
         source: Known,
     },
+    /// 把回收筒裡的 `source` 放回 `original`。
+    Restore {
+        source: Known,
+        original: PathBuf,
+        /// 同 `Transfer::conflict`。
+        conflict: Option<(usize, Option<Known>)>,
+    },
+    /// 永久刪除回收筒裡的 `source`。
+    Purge {
+        source: Known,
+        original: PathBuf,
+    },
     /// `id` 是復原紀錄裡的那一步，做成了才拿掉。
     Undo {
         id: u64,
@@ -83,6 +95,10 @@ impl Step {
             }
             Step::Transfer(t) => (t.source.path.clone(), Some(t.into.path.join(&t.name))),
             Step::Recycle { source } => (source.path.clone(), None),
+            // 回收筒裡的檔名沒有意義：清單與紀錄上用原本的路徑。
+            Step::Restore { original, .. } | Step::Purge { original, .. } => {
+                (original.clone(), None)
+            }
             Step::Undo { undo, .. } => undo.planned(),
         }
     }

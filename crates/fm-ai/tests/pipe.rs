@@ -10,7 +10,8 @@ use fm_core::remote::{Answer, Ask, Refusal, Remote, RemoteEvent};
 use fm_win::WindowsRemote;
 use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY};
 use windows::Win32::Security::Authorization::{
-    ConvertSecurityDescriptorToStringSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
+    ConvertSecurityDescriptorToStringSecurityDescriptorW,
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
     SE_KERNEL_OBJECT,
 };
 use windows::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
@@ -18,7 +19,7 @@ use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_MODE, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
 };
 use windows::Win32::System::Pipes::{CreateNamedPipeW, PIPE_TYPE_BYTE};
-use windows::core::PWSTR;
+use windows::core::{PCWSTR, PWSTR};
 
 /// 直接開管道（不經過用戶端程式）。
 fn raw(name: &str) -> Result<Handle, windows::core::Error> {
@@ -95,21 +96,39 @@ fn only_the_current_user_is_in_the_dacl() {
         )
     };
     status.ok().unwrap();
-    let mut text = PWSTR::null();
-    // SAFETY: descriptor 有效；text 由系統配置。
-    let sddl = unsafe {
-        ConvertSecurityDescriptorToStringSecurityDescriptorW(
-            descriptor,
+    let sddl = |descriptor| {
+        let mut text = PWSTR::null();
+        // SAFETY: descriptor 有效；text 由系統配置。
+        unsafe {
+            ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                descriptor,
+                SDDL_REVISION_1,
+                DACL_SECURITY_INFORMATION,
+                &mut text,
+                None,
+            )
+            .unwrap();
+            text.to_string().unwrap()
+        }
+    };
+    // 預期值也走一次系統的轉換：內建管理員的 SID 會寫成 `LA`，兩邊要同一種寫法。
+    let sid = wire::current_sid().unwrap();
+    let wanted: Vec<u16> = format!("D:P(A;;FA;;;{sid})")
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let mut expected = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: 字串以 0 結尾；expected 由系統配置。
+    unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            PCWSTR(wanted.as_ptr()),
             SDDL_REVISION_1,
-            DACL_SECURITY_INFORMATION,
-            &mut text,
+            &mut expected,
             None,
         )
-        .unwrap();
-        text.to_string().unwrap()
-    };
-    let sid = wire::current_sid().unwrap();
-    assert_eq!(sddl, format!("D:P(A;;FA;;;{sid})"));
+    }
+    .unwrap();
+    assert_eq!(sddl(descriptor), sddl(expected));
 }
 
 #[test]
@@ -302,6 +321,7 @@ fn a_second_window_waits_quietly_and_takes_over() {
         .apply(fm_core::remote::RemoteSettings {
             enabled: true,
             folders: vec![first.path("A")],
+            allow: Default::default(),
         })
         .recv_blocking()
         .unwrap()
@@ -451,6 +471,7 @@ fn a_client_waits_through_the_handover() {
         .apply(fm_core::remote::RemoteSettings {
             enabled: true,
             folders: vec![first.path("A")],
+            allow: Default::default(),
         })
         .recv_blocking()
         .unwrap()

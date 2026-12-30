@@ -45,6 +45,13 @@ enum Step {
         parent: PathBuf,
         name: String,
     },
+    /// 資源回收筒：放回原位置、永久刪除。
+    Restore {
+        key: u64,
+    },
+    Purge {
+        key: u64,
+    },
     /// `copy`：複製；否則搬移或改名。
     Put {
         from: Target,
@@ -115,7 +122,6 @@ struct State {
     next: u64,
     plans: HashMap<u64, Vec<Action>>,
     undo: HashMap<u64, Vec<Revert>>,
-    bin: HashMap<u64, Tree>,
     clip: Option<Clip>,
     sequence: u32,
     unfinished: Vec<Unfinished>,
@@ -304,6 +310,8 @@ impl Shared {
             Request::Copy { items, into } => self.draft_put(&mut draft, items, into, true)?,
             Request::Move { items, into } => self.draft_put(&mut draft, items, into, false)?,
             Request::Recycle { items } => self.draft_recycle(&mut draft, items),
+            Request::Restore { items } => self.draft_restore(&mut draft, items),
+            Request::Purge { items } => self.draft_purge(&mut draft, items),
             Request::Undo(token) => self.draft_undo(&mut draft, token.id)?,
             Request::Extract(extract) => self.draft_extract(&mut draft, extract)?,
             Request::Compress(compress) => self.draft_pack(&mut draft, compress)?,
@@ -685,6 +693,79 @@ impl Shared {
         }
     }
 
+    fn draft_restore(&self, draft: &mut Draft, items: &[Target]) {
+        let mut taken: Vec<PathBuf> = Vec::new();
+        for item in items {
+            let Some(found) = self.world.bin_find(&item.path) else {
+                draft.block(&item.path, changed());
+                continue;
+            };
+            let original = found.original.clone();
+            let here = self.world.find(&original);
+            let conflict = (here.is_some() || taken.contains(&original)).then(|| {
+                let incoming = Side {
+                    path: original.clone(),
+                    ..side(&found.entry())
+                };
+                let existing = here.as_ref().map_or_else(|| incoming.clone(), side);
+                let cannot_replace = here
+                    .is_none()
+                    .then(|| "同名的另一個也是這次要處理的，不能互相取代。".to_string());
+                draft.conflicts.push(Conflict {
+                    incoming,
+                    existing,
+                    cannot_replace,
+                });
+                draft.conflicts.len() - 1
+            });
+            taken.push(original.clone());
+            draft.add(&original, Step::Restore { key: found.key });
+            draft.actions.last_mut().expect("剛加的").conflict = conflict;
+        }
+    }
+
+    fn draft_purge(&self, draft: &mut Draft, items: &[Target]) {
+        for item in items {
+            match self.world.bin_find(&item.path) {
+                Some(found) => draft.add(&found.original, Step::Purge { key: found.key }),
+                None => draft.block(&item.path, changed()),
+            }
+        }
+    }
+
+    /// 放回原位置；回傳現在位置與怎麼復原（再丟一次）。
+    fn unbin(
+        &self,
+        key: u64,
+        choice: Option<Choice>,
+    ) -> Result<(Option<PathBuf>, Vec<Revert>), FmError> {
+        let gone = || error(ErrorKind::NotFound, "已經不在資源回收筒。");
+        let found = self.world.bin_take(key).ok_or_else(gone)?;
+        let parent = found.original.parent().ok_or_else(gone)?.to_path_buf();
+        let mut name = file_name(&found.original);
+        let folder = found.tree.entry.kind == EntryKind::Folder;
+        let taken = self.names_in(&parent);
+        let mut reverts = Vec::new();
+        if taken.contains(&name.to_lowercase()) {
+            match choice {
+                Some(Choice::Replace) => {
+                    let old = self.target(&found.original);
+                    let key = self
+                        .discard(&old)
+                        .ok_or_else(|| error(ErrorKind::Other, "舊的進不了資源回收筒。"))?;
+                    reverts.push(Revert::Restore { key, to: old.path });
+                }
+                _ => name = spare_name(&name, folder, None, &taken),
+            }
+        }
+        let now = self.world.put(&parent, found.tree, &name);
+        reverts.push(Revert::Discard {
+            path: self.target(&now),
+            empty: false,
+        });
+        Ok((Some(now), reverts))
+    }
+
     fn draft_undo(&self, draft: &mut Draft, token: u64) -> Result<(), FmError> {
         let reverts = self.state.lock().unwrap().undo.get(&token).cloned();
         let Some(reverts) = reverts else {
@@ -728,7 +809,7 @@ impl Shared {
                 Some(_) => occupied(to),
             },
             Revert::Restore { key, to } => {
-                if !self.state.lock().unwrap().bin.contains_key(key) {
+                if !self.world.bin_has(*key) {
                     return Some(error(ErrorKind::NotFound, "已經不在資源回收筒。"));
                 }
                 occupied(to)
@@ -777,10 +858,10 @@ impl Shared {
 
     fn discard(&self, target: &Target) -> Option<u64> {
         let tree = self.world.take(&target.path)?;
-        let mut state = self.state.lock().unwrap();
-        let key = state.number();
-        state.bin.insert(key, tree);
-        Some(key)
+        let key = self.state.lock().unwrap().number();
+        self.world.bin_add(key, tree);
+        // `bin_add` 給的號碼排在範例之後。
+        Some(key + super::world::SAMPLES)
     }
 
     /// 做一步；回傳現在位置與怎麼復原。
@@ -791,6 +872,11 @@ impl Shared {
     ) -> Result<(Option<PathBuf>, Vec<Revert>), FmError> {
         let gone = || error(ErrorKind::NotFound, "找不到這個項目。");
         match step {
+            Step::Restore { key } => self.unbin(*key, choice),
+            Step::Purge { key } => match self.world.bin_take(*key) {
+                Some(_) => Ok((None, Vec::new())),
+                None => Err(error(ErrorKind::NotFound, "已經不在資源回收筒。")),
+            },
             Step::NewFolder { parent, name } => {
                 if self.names_in(parent).contains(&name.to_lowercase()) {
                     return Err(error(ErrorKind::Exists, "已經有同名的項目。"));
@@ -989,7 +1075,7 @@ impl Shared {
                 self.world.put(to.parent()?, tree, &name);
             }
             Revert::Restore { key, to } => {
-                let tree = self.state.lock().unwrap().bin.remove(key)?;
+                let tree = self.world.bin_take(*key)?.tree;
                 let name = file_name(to);
                 self.world.put(to.parent()?, tree, &name);
             }
@@ -1278,6 +1364,8 @@ fn undo_label(request: &Request) -> String {
         Request::Copy { items, .. } => format!("複製{}", count(items.len())),
         Request::Move { items, .. } => format!("搬移{}", count(items.len())),
         Request::Recycle { items } => format!("丟到資源回收筒{}", count(items.len())),
+        Request::Restore { items } => format!("還原{}", count(items.len())),
+        Request::Purge { items } => format!("永久刪除{}", count(items.len())),
         Request::Extract(_) => "解壓縮".into(),
         Request::Compress(_) => "壓縮".into(),
         Request::Make(make) => make.verb().into(),

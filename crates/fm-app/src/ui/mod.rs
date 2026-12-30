@@ -323,6 +323,18 @@ fn actions(root: Div, cx: &mut Context<Main>) -> Div {
         }))
         .on_action(cx.listener(|m, _: &Refresh, _, cx| m.refresh(cx)))
         .on_action(cx.listener(|m, _: &GoBack, w, cx| m.go_back(w, cx)))
+        .on_action(cx.listener(|m, _: &FocusSidebar, w, cx| {
+            if m.files.dialog.is_some() || m.files.menu.is_some() {
+                return;
+            }
+            let id = m.active_id();
+            // 有搜尋列或「最近」列的時候，Shift+Tab 照舊往前走按鈕。
+            if m.showing_results(id) || m.in_recent(id) {
+                w.focus_prev(cx);
+            } else {
+                m.focus_sidebar(w, cx);
+            }
+        }))
         .on_action(cx.listener(|m, _: &GoForward, w, cx| m.go_forward(w, cx)))
         .on_action(cx.listener(|m, _: &LeaveButton, w, cx| m.focus_pane(w, cx)))
         .on_action(cx.listener(|m, _: &GoUp, w, cx| m.go_up(w, cx)))
@@ -405,7 +417,7 @@ fn file_actions(root: Div, cx: &mut Context<Main>) -> Div {
     }))
     .on_action(cx.listener(|m, _: &FileDeleteForever, w, cx| {
         if m.list_focused(w) {
-            m.refuse_permanent_delete(cx);
+            m.refuse_permanent_delete(w, cx);
         }
     }))
     .on_action(cx.listener(|m, _: &FileNewFolder, w, cx| {
@@ -472,6 +484,7 @@ impl Render for Main {
         let started = Instant::now();
         self.probe.borrow_mut().render_started = Some(started);
         self.leave_folders(cx);
+        self.sync_tree(cx);
         self.images.next_frame(window, cx);
         self.forget_typing_elsewhere(window);
         self.rename_new_folder(window, cx);

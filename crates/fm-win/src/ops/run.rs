@@ -173,6 +173,18 @@ fn act_on(step: &Step, choices: &[Choice], context: &Context) -> Did {
         } => act::create_file(parent, name, template),
         Step::Rename { source, name } => act::rename(source, name),
         Step::Recycle { source } => act::recycle_item(source, context),
+        Step::Restore {
+            source,
+            original,
+            conflict,
+        } => {
+            let choice = conflict
+                .as_ref()
+                .and_then(|(index, _)| choices.get(*index).copied())
+                .unwrap_or_default();
+            act::restore(source, original, conflict.as_ref(), choice, context)
+        }
+        Step::Purge { source, .. } => act::purge(source, context),
         Step::Transfer(item) => {
             let choice = item
                 .conflict
@@ -299,6 +311,8 @@ fn label(draft: &Draft, done: usize) -> String {
         Some(Step::CreateFile { .. }) => "新增檔案",
         Some(Step::Rename { .. }) => "改名",
         Some(Step::Recycle { .. }) => "丟到資源回收筒",
+        Some(Step::Restore { .. }) => "還原",
+        Some(Step::Purge { .. }) => "永久刪除",
         Some(Step::Transfer(t)) if t.moving => "搬移",
         _ => "複製",
     };

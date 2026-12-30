@@ -63,6 +63,14 @@ pub enum Request {
     Recycle {
         items: Vec<Target>,
     },
+    /// 把回收筒裡的項目放回原位置。`Target::path` 是回收筒裡那個檔案。
+    Restore {
+        items: Vec<Target>,
+    },
+    /// 永久刪除回收筒裡的項目（清空＝全部列出的）。救不回來；動手前要先問過使用者。
+    Purge {
+        items: Vec<Target>,
+    },
     /// 解壓。見 `archive` 模組的說明。
     Extract(Extract),
     Compress(Compress),

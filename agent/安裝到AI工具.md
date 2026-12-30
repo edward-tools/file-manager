@@ -13,6 +13,19 @@ AI 工具接上之後，本機檔案：可以知道你目前開的資料夾與�
 
 用 AI 工具時檔案總管要開著。
 
+打開以後還可以分別關掉下面四類，預設全開：
+
+| 視窗上的開關 | 工具 |
+|---|---|
+| 看本機檔案 | `state`、`list`、`search`、`open`、`archive_list`、`hash`、`compare`、`duplicates`、`git_status`、`who_locks` |
+| 在本機新增檔案 | `extract`、`compress`、`image`、`encode`、`split`、`join`、`mount`、`unmount` |
+| 從遠端下載 | `remote_list`、`remote_download`、`remote_sites` |
+| 上傳與修改遠端 | `remote_upload`、`remote_rename`、`remote_delete`、`remote_move`、`remote_add`、`remote_sites` |
+
+`remote_sites` 兩個遠端開關有一個開著就能用。`job` 看它查的那件工作是哪個工具開的；那一類關掉後，還沒做完的工作會停下來，也不給結果。
+
+每個遠端連線的編輯視窗另有「AI 可以用」與「AI 只能用這個資料夾底下」（留空＝不限）。
+
 ## 兩種接法
 
 - **MCP**：建議。AI 直接看到全部工具。
@@ -20,7 +33,7 @@ AI 工具接上之後，本機檔案：可以知道你目前開的資料夾與�
 
 技能檔同一份放兩個地方就夠：`%USERPROFILE%\.claude\skills\`（Claude Code）與 `%USERPROFILE%\.agents\skills\`（Codex、Antigravity）。下面的設定檔都由你自己改，檔案總管與 `fm-ai` 不會替你改。
 
-安裝位置是 `%LOCALAPPDATA%\Programs\FileManagerFm\`，附的說明在它底下的 `agent\`。下面的指令都在 PowerShell 執行；PowerShell 會先把 `$env:LOCALAPPDATA` 換成完整路徑，工具存下來的就是完整路徑。
+安裝位置是 `%LOCALAPPDATA%\Programs\FileManagerFm\`，附的說明在它底下的 `agent\`。下面的指令都在 PowerShell 執行；PowerShell 會先把 `$env:LOCALAPPDATA` 換成完整路徑，工具存下來的就是完整路徑。免安裝版把路徑換成你解壓縮的資料夾裡的 `fm-ai.exe`（`agent\` 也在那個資料夾裡）。
 
 如果要自己編輯設定檔，**不要寫 `%LOCALAPPDATA%` 或 `$env:`**，要填完整路徑。用這一行查：
 

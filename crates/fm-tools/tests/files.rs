@@ -294,7 +294,11 @@ fn a_linked_sum_file_is_not_followed() {
     if let Err(error) = std::os::windows::fs::symlink_file(&outside, &link) {
         // 1314：沒有建連結的權限。
         assert_eq!(error.raw_os_error(), Some(1314), "{error}");
-        eprintln!("略過：這台不能建檔案連結");
+        let _ = std::io::Write::write_all(
+            &mut std::io::stdout(),
+            "\n::notice title=略過::a_linked_sum_file_is_not_followed：這台不能建檔案連結\n"
+                .as_bytes(),
+        );
         return;
     }
     std::fs::write(

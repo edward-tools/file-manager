@@ -3,8 +3,9 @@
 
 mod preview_samples;
 
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -20,27 +21,72 @@ use preview_samples as samples;
 
 /// 這個測試開出來的行程：它的子孫，加上命令列帶著測試資料夾的（父行程已經結束的也算）。
 fn leftovers(marker: &Path) -> Vec<String> {
+    let output = listing(marker, "Get-Mine").output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    lines(&output.stdout)
+}
+
+fn lines(output: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(output)
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// 在另一個行程裡一直看，直到看到預覽的子行程（最多 30 秒）。
+/// 預覽做完工作行程就結束，慢的機器上「睡一下再查一次」查到時可能已經沒了。
+/// 回來時它已經開始看。
+fn watch(marker: &Path) -> Child {
+    let mut child = listing(
+        marker,
+        "Write-Output 'ready'; $end = (Get-Date).AddSeconds(30)
+do { $found = @(Get-Mine); if ($found.Count) { break }; Start-Sleep -Milliseconds 20 } while ((Get-Date) -lt $end)
+$found",
+    )
+    .stdout(Stdio::piped())
+    .spawn()
+    .unwrap();
+    let mut ready = [0u8; 16];
+    let out = child.stdout.as_mut().unwrap();
+    let mut seen = 0;
+    while !ready[..seen].contains(&b'\n') {
+        let read = out.read(&mut ready[seen..seen + 1]).unwrap();
+        assert!(read == 1, "沒有開始看");
+        seen += 1;
+    }
+    child
+}
+
+/// 看到了什麼；等的時候畫面照跑。
+fn seen(mut child: Child, mut pump: impl FnMut()) -> Vec<String> {
+    while child.try_wait().unwrap().is_none() {
+        pump();
+        thread::sleep(Duration::from_millis(20));
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    lines(&output.stdout)
+}
+
+fn listing(marker: &Path, then: &str) -> Command {
     let script = format!(
-        r#"$all = Get-CimInstance Win32_Process
+        r#"function Get-Mine {{
+$all = Get-CimInstance Win32_Process
 $mine = @({own}); do {{ $n = $mine.Count
   $mine += @($all | Where-Object {{ $mine -contains $_.ParentProcessId -and $mine -notcontains $_.ProcessId -and $_.ProcessId -ne $PID }} | ForEach-Object ProcessId)
 }} while ($mine.Count -ne $n)
 $all | Where-Object {{ $_.ProcessId -ne {own} -and $_.ProcessId -ne $PID -and $_.ParentProcessId -ne $PID -and
   ($_.Name -in 'fm.exe','msedgewebview2.exe') -and
   ($mine -contains $_.ProcessId -or ($_.CommandLine -and $_.CommandLine.Contains('{marker}'))) }} |
-  ForEach-Object {{ "$($_.ProcessId) $($_.Name)" }}"#,
+  ForEach-Object {{ "$($_.ProcessId) $($_.Name)" }}
+}}
+{then}"#,
         own = std::process::id(),
         marker = marker.display(),
     );
-    let output = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::to_owned)
-        .collect()
+    let mut command = Command::new("powershell");
+    command.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+    command
 }
 
 fn nothing_left(root: &Path) {
@@ -174,11 +220,12 @@ fn fifty_mixed_files_then_close_leaves_nothing_running(cx: &mut TestAppContext) 
     println!("最後一個出現：{:?}", last.elapsed());
 
     // 停在網頁上，做到一半就關掉。
+    let watching = watch(&root);
     cx.simulate_keystrokes("home");
     frame(&mut cx);
     thread::sleep(Duration::from_millis(600));
     // 對照：這時候數得到，之後的「沒有」才算數。
-    let running = leftovers(&root);
+    let running = seen(watching, || frame(&mut cx));
     println!("預覽中的子行程：{}", running.len());
     assert!(!running.is_empty());
     cx.simulate_keystrokes("space");
@@ -187,10 +234,11 @@ fn fifty_mixed_files_then_close_leaves_nothing_running(cx: &mut TestAppContext) 
     nothing_left(&root);
 
     // 網頁畫到一半直接關視窗。
+    let watching = watch(&root);
     cx.simulate_keystrokes("space");
     frame(&mut cx);
     thread::sleep(Duration::from_millis(600));
-    assert!(!leftovers(&root).is_empty());
+    assert!(!seen(watching, || frame(&mut cx)).is_empty());
     cx.update(|window, _| window.remove_window());
     drop(main);
     cx.run_until_parked();

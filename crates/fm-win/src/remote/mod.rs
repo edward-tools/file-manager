@@ -110,7 +110,7 @@ fn manage(shared: &Arc<Shared>, name: Option<String>, commands: &mpsc::Receiver<
                 continue;
             }
             // 接手前重讀設定：別的視窗關掉了就不接。失敗就繼續等，下一次再試。
-            if server::still_allowed(shared, &mut Vec::new())
+            if server::still_allowed(shared, &mut Vec::new(), &mut Default::default())
                 && let Ok(Some(started)) = Server::start(shared, name.as_deref())
             {
                 server = Some(started);
@@ -118,7 +118,7 @@ fn manage(shared: &Arc<Shared>, name: Option<String>, commands: &mpsc::Receiver<
             }
             continue;
         };
-        shared.configure(settings.folders);
+        shared.configure(settings.folders, settings.allow);
         let result = if !settings.enabled {
             server = None;
             shared.jobs.revoke_all();

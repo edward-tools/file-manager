@@ -355,6 +355,7 @@ impl Main {
 
         column = column.children(self.search_bar(id, index, look.colors, cx));
         column = column.children(self.recent_bar(id, index, look.colors, cx));
+        column = column.children(self.bin_bar(id, index, look.colors, cx));
 
         // 清單有焦點時可以直接打字（含輸入法）找檔名。
         column = column.child(typing_target(focus, cx.entity()));
@@ -624,12 +625,7 @@ impl Main {
     }
 
     fn header(&self, look: Look, widths: Widths, cx: &mut Context<Self>) -> Div {
-        // 「最近」那一欄放的是開啟時間。
-        let time_label =
-            match self.in_recent(look.pane) && !self.finder.results.contains_key(&look.pane) {
-                true => "開啟時間",
-                false => "修改日期",
-            };
+        let time_label = self.modified_label(look.pane);
         let Look { index, colors, .. } = look;
         let listing = &self.ws.tab().panes[index].listing;
         // 照相關度排的時候沒有箭頭。
@@ -647,7 +643,8 @@ impl Main {
             (2, SortColumn::Kind, "類型", Some(widths.kind)),
         ];
         if widths.results {
-            columns = [(2, SortColumn::Kind, "位置", Some(widths.kind)), columns[0]];
+            let place = self.kind_label(look.pane, true);
+            columns = [(2, SortColumn::Kind, place, Some(widths.kind)), columns[0]];
         }
         let name = (0, SortColumn::Name, "名稱", None);
         let size = (3, SortColumn::Size, "大小", Some(widths.size));

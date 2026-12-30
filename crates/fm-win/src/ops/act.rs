@@ -28,6 +28,7 @@ use super::step::{Known, PerVolume, Transfer};
 use super::undo::{self, Undo};
 use super::{check, names, prepare, tree};
 use crate::error;
+use crate::recycled;
 use crate::shell_new::LARGEST_FILE;
 
 /// 一個項目做完的結果，以及怎麼復原。
@@ -391,6 +392,164 @@ fn place(item: &Transfer, name: &OsStr, context: &Context) -> Result<Did, FmErro
         Some(origin) => from_origin(origin, stamp.folder, did, context),
         None => did,
     })
+}
+
+/// 原本的資料夾不在了就一層一層建回來。跟 Windows 一樣，路上的連結照著走。
+fn make_parents(folder: &Path) -> Result<(), FmError> {
+    let levels: Vec<&Path> = folder.ancestors().collect();
+    for level in levels.into_iter().rev() {
+        if level.parent().is_none() {
+            continue;
+        }
+        let real = identity::verbatim(level)?;
+        match std::fs::metadata(&real) {
+            Ok(found) if found.is_dir() => {}
+            Ok(_) => return Err(other("原位置的上層現在是一個檔案，放不回去。")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir(&real).map_err(|e| error::from_io(&e))?;
+            }
+            Err(e) => return Err(error::from_io(&e)),
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn restore(
+    source: &Known,
+    original: &Path,
+    conflict: Option<&(usize, Option<Known>)>,
+    choice: Choice,
+    context: &Context,
+) -> Did {
+    if conflict.is_some() && choice == Choice::Skip {
+        return Did::of(ItemResult::Skipped);
+    }
+    try_restore(source, original, conflict, choice, context).unwrap_or_else(Did::failed)
+}
+
+/// 還原時取代同名的那一個。`stamp` 與 `discard` 平時是 [`identity::stamp`]、[`recycle`]。
+///
+/// 父資料夾的身分要在丟掉舊檔之前取得：丟掉之後就不能再半路回錯，
+/// 否則舊檔留在回收筒沒有人放回去。
+fn replace_restore(
+    source: &Known,
+    original: &Path,
+    old: &Known,
+    context: &Context,
+    stamp: impl FnOnce(&Path) -> Result<Stamp, FmError>,
+    discard: impl FnOnce(&Known, &Context) -> Result<Known, ItemResult>,
+) -> Result<Did, FmError> {
+    identity::expect(&old.path, &old.stamp)?;
+    let parent = check::parent(original)?;
+    let into = Known {
+        path: parent.to_path_buf(),
+        stamp: stamp(parent)?,
+    };
+    context.note(&format!(
+        "取代：準備把舊的 {} 丟到資源回收筒",
+        old.path.display()
+    ))?;
+    let bin = match discard(old, context) {
+        Ok(bin) => bin,
+        Err(result) => return Ok(Did::of(not_replaced(result))),
+    };
+    // 取消了：舊的照同一套流程放回去。
+    let did = put_back_unless_cancelled(source, original.to_path_buf(), context);
+    Ok(finish_replace(old, bin, into, did))
+}
+
+/// 放回去＝把 `$R…` 改名回原本的路徑（不取代）。`$I…` 留著：清單只認兩個都在的，
+/// 按 Ctrl+Z 改回去時它就又出現在回收筒裡。
+fn try_restore(
+    source: &Known,
+    original: &Path,
+    conflict: Option<&(usize, Option<Known>)>,
+    choice: Choice,
+    context: &Context,
+) -> Result<Did, FmError> {
+    identity::expect(&source.path, &source.stamp)?;
+    recycled::locate(&source.path)?;
+    let parent = check::parent(original)?;
+    make_parents(parent)?;
+    let name = original
+        .file_name()
+        .ok_or_else(|| other("看不懂原位置。"))?;
+    if !identity::exists(original)? {
+        return Ok(put_back_unless_cancelled(
+            source,
+            original.to_path_buf(),
+            context,
+        ));
+    }
+    if choice == Choice::Replace
+        && let Some((_, existing)) = conflict
+    {
+        let old = existing
+            .as_ref()
+            .ok_or_else(|| other("同名的另一個也是這次要處理的，不能互相取代。"))?;
+        return replace_restore(source, original, old, context, identity::stamp, recycle);
+    }
+    let folder = source.stamp.folder;
+    let name = free_name(parent, |n| names::numbered(name, folder, n), 2)?;
+    Ok(put_back_unless_cancelled(
+        source,
+        parent.join(name),
+        context,
+    ))
+}
+
+/// 建回上層、丟舊檔都可能花時間：搬回之前再看一次有沒有取消。
+fn put_back_unless_cancelled(source: &Known, target: PathBuf, context: &Context) -> Did {
+    if context.cancelled() {
+        return Did::of(ItemResult::Skipped);
+    }
+    put_back(source, target)
+}
+
+fn put_back(source: &Known, target: PathBuf) -> Did {
+    let stamp = match rename_no_replace(source, &target) {
+        Ok(stamp) => stamp,
+        Err(failure) => return Did::failed(failure),
+    };
+    let undo = stamp.map(|stamp| Undo::Moved {
+        from: source.path.clone(),
+        home: home(&source.path),
+        now: Known {
+            path: target.clone(),
+            stamp,
+        },
+    });
+    Did::done(Some(target), undo)
+}
+
+/// 永久刪除回收筒裡的一個項目，連同它的紀錄檔。只動 `recycled::locate` 認得的。
+pub(crate) fn purge(source: &Known, context: &Context) -> Did {
+    try_purge(source, context).unwrap_or_else(Did::failed)
+}
+
+fn try_purge(source: &Known, context: &Context) -> Result<Did, FmError> {
+    let verify = || {
+        identity::expect(&source.path, &source.stamp)?;
+        recycled::locate(&source.path).map(drop)
+    };
+    verify()?;
+    let record = recycled::info_path(&source.path);
+    let report = shell::perform(Verb::Purge, &source.path, context.control.clone(), &verify)?;
+    if identity::exists(&source.path)? {
+        return Ok(Did::of(if report.cancelled {
+            ItemResult::Skipped
+        } else {
+            ItemResult::Failed(shell::explain(report.error))
+        }));
+    }
+    // 紀錄檔清不掉只是留下一個指不到東西的小檔，清單本來就不認。
+    if let Some(record) = record
+        && let Ok(stamp) = identity::stamp(&record)
+    {
+        let same = || identity::expect(&record, &stamp);
+        let _ = shell::perform(Verb::Purge, &record, context.control.clone(), &same);
+    }
+    Ok(Did::done(None, None))
 }
 
 /// 訊息裡列檔名；太多就只講前幾個與總數。
@@ -778,6 +937,107 @@ mod tests {
         assert!(stamp.same_item(&identity::stamp(&aside).unwrap()));
         assert!(!stamp.same_item(&identity::stamp(&after).unwrap()));
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    struct Stopped(std::sync::atomic::AtomicBool);
+
+    impl Control for Stopped {
+        fn cancelled(&self) -> &std::sync::atomic::AtomicBool {
+            &self.0
+        }
+        fn progress(&self, _: u64, _: u64) {}
+        fn current(&self, _: &Path) {}
+    }
+
+    /// 取消之後不搬回；取代時已經拿開的舊檔放回原處。用假的回收筒資料夾。
+    #[test]
+    fn a_cancelled_restore_moves_nothing_and_puts_the_old_one_back() {
+        let root = tempfile::tempdir().unwrap();
+        let [bin, home_folder] = ["bin", "home"].map(|n| root.path().join(n));
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::create_dir(&home_folder).unwrap();
+        let known = |path: &Path| Known {
+            path: path.to_path_buf(),
+            stamp: identity::stamp(path).unwrap(),
+        };
+        let item = bin.join("$R1.txt");
+        std::fs::write(&item, "new").unwrap();
+        let original = home_folder.join("a.txt");
+        let journal = Journal::new(root.path().join("journal"));
+        let (binned, warned) = (RefCell::default(), BTreeSet::new());
+        let context = Context {
+            control: Rc::new(Stopped(true.into())),
+            journal: &journal,
+            op: 1,
+            index: 0,
+            binned: &binned,
+            warned: &warned,
+            keep_old: false,
+        };
+        let did = put_back_unless_cancelled(&known(&item), original.clone(), &context);
+        assert!(
+            matches!(did.result, ItemResult::Skipped),
+            "{:?}",
+            did.result
+        );
+        assert!(item.exists() && !original.exists());
+
+        // 取代：舊的已經進了（假的）回收筒。
+        std::fs::write(&original, "old").unwrap();
+        let old = known(&original);
+        let aside = bin.join("$R2.txt");
+        std::fs::rename(&original, &aside).unwrap();
+        let did = put_back_unless_cancelled(&known(&item), original.clone(), &context);
+        let did = finish_replace(&old, known(&aside), known(&home_folder), did);
+        assert!(
+            matches!(did.result, ItemResult::Skipped),
+            "{:?}",
+            did.result
+        );
+        assert!(did.undo.is_none());
+        assert_eq!(std::fs::read_to_string(&original).unwrap(), "old");
+        assert!(item.exists() && !aside.exists());
+    }
+
+    /// 父資料夾的身分取不到時，要在丟掉舊檔之前就停下來。
+    #[test]
+    fn a_replace_that_cannot_identify_the_folder_leaves_the_old_one_in_place() {
+        let root = tempfile::tempdir().unwrap();
+        let known = |path: &Path| Known {
+            path: path.to_path_buf(),
+            stamp: identity::stamp(path).unwrap(),
+        };
+        let original = root.path().join("a.txt");
+        std::fs::write(&original, "old").unwrap();
+        let item = root.path().join("$R1.txt");
+        std::fs::write(&item, "new").unwrap();
+        let journal = Journal::new(root.path().join("journal"));
+        let (binned, warned) = (RefCell::default(), BTreeSet::new());
+        let context = Context {
+            control: Rc::new(Stopped(false.into())),
+            journal: &journal,
+            op: 1,
+            index: 0,
+            binned: &binned,
+            warned: &warned,
+            keep_old: false,
+        };
+        let discarded = std::cell::Cell::new(false);
+        let result = replace_restore(
+            &known(&item),
+            &original,
+            &known(&original),
+            &context,
+            |_| Err(error::new(ErrorKind::Other, "取不到")),
+            |_, _| {
+                discarded.set(true);
+                Err(ItemResult::Skipped)
+            },
+        );
+        assert!(result.is_err());
+        assert!(!discarded.get(), "舊的不該進回收筒");
+        assert_eq!(std::fs::read_to_string(&original).unwrap(), "old");
+        assert!(item.exists());
     }
 
     /// 複製到網路位置後斷線：Windows 說好了，核對不到。

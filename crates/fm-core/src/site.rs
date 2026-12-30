@@ -214,7 +214,8 @@ pub fn apply_edit(target: &mut Site, original: &Site, edited: &Site) {
         tls,
         trusted,
         plain_accepted,
-        direct
+        direct,
+        ai
     );
     // 視窗開著時引擎認出了類型，使用者卻改了主機或埠：那是舊目的地的結果，重新判斷。
     if original.protocol == Protocol::Auto
@@ -352,6 +353,7 @@ mod tests {
             plain_accepted: false,
             direct: false,
             detected: false,
+            ai: Default::default(),
         };
         let found = Site {
             protocol: Protocol::Sftp,
@@ -426,6 +428,7 @@ mod tests {
             plain_accepted: false,
             direct: false,
             detected: false,
+            ai: Default::default(),
         }
     }
 

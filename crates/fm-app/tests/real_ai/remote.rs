@@ -8,7 +8,7 @@ use fm_core::net::{
     Command as Net, Decision, Event, FailKind, ItemReport, ItemState, Protocol, RemoteKind, Site,
     Work,
 };
-use fm_core::remote::{RemotePage, SiteAdded, SiteView, Transferred};
+use fm_core::remote::{AiSwitch, RemotePage, SiteAdded, SiteView, Transferred};
 use fm_core::settings::Store;
 
 use super::*;
@@ -445,6 +445,27 @@ fn state_describes_a_remote_tab(cx: &mut TestAppContext) {
     // 名稱讀不出來的那一項給不了路徑。
     assert!(pane.selected_partial);
     assert_eq!(pane.selected_outside, 0);
+
+    // 只關下載：名稱與 id 照給，選取與「沒給完」都不透露。
+    set_switch(&mut app, AiSwitch::Download);
+    let pane = state(&mut app).tabs[0].panes[0].clone();
+    assert!(!pane.selected_partial);
+    assert!(pane.selected.is_empty());
+    let remote = pane.remote.unwrap();
+    assert_eq!(
+        (remote.id.as_str(), remote.path),
+        (open_one.id.as_str(), None)
+    );
+    assert_eq!(remote.name.as_deref(), Some("站"));
+    // 下載與上傳都關：遠端欄位整個不給。
+    set_switch(&mut app, AiSwitch::Upload);
+    let pane = state(&mut app).tabs[0].panes[0].clone();
+    assert!(pane.remote.is_none(), "{:?}", pane.remote);
+    assert!(!pane.selected_partial && pane.selected.is_empty());
+    set_switch(&mut app, AiSwitch::Download);
+    set_switch(&mut app, AiSwitch::Upload);
+    let pane = state(&mut app).tabs[0].panes[0].clone();
+    assert!(pane.remote.is_some());
 
     // 斷線之後、MCP 這條路也一樣有內容，不是沒有說明的錯誤。
     let id = open_one.id.clone();
@@ -1564,5 +1585,638 @@ fn a_backup_that_stays_is_still_done_for_the_ai(cx: &mut TestAppContext) {
             "{note}"
         );
     }
+    app.close();
+}
+
+// ── 1.4.2：AI 權限拆細 ──
+
+/// 1.4.1 實際寫出來的 `settings.json`（`__FOLDER__` 換成測試資料夾）。
+const SETTINGS_141: &str = r#"{
+  "pins": [],
+  "columns": {
+    "modified": 132.0,
+    "kind": 112.0,
+    "size": 84.0
+  },
+  "sidebar_width": null,
+  "preview_width": null,
+  "window": null,
+  "tabs": [],
+  "active_tab": 0,
+  "show_hidden": false,
+  "remote": {
+    "enabled": true,
+    "folders": [
+      "__FOLDER__"
+    ]
+  },
+  "folders": [],
+  "default_view": null,
+  "recent_off": false
+}"#;
+
+/// 1.4.1 實際寫出來的 `sites.json`。
+const SITES_141: &str = r#"[
+  {
+    "id": "a1",
+    "name": "站",
+    "protocol": "sftp",
+    "host": "open.example",
+    "port": 22,
+    "user": "demo",
+    "login": "agent",
+    "start": "/home/demo",
+    "remember": false,
+    "encoding": "utf8",
+    "tls": "auto",
+    "trusted": null,
+    "plain_accepted": false,
+    "direct": false,
+    "detected": false
+  }
+]"#;
+
+fn switched_off(answer: &Answer) -> bool {
+    matches!(
+        answer,
+        Answer::Error {
+            code: Refusal::NotAllowed,
+            ..
+        }
+    ) && message(answer).contains("沒有開放")
+        && !message(answer).contains("加入目前資料夾")
+}
+
+/// 每個工具各一個要求，路徑都在允許範圍裡。
+fn every_tool(sandbox: &Sandbox) -> Vec<Ask> {
+    let text = |p: &str| sandbox.text(p);
+    let site = || "站".to_owned();
+    vec![
+        Ask::State,
+        Ask::List {
+            folder: text("work"),
+        },
+        Ask::Search {
+            text: "a".into(),
+            under: None,
+        },
+        Ask::Open { path: text("work") },
+        Ask::ArchiveList {
+            archive: text("work/z.zip"),
+            offset: 0,
+        },
+        Ask::Hash {
+            path: text("work/a.txt"),
+        },
+        Ask::Compare {
+            first: text("work/a.txt"),
+            second: text("work/b.txt"),
+            by_content: false,
+            offset: 0,
+        },
+        Ask::Duplicates {
+            folder: text("work"),
+            offset: 0,
+        },
+        Ask::GitStatus {
+            folder: text("work"),
+            offset: 0,
+        },
+        Ask::WhoLocks {
+            file: text("work/a.txt"),
+        },
+        Ask::Extract {
+            archive: text("work/z.zip"),
+            into: None,
+            replace: false,
+        },
+        Ask::Compress {
+            output: text("work/out.zip"),
+            sources: vec![text("work/a.txt")],
+            replace: false,
+        },
+        Ask::Image {
+            sources: vec![text("work/a.txt")],
+            to: Some("png".into()),
+            percent: None,
+            width: None,
+            height: None,
+            rotate: None,
+            flip: None,
+            quality: None,
+        },
+        Ask::Encode {
+            file: text("work/a.txt"),
+            to: "utf-8-bom".into(),
+            from: None,
+            newline: None,
+        },
+        Ask::Split {
+            file: text("work/a.txt"),
+            mb: 1,
+        },
+        Ask::Join {
+            file: text("work/part.001"),
+        },
+        Ask::Mount {
+            iso: text("work/不是.iso"),
+        },
+        Ask::Unmount {
+            iso: text("work/不是.iso"),
+        },
+        Ask::RemoteSites,
+        Ask::RemoteList {
+            connection: site(),
+            folder: None,
+            offset: 0,
+        },
+        Ask::RemoteDownload {
+            connection: site(),
+            paths: vec!["/home/demo/readme.txt".into()],
+            into: text("work"),
+        },
+        Ask::RemoteUpload {
+            connection: site(),
+            sources: vec![text("work/b.txt")],
+            into: "/home/demo/備份".into(),
+            replace: false,
+        },
+        add_agent("新的", "other.example"),
+    ]
+}
+
+fn changes() -> [Ask; 3] {
+    [
+        rename("/home/demo/readme.txt", "x.txt"),
+        delete(&["/home/demo/報告.pdf"]),
+        moved("/home/demo/readme.txt", "/home/demo/備份", false),
+    ]
+}
+
+fn set_switch(app: &mut App, which: AiSwitch) {
+    app.main
+        .update(&mut app.cx, |m, cx| m.toggle_ai_switch(which, cx));
+    app.step();
+}
+
+fn prepare_files(app: &App) {
+    app.sandbox.file("work/a.txt", "a");
+    app.sandbox.file("work/b.txt", "b");
+    app.sandbox.file("work/part.001", "1");
+    app.sandbox.file("work/不是.iso", "x");
+    app.sandbox.zip("work/z.zip", None, &[("裡面.txt", "內容")]);
+}
+
+#[gpui_kit::test]
+fn files_saved_by_1_4_1_keep_every_tool_working(cx: &mut TestAppContext) {
+    let sandbox = Sandbox::new("ai-upgrade");
+    let folder = sandbox.text("work").replace('\\', "\\\\");
+    let settings = SETTINGS_141.replace("__FOLDER__", &folder);
+    sandbox.file(".config/settings.json", &settings);
+    sandbox.file(".config/sites.json", SITES_141);
+    let servers = Arc::new(DemoServers::new(true));
+    let mut app = App::open_with(cx, sandbox, Some(servers.clone()));
+    prepare_files(&app);
+    let start = Instant::now();
+    while !matches!(app.ask(Ask::State), Answer::State(_)) {
+        assert!(start.elapsed() < Duration::from_secs(10), "沒有自己開起來");
+        app.step();
+    }
+    app.main.read_with(&app.cx, |m, _| {
+        assert!(m.settings.remote.allow.all_on());
+        assert!(m.settings.sites.iter().all(|s| s.ai.is_default()));
+        assert!(m.files.dialog.is_none(), "升級後不跳詢問");
+    });
+
+    for ask in every_tool(&app.sandbox) {
+        let tool = ask.tool();
+        let answer = app.ask(ask);
+        assert!(
+            !matches!(
+                answer,
+                Answer::Error {
+                    code: Refusal::NotAllowed,
+                    ..
+                }
+            ),
+            "{tool}: {answer:?}"
+        );
+    }
+    // 改名、刪除、搬移照舊跳視窗問。
+    for ask in changes() {
+        let (id, _) = asked(&mut app, ask);
+        click(&mut app, "dialog-cancel");
+        assert_eq!(app.finished(id).status, JobStatus::Cancelled);
+    }
+    match app.ask(Ask::RemoteSites) {
+        Answer::Sites(list) => assert_eq!(list.note, None),
+        other => panic!("{other:?}"),
+    }
+    // 沒有改過任何限制：寫回去的欄位跟 1.4.1 的一樣。
+    let kept = Store::new(app.sandbox.root.join(".config"))
+        .read_sites()
+        .unwrap()
+        .unwrap();
+    let written = serde_json::to_string(&kept[0]).unwrap();
+    assert!(!written.contains("\"ai\""), "{written}");
+    assert!(
+        !app.sandbox
+            .read(".config/settings.json")
+            .contains("\"allow\"")
+    );
+    app.close();
+}
+
+#[gpui_kit::test]
+fn each_switch_stops_its_own_tools_and_nothing_else(cx: &mut TestAppContext) {
+    let (mut app, servers) = open(cx, "ai-switches", true);
+    prepare_files(&app);
+    added(app.ask(add_agent("站", "open.example")));
+    for which in AiSwitch::ALL {
+        set_switch(&mut app, which);
+        let sent = servers.commands().len();
+        for ask in every_tool(&app.sandbox).into_iter().chain(changes()) {
+            let tool = ask.tool();
+            if AiSwitch::of(tool) != [which] {
+                continue;
+            }
+            let answer = app.ask(ask);
+            assert!(switched_off(&answer), "{which:?} {tool}: {answer:?}");
+            assert!(message(&answer).contains(which.label()), "{answer:?}");
+        }
+        assert_eq!(servers.commands().len(), sent, "{which:?}：沒有送出任何事");
+        assert_eq!(card(&mut app), None);
+        // 別類照常。
+        let other = match which {
+            AiSwitch::Look => Ask::RemoteSites,
+            _ => Ask::List {
+                folder: app.sandbox.text("work"),
+            },
+        };
+        let answer = app.ask(other);
+        assert!(!switched_off(&answer), "{which:?}: {answer:?}");
+        set_switch(&mut app, which);
+    }
+    // 兩個遠端開關都關，連清單也不給。
+    set_switch(&mut app, AiSwitch::Download);
+    set_switch(&mut app, AiSwitch::Upload);
+    assert!(switched_off(&app.ask(Ask::RemoteSites)));
+    app.close();
+}
+
+#[gpui_kit::test]
+fn switching_off_while_the_user_is_asked_does_nothing(cx: &mut TestAppContext) {
+    let (mut app, servers) = open(cx, "ai-switch-waiting", true);
+    let site = added(app.ask(add_agent("站", "open.example"))).site;
+    let before = starts(&servers);
+    let (id, _) = asked(&mut app, delete(&["/home/demo/報告.pdf"]));
+    set_switch(&mut app, AiSwitch::Upload);
+    app.until("視窗收掉", |m| {
+        m.files.dialog.is_none() && m.ai_remote_jobs().is_empty()
+    });
+    assert!(switched_off(&app.ask(Ask::Job { id, cancel: false })));
+    assert_eq!(starts(&servers), before);
+    assert!(servers.has(&site.id, "/home/demo/報告.pdf"));
+    set_switch(&mut app, AiSwitch::Upload);
+
+    // 另一個視窗關掉的也算數。
+    asked(&mut app, delete(&["/home/demo/報告.pdf"]));
+    let store = Store::new(app.sandbox.root.join(".config"));
+    let mut settings = store.read().unwrap().unwrap();
+    settings.remote.allow.upload = false;
+    store.save(&settings).unwrap();
+    app.until("視窗收掉", |m| {
+        m.files.dialog.is_none() && m.ai_remote_jobs().is_empty()
+    });
+    assert_eq!(starts(&servers), before);
+    assert!(switched_off(&app.ask(delete(&["/home/demo/報告.pdf"]))));
+    app.close();
+}
+
+fn restrict(app: &App, allowed: bool, root: &str) {
+    other_window(app, |sites| {
+        sites[0].ai.allowed = allowed;
+        sites[0].ai.root = root.into();
+    });
+}
+
+fn list_at(folder: &str) -> Ask {
+    Ask::RemoteList {
+        connection: "站".into(),
+        folder: Some(folder.into()),
+        offset: 0,
+    }
+}
+
+#[gpui_kit::test]
+fn a_connection_limited_to_a_folder_keeps_ai_inside(cx: &mut TestAppContext) {
+    let (mut app, servers) = open(cx, "ai-root", true);
+    let site = added(app.ask(add_agent("站", "open.example"))).site;
+    let work = app.sandbox.text("work");
+    let download = |path: &str| Ask::RemoteDownload {
+        connection: "站".into(),
+        paths: vec![path.into()],
+        into: work.clone(),
+    };
+    let upload = |into: &str| Ask::RemoteUpload {
+        connection: "站".into(),
+        sources: vec![format!("{work}\\a.txt")],
+        into: into.into(),
+        replace: false,
+    };
+    // 結尾斜線會整理掉。
+    restrict(&app, true, "/home/demo/文件/");
+    // 沒指定資料夾就是限定的那一個。
+    assert_eq!(page(app.ask(list("站"))).folder, "/home/demo/文件");
+    page(app.ask(list_at("/home/demo/文件/")));
+    let done = transferred(app.ask(download("/home/demo/文件/清單.csv")));
+    assert!(done.complete, "{done:?}");
+    let sent = servers.commands().len();
+    for bad in [
+        list_at("/home/demo"),
+        list_at("/home/demo/文件x"),
+        list_at("/Home/demo/文件"),
+        list_at("/"),
+        download("/home/demo/readme.txt"),
+        upload("/home/demo/備份"),
+        delete(&["/home/demo/文件"]),
+        delete(&["/home/demo/文件/清單.csv", "/home/demo/readme.txt"]),
+        rename("/home/demo/readme.txt", "x"),
+        // 限定的資料夾本身不能改名、搬走。
+        rename("/home/demo/文件", "改名"),
+        moved("/home/demo/文件", "/home/demo/文件/子", false),
+        moved("/home/demo/文件/清單.csv", "/home/demo/備份", false),
+        moved("/home/demo/readme.txt", "/home/demo/文件", false),
+    ] {
+        let shown = format!("{bad:?}");
+        let answer = app.ask(bad);
+        assert_eq!(refused(&answer), Refusal::NotAllowed, "{shown} {answer:?}");
+        assert!(message(&answer).contains("/home/demo/文件"), "{answer:?}");
+    }
+    assert_eq!(
+        refused(&app.ask(list_at("/home/demo/文件/.."))),
+        Refusal::BadRequest
+    );
+    assert_eq!(servers.commands().len(), sent, "範圍外的沒有送到伺服器");
+
+    // 路上是捷徑連結的不做。
+    restrict(&app, true, "/home/demo");
+    for bad in [
+        list_at("/home/demo/最新"),
+        list_at("/home/demo/最新/裡面"),
+        download("/home/demo/最新/檔.txt"),
+        upload("/home/demo/最新"),
+        delete(&["/home/demo/最新/檔.txt"]),
+        moved("/home/demo/readme.txt", "/home/demo/最新", false),
+    ] {
+        let shown = format!("{bad:?}");
+        let mut answer = app.ask(bad);
+        if let Answer::Job(info) = &answer {
+            let id = info.id;
+            answer = result(app.finished(id));
+        }
+        assert!(message(&answer).contains("捷徑"), "{shown} {answer:?}");
+    }
+    assert!(prepared(&servers).iter().all(|w| !matches!(
+        w,
+        Work::Upload { into, .. } if into.as_str() == "/home/demo/最新"
+    )));
+    // 一般的子資料夾照做，確認視窗之後也一樣。
+    page(app.ask(list_at("/home/demo/文件")));
+    let (_, done) = confirmed(&mut app, delete(&["/home/demo/文件/清單.csv"]));
+    assert!(done.complete, "{done:?}");
+    assert!(!servers.has(&site.id, "/home/demo/文件/清單.csv"));
+
+    // 等確認的時候限制收緊：不做。
+    let (id, _) = asked(&mut app, delete(&["/home/demo/readme.txt"]));
+    let before = starts(&servers);
+    restrict(&app, true, "/home/demo/文件");
+    click(&mut app, "ai-confirm-ok");
+    let done = app.finished(id);
+    assert_eq!(done.status, JobStatus::Failed, "{done:?}");
+    assert!(message(&result(done)).contains("只開放"));
+    assert_eq!(starts(&servers), before);
+    assert!(servers.has(&site.id, "/home/demo/readme.txt"));
+    app.close();
+}
+
+#[gpui_kit::test]
+fn a_connection_closed_to_ai_is_not_listed_or_used(cx: &mut TestAppContext) {
+    let (mut app, servers) = open(cx, "ai-closed", true);
+    added(app.ask(add_agent("站", "open.example")));
+    let id = sites(&mut app)[0].id.clone();
+    app.main
+        .update_in(&mut app.cx, |m, window, cx| m.open_site(&id, window, cx));
+    app.until("清單", |m| m.ws.pane().listing.len() > 5);
+    restrict(&app, false, "");
+    // 遠端分頁連是哪一筆、在哪裡都不給。
+    match app.ask(Ask::State) {
+        Answer::State(state) => {
+            let pane = &state.tabs[state.active_tab].panes[0];
+            assert_eq!(pane.remote, None);
+            assert!(pane.selected.is_empty());
+        }
+        other => panic!("{other:?}"),
+    }
+    match app.ask(Ask::RemoteSites) {
+        Answer::Sites(found) => {
+            assert!(found.sites.is_empty());
+            assert!(found.note.unwrap().contains("1 個"));
+        }
+        other => panic!("{other:?}"),
+    }
+    let sent = servers.commands().len();
+    for ask in [
+        list("站"),
+        delete(&["/home/demo/readme.txt"]),
+        add_agent("站", "open.example"),
+    ] {
+        let answer = app.ask(ask);
+        assert_eq!(refused(&answer), Refusal::NotAllowed, "{answer:?}");
+        assert!(message(&answer).contains("AI 可以用"), "{answer:?}");
+    }
+    assert_eq!(servers.commands().len(), sent);
+    // 換埠再加一次同一台、同一個帳號：新的一筆照樣不開放。
+    let mut again = add_agent("繞路", "OPEN.example");
+    if let Ask::RemoteAdd { port, .. } = &mut again {
+        *port = Some(2222);
+    }
+    let answer = app.ask(again);
+    assert!(matches!(answer, Answer::Added(_)), "{answer:?}");
+    let refused_again = app.ask(list("繞路"));
+    assert!(message(&refused_again).contains("AI 可以用"));
+    app.close();
+}
+
+/// 另一個視窗改了開關：直接寫設定檔。
+fn other_window_switches(app: &App, change: impl FnOnce(&mut fm_core::remote::AiSwitches)) {
+    let store = Store::new(app.sandbox.root.join(".config"));
+    let mut settings = store.read().unwrap().unwrap();
+    change(&mut settings.remote.allow);
+    store.save(&settings).unwrap();
+}
+
+#[gpui_kit::test]
+fn confirming_after_another_window_closed_it_does_nothing(cx: &mut TestAppContext) {
+    let (mut app, servers) = open(cx, "ai-stale-confirm", true);
+    let site = added(app.ask(add_agent("站", "open.example"))).site;
+    let before = starts(&servers);
+    type Change = fn(&App);
+    let changes: [(Change, &str, bool); 2] = [
+        (
+            |app| other_window_switches(app, |allow| allow.upload = false),
+            "沒有開放",
+            true,
+        ),
+        (
+            |app| restrict(app, true, "/home/demo/文件"),
+            "只開放",
+            false,
+        ),
+    ];
+    for (change, why, switch) in changes {
+        let (id, _) = asked(&mut app, delete(&["/home/demo/報告.pdf"]));
+        change(&app);
+        // 這個視窗還沒自己重讀就按了確認。
+        click(&mut app, "ai-confirm-ok");
+        assert_eq!(card(&mut app), None);
+        if switch {
+            // 關著的時候連查進度都不給；開回來才看得到這件工作的下場。
+            assert!(switched_off(&app.ask(Ask::Job { id, cancel: false })));
+            set_switch(&mut app, AiSwitch::Upload);
+        }
+        let done = app.finished(id);
+        // 管道那一端也會看到設定變了而取消，誰先到都算沒做。
+        if done.status != JobStatus::Cancelled {
+            assert_eq!(done.status, JobStatus::Failed, "{done:?}");
+            assert!(message(&result(done)).contains(why), "{why}");
+        }
+        assert_eq!(starts(&servers), before);
+        assert!(servers.has(&site.id, "/home/demo/報告.pdf"));
+    }
+    app.close();
+}
+
+#[gpui_kit::test]
+fn switching_off_stops_work_already_running(cx: &mut TestAppContext) {
+    let (mut app, servers) = open(cx, "ai-stop-running", true);
+    added(app.ask(add_agent("站", "open.example")));
+    servers.hold();
+    let (id, _) = asked(&mut app, delete(&["/home/demo/readme.txt"]));
+    click(&mut app, "ai-confirm-ok");
+    app.until("動手中", |m| m.transfers_running() > 0);
+    set_switch(&mut app, AiSwitch::Upload);
+    app.until("停下來", |m| m.ai_remote_jobs().is_empty());
+    assert!(
+        servers
+            .commands()
+            .iter()
+            .any(|c| matches!(c, Net::Cancel { .. }))
+    );
+    set_switch(&mut app, AiSwitch::Upload);
+    assert_eq!(app.finished(id).status, JobStatus::Cancelled);
+    app.close();
+}
+
+#[gpui_kit::test]
+fn a_broken_folder_limit_refuses_everything(cx: &mut TestAppContext) {
+    let (mut app, servers) = open(cx, "ai-broken-root", true);
+    added(app.ask(add_agent("站", "open.example")));
+    restrict(&app, true, "home/demo");
+    for ask in [
+        list("站"),
+        list_at("/home/demo"),
+        delete(&["/home/demo/readme.txt"]),
+    ] {
+        let answer = app.ask(ask);
+        assert_eq!(refused(&answer), Refusal::NotAllowed, "{answer:?}");
+        assert!(message(&answer).contains("編輯視窗"), "{answer:?}");
+    }
+    let listed = |c: &Net| matches!(c, Net::List { .. } | Net::Prepare { .. });
+    assert!(!servers.commands().iter().any(listed));
+    app.close();
+}
+
+#[gpui_kit::test]
+fn a_limit_set_while_waiting_for_the_password_applies(cx: &mut TestAppContext) {
+    let (mut app, _servers) = open(cx, "ai-limit-password", true);
+    added(app.ask(add("密碼", "pass.example")));
+    let waiting = app.ask(list("密碼"));
+    let id = job_of(&waiting).id;
+    restrict(&app, true, "/home/demo/文件");
+    app.main.update_in(&mut app.cx, |m, window, cx| {
+        let Some(Dialog::Ask(form)) = &m.files.dialog else {
+            panic!("沒有詢問視窗");
+        };
+        let input = form.inputs[0].clone();
+        input.update(cx, |input, cx| input.set_value(PASSWORD, window, cx));
+        m.answer_secrets(window, cx);
+    });
+    let done = app.finished(id);
+    assert_eq!(done.status, JobStatus::Done, "{done:?}");
+    assert_eq!(page(result(done)).folder, "/home/demo/文件");
+    app.close();
+}
+
+#[gpui_kit::test]
+fn an_add_still_queued_when_upload_is_switched_off_saves_nothing(cx: &mut TestAppContext) {
+    let (mut app, _servers) = open(cx, "ai-add-queued", true);
+    let pipe = app.pipe.clone();
+    let asked = thread::spawn(move || {
+        let mut client = Client::new(Some(pipe)).unwrap();
+        client.assume_running(|| false);
+        client.ask(&add_agent("站", "open.example"))
+    });
+    // 畫面不動，要求停在排隊中；這時別的視窗關掉開關。
+    thread::sleep(Duration::from_millis(500));
+    assert!(!asked.is_finished());
+    other_window_switches(&app, |allow| allow.upload = false);
+    let answer = join(&mut app, asked);
+    assert!(switched_off(&answer), "{answer:?}");
+    assert!(sites(&mut app).is_empty());
+    app.close();
+}
+
+#[gpui_kit::test]
+fn with_download_off_state_gives_no_remote_location(cx: &mut TestAppContext) {
+    let (mut app, _servers) = open(cx, "ai-state-download", true);
+    added(app.ask(add_agent("站", "open.example")));
+    let id = sites(&mut app)[0].id.clone();
+    app.main
+        .update_in(&mut app.cx, |m, window, cx| m.open_site(&id, window, cx));
+    app.until("清單", |m| m.ws.pane().listing.len() > 5);
+    app.main.update(&mut app.cx, |m, cx| m.select_all(cx));
+    set_switch(&mut app, AiSwitch::Download);
+    let Answer::State(state) = app.ask(Ask::State) else {
+        panic!("應該還查得到狀態");
+    };
+    let pane = &state.tabs[state.active_tab].panes[0];
+    let remote = pane.remote.as_ref().unwrap();
+    assert_eq!(remote.id, id);
+    assert_eq!(remote.path, None);
+    assert!(pane.selected.is_empty());
+    app.close();
+}
+
+#[gpui_kit::test]
+fn state_says_nothing_about_a_deleted_connection(cx: &mut TestAppContext) {
+    let (mut app, _servers) = open(cx, "ai-state-deleted", true);
+    added(app.ask(add_agent("站", "open.example")));
+    let id = sites(&mut app)[0].id.clone();
+    app.main
+        .update_in(&mut app.cx, |m, window, cx| m.open_site(&id, window, cx));
+    app.until("清單", |m| m.ws.pane().listing.len() > 5);
+    app.main.update(&mut app.cx, |m, cx| m.select_all(cx));
+    // 只從清單拿掉，分頁還停在遠端位置。
+    app.main
+        .update(&mut app.cx, |m, _| m.settings.sites.clear());
+    other_window(&app, |sites| sites.clear());
+    let Answer::State(state) = app.ask(Ask::State) else {
+        panic!("應該查得到狀態");
+    };
+    assert!(matches!(location(&mut app), Location::Site { .. }));
+    let pane = &state.tabs[state.active_tab].panes[0];
+    assert_eq!(pane.remote, None);
+    assert!(pane.selected.is_empty());
     app.close();
 }

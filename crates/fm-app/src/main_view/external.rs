@@ -296,7 +296,11 @@ impl Main {
             drag.pointer = Some((at, keys));
         }
         cx.notify();
-        effect(self.would(at, keys))
+        let taking = self.place_at(at) == Some(DropPlace::RecycleBin);
+        match effect(self.would(at, keys)) {
+            Effect::Move if taking => Effect::Take,
+            other => other,
+        }
     }
 
     pub fn external_leave(&mut self, cx: &mut Context<Self>) {
@@ -368,6 +372,7 @@ impl Main {
         let Some(action) = drag::decide(&what, &place, keys, &self.mapped_drives()) else {
             return Effect::None;
         };
+        let taking = place == DropPlace::RecycleBin;
         let to = Destination {
             place,
             pane: self.active_id(),
@@ -390,7 +395,10 @@ impl Main {
                 fits
             }
         };
-        effect(taken.then_some(action))
+        match effect(taken.then_some(action)) {
+            Effect::Move if taking => Effect::Take,
+            other => other,
+        }
     }
 
     fn staged(&self, incoming: &Incoming) -> Option<Staged> {
@@ -408,6 +416,12 @@ impl Main {
         cx: &mut Context<Self>,
     ) -> bool {
         match to.place {
+            DropPlace::RecycleBin => {
+                if self.ready(cx).is_none() {
+                    return false;
+                }
+                self.recycle(to.pane, targets(&paths), window, cx);
+            }
             DropPlace::Folder { path: into, .. } => {
                 if self.ready(cx).is_none() {
                     return false;

@@ -379,3 +379,26 @@ pub const TOOLS: &[Tool] = &[
         required: &["id"],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fm_core::remote::AiSwitch;
+
+    #[test]
+    fn every_tool_but_job_belongs_to_a_switch() {
+        for tool in TOOLS {
+            let needs = AiSwitch::of(tool.name);
+            assert_eq!(needs.is_empty(), tool.name == "job", "{}", tool.name);
+        }
+    }
+
+    #[test]
+    fn local_tools_that_only_look_belong_to_look() {
+        for tool in TOOLS.iter().filter(|t| t.effect == Effect::Look) {
+            if !tool.name.starts_with("remote_") {
+                assert_eq!(AiSwitch::of(tool.name), [AiSwitch::Look], "{}", tool.name);
+            }
+        }
+    }
+}

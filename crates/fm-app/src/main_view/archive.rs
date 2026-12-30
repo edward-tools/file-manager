@@ -1226,6 +1226,7 @@ impl Main {
             .map(|p| (p.id, p.location.clone()))
             .collect();
         self.release(&[root.to_path_buf()], cx);
+        self.tree.forget_drive(root);
         let left = panes
             .into_iter()
             .filter_map(|(id, location)| {

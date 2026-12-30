@@ -48,13 +48,27 @@ fn every_format_round_trips_with_names_times_and_empty_folders() {
     ] {
         all_done(&compress(&sandbox, &[&source], &made, name, format, None));
     }
-    system_tar(parent, &["-cf", &out("sys.tar"), "樹"]);
-    system_tar(parent, &["-czf", &out("sys.tar.gz"), "樹"]);
-    system_tar(parent, &["-cjf", &out("sys.tar.bz2"), "樹"]);
-    system_tar(parent, &["-cJf", &out("sys.tar.xz"), "樹"]);
-    system_tar(parent, &["--zstd", "-cf", &out("sys.tar.zst"), "樹"]);
-    system_tar(parent, &["-a", "-cf", &out("sys.zip"), "樹"]);
-    system_tar(parent, &["--format", "7zip", "-cf", &out("sys.7z"), "樹"]);
+    // 系統 tar.exe 做的那幾種：它不收中文檔名的機器上，改打包英文名的另一棵。
+    let top = tar_name("樹", "tree");
+    let theirs = if tar_takes_chinese() {
+        source.clone()
+    } else {
+        let folder = sandbox.folder("ascii/tree");
+        tar_tree(&folder);
+        folder
+    };
+    let their_expected = snapshot(&theirs);
+    let their_parent = theirs.parent().unwrap();
+    system_tar(their_parent, &["-cf", &out("sys.tar"), top]);
+    system_tar(their_parent, &["-czf", &out("sys.tar.gz"), top]);
+    system_tar(their_parent, &["-cjf", &out("sys.tar.bz2"), top]);
+    system_tar(their_parent, &["-cJf", &out("sys.tar.xz"), top]);
+    system_tar(their_parent, &["--zstd", "-cf", &out("sys.tar.zst"), top]);
+    system_tar(their_parent, &["-a", "-cf", &out("sys.zip"), top]);
+    system_tar(
+        their_parent,
+        &["--format", "7zip", "-cf", &out("sys.7z"), top],
+    );
     iso(parent, &made.join("udf.iso"), 4, 0x102);
     iso(parent, &made.join("joliet.iso"), 3, 0x102);
 
@@ -75,18 +89,27 @@ fn every_format_round_trips_with_names_times_and_empty_folders() {
         let target = into(&sandbox, &format!("out-{name}"));
         let outcome = run(&sandbox, extract(&made.join(name), &target));
         all_done(&outcome);
-        let got = snapshot(&target.join("樹"));
+        let (folder, wanted, files) = if name.starts_with("sys.") {
+            (top, &their_expected, tar_files())
+        } else {
+            (
+                "樹",
+                &expected,
+                [
+                    "a.txt".to_string(),
+                    "資料夾\\報告 2026.txt".to_string(),
+                    "資料夾\\深一層\\random.bin".to_string(),
+                ],
+            )
+        };
+        let got = snapshot(&target.join(folder));
         assert!(
-            got == expected,
+            got == *wanted,
             "{name}: {:?}",
             got.keys().collect::<Vec<_>>()
         );
-        for file in [
-            "a.txt",
-            "資料夾\\報告 2026.txt",
-            "資料夾\\深一層\\random.bin",
-        ] {
-            near(&target.join("樹").join(file));
+        for file in files {
+            near(&target.join(folder).join(file));
         }
         no_leftovers(&target);
         println!("A1 {name}: ok");
@@ -387,7 +410,7 @@ fn truncated_and_corrupt_archives_keep_only_whole_files() {
 
     // 截斷的 TAR、TAR.GZ：列清單就發現。
     let source = sandbox.folder("src");
-    tree(&source);
+    tar_tree(&source);
     for (name, flag) in [("c.tar", "-cf"), ("c.tar.gz", "-czf")] {
         let out = sandbox.dir.join(name);
         system_tar(&sandbox.dir, &[flag, &out.to_string_lossy(), "src"]);

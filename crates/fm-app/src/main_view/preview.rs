@@ -189,6 +189,11 @@ impl Main {
             self.drop_preview(cx);
             return;
         };
+        // 資源回收筒裡的東西不打開來看。
+        if self.in_bin(self.active_id()) {
+            self.drop_preview(cx);
+            return;
+        }
         if self.is_held(&entry.location) {
             self.drop_preview(cx);
             return;

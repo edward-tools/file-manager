@@ -426,6 +426,13 @@ impl Request<'_> {
                 "沒有這個工作編號（可能太舊，或檔案總管重開過）。",
             );
         };
+        // 開這件工作的工具現在關掉了：不給結果；要取消還是照做。
+        if let Some(why) = self.allow.refusal(job.tool) {
+            if cancel {
+                job.cancel();
+            }
+            return refuse(Refusal::NotAllowed, why);
+        }
         // 工作碰過的地方現在仍要在範圍內。掛載、退出看的是 ISO 本身。
         if !job.paths.iter().all(|path| allowed.covers(path)) {
             return not_allowed();

@@ -106,6 +106,57 @@ pub struct Site {
     /// 類型原本是「自動」，連線時認出來的。AI 新增「自動」的連線時，只跟這種或還沒認出來的比重複。
     #[serde(default)]
     pub detected: bool,
+    /// AI 能不能用這筆連線、限在哪個資料夾。沒有限制時不寫進檔案。
+    #[serde(default, skip_serializing_if = "SiteAi::is_default")]
+    pub ai: SiteAi,
+}
+
+/// 一筆連線給 AI 的限制。沒有這個欄位（1.4.1 以前存的）就是可以用、不限資料夾。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SiteAi {
+    pub allowed: bool,
+    /// 「AI 只能用這個資料夾底下」；空的是不限。
+    pub root: String,
+}
+
+impl Default for SiteAi {
+    fn default() -> Self {
+        Self {
+            allowed: true,
+            root: String::new(),
+        }
+    }
+}
+
+/// 寫的限制資料夾不是遠端路徑（手改過檔案）：當成什麼都不給。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BadFolder;
+
+impl SiteAi {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// 限制的資料夾；`Ok(None)` 是不限。
+    pub fn folder(&self) -> Result<Option<RemotePath>, BadFolder> {
+        let text = self.root.trim();
+        if text.is_empty() {
+            return Ok(None);
+        }
+        let found = RemotePath::parse(text).ok_or(BadFolder)?;
+        Ok((found != RemotePath::root()).then_some(found))
+    }
+
+    /// 這個遠端位置 AI 能不能碰（只看文字；連結另外查）。分大小寫。
+    pub fn covers(&self, path: &RemotePath) -> bool {
+        self.allowed
+            && match self.folder() {
+                Ok(None) => true,
+                Ok(Some(root)) => path.is_under(&root),
+                Err(BadFolder) => false,
+            }
+    }
 }
 
 /// 伺服器上的絕對路徑：`/` 開頭、`/` 分隔、分大小寫。已經解成文字；解不出來的檔名不會做成這個。

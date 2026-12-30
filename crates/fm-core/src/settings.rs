@@ -13,10 +13,12 @@ use crate::listing::Sort;
 use crate::net::{RemotePath, Site};
 use crate::pane::{ThumbSize, ViewMode};
 use crate::recent::{self, Recent, Seal};
-use crate::remote::RemoteSettings;
+use crate::remote::{AiSwitch, AiSwitches, RemoteSettings};
 
 /// 存檔時代表「最近」分頁。
 const RECENT_SAVED: &str = "::recent";
+/// 存檔時代表「資源回收筒」分頁。
+const RECYCLE_SAVED: &str = "::recycle";
 const FILE_NAME: &str = "settings.json";
 const SITES_NAME: &str = "sites.json";
 const SITES_LOCK: &str = "sites.lock";
@@ -44,6 +46,7 @@ impl From<&Location> for SavedLocation {
             Location::ThisPc => Self::ThisPc,
             // 用資料夾的寫法存：舊版讀得到整份設定，只是那個分頁開不了。
             Location::Recent => Self::Folder(RECENT_SAVED.into()),
+            Location::RecycleBin => Self::Folder(RECYCLE_SAVED.into()),
             Location::Server(server) => Self::Server(server.clone()),
             Location::Folder(path) => Self::Folder(path.to_string_lossy().into_owned()),
             Location::Site { id, path } => Self::Remote {
@@ -60,6 +63,7 @@ impl From<&SavedLocation> for Location {
             SavedLocation::ThisPc => Self::ThisPc,
             SavedLocation::Server(server) => Self::Server(server.clone()),
             SavedLocation::Folder(path) if path == RECENT_SAVED => Self::Recent,
+            SavedLocation::Folder(path) if path == RECYCLE_SAVED => Self::RecycleBin,
             SavedLocation::Folder(path) => Self::Folder(path.into()),
             SavedLocation::Remote { site, path } => Self::Site {
                 id: site.clone(),
@@ -342,6 +346,18 @@ fn merged_default(base: &Settings, mine: &Settings, theirs: &Settings) -> Option
     pick(&base.default_view, &mine.default_view, &theirs.default_view).or(mine.default_view)
 }
 
+/// 四個開關各自合併：只有自己按過的那一個蓋過去。
+fn merged_switches(base: &Settings, mine: &Settings, theirs: &Settings) -> AiSwitches {
+    let mut out = theirs.remote.allow;
+    for which in AiSwitch::ALL {
+        let now = mine.remote.allow.get(which);
+        if now != base.remote.allow.get(which) {
+            out.set(which, now);
+        }
+    }
+    out
+}
+
 fn pick<T: Clone + PartialEq>(base: &T, mine: &T, theirs: &T) -> T {
     if mine == base { theirs } else { mine }.clone()
 }
@@ -386,6 +402,7 @@ impl Settings {
                     &mine.remote.folders,
                     &theirs.remote.folders,
                 ),
+                allow: merged_switches(base, mine, theirs),
             },
             sites: mine.sites.clone(),
             folders: merged_folders(base, mine, theirs),

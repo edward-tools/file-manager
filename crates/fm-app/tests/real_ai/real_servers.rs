@@ -425,3 +425,358 @@ fn real_norename_server_through_the_ai_pipe(cx: &mut TestAppContext) {
     in_container(&format!("rm -rf {root}"));
     app.close();
 }
+
+/// 要求做完為止，確認視窗一律按確定；做成、沒做成都把回覆交回去。
+fn drive(app: &mut App, ask: Ask, password: &str) -> Answer {
+    let answer = app.ask(ask);
+    let Answer::Job(job) = answer else {
+        return answer;
+    };
+    let start = Instant::now();
+    loop {
+        app.step();
+        assert!(start.elapsed() < Duration::from_secs(120), "做不完");
+        let dialog = app.main.read_with(&app.cx, |m, _| match &m.files.dialog {
+            Some(Dialog::Ask(form)) => Some(Some(form.inputs.first().cloned())),
+            Some(Dialog::AiConfirm(_)) => Some(None),
+            _ => None,
+        });
+        match dialog {
+            Some(None) => click(app, "ai-confirm-ok"),
+            Some(Some(None)) => click(app, "ask-trust"),
+            Some(Some(Some(input))) => {
+                app.main.update_in(&mut app.cx, |m, window, cx| {
+                    input.update(cx, |input, cx| input.set_value(password, window, cx));
+                    m.answer_secrets(window, cx);
+                });
+                app.step();
+            }
+            None => {}
+        }
+        let info = app.job(job.id, false);
+        if info.status.finished() {
+            return match info.result {
+                Some(result) => *result,
+                None => Answer::Job(info),
+            };
+        }
+    }
+}
+
+/// 本機資料夾裡所有檔案的內容。
+fn contents(folder: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for item in fs::read_dir(folder).unwrap().flatten() {
+        if item.path().is_dir() {
+            found.extend(contents(&item.path()));
+        } else {
+            found.push(String::from_utf8_lossy(&fs::read(item.path()).unwrap()).into_owned());
+        }
+    }
+    found.sort();
+    found
+}
+
+/// AI 的限定資料夾對真的 SFTP、FTP、FTPS 伺服器。
+/// 先跑 `tests/docker/up.sh` 與 `tests/ftp-docker/up.sh`，並編好 `fm-net.exe`。
+#[gpui_kit::test]
+#[ignore = "需要 up.sh 與 ftp-docker/up.sh 起的測試容器與編好的 fm-net.exe"]
+fn ai_limits_hold_on_real_servers(cx: &mut TestAppContext) {
+    let creds = |folder: &str| {
+        let text = fs::read_to_string(repository().join(folder).join("creds.env")).unwrap();
+        let value = |key: &str| {
+            text.lines()
+                .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
+                .unwrap()
+                .to_owned()
+        };
+        (value("FM_USER"), value("FM_PASS"))
+    };
+    let sandbox = Sandbox::new("real-limits");
+    let engine = Path::new(env!("CARGO_BIN_EXE_fm")).with_file_name("fm-net.exe");
+    let servers = Arc::new(fm_win::WindowsServers::with_program(
+        engine,
+        sandbox.root.join(".config"),
+    ));
+    let mut app = App::open_with(cx, sandbox, Some(servers));
+    app.allow();
+
+    for (name, container, protocol, port, from) in [
+        ("甲", "fmnet-sshd", "sftp", 43122, r"target\fmnet-sftp"),
+        ("乙", "fmnet-vsftpd", "ftp", 42104, r"target\fmlab"),
+        (
+            "丙",
+            "fmnet-proftpd",
+            "ftps_explicit",
+            42111,
+            r"target\fmlab",
+        ),
+    ] {
+        let (user, password) = creds(from);
+        let root = format!("/home/{user}/fmlim-{}", std::process::id());
+        let on = |rest: &str| format!("{root}/{rest}");
+        let shell = |script: &str| {
+            Process::new("docker")
+                .args(["exec", "-u", &user, "-w", &root, container, "sh", "-c"])
+                .arg(script)
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(
+            Process::new("docker")
+                .args(["exec", "-u", &user, container, "mkdir", "-p", &root])
+                .status()
+                .unwrap()
+                .success()
+        );
+        // 用絕對路徑：搬到別層後不會變成指向不存在位置的捷徑（ProFTPD 的清單不列那種）。
+        let links =
+            format!("ln -sfn {root}/out in/out_dir && ln -sfn {root}/out/secret.txt in/out_file");
+        assert!(shell(&format!(
+            "mkdir -p out in/sub in/.dot in/folder && printf secret > out/secret.txt && \
+             printf keep > out/keep.txt && printf inside > in/file.txt && \
+             printf deep > in/sub/deep.txt && printf hidden > in/.dot/h.txt && \
+             printf aaa > in/folder/a.txt && ln -sfn ../../out in/folder/out_dir && \
+             ln -sfn ../../out/secret.txt in/folder/out_file && {links}"
+        )));
+        let outside_intact = || {
+            assert!(
+                shell(
+                    "[ \"$(cat out/secret.txt)\" = secret ] && [ \"$(cat out/keep.txt)\" = keep ]"
+                ),
+                "{container}：範圍外的被動到了"
+            );
+        };
+        added(app.ask(Ask::RemoteAdd {
+            name: name.into(),
+            host: "127.0.0.1".into(),
+            user: user.clone(),
+            port: Some(port),
+            protocol: Some(protocol.into()),
+            key: None,
+            agent: false,
+            start: Some(root.clone()),
+            direct: false,
+        }));
+        let list = |folder: Option<String>| Ask::RemoteList {
+            connection: name.into(),
+            folder,
+            offset: 0,
+        };
+        let download = |app: &mut App, path: String, to: &str| {
+            let local = format!("work/{protocol}-{to}");
+            fs::create_dir_all(app.sandbox.path(&local)).unwrap();
+            let ask = Ask::RemoteDownload {
+                connection: name.into(),
+                paths: vec![path],
+                into: app.sandbox.text(&local),
+            };
+            let answer = drive(app, ask, &password);
+            (answer, contents(&app.sandbox.path(&local)))
+        };
+        let upload =
+            |app: &mut App, local: &str, data: Option<&str>, into: String, replace: bool| {
+                let path = app.sandbox.path(&format!("work/{protocol}-up/{local}"));
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                let source = match data {
+                    Some(data) => {
+                        fs::write(&path, data).unwrap();
+                        path
+                    }
+                    // 資料夾裡放一個跟外面同名的檔。
+                    None => {
+                        fs::create_dir_all(&path).unwrap();
+                        fs::write(path.join("secret.txt"), "overwritten").unwrap();
+                        path
+                    }
+                };
+                let ask = Ask::RemoteUpload {
+                    connection: name.into(),
+                    sources: vec![source.to_str().unwrap().into()],
+                    into,
+                    replace,
+                };
+                drive(app, ask, &password)
+            };
+        let rename = |path: String, to: &str| Ask::RemoteRename {
+            connection: name.into(),
+            path,
+            name: to.into(),
+        };
+        let delete = |paths: Vec<String>| Ask::RemoteDelete {
+            connection: name.into(),
+            paths,
+        };
+        let moved = |path: String, into: String| Ask::RemoteMove {
+            connection: name.into(),
+            paths: vec![path],
+            into,
+            replace: false,
+        };
+        let text = |answer: &Answer| serde_json::to_string(answer).unwrap();
+
+        // 沒有限定：跟 1.4.1 一樣。
+        let listed = page(drive(&mut app, list(Some(on("out"))), &password));
+        assert_eq!(listed.entries.len(), 2, "{container}");
+        let listed = page(drive(&mut app, list(Some(on("in/out_dir"))), &password));
+        assert_eq!(
+            listed.entries.len(),
+            2,
+            "{container}：沒限定時照樣跟著捷徑列"
+        );
+        let (_, got) = download(&mut app, on("out/secret.txt"), "free");
+        assert_eq!(got, ["secret"], "{container}");
+        let (answer, got) = download(&mut app, on("in/out_file"), "free-link");
+        assert!(got.is_empty(), "{container}");
+        assert!(text(&answer).contains("捷徑"), "{container} {answer:?}");
+        let (answer, got) = download(&mut app, on("in/folder"), "free-folder");
+        assert_eq!(got, ["aaa"], "{container}：資料夾裡的捷徑不跟 {answer:?}");
+        let answer = upload(&mut app, "n.txt", Some("n"), on("out"), false);
+        assert!(transferred(answer).complete, "{container}");
+        assert!(changed(drive(&mut app, rename(on("out/n.txt"), "m.txt"), &password)).complete);
+        assert!(changed(drive(&mut app, delete(vec![on("out/m.txt")]), &password)).complete);
+
+        // 限定在 in 底下。
+        let restrict = |app: &App, root: String| {
+            other_window(app, |sites| {
+                sites.iter_mut().find(|s| s.name == name).unwrap().ai.root = root;
+            });
+        };
+        restrict(&app, on("in"));
+        assert_eq!(
+            page(drive(&mut app, list(None), &password)).folder,
+            on("in")
+        );
+        assert_eq!(
+            page(drive(&mut app, list(Some(on("in/sub"))), &password))
+                .entries
+                .len(),
+            1,
+            "{container}"
+        );
+        let dot = drive(&mut app, list(Some(on("in/.dot"))), &password);
+        println!("{container} 點開頭的資料夾：{}", text(&dot));
+        assert_eq!(page(dot).entries.len(), 1, "{container}");
+        let (_, got) = download(&mut app, on("in/file.txt"), "file");
+        assert_eq!(got, ["inside"], "{container}");
+        let (_, got) = download(&mut app, on("in/sub/deep.txt"), "deep");
+        assert_eq!(got, ["deep"], "{container}");
+        for (path, to) in [
+            (on("in/out_file"), "link-file"),
+            (on("in/out_dir"), "link-dir"),
+            (on("in/out_dir/secret.txt"), "through"),
+        ] {
+            let (answer, got) = download(&mut app, path.clone(), to);
+            assert!(got.is_empty(), "{container} {path}");
+            assert!(text(&answer).contains("捷徑"), "{container} {answer:?}");
+        }
+        let (answer, got) = download(&mut app, on("in/folder"), "folder");
+        assert_eq!(got, ["aaa"], "{container} {answer:?}");
+        assert!(text(&answer).contains("捷徑"), "{container} {answer:?}");
+        for bad in [
+            list(Some(on("out"))),
+            list(Some(root.clone())),
+            delete(vec![on("out/keep.txt")]),
+            delete(vec![on("in")]),
+            rename(on("out/keep.txt"), "x.txt"),
+            moved(on("out/keep.txt"), on("in")),
+            moved(on("in/file.txt"), on("out")),
+        ] {
+            let answer = drive(&mut app, bad, &password);
+            assert_eq!(
+                refused(&answer),
+                Refusal::NotAllowed,
+                "{container} {answer:?}"
+            );
+        }
+        let (answer, got) = download(&mut app, on("out/secret.txt"), "outside");
+        assert_eq!(refused(&answer), Refusal::NotAllowed, "{container}");
+        assert!(got.is_empty());
+        let (answer, got) = download(&mut app, on("in/../out/secret.txt"), "dots");
+        assert_eq!(refused(&answer), Refusal::BadRequest, "{container}");
+        assert!(got.is_empty());
+        let answer = upload(&mut app, "n.txt", Some("n"), on("out"), false);
+        assert_eq!(refused(&answer), Refusal::NotAllowed, "{container}");
+        for bad in [
+            list(Some(on("in/out_dir"))),
+            moved(on("in/file.txt"), on("in/out_dir")),
+            delete(vec![on("in/out_dir/keep.txt")]),
+            rename(on("in/out_dir/keep.txt"), "x.txt"),
+        ] {
+            let answer = drive(&mut app, bad, &password);
+            assert!(message(&answer).contains("捷徑"), "{container} {answer:?}");
+        }
+        let answer = upload(&mut app, "n.txt", Some("n"), on("in/out_dir"), false);
+        assert!(message(&answer).contains("捷徑"), "{container} {answer:?}");
+        outside_intact();
+
+        // 範圍內的上傳、改名、刪除。
+        let answer = upload(&mut app, "new.txt", Some("new"), on("in"), false);
+        assert!(transferred(answer).complete, "{container}");
+        assert!(
+            changed(drive(
+                &mut app,
+                rename(on("in/new.txt"), "n2.txt"),
+                &password
+            ))
+            .complete
+        );
+        assert!(changed(drive(&mut app, delete(vec![on("in/n2.txt")]), &password)).complete);
+        assert!(shell("[ ! -e in/n2.txt ] && [ ! -e in/new.txt ]"));
+
+        // 目的地同名的是捷徑：不准寫穿到外面。
+        for (local, data, replace) in [
+            ("out_file", Some("overwritten"), false),
+            ("out_file", Some("overwritten"), true),
+            ("out_dir", Some("overwritten"), true),
+            ("out_dir", None, true),
+        ] {
+            // 同一個本機名稱先當檔案、再當資料夾。
+            let path = app.sandbox.path(&format!("work/{protocol}-up/{local}"));
+            let _ = fs::remove_file(&path);
+            assert!(shell(&format!("rm -rf in/out_dir in/out_file && {links}")));
+            let answer = upload(&mut app, local, data, on("in"), replace);
+            println!(
+                "{container} 上傳 {local} replace={replace}（資料夾={}）：{}，之後仍是捷徑={}",
+                data.is_none(),
+                text(&answer),
+                shell(&format!("[ -L in/{local} ]")),
+            );
+            outside_intact();
+        }
+
+        // 捷徑本身改名、搬移、刪除：只動捷徑。
+        assert!(shell(&format!("rm -rf in/out_dir in/out_file && {links}")));
+        for (link, to) in [("out_file", "lf"), ("out_dir", "ld")] {
+            let answer = drive(&mut app, rename(on(&format!("in/{link}")), to), &password);
+            assert!(changed(answer).complete, "{container} {link}");
+            assert!(shell(&format!("[ -L in/{to} ] && [ ! -L in/{link} ]")));
+            let answer = drive(
+                &mut app,
+                moved(on(&format!("in/{to}")), on("in/sub")),
+                &password,
+            );
+            assert!(changed(answer).complete, "{container} {link}");
+            assert!(shell(&format!("[ -L in/sub/{to} ] && [ ! -L in/{to} ]")));
+            outside_intact();
+        }
+        let answer = drive(
+            &mut app,
+            delete(vec![on("in/sub/lf"), on("in/sub/ld")]),
+            &password,
+        );
+        assert!(changed(answer.clone()).complete, "{container} {answer:?}");
+        assert!(shell("[ ! -L in/sub/lf ] && [ ! -L in/sub/ld ]"));
+        outside_intact();
+        let answer = drive(&mut app, delete(vec![on("in/folder")]), &password);
+        assert!(changed(answer).complete, "{container}");
+        assert!(shell("[ ! -e in/folder ]"));
+        outside_intact();
+
+        restrict(&app, String::new());
+        assert!(shell("cd .. && rm -rf \"$OLDPWD\""));
+        println!("{container}（{protocol}）：全部通過");
+    }
+    app.close();
+}

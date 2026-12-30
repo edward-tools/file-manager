@@ -26,6 +26,7 @@ pub mod others;
 pub(crate) mod popup;
 mod preview;
 mod recent;
+pub(crate) mod recycle;
 mod remote;
 mod rename;
 pub mod search;
@@ -33,6 +34,7 @@ pub mod sizes;
 pub(crate) mod tabs;
 pub mod toolbox;
 pub mod tools;
+pub(crate) mod tree;
 mod type_ahead;
 
 use std::cell::Cell;
@@ -205,6 +207,7 @@ pub struct Main {
     window: AnyWindowHandle,
     /// 清單直接打字找檔名。
     pub(crate) type_ahead: type_ahead::TypeAhead,
+    pub(crate) tree: tree::Tree,
     /// 檔案操作的狀態。
     pub files: Files,
     pub finder: search::Finder,
@@ -459,6 +462,7 @@ impl Main {
             filter,
             rename_input,
             type_ahead: Default::default(),
+            tree: tree::Tree::new(cx),
             window: window.window_handle(),
             files: Files::new(ops, cx),
             finder: search::Finder::new(search),
@@ -960,6 +964,20 @@ impl Main {
                 }
                 self.unsaved = true;
             }
+        }
+    }
+
+    /// 馬上重讀「AI 連線」的設定（平常的同步是非同步的，晚一拍）。
+    pub(crate) fn reload_remote_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(Ok(Some(disk))) = self.store.as_ref().map(|store| store.read()) else {
+            return;
+        };
+        let merged = Settings::merged(&self.synced, &self.settings, &disk).remote;
+        self.synced.remote = disk.remote;
+        if self.settings.remote != merged {
+            self.settings.remote = merged;
+            self.apply_remote(cx);
+            cx.notify();
         }
     }
 

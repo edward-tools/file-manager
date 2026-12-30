@@ -145,6 +145,15 @@ impl Jobs {
         }
     }
 
+    /// 停掉這幾種工具開的、還沒做完的工作。
+    pub(super) fn cancel_tools(&self, off: impl Fn(&str) -> bool) {
+        for job in &self.inner().list {
+            if !job.finished() && off(job.tool) {
+                job.cancel();
+            }
+        }
+    }
+
     /// 「AI 連線」關掉：工作全停，掛過的光碟都不能再讀。
     pub(super) fn revoke_all(&self) {
         let mut inner = self.inner();

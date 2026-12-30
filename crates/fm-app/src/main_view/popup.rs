@@ -244,7 +244,10 @@ impl Main {
         let Some((_, location)) = crumbs.get(index) else {
             return;
         };
-        if matches!(location, Location::Site { .. } | Location::Recent) {
+        if matches!(
+            location,
+            Location::Site { .. } | Location::Recent | Location::RecycleBin
+        ) {
             return;
         }
         if self.close_crumb_list(index, cx) {

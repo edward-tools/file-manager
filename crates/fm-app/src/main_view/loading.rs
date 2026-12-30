@@ -427,7 +427,7 @@ impl Main {
             return;
         }
         // 「最近」不是資料夾，沒有東西可以先列列看，直接開。
-        if location == Location::Recent {
+        if matches!(location, Location::Recent | Location::RecycleBin) {
             return self.go(location, window, cx);
         }
         self.probe_location(location, Arrive::Address, window, cx);

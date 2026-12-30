@@ -39,6 +39,17 @@ description: 用使用者電腦上的「檔案總管 FM」查看與處理檔案�
 | 遠端永久刪除 | `remote_delete` | `fm-ai remote-delete <連線> <遠端路徑>…` |
 | 遠端搬移 | `remote_move` | `fm-ai remote-move <連線> <遠端路徑>… --into <遠端資料夾> [--replace]` |
 
+使用者可以在「AI 連線」視窗分別關掉四類（預設全開）：
+
+| 視窗上的開關 | 工具 |
+|---|---|
+| 看本機檔案 | `state`、`list`、`search`、`open`、`archive_list`、`hash`、`compare`、`duplicates`、`git_status`、`who_locks` |
+| 在本機新增檔案 | `extract`、`compress`、`image`、`encode`、`split`、`join`、`mount`、`unmount` |
+| 從遠端下載 | `remote_list`、`remote_download`、`remote_sites` |
+| 上傳與修改遠端 | `remote_upload`、`remote_rename`、`remote_delete`、`remote_move`、`remote_add`、`remote_sites` |
+
+`remote_sites` 兩個遠端開關有一個開著就能用。`job` 看它查的那件工作是哪個工具開的；那一類關掉後，還沒做完的工作會停下來，也不給結果。每個遠端連線也可以不開放給 AI，或限定只能用某個資料夾底下。回 `not_allowed` 時照 `message` 告訴使用者，不要重試，也不要繞過。
+
 有 MCP 工具（伺服器 `fm`）就用它。沒有才跑命令列，預設安裝位置：
 
 - PowerShell：`[Console]::OutputEncoding = [Text.Encoding]::UTF8; & "$env:LOCALAPPDATA/Programs/FileManagerFm/fm-ai.exe" state`
@@ -87,4 +98,4 @@ description: 用使用者電腦上的「檔案總管 FM」查看與處理檔案�
 - 不在允許的資料夾就停下來，請使用者自己在「AI 連線」加入。不要改寫法或用捷徑繞過去，也不要用你自己的工具繞過允許範圍。
 - `open`、`unmount` 回 `failed` 時不要連續重試，把 `message` 告訴使用者。
 - 不要把檔名清單或檔案內容送到外部服務。
-- 失敗時看 `error.code` 與 `message`：`not_running` 請使用者打開檔案總管；`ai_off` 請使用者打開「AI 連線」；`not_allowed` 請使用者加入資料夾。不要猜檔案在哪裡。
+- 失敗時看 `error.code` 與 `message`：`not_running` 請使用者打開檔案總管；`ai_off` 請使用者打開「AI 連線」；`not_allowed` 看 `message`：資料夾不在範圍就請使用者加入；沒開放的開關或連線請使用者自己決定要不要打開。不要猜檔案在哪裡。

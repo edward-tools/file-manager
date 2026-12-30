@@ -6,8 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use fm_core::api::Location;
 use fm_core::net::{
-    Answer, Command, Login, NameEncoding, Protocol, Question, Secret, Site as SiteConfig,
-    TlsVersion, Work,
+    Answer, Command, Login, NameEncoding, Protocol, Question, RemotePath, Secret,
+    Site as SiteConfig, TlsVersion, Work,
 };
 use fm_core::site::{self, Draft};
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -24,6 +24,7 @@ pub const PORT: usize = 2;
 pub const USER: usize = 3;
 pub const KEY: usize = 4;
 pub const START: usize = 5;
+pub const AI_ROOT: usize = 6;
 
 /// 埠欄的內容；0 是「沒有填」。
 fn port_text(port: u16) -> String {
@@ -82,6 +83,7 @@ pub(crate) fn blank() -> SiteConfig {
         plain_accepted: false,
         direct: false,
         detected: false,
+        ai: Default::default(),
     }
 }
 
@@ -144,6 +146,7 @@ impl Main {
             ("帳號", base.user.clone()),
             ("金鑰檔的完整路徑", key),
             ("不填就開伺服器給的位置", base.start.clone()),
+            ("例如 /srv/share", base.ai.root.clone()),
         ];
         let inputs: Vec<Entity<InputState>> = fields
             .iter()
@@ -244,6 +247,14 @@ impl Main {
         }
     }
 
+    pub fn toggle_site_ai(&mut self, cx: &mut Context<Self>) {
+        if let Some(form) = self.site_form_mut() {
+            form.base.ai.allowed = !form.base.ai.allowed;
+            form.error = None;
+            cx.notify();
+        }
+    }
+
     pub fn toggle_direct(&mut self, cx: &mut Context<Self>) {
         if let Some(form) = self.site_form_mut() {
             form.base.direct = !form.base.direct;
@@ -310,6 +321,22 @@ impl Main {
                 return cx.notify();
             }
         };
+        // 沒勾「AI 可以用」時這一欄藏著：不驗，原本的值留著。
+        if found.ai.allowed {
+            let root = text(AI_ROOT);
+            let root = root.trim();
+            found.ai.root = match RemotePath::parse(root) {
+                Some(path) if path != RemotePath::root() => path.to_string(),
+                Some(_) => String::new(),
+                None if root.is_empty() => String::new(),
+                None => {
+                    form.error = Some(
+                        "「AI 只能用這個資料夾底下」要用 / 開頭，不能有「..」；不限就留空。".into(),
+                    );
+                    return cx.notify();
+                }
+            };
+        }
         let adding = form.adding;
         let original = form.original.clone();
         self.end_dialog(window, cx);
@@ -337,6 +364,16 @@ impl Main {
             };
             if now == old {
                 return;
+            }
+            if now.ai != old.ai {
+                self.ai_permission_changed(&id);
+                // 只改了 AI 的限制：連線本身沒變，不用重連。
+                let mut same = old.clone();
+                same.ai = now.ai.clone();
+                if same == now {
+                    self.close_stale_confirms(window, cx);
+                    return cx.notify();
+                }
             }
             // 換了目的地或登入方式：舊密碼刪掉，免得送到別的地方。
             if !site::same_destination(&old, &now) && self.can_connect() {

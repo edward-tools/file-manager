@@ -128,7 +128,9 @@ impl Pane {
     fn remembered_as(&self) -> Option<SavedLocation> {
         match self.location {
             Location::Folder(_) | Location::Site { .. } => Some((&self.location).into()),
-            Location::ThisPc | Location::Server(_) | Location::Recent => None,
+            Location::ThisPc | Location::Server(_) | Location::Recent | Location::RecycleBin => {
+                None
+            }
         }
     }
 

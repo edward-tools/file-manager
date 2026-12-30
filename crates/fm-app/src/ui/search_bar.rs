@@ -1,5 +1,6 @@
 //! 「含子資料夾」結果上方的那一列：篩選、停止。
 
+use fm_core::pane::LoadState;
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -93,6 +94,66 @@ impl Main {
                         .test_support(),
                 ),
             )
+    }
+
+    /// 資源回收筒清單上方：還原、永久刪除、清空。
+    pub(super) fn bin_bar(
+        &self,
+        id: u64,
+        index: usize,
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.in_bin(id) {
+            return None;
+        }
+        let pane = self.ws.pane_by_id(id)?;
+        let change = self.can_change_files();
+        let some = change && pane.listing.selected_count() > 0;
+        let any = self.can_empty_bin(id);
+        let count = pane.listing.total();
+        let hint = if matches!(pane.state, LoadState::Done) && count == 0 {
+            "資源回收筒是空的"
+        } else {
+            "刪掉的檔案在這裡，可以放回原位置"
+        };
+        type Act = fn(&mut Main, &mut Window, &mut Context<Main>);
+        let act = |name: &'static str, label: &'static str, on: bool, run: Act| {
+            text_button((name, index), label, false, colors)
+                .map(|this| match on {
+                    true => tabbable(this, colors).on_click(cx.listener(move |m, _, w, cx| {
+                        m.activate(index, w, cx);
+                        run(m, w, cx);
+                    })),
+                    // 不能按的變淡、Tab 也跳過。
+                    false => this.opacity(0.4),
+                })
+                .test_support()
+        };
+        let bar = div()
+            .id(("bin-bar", index))
+            .flex_shrink_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .px(px(8.))
+            .py(px(4.))
+            .border_b_1()
+            .border_color(colors.border)
+            .text_size(px(SMALL))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_color(colors.muted)
+                    .child(hint),
+            )
+            .child(act("bin-restore", "還原", some, Main::restore_selection))
+            .child(act("bin-purge", "永久刪除", some, Main::ask_purge))
+            .child(act("bin-empty", "清空資源回收筒", any, Main::ask_empty_bin))
+            .test_support();
+        Some(bar.into_any_element())
     }
 
     /// 「最近」清單上方：清除、要不要記錄。

@@ -267,7 +267,7 @@ impl Main {
     /// 這一欄現在顯示的是搜尋結果（「最近」也算：同樣只能看與開啟）。
     /// 要問的是「清單是借來的搜尋結果嗎」就直接看 `finder.results`。
     pub fn showing_results(&self, pane: u64) -> bool {
-        self.finder.results.contains_key(&pane) || self.in_recent(pane)
+        self.finder.results.contains_key(&pane) || self.in_recent(pane) || self.in_bin(pane)
     }
 
     /// 打的字已經變了而新結果還沒回來：Enter 之類的不可以開到舊的項目。
@@ -278,9 +278,14 @@ impl Main {
     /// 只能看的清單上按了改檔案的動作時要說什麼。
     pub(crate) fn no_changes_here(&self) -> &'static str {
         let id = self.active_id();
-        match self.in_recent(id) && !self.finder.results.contains_key(&id) {
-            true => NO_CHANGES_IN_RECENT,
-            false => NO_CHANGES_HERE,
+        if self.finder.results.contains_key(&id) {
+            NO_CHANGES_HERE
+        } else if self.in_recent(id) {
+            NO_CHANGES_IN_RECENT
+        } else if self.in_bin(id) {
+            super::recycle::NOT_IN_BIN
+        } else {
+            NO_CHANGES_HERE
         }
     }
 

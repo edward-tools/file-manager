@@ -48,7 +48,13 @@ fn a_web_page_asks_no_name_server() {
     std::thread::sleep(Duration::from_secs(1));
 
     // 第一行是常數表，之後一行一筆事件（行程結束得早，檔尾可能不完整）。
-    let text = std::fs::read_to_string(&log).expect("瀏覽器要寫得出紀錄");
+    let text = std::fs::read_to_string(&log).unwrap_or_else(|error| {
+        panic!(
+            "瀏覽器要寫得出紀錄（{error}）：{}。以系統管理員身分跑時 WebView2 不理環境變數，\
+             要在 HKLM 原則裡給 fm.exe 同樣的參數。",
+            log.display()
+        )
+    });
     let head = text.lines().next().unwrap().trim_end_matches(',');
     let head: serde_json::Value = serde_json::from_str(&format!("{head}}}")).unwrap();
     let types = head["constants"]["logEventTypes"].as_object().unwrap();

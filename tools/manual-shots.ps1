@@ -185,6 +185,9 @@ function New-Config($name, $left, $right, $dual, $view, $shot) {
     if ($shot.real) { $settings.pins = @(); $settings.sites = @(); $settings.tabs = @($tab); $settings.window.height = 760 }
     if ($shot.preview) { $settings.preview_width = $shot.preview }
     if ($shot.width) { $settings.window.width = $shot.width }
+    if ($shot.height) { $settings.window.height = $shot.height }
+    # "ai": true：AI 連線是開著的（四個勾選才看得到）。
+    if ($shot.ai) { $settings.remote = @{ enabled = $true; folders = @() } }
     # "group"：左欄那個資料夾照什麼分組（Name、Modified、Kind、Size）。
     if ($shot.group) {
         $settings.folders = @(@{ location = @{ Folder = $left }; prefs = @{ sort = @{ column = 'Name'; descending = $false }; view = $view; thumb = 'Medium'; group = $shot.group } })
@@ -273,7 +276,7 @@ foreach ($shot in $shots) {
     } finally {
         [void]$process.CloseMainWindow()
         # 只關自己開的這個行程；被詢問視窗擋住時用確切的 PID 結束。
-        if (-not $process.WaitForExit(3000)) { Stop-Process -Id $process.Id; "$($shot.name): stopped pid $($process.Id)" }
+        if (-not $process.WaitForExit(3000)) { Stop-Process -Id $process.Id; [void]$process.WaitForExit(5000); "$($shot.name): stopped pid $($process.Id)" }
     }
 }
 

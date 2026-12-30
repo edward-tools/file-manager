@@ -36,6 +36,7 @@ mod preview;
 mod preview_cleanup;
 mod preview_session;
 mod preview_worker;
+mod recycled;
 mod remote;
 mod reply;
 mod sched;

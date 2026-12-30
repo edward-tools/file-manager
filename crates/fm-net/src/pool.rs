@@ -446,6 +446,7 @@ mod tests {
             plain_accepted: false,
             direct,
             detected: false,
+            ai: Default::default(),
         })
     }
 

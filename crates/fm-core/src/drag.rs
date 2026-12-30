@@ -55,6 +55,14 @@ pub enum DropPlace {
     },
     /// 分頁標籤：停一下切過去，本身不能放。
     Tab(usize),
+    /// 側欄的「資源回收筒」：放上去跟按 `Delete` 一樣。
+    RecycleBin,
+}
+
+/// 已經在某個資源回收筒裡的。
+fn binned(file: &Path) -> bool {
+    file.components()
+        .any(|c| c.as_os_str().eq_ignore_ascii_case("$Recycle.Bin"))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +142,29 @@ pub fn decide(
     }
     let (items, copy_only, into, volume, link) = match (dragged, place) {
         (_, DropPlace::Tab(_)) | (Dragged::Blocked { .. }, _) => return None,
+        // 只收本機的檔案：搜尋結果跟按 `Delete` 一樣不收；別的程式拖來的
+        // 每一個都要是真的檔案，而且來源准許拿走。
+        (
+            Dragged::Local {
+                items,
+                copy_only: false,
+            },
+            DropPlace::RecycleBin,
+        ) => {
+            return (!items.iter().any(|i| binned(&i.path))).then_some(Action::Move);
+        }
+        (
+            Dragged::External {
+                count,
+                paths,
+                copy_only: false,
+            },
+            DropPlace::RecycleBin,
+        ) => {
+            let real = paths.len() == *count && !paths.iter().any(|p| binned(p));
+            return real.then_some(Action::Move);
+        }
+        (_, DropPlace::RecycleBin) => return None,
         // 照 Windows 的說法：一般是複製，按 Shift 是搬移。
         (
             Dragged::External {
@@ -230,6 +261,13 @@ pub fn label(dragged: &Dragged, place: Option<&DropPlace>, action: Option<Action
         DropPlace::Folder { path: into, .. } => path::title(&Location::Folder(into.clone())),
         DropPlace::Remote { name, .. } => name.clone(),
         DropPlace::Tab(_) => return format!("{count} 個項目"),
+        DropPlace::RecycleBin => {
+            return match (action, dragged) {
+                (Some(_), _) => format!("把 {count} 個項目丟進資源回收筒"),
+                (None, Dragged::Remote { .. }) => "遠端項目不能拖到資源回收筒".to_owned(),
+                (None, _) => "不能放到這裡".to_owned(),
+            };
+        }
     };
     let Some(action) = action else {
         return match (dragged, place) {
@@ -271,6 +309,34 @@ mod tests {
                 file: [0; 16],
             }),
         }
+    }
+
+    #[test]
+    fn the_recycle_bin_takes_only_local_files() {
+        let bin = DropPlace::RecycleBin;
+        let go = |d: &Dragged| decide(d, &bin, Keys::default(), &[]);
+        let files = [item(r"C:\a.txt", Some(1))];
+        assert_eq!(go(&local(&files)), Some(Action::Move));
+        let found = Dragged::Local {
+            items: files.to_vec(),
+            copy_only: true,
+        };
+        assert_eq!(go(&found), None, "搜尋結果跟按 Delete 一樣不收");
+        assert_eq!(go(&local(&[item(r"C:\$recycle.bin\S-1\$R1", None)])), None);
+        let remote = Dragged::Remote {
+            site: "a".into(),
+            items: Vec::new(),
+        };
+        assert_eq!(go(&remote), None);
+        assert_eq!(go(&Dragged::Blocked { count: 1 }), None);
+        let outside = |paths: &[&str], count| Dragged::External {
+            count,
+            paths: paths.iter().map(PathBuf::from).collect(),
+            copy_only: false,
+        };
+        assert_eq!(go(&outside(&[r"C:\a"], 1)), Some(Action::Move));
+        assert_eq!(go(&outside(&[r"C:\a"], 2)), None, "有的不是檔案");
+        assert_eq!(go(&outside(&[], 0)), None);
     }
 
     fn local(items: &[Target]) -> Dragged {

@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use fm_core::remote::AiSwitch;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Input, InputState};
@@ -222,8 +223,9 @@ impl Main {
         card("AI 連線", colors)
             .w(px(600.))
             .child(switch)
+            .children(enabled.then(|| self.ai_switches(colors, cx)))
             .child(note(
-                "本機檔案：AI 只能用這些資料夾裡的檔案：看名稱與內容、解壓縮、壓縮、掛載 ISO。它做的事會列在工作列，可以取消；不能刪除、改名、搬移。",
+                "勾選的才可以做。本機檔案：AI 只能用這些資料夾裡的檔案：看名稱與內容、解壓縮、壓縮、掛載 ISO。它做的事會列在工作列，可以取消；不能刪除、改名、搬移。",
                 colors,
             ))
             .child(note(
@@ -244,6 +246,29 @@ impl Main {
                         .test_support(),
                 ),
             )
+    }
+
+    /// 打開之後可以再分別關掉的四類。
+    fn ai_switches(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
+        let allow = self.settings.remote.allow;
+        let choices = [
+            (AiSwitch::Look, "ai-allow-look"),
+            (AiSwitch::Create, "ai-allow-create"),
+            (AiSwitch::Download, "ai-allow-download"),
+            (AiSwitch::Upload, "ai-allow-upload"),
+        ];
+        div()
+            .flex()
+            .flex_wrap()
+            .flex_shrink_0()
+            .items_center()
+            .gap_x(px(14.))
+            .child("可以做：")
+            .children(choices.map(|(which, id)| {
+                check(id, which.label(), allow.get(which), colors)
+                    .on_click(cx.listener(move |m, _, _, cx| m.toggle_ai_switch(which, cx)))
+                    .test_support()
+            }))
     }
 
     fn allowed_folders(&self, colors: Palette, cx: &mut Context<Self>) -> Div {

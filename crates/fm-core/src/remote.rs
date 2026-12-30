@@ -182,6 +182,39 @@ pub enum Ask {
 }
 
 impl Ask {
+    /// 工具名稱（管道上的 `cmd`）。
+    pub fn tool(&self) -> &'static str {
+        match self {
+            Ask::State => "state",
+            Ask::List { .. } => "list",
+            Ask::Search { .. } => "search",
+            Ask::Open { .. } => "open",
+            Ask::ArchiveList { .. } => "archive_list",
+            Ask::Hash { .. } => "hash",
+            Ask::Compare { .. } => "compare",
+            Ask::Duplicates { .. } => "duplicates",
+            Ask::GitStatus { .. } => "git_status",
+            Ask::WhoLocks { .. } => "who_locks",
+            Ask::Image { .. } => "image",
+            Ask::Encode { .. } => "encode",
+            Ask::Split { .. } => "split",
+            Ask::Join { .. } => "join",
+            Ask::Extract { .. } => "extract",
+            Ask::Compress { .. } => "compress",
+            Ask::Mount { .. } => "mount",
+            Ask::Unmount { .. } => "unmount",
+            Ask::Job { .. } => "job",
+            Ask::RemoteSites => "remote_sites",
+            Ask::RemoteAdd { .. } => "remote_add",
+            Ask::RemoteList { .. } => "remote_list",
+            Ask::RemoteDownload { .. } => "remote_download",
+            Ask::RemoteUpload { .. } => "remote_upload",
+            Ask::RemoteRename { .. } => "remote_rename",
+            Ask::RemoteDelete { .. } => "remote_delete",
+            Ask::RemoteMove { .. } => "remote_move",
+        }
+    }
+
     /// 會開工作的：最多等二十秒，做不完回工作編號。
     pub fn takes_long(&self) -> bool {
         !matches!(
@@ -292,6 +325,9 @@ pub struct SiteView {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SiteList {
     pub sites: Vec<SiteView>,
+    /// 有使用者沒開放給 AI 的連線時才有。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -679,6 +715,116 @@ pub struct Item {
 pub struct RemoteSettings {
     pub enabled: bool,
     pub folders: Vec<PathBuf>,
+    /// 打開「AI 連線」之後的四個開關。全開時不寫進設定檔。
+    #[serde(skip_serializing_if = "AiSwitches::all_on")]
+    pub allow: AiSwitches,
+}
+
+/// AI 可以做哪幾類事。沒有這些欄位（1.4.1 以前存的、全新安裝）一律全開。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiSwitches {
+    pub look: bool,
+    pub create: bool,
+    pub download: bool,
+    pub upload: bool,
+}
+
+impl Default for AiSwitches {
+    fn default() -> Self {
+        Self {
+            look: true,
+            create: true,
+            download: true,
+            upload: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AiSwitch {
+    Look,
+    Create,
+    Download,
+    Upload,
+}
+
+impl AiSwitch {
+    pub const ALL: [AiSwitch; 4] = [Self::Look, Self::Create, Self::Download, Self::Upload];
+
+    /// 視窗上的名稱。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Look => "看本機檔案",
+            Self::Create => "在本機新增檔案",
+            Self::Download => "從遠端下載",
+            Self::Upload => "上傳與修改遠端",
+        }
+    }
+
+    /// 這個工具歸哪個開關；列出的任一個開著就可以用。
+    /// `job` 是空的：看它查的那件工作是哪個工具開的。
+    pub fn of(tool: &str) -> &'static [AiSwitch] {
+        match tool {
+            "state" | "list" | "search" | "open" | "archive_list" | "hash" | "compare"
+            | "duplicates" | "git_status" | "who_locks" => &[Self::Look],
+            "extract" | "compress" | "image" | "encode" | "split" | "join" | "mount"
+            | "unmount" => &[Self::Create],
+            "remote_list" | "remote_download" => &[Self::Download],
+            "remote_upload" | "remote_rename" | "remote_delete" | "remote_move" | "remote_add" => {
+                &[Self::Upload]
+            }
+            "remote_sites" => &[Self::Download, Self::Upload],
+            _ => &[],
+        }
+    }
+}
+
+impl AiSwitches {
+    pub fn all_on(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn get(&self, which: AiSwitch) -> bool {
+        match which {
+            AiSwitch::Look => self.look,
+            AiSwitch::Create => self.create,
+            AiSwitch::Download => self.download,
+            AiSwitch::Upload => self.upload,
+        }
+    }
+
+    pub fn set(&mut self, which: AiSwitch, on: bool) {
+        *match which {
+            AiSwitch::Look => &mut self.look,
+            AiSwitch::Create => &mut self.create,
+            AiSwitch::Download => &mut self.download,
+            AiSwitch::Upload => &mut self.upload,
+        } = on;
+    }
+
+    /// 兩邊都開著的才算開。
+    pub fn narrowed(self, other: Self) -> Self {
+        Self {
+            look: self.look && other.look,
+            create: self.create && other.create,
+            download: self.download && other.download,
+            upload: self.upload && other.upload,
+        }
+    }
+
+    /// 這個工具現在不能用的話，回要告訴 AI 的話。
+    pub fn refusal(&self, tool: &str) -> Option<String> {
+        let needs = AiSwitch::of(tool);
+        if needs.is_empty() || needs.iter().any(|&s| self.get(s)) {
+            return None;
+        }
+        let names: Vec<String> = needs.iter().map(|s| format!("「{}」", s.label())).collect();
+        Some(format!(
+            "使用者沒有開放{}，沒有做任何事。要用的話請使用者在檔案總管的「AI 連線」視窗打開；不要重試。",
+            names.join("")
+        ))
+    }
 }
 
 /// AI 要檔案總管動手做的事。路徑都已經檢查過、是真正的位置。
@@ -790,4 +936,34 @@ pub trait Remote: Send + Sync + 'static {
     /// 畫面要處理的；只能取一次。
     fn calls(&self) -> Receiver<AppCall>;
     fn events(&self) -> Receiver<RemoteEvent>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_switches_are_all_on_and_not_written_back() {
+        // 1.4.1 寫的樣子。
+        let old = r#"{"enabled":true,"folders":["D:\\work"]}"#;
+        let read: RemoteSettings = serde_json::from_str(old).unwrap();
+        assert!(read.allow.all_on());
+        assert_eq!(serde_json::to_string(&read).unwrap(), old);
+        // 只寫一個的，其他還是開著。
+        let some: RemoteSettings = serde_json::from_str(r#"{"allow":{"upload":false}}"#).unwrap();
+        assert!(some.allow.look && some.allow.create && some.allow.download);
+        assert!(!some.allow.upload);
+    }
+
+    #[test]
+    fn a_tool_is_refused_only_when_all_its_switches_are_off() {
+        let mut allow = AiSwitches::default();
+        allow.set(AiSwitch::Download, false);
+        assert!(allow.refusal("remote_sites").is_none());
+        assert!(allow.refusal("remote_list").unwrap().contains("從遠端下載"));
+        assert!(allow.refusal("list").is_none());
+        assert!(allow.refusal("job").is_none());
+        allow.set(AiSwitch::Upload, false);
+        assert!(allow.refusal("remote_sites").is_some());
+    }
 }

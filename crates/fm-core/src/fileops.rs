@@ -144,6 +144,9 @@ pub fn describe(request: &Request) -> String {
             into: folder,
         } => format!("搬移{}到 {}", what(items), into(folder)),
         Request::Recycle { items } => format!("把{}丟到資源回收筒", what(items)),
+        // 回收筒裡的檔名（`$R…`）沒有意義，只講幾個。
+        Request::Restore { items } => format!("還原 {} 個項目", items.len()),
+        Request::Purge { items } => format!("永久刪除 {} 個項目", items.len()),
         Request::RenameMany { items, .. } => format!("批次改名{}", what(items)),
         Request::Extract(x) => format!("解壓縮「{}」到 {}", file_name(&x.archive), into(&x.into)),
         Request::Compress(c) => {
@@ -179,6 +182,8 @@ fn done_text(request: &Request, count: usize) -> String {
         Request::Copy { .. } => format!("已複製 {count} 個"),
         Request::Move { .. } => format!("已搬移 {count} 個"),
         Request::Recycle { .. } => format!("已丟到資源回收筒 {count} 個"),
+        Request::Restore { .. } => format!("已還原 {count} 個"),
+        Request::Purge { .. } => format!("已永久刪除 {count} 個"),
         Request::RenameMany { .. } => format!("已改名 {count} 個"),
         Request::Extract(_) => "已解壓縮".into(),
         Request::Compress(_) => "已壓縮".into(),
@@ -198,6 +203,8 @@ fn verb(request: &Request) -> &'static str {
         Request::Copy { .. } => "複製",
         Request::Move { .. } => "搬移",
         Request::Recycle { .. } => "丟到資源回收筒",
+        Request::Restore { .. } => "還原",
+        Request::Purge { .. } => "永久刪除",
         Request::Extract(_) => "解壓縮",
         Request::Compress(_) => "壓縮",
         Request::Make(make) => make.verb(),
@@ -271,6 +278,21 @@ pub fn short_folder(item: &Path) -> String {
     format!("{head}…{tail}")
 }
 
+/// 還原放回哪裡：都在同一個資料夾就寫出來。
+fn restored_to(outcome: &Outcome) -> String {
+    let mut folders = outcome.items.iter().filter_map(|item| match &item.result {
+        ItemResult::Done { now: Some(now) } => now.parent(),
+        _ => None,
+    });
+    let Some(first) = folders.next() else {
+        return String::new();
+    };
+    match folders.all(|other| other == first) {
+        true => format!("到 {}", first.display()),
+        false => "到原位置".into(),
+    }
+}
+
 /// `chosen`：使用者自己在衝突視窗選略過的來源。只有這些沒做、其他都成功時算成功。
 pub fn summarize(request: &Request, outcome: &Outcome, chosen: &[PathBuf]) -> Summary {
     let verb = verb(request);
@@ -306,6 +328,9 @@ pub fn summarize(request: &Request, outcome: &Outcome, chosen: &[PathBuf]) -> Su
     let remarks = archive && outcome.notes.len() > 1;
     if lines.is_empty() && !outcome.cancelled && done + skipped > 0 && !remarks {
         let mut text = done_text(request, done);
+        if matches!(request, Request::Restore { .. }) {
+            text = format!("{text}{}", restored_to(outcome));
+        }
         if skipped > 0 {
             text = format!("{text}，略過 {skipped} 個");
         }

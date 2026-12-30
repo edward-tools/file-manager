@@ -223,8 +223,9 @@ fn shortcuts_point_at_the_item_and_never_overwrite() {
         "{second:?}"
     );
     for (link, target) in first.iter().zip([&file, &sub]) {
+        // 不用 WScript.Shell 讀：它讀不了系統字碼頁以外的檔名（英文版 Windows 上的中文）。
         let read = powershell(
-            "(New-Object -ComObject WScript.Shell).CreateShortcut($env:FM_TEST_PATH).TargetPath",
+            "$f = Get-Item -LiteralPath $env:FM_TEST_PATH; (New-Object -ComObject Shell.Application).NameSpace($f.DirectoryName).ParseName($f.Name).GetLink.Path",
             link,
         );
         assert_eq!(Path::new(&read), target.as_path());

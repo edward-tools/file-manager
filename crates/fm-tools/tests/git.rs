@@ -13,6 +13,8 @@ use gix::bstr::ByteSlice;
 /// 把 `files` 放進一次提交，工作目錄與索引都跟它一致。
 fn commit(t: &Temp, files: &[(&str, &str)]) -> gix::Repository {
     gix::init(&t.0).unwrap();
+    // 預設分支名看機器的 git 設定，這裡固定下來。
+    std::fs::write(t.0.join(".git").join("HEAD"), "ref: refs/heads/main\n").unwrap();
     let repo = gix::open_opts(&t.0, gix::open::Options::isolated()).unwrap();
     let mut editor = repo.empty_tree().edit().unwrap();
     for (name, content) in files {

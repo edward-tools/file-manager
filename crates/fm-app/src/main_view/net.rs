@@ -245,6 +245,9 @@ impl Main {
             if now == before {
                 continue;
             }
+            if now.ai != before.ai {
+                self.ai_permission_changed(&id);
+            }
             let live = self.net.live.contains(&id);
             // 別的視窗只是認出了類型：同一台，手上的工作照做。
             let same = site::same_destination(&before, &now) || site::only_detected(&before, &now);

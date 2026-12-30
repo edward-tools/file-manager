@@ -161,3 +161,31 @@ fn this_pc_cannot_be_added_and_the_window_says_why(cx: &mut TestAppContext) {
     app.click("ai-add");
     assert!(app.read(|m| m.settings.remote.folders.is_empty()));
 }
+
+#[gpui_kit::test]
+fn four_switches_show_when_on_and_are_saved(cx: &mut TestAppContext) {
+    let config = config("ui-ai-switches");
+    let (mut app, remote) = open_remote(cx, Some(config.clone()));
+    app.click("ai-button");
+    assert!(!app.has("ai-allow-look"), "沒打開不顯示");
+    app.click("ai-on");
+    for id in [
+        "ai-allow-look",
+        "ai-allow-create",
+        "ai-allow-download",
+        "ai-allow-upload",
+    ] {
+        assert!(app.has(id), "{id}");
+    }
+    let last = |remote: &DemoRemote| remote.applied.lock().unwrap().last().unwrap().allow;
+    assert!(last(&remote).all_on(), "預設全開");
+    app.click("ai-allow-upload");
+    app.click("ai-allow-create");
+    let allow = last(&remote);
+    assert!(allow.look && allow.download && !allow.upload && !allow.create);
+    app.click("ai-allow-create");
+    assert!(last(&remote).create);
+    app.advance(2_000);
+    let (saved, _) = Store::new(&config).load().unwrap();
+    assert!(!saved.remote.allow.upload && saved.remote.allow.create);
+}

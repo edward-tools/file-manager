@@ -735,6 +735,7 @@ pub fn site() -> Site {
         plain_accepted: false,
         direct: false,
         detected: false,
+        ai: Default::default(),
     }
 }
 

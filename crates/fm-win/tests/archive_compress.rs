@@ -60,6 +60,17 @@ fn other_programs_read_what_we_make_and_sources_are_untouched() {
         modified(&source.join("a.txt")),
     );
     let made = sandbox.folder("made");
+    // 拿來跟系統 tar.exe 對照的來源：它不收中文檔名的機器上用英文名的另一棵。
+    let top = tar_name("來源", "source");
+    let theirs = if tar_takes_chinese() {
+        source.clone()
+    } else {
+        let folder = sandbox.folder("ascii/source");
+        tar_tree(&folder);
+        folder
+    };
+    let their_files = snapshot(&theirs);
+    let deep = &tar_files()[2];
 
     for level in [Level::Fast, Level::Normal, Level::Best] {
         for (format, name) in [
@@ -68,19 +79,30 @@ fn other_programs_read_what_we_make_and_sources_are_untouched() {
             (PackFormat::TarGz, "x.tar.gz"),
         ] {
             let name = format!("{level:?}-{name}");
-            all_done(&sandbox.run(request(&[&source], &made, &name, format, level), Vec::new()));
+            all_done(&sandbox.run(request(&[&theirs], &made, &name, format, level), Vec::new()));
             let out = sandbox.folder(&format!("tar-{name}"));
             system_tar(&out, &["-xf", &made.join(&name).to_string_lossy()]);
             assert!(
-                snapshot(&out.join("來源")) == before.0,
+                snapshot(&out.join(top)) == their_files,
                 "tar.exe {name}: {:?}",
                 names(&out)
             );
-            near(&out.join("來源\\資料夾\\深一層\\random.bin"));
+            near(&out.join(top).join(deep));
             println!("B1 tar.exe {name}: ok");
         }
     }
-    let zip = made.join("Normal-x.zip");
+    // Python 與 Expand-Archive 兩邊一律驗中文檔名那一棵。
+    all_done(&sandbox.run(
+        request(
+            &[&source],
+            &made,
+            "unicode.zip",
+            PackFormat::Zip,
+            Level::Normal,
+        ),
+        Vec::new(),
+    ));
+    let zip = made.join("unicode.zip");
     let out = sandbox.folder("py");
     assert!(python(PY_UNZIP, &[&zip, &out]), "沒有 python");
     assert!(snapshot(&out.join("來源")) == before.0, "{:?}", names(&out));
@@ -113,13 +135,14 @@ fn other_programs_read_what_we_make_and_sources_are_untouched() {
 #[test]
 fn several_items_keep_their_names_and_duplicates_are_numbered() {
     let sandbox = sandbox("b1-many");
-    put(&sandbox.dir.join("one/報告.txt"), b"1");
-    put(&sandbox.dir.join("two/報告.txt"), b"2");
+    let report = tar_name("報告", "report");
+    put(&sandbox.dir.join(format!("one/{report}.txt")), b"1");
+    put(&sandbox.dir.join(format!("two/{report}.txt")), b"2");
     put(&sandbox.dir.join("two/pics/a.jpg"), b"3");
     let made = sandbox.folder("made");
     let items = [
-        sandbox.dir.join("one\\報告.txt"),
-        sandbox.dir.join("two\\報告.txt"),
+        sandbox.dir.join(format!("one\\{report}.txt")),
+        sandbox.dir.join(format!("two\\{report}.txt")),
         sandbox.dir.join("two\\pics"),
     ];
     let items: Vec<&Path> = items.iter().map(PathBuf::as_path).collect();
@@ -135,7 +158,12 @@ fn several_items_keep_their_names_and_duplicates_are_numbered() {
     system_tar(&out, &["-xf", &made.join("m.zip").to_string_lossy()]);
     assert_eq!(
         names(&out),
-        ["pics", "pics\\a.jpg", "報告 (2).txt", "報告.txt"]
+        [
+            "pics".to_string(),
+            "pics\\a.jpg".to_string(),
+            format!("{report} (2).txt"),
+            format!("{report}.txt"),
+        ]
     );
     // 已經有同名的壓縮檔：另外取名，原本的不動。
     let first = fs::read(made.join("m.zip")).unwrap();
@@ -199,10 +227,18 @@ fn passwords_work_here_and_elsewhere() {
         String::from_utf8_lossy(&status.stderr)
     );
     // 中文密碼在命令列上會轉碼；另外用英數字密碼確認別的程式解得開。
+    let top = tar_name("密", "secret");
+    let theirs = if tar_takes_chinese() {
+        source.clone()
+    } else {
+        let folder = sandbox.folder("ascii/secret");
+        tar_tree(&folder);
+        folder
+    };
     for (format, name) in [(PackFormat::Zip, "q.zip"), (PackFormat::SevenZ, "q.7z")] {
         all_done(&compress(
             &sandbox,
-            &[&source],
+            &[&theirs],
             &made,
             name,
             format,
@@ -216,7 +252,7 @@ fn passwords_work_here_and_elsewhere() {
             .current_dir(&out)
             .output()
             .unwrap();
-        let same = exists(&out.join("密")) && snapshot(&out.join("密")) == snapshot(&source);
+        let same = exists(&out.join(top)) && snapshot(&out.join(top)) == snapshot(&theirs);
         println!("B2 tar.exe 解 {name}: {} 內容一致={same}", status.status);
         if format == PackFormat::Zip {
             assert!(status.status.success() && same);

@@ -133,18 +133,25 @@ impl Target {
     }
 
     /// 問畫面在這裡會怎樣，再照來源允許的做法回答。
-    fn ask(&self, keys: MODIFIERKEYS_FLAGS, at: &POINTL, allowed: DROPEFFECT) -> DROPEFFECT {
+    /// 第二個值：這個地方是要把原來的檔案拿走（`Effect::Take`）。
+    fn ask(
+        &self,
+        keys: MODIFIERKEYS_FLAGS,
+        at: &POINTL,
+        allowed: DROPEFFECT,
+    ) -> (DROPEFFECT, bool) {
         let offered = self.offered.borrow();
         let Some(offer) = offered.as_ref() else {
-            return DROPEFFECT_NONE;
+            return (DROPEFFECT_NONE, false);
         };
         let point = self.client(at);
         let wanted = self.sink.over(offer, point.x, point.y, keys_of(keys));
-        match wanted {
-            Effect::Move if allowed.0 & DROPEFFECT_MOVE.0 != 0 => DROPEFFECT_MOVE,
+        let answer = match wanted {
+            Effect::Move | Effect::Take if allowed.0 & DROPEFFECT_MOVE.0 != 0 => DROPEFFECT_MOVE,
             Effect::Move | Effect::Copy if allowed.0 & DROPEFFECT_COPY.0 != 0 => DROPEFFECT_COPY,
             _ => DROPEFFECT_NONE,
-        }
+        };
+        (answer, wanted == Effect::Take)
     }
 }
 
@@ -166,7 +173,7 @@ impl IDropTarget_Impl for Target_Impl {
         let data = data.ok()?;
         *self.offered.borrow_mut() = Target::offer(data);
         // SAFETY: effect 是系統給的有效指標。
-        let answer = self.ask(keys, at, unsafe { *effect });
+        let (answer, _) = self.ask(keys, at, unsafe { *effect });
         if let Some(helper) = &self.helper {
             let point = POINT { x: at.x, y: at.y };
             // SAFETY: 參數在呼叫期間有效。
@@ -184,7 +191,7 @@ impl IDropTarget_Impl for Target_Impl {
         effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
         // SAFETY: effect 是系統給的有效指標。
-        let answer = self.ask(keys, at, unsafe { *effect });
+        let (answer, _) = self.ask(keys, at, unsafe { *effect });
         if let Some(helper) = &self.helper {
             let point = POINT { x: at.x, y: at.y };
             // SAFETY: point 是本地變數。
@@ -215,7 +222,7 @@ impl IDropTarget_Impl for Target_Impl {
         let data = data.ok()?;
         // SAFETY: effect 是系統給的有效指標。
         let allowed = unsafe { *effect };
-        let answer = self.ask(keys, at, allowed);
+        let (answer, take) = self.ask(keys, at, allowed);
         if let Some(helper) = &self.helper {
             let point = POINT { x: at.x, y: at.y };
             // SAFETY: 參數在呼叫期間有效。
@@ -232,7 +239,7 @@ impl IDropTarget_Impl for Target_Impl {
         }
         let point = self.client(at);
         // 暫存資料夾裡的來源（按 Shift 也一樣）放下後可能就被清掉：先另存一份。
-        let keep = !OUTGOING.get();
+        let keep = !OUTGOING.get() && !take;
         let (content, wait) = match arrive::arrive(&self.shared, data, keep) {
             Ok(arrived) => (Ok(arrived.arrival), arrived.wait),
             Err(error) => (Err(error), None),

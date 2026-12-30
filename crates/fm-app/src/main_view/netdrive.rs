@@ -90,8 +90,16 @@ impl Main {
                 _ => false,
             };
         }
+        if matches!(side, Side::Sidebar) {
+            return command == MenuCommand::ExpandToCurrent;
+        }
         match command {
             MenuCommand::Open | MenuCommand::NewTab => true,
+            MenuCommand::ExpandToCurrent => self.in_tree(side),
+            // 有沒有東西要讀了才知道；空的按下去會說。
+            MenuCommand::EmptyBin => {
+                matches!(side, Side::Place(Location::RecycleBin)) && self.can_change_files()
+            }
             MenuCommand::Manual | MenuCommand::WhatsNew | MenuCommand::About => true,
             MenuCommand::Disconnect => kind == Some(PlaceKind::Network),
             MenuCommand::Archive(ArchiveItem::Eject) => {
@@ -157,6 +165,15 @@ impl Main {
             }
             (MenuCommand::CloseTabsRight, Side::Tab(index)) => {
                 self.close_tabs_right(index, window, cx);
+            }
+            (MenuCommand::ExpandToCurrent, Side::Place(from)) => {
+                self.expand_to_current(Some(from), cx);
+            }
+            (MenuCommand::ExpandToCurrent, Side::Site(_) | Side::Sidebar) => {
+                self.expand_to_current(None, cx);
+            }
+            (MenuCommand::EmptyBin, Side::Place(Location::RecycleBin)) => {
+                self.ask_empty_bin_unopened(window, cx);
             }
             (MenuCommand::Manual, Side::Help) => self.open_manual(cx),
             (MenuCommand::WhatsNew, Side::Help) => self.open_whats_new(cx),
@@ -293,9 +310,10 @@ impl Main {
                 inside(parent)
             }
             Request::Rename { item, .. } => inside(&item.path),
-            Request::RenameMany { items, .. } | Request::Recycle { items } => {
-                items.iter().any(|t| inside(&t.path))
-            }
+            Request::RenameMany { items, .. }
+            | Request::Recycle { items }
+            | Request::Restore { items }
+            | Request::Purge { items } => items.iter().any(|t| inside(&t.path)),
             Request::Copy { items, into } | Request::Move { items, into } => {
                 inside(into) || items.iter().any(|t| inside(&t.path))
             }

@@ -53,6 +53,7 @@ fn two_windows_do_not_overwrite_each_other(cx: &mut TestAppContext) {
     let folder = config("overwrite");
     let start = fm_core::settings::Settings {
         remote: fm_core::remote::RemoteSettings {
+            allow: Default::default(),
             enabled: true,
             folders: vec![r"D:\甲".into(), r"D:\乙".into()],
         },

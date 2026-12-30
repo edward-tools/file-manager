@@ -73,7 +73,7 @@ pub(crate) fn start(
         Location::ThisPc => Key::Local,
         Location::Server(name) => Key::server(OsStr::new(name.trim_matches('\\'))),
         Location::Folder(folder) => path::server_key(folder),
-        Location::Site { .. } | Location::Recent => Key::Local,
+        Location::Site { .. } | Location::Recent | Location::RecycleBin => Key::Local,
     };
     let types = types.clone();
     run(scheduler, route, timing, move |sink| match &location {
@@ -82,6 +82,7 @@ pub(crate) fn start(
         Location::Folder(folder) => directory(folder, &types, sink),
         // 遠端資料夾由畫面向 `net::Servers` 要，不會走到這裡。
         Location::Site { .. } => Err(error::new(ErrorKind::Unsupported, "這裡讀不到遠端資料夾。")),
+        Location::RecycleBin => crate::recycled::list(&types, sink),
         // 「最近」由畫面自己組。
         Location::Recent => Err(error::new(ErrorKind::Unsupported, "這裡沒有「最近」清單。")),
     })
@@ -431,7 +432,7 @@ pub(crate) fn is_cloud_only(attributes: u32) -> bool {
 }
 
 /// FILETIME（1601 起的 100 奈秒）→ `SystemTime`；0 代表沒有。
-fn system_time(ticks: u64) -> Option<SystemTime> {
+pub(crate) fn system_time(ticks: u64) -> Option<SystemTime> {
     const UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
     let duration =
         |ticks: u64| Duration::new(ticks / 10_000_000, (ticks % 10_000_000) as u32 * 100);

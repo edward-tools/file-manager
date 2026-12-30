@@ -85,6 +85,61 @@ pub fn put(path: &Path, content: &[u8]) {
     file.set_modified(fixed_time()).unwrap();
 }
 
+/// 系統的 `tar.exe` 只收系統字碼頁寫得出來的檔名（英文版 Windows 遇到中文名直接失敗）。
+/// 實際試一次，不猜語系。
+pub fn tar_takes_chinese() -> bool {
+    static TAKES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TAKES.get_or_init(|| {
+        let folder = std::env::temp_dir().join(format!("fm-test-tar-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("中.txt"), b"x").unwrap();
+        let takes = Command::new(SYSTEM_TAR)
+            .args(["-cf", "probe.tar", "中.txt"])
+            .current_dir(&folder)
+            .output()
+            .is_ok_and(|out| out.status.success());
+        let _ = fs::remove_dir_all(&folder);
+        if !takes {
+            let _ = std::io::Write::write_all(
+                &mut std::io::stdout(),
+                "\n::notice title=跟系統 tar.exe 對照的部分改用英文檔名::這台的 tar.exe 不收中文檔名\n"
+                    .as_bytes(),
+            );
+        }
+        takes
+    })
+}
+
+/// 要交給系統 `tar.exe` 的名稱：它收中文就用 `chinese`，不收用 `ascii`。
+pub fn tar_name(chinese: &'static str, ascii: &'static str) -> &'static str {
+    if tar_takes_chinese() { chinese } else { ascii }
+}
+
+/// 要跟系統 `tar.exe` 對照的樹裡的三個有內容的檔。
+pub fn tar_files() -> [String; 3] {
+    let folder = tar_name("資料夾", "folder");
+    [
+        "a.txt".to_string(),
+        format!("{folder}\\{}", tar_name("報告 2026.txt", "report 2026.txt")),
+        format!("{folder}\\{}\\random.bin", tar_name("深一層", "deeper")),
+    ]
+}
+
+/// 同 `tree`，但名稱是系統 `tar.exe` 收得了的。
+pub fn tar_tree(root: &Path) {
+    if tar_takes_chinese() {
+        return tree(root);
+    }
+    put(&root.join("a.txt"), b"hello\n");
+    put(
+        &root.join("folder/report 2026.txt"),
+        "內容".repeat(5000).as_bytes(),
+    );
+    put(&root.join("folder/deeper/random.bin"), &noise(3 << 20));
+    put(&root.join("folder/empty.dat"), b"");
+    fs::create_dir_all(verbatim(&root.join("empty folder"))).unwrap();
+}
+
 /// 一棵有中文名、空資料夾、大小不同檔案的樹。
 pub fn tree(root: &Path) {
     put(&root.join("a.txt"), b"hello\n");
@@ -147,7 +202,13 @@ pub fn python(script: &str, arguments: &[&Path]) -> bool {
             assert!(status.success(), "python 失敗");
             true
         }
-        Err(_) => false,
+        Err(error) => {
+            let _ = std::io::Write::write_all(
+                &mut std::io::stdout(),
+                format!("\n::notice title=略過要 python 的部分::{error}\n").as_bytes(),
+            );
+            false
+        }
     }
 }
 

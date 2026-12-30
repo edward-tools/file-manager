@@ -22,6 +22,7 @@ use crate::main_view::drag::zone;
 use crate::main_view::net::remote_site;
 use crate::main_view::net_forms::{self, AskForm, SiteForm};
 use crate::main_view::net_work::{Fetch, NameForm, NetDialog, Stage, Transfer};
+use crate::main_view::tree::SideRow;
 use crate::main_view::{Dialog, DisconnectAsk, Main, Side, local_time_text};
 use crate::theme::{self, Palette, SMALL};
 
@@ -146,12 +147,14 @@ impl Main {
         colors: Palette,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<(Option<SideRow>, Stateful<Div>)> {
         if !self.can_connect() {
             return Vec::new();
         }
         let current = remote_site(&self.ws.pane().location).map(str::to_owned);
-        let mut rows = vec![side_header("遠端連線", colors).into_any_element()];
+        let header = div().id("sites-header").flex_shrink_0();
+        let header = header.child(side_header("遠端連線", colors));
+        let mut rows = vec![(None, header)];
         for (index, found) in self.settings.sites.iter().enumerate() {
             let id = found.id.clone();
             let live = self.net.live.contains(&id);
@@ -213,8 +216,9 @@ impl Main {
             let row = side_row(group.clone(), selected, colors);
             let label = found.name.clone().into();
             let (row, name) = side_label(row, label, room, selected, group.clone(), window);
-            rows.push(
-                row.test_support()
+            rows.push((
+                Some(SideRow::Site(open.clone())),
+                row.on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
                     .group(group)
                     .children(drop)
                     .on_click(cx.listener(move |m, _, w, cx| m.open_site(&open, w, cx)))
@@ -235,18 +239,17 @@ impl Main {
                         if live { colors.accent } else { colors.text },
                     ))
                     .child(name)
-                    .child(tools)
-                    .into_any_element(),
-            );
+                    .child(tools),
+            ));
         }
-        rows.push(
+        rows.push((
+            None,
             side_row("site-add", false, colors)
-                .test_support()
+                .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
                 .on_click(cx.listener(|m, _, w, cx| m.add_site(w, cx)))
                 .child(icon(IconName::Plus, 16., colors.text))
-                .child(line("新增連線"))
-                .into_any_element(),
-        );
+                .child(line("新增連線")),
+        ));
         rows
     }
 
@@ -304,6 +307,26 @@ impl Main {
             }
         }
         body = body.child(field("開啟位置", &form.inputs[net_forms::START]));
+        if self.can_connect_ai() {
+            body = body.child(
+                check("site-ai", "AI 可以用", site.ai.allowed, colors)
+                    .on_click(cx.listener(|m, _, _, cx| m.toggle_site_ai(cx)))
+                    .test_support(),
+            );
+            if site.ai.allowed {
+                body = body
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .child("AI 只能用這個資料夾底下（留空＝不限）"),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .child(Input::new(&form.inputs[net_forms::AI_ROOT]).small()),
+                    );
+            }
+        }
         if site.remember && !form.adding {
             body = body.child(
                 div().flex().flex_shrink_0().child(

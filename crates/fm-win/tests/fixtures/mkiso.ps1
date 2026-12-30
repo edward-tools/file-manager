@@ -12,12 +12,17 @@ public static class IsoCopy {
   }
 }
 "@
-$img = New-Object -ComObject IMAPI2FS.MsftFileSystemImage
-$img.FileSystemsToCreate = $Fs          # 1=ISO9660 2=Joliet 4=UDF
-if ($Fs -band 4) { $img.UDFRevision = $Rev }
-$img.FreeMediaBlocks = 0               # no media size limit
-$img.VolumeName = 'FMLAB'
-$img.Root.AddTree($Src, $false)
-$res = $img.CreateResultImage()
-[IsoCopy]::Save($res.ImageStream, $Out)
-"wrote $Out $((Get-Item $Out).Length)"
+# IMAPI fails now and then when several processes create an image at the same time.
+$turn = New-Object Threading.Mutex $false, 'Local\fm-test-mkiso'
+try { [void]$turn.WaitOne() } catch [Threading.AbandonedMutexException] { }
+try {
+    $img = New-Object -ComObject IMAPI2FS.MsftFileSystemImage
+    $img.FileSystemsToCreate = $Fs          # 1=ISO9660 2=Joliet 4=UDF
+    if ($Fs -band 4) { $img.UDFRevision = $Rev }
+    $img.FreeMediaBlocks = 0               # no media size limit
+    $img.VolumeName = 'FMLAB'
+    $img.Root.AddTree($Src, $false)
+    $res = $img.CreateResultImage()
+    [IsoCopy]::Save($res.ImageStream, $Out)
+    "wrote $Out $((Get-Item $Out).Length)"
+} finally { $turn.ReleaseMutex() }

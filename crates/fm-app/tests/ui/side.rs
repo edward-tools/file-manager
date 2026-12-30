@@ -35,7 +35,7 @@ impl App {
         self.press(at.center(), MouseButton::Right, 1);
     }
 
-    fn side_place(&mut self, name: &str) {
+    pub(super) fn side_place(&mut self, name: &str) {
         let at = self.place(name);
         self.press(at, MouseButton::Right, 1);
     }
@@ -86,21 +86,34 @@ fn every_side_item_has_open_and_network_ones_can_be_disconnected(cx: &mut TestAp
     });
     app.settle();
     let plain = ["開啟", "在新分頁開啟"];
-    for id in ["pin-0", "this-pc"] {
+    // 前面有箭頭的多一項。
+    let tree = ["開啟", "在新分頁開啟", "-", "展開到目前資料夾"];
+    for (id, menu) in [("pin-0", &tree[..]), ("this-pc", &plain[..])] {
         app.side_click(id);
-        assert_eq!(app.menu(), plain, "{id}");
+        assert_eq!(app.menu(), menu, "{id}");
         app.keys("escape");
     }
-    for name in ["桌面", "系統 (C:)", "nas"] {
+    for (name, menu) in [
+        ("桌面", &plain[..]),
+        ("系統 (C:)", &tree[..]),
+        ("nas", &tree[..]),
+    ] {
         app.side_place(name);
-        assert_eq!(app.menu(), plain, "{name}");
+        assert_eq!(app.menu(), menu, "{name}");
         app.keys("escape");
     }
     for name in [DRIVE_NAME, SHARE_NAME] {
         app.side_place(name);
         assert_eq!(
             app.menu(),
-            ["開啟", "在新分頁開啟", "-", "中斷連線"],
+            [
+                "開啟",
+                "在新分頁開啟",
+                "-",
+                "中斷連線",
+                "-",
+                "展開到目前資料夾"
+            ],
             "{name}"
         );
         app.keys("escape");
@@ -128,7 +141,10 @@ fn an_optical_drive_can_be_ejected_from_the_sidebar(cx: &mut TestAppContext) {
     let _ = fm_core::archive::Discs::mount(&fake.demo.discs(), &iso);
     let mut app = open_fake(cx, fake, Some(PROJECT), None);
     app.side_place("DEMO_DISC (E:)");
-    assert_eq!(app.menu(), ["開啟", "在新分頁開啟", "-", "退出"]);
+    assert_eq!(
+        app.menu(),
+        ["開啟", "在新分頁開啟", "-", "退出", "-", "展開到目前資料夾"]
+    );
     app.click("退出");
     app.settle();
     assert!(!app.listed_place(r"E:\"), "{}", app.notice());
@@ -314,7 +330,8 @@ fn a_real_optical_drive_has_no_eject(cx: &mut TestAppContext) {
     let _ = fm_core::archive::Discs::mount(&fake.demo.discs(), &iso);
     let mut app = open_fake(cx, fake, Some(PROJECT), None);
     app.side_place("DEMO_DISC (E:)");
-    assert_eq!(app.menu(), ["開啟", "在新分頁開啟"]);
+    let menu = ["開啟", "在新分頁開啟", "-", "展開到目前資料夾"];
+    assert_eq!(app.menu(), menu);
     app.keys("escape");
     app.side_click("this-pc");
     app.click("開啟");
@@ -347,6 +364,7 @@ fn remote_sites_have_open_and_new_tab(cx: &mut TestAppContext) {
             plain_accepted: false,
             direct: false,
             detected: false,
+            ai: Default::default(),
         }];
         cx.notify();
     });

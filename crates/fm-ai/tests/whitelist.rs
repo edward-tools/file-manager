@@ -106,7 +106,12 @@ fn short_names_and_letter_case_are_resolved() {
             denied(&f, &short_outside);
             denied(&f, &format!(r"{short_outside}\secret.txt"));
         }
-        None => println!("這顆磁碟沒有短檔名，略過短檔名那一項"),
+        None => {
+            let _ = std::io::Write::write_all(
+                &mut std::io::stdout(),
+                "\n::notice title=略過短檔名那一項::short_names_and_letter_case_are_resolved：這顆磁碟沒有短檔名\n".as_bytes(),
+            );
+        }
     }
     f.folder("A/a long folder name");
     f.file("A/a long folder name/x", "x");

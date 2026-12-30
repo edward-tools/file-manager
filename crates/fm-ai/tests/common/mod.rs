@@ -172,6 +172,7 @@ impl Fixture {
         let settings = RemoteSettings {
             enabled,
             folders: folders.iter().map(|f| self.path(f)).collect(),
+            allow: Default::default(),
         };
         self.remote
             .apply(settings)

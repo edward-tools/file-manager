@@ -17,6 +17,7 @@ use crate::keys::{
     DismissOverlay, MENU, MenuDown, MenuEnter, MenuLeft, MenuRight, MenuUp, OVERLAY,
 };
 use crate::main_view::menu::Groups;
+use crate::main_view::recycle::PurgeAsk;
 use crate::main_view::{
     Art, Dialog, Main, Menu, MenuCommand, MenuRow, SubMenu, UNAVAILABLE, local_time_text,
 };
@@ -132,6 +133,7 @@ fn row_icon(row: &MenuRow) -> IconName {
             | MenuCommand::ExpandAll,
         ) => IconName::Layers,
         Some(MenuCommand::ViewEverywhere) => IconName::Layers,
+        Some(MenuCommand::ExpandToCurrent) => IconName::FolderSearch,
         Some(MenuCommand::NewFile(_)) => IconName::FilePlus,
         Some(MenuCommand::DuplicateTab) => IconName::CopyPlus,
         Some(MenuCommand::CloseTab) => IconName::X,
@@ -147,6 +149,8 @@ fn row_icon(row: &MenuRow) -> IconName {
         Some(MenuCommand::MoveToOther) => IconName::FolderInput,
         Some(MenuCommand::Rename) => IconName::Pencil,
         Some(MenuCommand::Recycle) => IconName::Trash,
+        Some(MenuCommand::Restore) => IconName::Undo2,
+        Some(MenuCommand::EmptyBin) => IconName::Trash,
         Some(MenuCommand::NewFolder) => IconName::FolderPlus,
         Some(MenuCommand::CopyPath | MenuCommand::CopyName | MenuCommand::CopyStem) => {
             IconName::Copy
@@ -765,6 +769,7 @@ impl Main {
     ) -> Option<AnyElement> {
         // AI 要改遠端東西的確認視窗。
         let asks_for_ai = matches!(self.files.dialog, Some(Dialog::AiConfirm(_)));
+        let purging = matches!(self.files.dialog, Some(Dialog::Purge(_)));
         let content = match self.files.dialog.as_ref()? {
             Dialog::Confirm { plan, .. } => self.confirm_card(plan, colors, cx),
             Dialog::Conflicts {
@@ -787,6 +792,7 @@ impl Main {
             Dialog::Site(form) => self.site_card(form, colors, cx),
             Dialog::RemoveSite(id) => self.remove_site_card(id, colors, cx),
             Dialog::ClearRecent => self.clear_recent_card(colors, cx),
+            Dialog::Purge(question) => self.purge_card(question, colors, cx),
             Dialog::Disconnect(ask) => self.disconnect_card(ask, colors, cx),
             Dialog::Ask(form) => self.ask_card(form, colors, cx),
             Dialog::Identity { site, message } => self.identity_card(site, message, colors, cx),
@@ -818,6 +824,15 @@ impl Main {
                 .p(px(24.))
                 .bg(black().opacity(0.4))
                 .on_action(cx.listener(|m, _: &DismissOverlay, w, cx| m.cancel_dialog(w, cx)))
+                // 永久刪除：剛跳出來時按 Enter 等於「取消」，跟下面 AI 的確認一樣。
+                .when(purging, |this| {
+                    this.on_key_down(cx.listener(|m, event: &KeyDownEvent, w, cx| {
+                        if event.keystroke.key == "enter" && m.files.dialog_focus.is_focused(w) {
+                            cx.stop_propagation();
+                            m.cancel_dialog(w, cx);
+                        }
+                    }))
+                })
                 // 打字框裡的 Esc 也是取消。
                 .on_action(cx.listener(|m, _: &input::Escape, w, cx| m.cancel_dialog(w, cx)))
                 .child(content.id("dialog").test_support())
@@ -835,6 +850,44 @@ impl Main {
                 .focus_trap("dialog-backdrop", &self.files.dialog_focus)
                 .into_any_element(),
         )
+    }
+
+    /// 永久刪除、清空之前：幾個、多大、救不回來。主要按鈕是「取消」。
+    fn purge_card(&self, ask: &PurgeAsk, colors: Palette, cx: &mut Context<Self>) -> Div {
+        let count = ask.items.len();
+        let (title, ok) = match ask.all {
+            true => ("清空資源回收筒？", "清空"),
+            false => ("永久刪除？", "永久刪除"),
+        };
+        let what = match &ask.only {
+            Some(name) => format!("「{name}」（{}）", size_text(ask.bytes)),
+            None => format!("{count} 個項目，共 {}", size_text(ask.bytes)),
+        };
+        card(title, colors)
+            .child(div().id("purge-what").child(what).test_support())
+            .child("刪掉之後救不回來。")
+            .when_some(ask.missing.clone(), |this, why| {
+                this.child(
+                    div()
+                        .id("purge-missing")
+                        .text_color(colors.warning)
+                        .child(format!("{why}那裡的項目不包含在內。"))
+                        .test_support(),
+                )
+            })
+            .child(
+                buttons()
+                    .child(
+                        button("purge-ok", ok, false, colors)
+                            .on_click(cx.listener(|m, _, w, cx| m.confirm_purge(w, cx)))
+                            .test_support(),
+                    )
+                    .child(
+                        button("dialog-cancel", "取消", true, colors)
+                            .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
+                            .test_support(),
+                    ),
+            )
     }
 
     fn confirm_card(&self, plan: &Plan, colors: Palette, cx: &mut Context<Self>) -> Div {

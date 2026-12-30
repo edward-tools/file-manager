@@ -220,6 +220,16 @@ fn same_path(a: &Path, b: &Path) -> bool {
     names::same(a.as_os_str(), b.as_os_str())
 }
 
+/// `a`、`b` 是不是同一個項目。寫法不同（短檔名、經過連結）時比檔案 ID；
+/// 有一邊拿不到 ID 就不算。
+fn same_item_at(a: &Path, b: &Path) -> bool {
+    same_path(a, b)
+        || matches!(
+            (identity::stamp(a), identity::stamp(b)),
+            (Ok(x), Ok(y)) if x.id.is_some() && x.id == y.id
+        )
+}
+
 /// 原本的資料夾還是當時那一個。
 fn still_there(home: &Known) -> bool {
     identity::expect_folder(&home.path, &home.stamp).is_ok()
@@ -247,7 +257,10 @@ fn go_back(now: &Known, from: &Path, context: &Context) -> Result<(), FmError> {
     let verb = Verb::Move { into: folder, name };
     let verify = || identity::expect(&now.path, &now.stamp);
     let report = shell::perform(verb, &now.path, context.control.clone(), &verify)?;
-    let arrived = report.new.as_deref().is_some_and(|at| same_path(at, from));
+    let arrived = report
+        .new
+        .as_deref()
+        .is_some_and(|at| same_item_at(at, from));
     if arrived && report.failed == 0 && !identity::exists(&now.path)? {
         return Ok(());
     }
@@ -548,7 +561,7 @@ fn check_replaced(
         Undo::PartialMove { made, .. } => Some(made.as_path()),
         _ => None,
     };
-    if !occupant.is_some_and(|at| same_path(at, original)) {
+    if !occupant.is_some_and(|at| same_item_at(at, original)) {
         vacant(original)?;
     }
     Ok(())

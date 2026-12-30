@@ -29,9 +29,17 @@ pub(crate) trait Control {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Verb<'a> {
-    Copy { into: &'a Path, name: &'a OsStr },
-    Move { into: &'a Path, name: &'a OsStr },
+    Copy {
+        into: &'a Path,
+        name: &'a OsStr,
+    },
+    Move {
+        into: &'a Path,
+        name: &'a OsStr,
+    },
     Recycle,
+    /// 永久刪除。只有 `act::purge` 用，對象限回收筒裡的項目。
+    Purge,
 }
 
 #[derive(Debug, Default)]
@@ -344,7 +352,7 @@ pub(crate) fn perform(
                 let name = wide(name);
                 operation.MoveItem(&source, &item(into)?, PCWSTR(name.as_ptr()), &sink)
             }
-            Verb::Recycle => operation.DeleteItem(&source, &sink),
+            Verb::Recycle | Verb::Purge => operation.DeleteItem(&source, &sink),
         }
         .map_err(fail)?;
         verify()?;

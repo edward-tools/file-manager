@@ -28,6 +28,8 @@ mod address;
 mod archive;
 #[path = "ui/batch.rs"]
 mod batch;
+#[path = "ui/bin.rs"]
+mod bin;
 #[path = "ui/busy.rs"]
 mod busy;
 #[path = "ui/downloads.rs"]
@@ -76,6 +78,8 @@ mod sizes;
 mod tabs;
 #[path = "ui/toolbox.rs"]
 mod toolbox;
+#[path = "ui/tree.rs"]
+mod tree;
 #[path = "ui/type_ahead.rs"]
 mod type_ahead;
 #[path = "ui/windows.rs"]
@@ -108,6 +112,10 @@ struct Fake {
     fail_once: Mutex<HashSet<PathBuf>>,
     /// 下一次監看它會立刻中斷。
     lose_watch: Mutex<HashSet<PathBuf>>,
+    /// 資源回收筒裡多出來的（模擬別的程式剛丟的）。
+    bin_more: Mutex<Vec<Entry>>,
+    /// 資源回收筒有一部分讀不到。
+    bin_trouble: Mutex<Option<String>>,
     /// 改清單裡的項目（模擬檔案被覆寫、隱藏屬性）。
     tweak: Mutex<Option<Tweak>>,
     no_network: AtomicBool,
@@ -210,6 +218,26 @@ impl Backend for Fake {
             }
         }
         let events = self.demo.list(location);
+        if *location == Location::RecycleBin {
+            let more = self.bin_more.lock().unwrap().clone();
+            let trouble = self.bin_trouble.lock().unwrap().clone();
+            while let Ok(event) = events.try_recv() {
+                if matches!(event, ListEvent::Done) {
+                    break;
+                }
+                let _ = sender.try_send(event);
+            }
+            let _ = sender.try_send(ListEvent::Batch(more));
+            let _ = sender.try_send(match trouble {
+                None => ListEvent::Done,
+                Some(message) => ListEvent::Failed(FmError {
+                    kind: ErrorKind::Other,
+                    message,
+                    code: None,
+                }),
+            });
+            return receiver;
+        }
         let tweak = self.tweak.lock().unwrap();
         while let Ok(mut event) = events.try_recv() {
             if let (ListEvent::Batch(batch), Some(tweak)) = (&mut event, tweak.as_ref()) {

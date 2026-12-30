@@ -69,6 +69,8 @@ pub enum Dialog {
     RemoveSite(String),
     /// 清除「最近」。
     ClearRecent,
+    /// 永久刪除資源回收筒裡的東西之前。
+    Purge(Box<super::recycle::PurgeAsk>),
     /// 中斷網路磁碟或共用之前要先問的事。
     Disconnect(DisconnectAsk),
     /// 連線時要密碼，或要確認主機身分。
@@ -152,6 +154,8 @@ pub enum Side {
     Place(Location),
     /// 「遠端連線」那一區的某一台。
     Site(String),
+    /// 側欄的空白處。
+    Sidebar,
     /// 工具列的「說明」按鈕。
     Help,
     /// 分頁列的某一個分頁。
@@ -205,6 +209,12 @@ pub enum MenuCommand {
     ExpandAll,
     /// 「所有資料夾都用這個顯示方式」。
     ViewEverywhere,
+    /// 側欄：把樹展開到目前的資料夾。
+    ExpandToCurrent,
+    /// 資源回收筒：放回原位置。
+    Restore,
+    /// 資源回收筒：清空。
+    EmptyBin,
     /// 「新增」裡的文件：0 是文字文件，之後是這台電腦登記的類型。
     NewFile(usize),
     /// 分頁右鍵選單。
@@ -302,6 +312,8 @@ pub struct Files {
     pub running: Vec<Running>,
     /// 放下了、內容還在背景讀的。
     pub receiving: Vec<super::external::Receiving>,
+    /// 正在為側欄的「清空資源回收筒」讀清單。
+    pub(super) reading_bin: bool,
     /// 關視窗時等接收清乾淨的計時。
     receive_close: Option<Task<()>>,
     receive_timed_out: bool,
@@ -345,6 +357,7 @@ impl Files {
             preparing: Vec::new(),
             running: Vec::new(),
             receiving: Vec::new(),
+            reading_bin: false,
             receive_close: None,
             receive_timed_out: false,
             quitting: false,
@@ -443,7 +456,8 @@ impl Main {
         if self.results_stale(self.active_id()) {
             return;
         }
-        if cut && self.refused_in_results(cx) {
+        // 回收筒裡的檔名沒有意義，複製出去也沒用。
+        if (cut || self.active_in_bin()) && self.refused_in_results(cx) {
             return;
         }
         if self.active_remote().is_some() {
@@ -603,6 +617,10 @@ impl Main {
 
     /// Delete：丟資源回收筒，不另外確認。
     pub fn recycle_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 已經在回收筒裡：再刪就是永久刪除（會先問）。
+        if self.active_in_bin() {
+            return self.ask_purge(window, cx);
+        }
         if self.refused_in_results(cx) {
             return;
         }
@@ -613,7 +631,7 @@ impl Main {
         self.recycle(self.active_id(), targets, window, cx);
     }
 
-    fn recycle(
+    pub(super) fn recycle(
         &mut self,
         pane: u64,
         items: Vec<Target>,
@@ -628,7 +646,10 @@ impl Main {
         self.submit(op, window, cx);
     }
 
-    pub fn refuse_permanent_delete(&mut self, cx: &mut Context<Self>) {
+    pub fn refuse_permanent_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_in_bin() {
+            return self.ask_purge(window, cx);
+        }
         // 遠端沒有資源回收筒，本來就是永久刪除（會先問）。
         if self.active_remote().is_some() {
             return self.delete_remote(cx);
@@ -882,6 +903,14 @@ impl Main {
         }
         let change = self.can_change_files();
         let some = !menu.targets.is_empty();
+        // 資源回收筒只能還原與永久刪除。
+        if self.in_bin(menu.pane) && !command.arranges() {
+            return match command {
+                Restore | Recycle => change && some,
+                EmptyBin => self.can_empty_bin(menu.pane),
+                _ => false,
+            };
+        }
         // 排序與分組只動畫面，結果與「最近」也可以用。
         if menu.results
             && !command.arranges()
@@ -927,7 +956,7 @@ impl Main {
             };
         }
         match command {
-            Download | Manual | WhatsNew | About => false,
+            Download | Manual | WhatsNew | About | ExpandToCurrent | Restore | EmptyBin => false,
             DuplicateTab | CloseTab | CloseOtherTabs | CloseTabsRight => false,
             SortBy(_) | SortDirection(_) | Group(_) | CollapseGroup(_) | ExpandGroup(_)
             | CollapseAll | ExpandAll | ViewEverywhere => true,
@@ -1098,6 +1127,9 @@ impl Main {
             MenuCommand::NewFile(index) => self.new_file(index, window, cx),
             // 只在「說明」選單上，走 `run_side_menu`。
             MenuCommand::Manual | MenuCommand::WhatsNew | MenuCommand::About => {}
+            MenuCommand::ExpandToCurrent => {}
+            MenuCommand::Restore => self.restore_selection(window, cx),
+            MenuCommand::EmptyBin => self.ask_empty_bin(window, cx),
             // 只在分頁的選單上，同上。
             MenuCommand::DuplicateTab
             | MenuCommand::CloseTab
@@ -1237,6 +1269,7 @@ impl Main {
                 [target] => self.begin_rename(pane, target.clone(), window, cx),
                 _ => self.open_batch(pane, menu.targets, window, cx),
             },
+            MenuCommand::Recycle if self.in_bin(pane) => self.ask_purge(window, cx),
             MenuCommand::Recycle => self.recycle(pane, menu.targets, window, cx),
             MenuCommand::NewFolder => self.new_folder(window, cx),
             MenuCommand::CopyPath if self.in_recent(menu.pane) => self.copy_path(cx),

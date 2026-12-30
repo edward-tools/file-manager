@@ -1,7 +1,7 @@
 //! `prepare`：只檢查、不動任何檔案。
 
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use fm_core::api::{ErrorKind, FmError};
 use fm_core::ops::{Blocked, Conflict, NewTemplate, Request, Target};
@@ -12,7 +12,7 @@ use super::identity;
 use super::names;
 use super::step::{Draft, Known, PerVolume, Step, Transfer};
 use super::undo::Store;
-use crate::error;
+use crate::{error, recycled};
 
 pub(crate) fn draft(
     request: &Request,
@@ -31,6 +31,8 @@ pub(crate) fn draft(
         Request::Copy { items, into } => transfer(items, into, false, cancelled),
         Request::Move { items, into } => transfer(items, into, true, cancelled),
         Request::Recycle { items } => Ok(recycle(items, cancelled)),
+        Request::Restore { items } => Ok(restore(items, cancelled)),
+        Request::Purge { items } => Ok(purge(items, cancelled)),
         Request::Undo(token) => undo.draft(token, cancelled),
         // 在 `archive` 與 `make` 模組。
         Request::Extract(_) | Request::Compress(_) | Request::Make(_) => {
@@ -206,6 +208,97 @@ fn block(draft: &mut Draft, path: &Path, error: FmError) {
         path: path.to_path_buf(),
         error,
     });
+}
+
+/// 回收筒裡的一個項目與它原本的路徑。
+fn binned(item: &Target) -> Result<(Known, PathBuf), FmError> {
+    let source = check::target(item)?;
+    let original = recycled::locate(&source.path)?.original;
+    Ok((source, original))
+}
+
+fn restore(items: &[Target], cancelled: Cancelled) -> Draft {
+    let mut draft = Draft::default();
+    for item in items {
+        if cancelled() {
+            break;
+        }
+        let planned = binned(item).and_then(|(source, original)| {
+            let original = identity::shell_safe(&original)?;
+            restore_one(&mut draft, source, original, cancelled)
+        });
+        if let Err(failure) = planned {
+            block(&mut draft, &item.path, failure);
+        }
+    }
+    draft.label = format!("還原 {} 個項目", draft.steps.len());
+    draft
+}
+
+fn restore_one(
+    draft: &mut Draft,
+    source: Known,
+    original: PathBuf,
+    cancelled: Cancelled,
+) -> Result<(), FmError> {
+    // 這一批裡排在前面、要放回同一個地方的。
+    let earlier = draft.steps.iter().find_map(|step| match step {
+        Step::Restore {
+            source,
+            original: other,
+            ..
+        } if names::same(other.as_os_str(), original.as_os_str()) => Some(source.clone()),
+        _ => None,
+    });
+    let found = if identity::exists(&original)? {
+        let stamp = identity::stamp(&original)?;
+        let existing = Known {
+            path: original.clone(),
+            stamp: stamp.clone(),
+        };
+        let network = check::is_network(check::parent(&original)?);
+        let reason = cannot_replace(&source, &existing, network, cancelled);
+        Some((
+            Some(existing),
+            check::side(original.clone(), &stamp),
+            reason,
+        ))
+    } else {
+        earlier.map(|other| {
+            let reason = Some("同名的另一個也是這次要處理的，不能互相取代。".to_string());
+            let side = check::side(original.clone(), &other.stamp);
+            (None, side, reason)
+        })
+    };
+    let conflict = found.map(|(existing, side, reason)| {
+        draft.conflicts.push(Conflict {
+            incoming: check::side(original.clone(), &source.stamp),
+            existing: side,
+            cannot_replace: reason,
+        });
+        (draft.conflicts.len() - 1, existing)
+    });
+    draft.steps.push(Step::Restore {
+        source,
+        original,
+        conflict,
+    });
+    Ok(())
+}
+
+fn purge(items: &[Target], cancelled: Cancelled) -> Draft {
+    let mut draft = Draft::default();
+    for item in items {
+        if cancelled() {
+            break;
+        }
+        match binned(item) {
+            Ok((source, original)) => draft.steps.push(Step::Purge { source, original }),
+            Err(failure) => block(&mut draft, &item.path, failure),
+        }
+    }
+    draft.label = format!("永久刪除 {} 個項目", draft.steps.len());
+    draft
 }
 
 fn recycle(items: &[Target], cancelled: Cancelled) -> Draft {

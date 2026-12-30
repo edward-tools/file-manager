@@ -2,12 +2,15 @@
 
 mod ops_support;
 
+use std::ffi::OsString;
 use std::fs;
+use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use fm_core::ops::{Choice, FileOps, ItemResult, OpEvent, Outcome, Plan, Request};
 use ops_support::*;
+use windows::Win32::Storage::FileSystem::GetShortPathNameW;
 use windows::Win32::UI::Shell::{SHQUERYRBINFO, SHQueryRecycleBinW};
 use windows::core::PCWSTR;
 
@@ -404,4 +407,87 @@ fn a_partly_failed_undo_can_be_tried_again() {
     all_done(&rest);
     assert_eq!(read(&half.tree.join("a\\deep\\2.txt")), "two");
     assert_eq!(read(&half.tree.join("0.txt")), "zero");
+}
+
+/// 短檔名寫法（`RUNNER~1` 那種）。這個磁碟沒開短檔名時回 `None`。
+fn short(path: &Path) -> Option<PathBuf> {
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut buffer = [0u16; 1024];
+    // SAFETY: 字串以 0 結尾；buffer 長度由切片帶入。
+    let length = unsafe { GetShortPathNameW(PCWSTR(wide.as_ptr()), Some(&mut buffer)) } as usize;
+    assert!(length > 0 && length < buffer.len(), "{}", path.display());
+    let short = PathBuf::from(OsString::from_wide(&buffer[..length]));
+    if short == path {
+        let _ = std::io::Write::write_all(
+            &mut std::io::stdout(),
+            "\n::notice title=略過短檔名的檢查::這個磁碟沒有開短檔名\n".as_bytes(),
+        );
+        return None;
+    }
+    Some(short)
+}
+
+/// 目的資料夾用短檔名寫法，Windows 回報的是長檔名：取代之後照樣復原得回來。
+#[test]
+fn replacing_through_a_short_name_can_be_undone() {
+    for moving in [false, true] {
+        let sandbox = Sandbox::new("short-replace");
+        let file = sandbox.file("From/a.txt", "incoming");
+        let to = sandbox.other.join("destination folder");
+        write(&to.join("a.txt"), "old");
+        let Some(typed) = short(&to) else { return };
+        let items = targets(&[&file]);
+        let request = if moving {
+            Request::Move { items, into: typed }
+        } else {
+            Request::Copy { items, into: typed }
+        };
+        let done = sandbox.run(request, vec![Choice::Replace]);
+        all_done(&done);
+        let (plan, undone) = sandbox.undo(&done);
+        assert_eq!(plan.ready, 1, "{moving} {:?}", plan.blocked);
+        all_done(&undone);
+        assert_eq!(read(&to.join("a.txt")), "old");
+        assert_eq!(read(&file), "incoming");
+    }
+}
+
+/// 跨磁碟搬走時來源是短檔名寫法：復原搬回去之後不可以回報失敗。
+#[test]
+fn moving_back_across_to_a_short_name_is_not_a_failure() {
+    let sandbox = Sandbox::new("short-move");
+    let from = sandbox.other.join("source folder");
+    write(&from.join("a.txt"), "a");
+    let Some(typed) = short(&from) else { return };
+    let done = sandbox.move_to(&[&typed.join("a.txt")], &sandbox.dir);
+    all_done(&done);
+    all_done(&sandbox.undo(&done).1);
+    assert_eq!(read(&from.join("a.txt")), "a");
+    assert!(!exists(&sandbox.dir.join("a.txt")));
+}
+
+/// 原位置後來換成別的檔案：照樣擋，兩邊都不動。
+#[test]
+fn another_file_at_the_original_place_still_blocks_undo() {
+    let sandbox = Sandbox::new("short-other");
+    let file = sandbox.file("From/a.txt", "incoming");
+    let to = sandbox.other.join("destination folder");
+    write(&to.join("a.txt"), "old");
+    let typed = short(&to).unwrap_or_else(|| to.clone());
+    let done = sandbox.run(
+        Request::Copy {
+            items: targets(&[&file]),
+            into: typed,
+        },
+        vec![Choice::Replace],
+    );
+    all_done(&done);
+    // 剛放進去的那一個改名留著（所以新檔案一定拿到不同的檔案 ID），原位置放別的。
+    fs::rename(to.join("a.txt"), to.join("moved away.txt")).unwrap();
+    write(&to.join("a.txt"), "someone else");
+    let (plan, _) = sandbox.undo(&done);
+    assert_eq!(plan.ready, 0, "{:?}", plan.blocked);
+    assert_eq!(plan.blocked.len(), 1);
+    assert_eq!(read(&to.join("a.txt")), "someone else");
+    assert_eq!(read(&to.join("moved away.txt")), "incoming");
 }

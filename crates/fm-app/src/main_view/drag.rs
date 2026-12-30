@@ -133,8 +133,8 @@ impl Main {
         later: Option<OnRelease>,
     ) {
         self.drag = None;
-        // 舊的搜尋結果、正在改名的：不能拖。
-        if self.files.rename.is_some() || self.results_stale(pane) {
+        // 舊的搜尋結果、正在改名的、資源回收筒裡的：不能拖。
+        if self.files.rename.is_some() || self.results_stale(pane) || self.in_bin(pane) {
             return;
         }
         let listing = &self.ws.pane().listing;
@@ -327,6 +327,9 @@ impl Main {
         cx: &mut Context<Self>,
     ) {
         match (what, place) {
+            (Dragged::Local { items, .. }, DropPlace::RecycleBin) => {
+                self.recycle(pane, items, window, cx);
+            }
             (
                 Dragged::Local { items, .. },
                 DropPlace::Remote {
@@ -519,9 +522,13 @@ impl Main {
         }
         window.set_window_cursor_style(match (found, action) {
             (_, Some(Action::Copy)) => CursorStyle::DragCopy,
-            (Some((_, DropPlace::Folder { .. } | DropPlace::Remote { .. })), None) => {
-                CursorStyle::OperationNotAllowed
-            }
+            (
+                Some((
+                    _,
+                    DropPlace::Folder { .. } | DropPlace::Remote { .. } | DropPlace::RecycleBin,
+                )),
+                None,
+            ) => CursorStyle::OperationNotAllowed,
             _ => CursorStyle::Arrow,
         });
         let place = found.map(|(_, place)| place.clone());

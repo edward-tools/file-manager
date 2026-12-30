@@ -93,6 +93,8 @@ fn taken_away(request: &Request) -> &[Target] {
     match request {
         Request::Move { items, .. }
         | Request::Recycle { items }
+        | Request::Restore { items }
+        | Request::Purge { items }
         | Request::RenameMany { items, .. } => items,
         Request::Rename { item, .. } => std::slice::from_ref(item),
         _ => &[],
@@ -139,6 +141,8 @@ fn paths_to_hold(request: &Request) -> Vec<PathBuf> {
         Request::Rename { item, .. } => vec![item.path.clone()],
         Request::Move { items, .. }
         | Request::Recycle { items }
+        | Request::Restore { items }
+        | Request::Purge { items }
         | Request::RenameMany { items, .. } => items.iter().map(|t| t.path.clone()).collect(),
         Request::CreateFolder { .. }
         | Request::CreateFile { .. }
@@ -315,7 +319,11 @@ impl Main {
                 .pending_requests()
                 .any(|pending| same_archive_job(request, pending));
         }
-        let (Request::Move { items, .. } | Request::Recycle { items }) = request else {
+        let (Request::Move { items, .. }
+        | Request::Recycle { items }
+        | Request::Restore { items }
+        | Request::Purge { items }) = request
+        else {
             return true;
         };
         let busy: Vec<&Target> = self.pending_requests().flat_map(taken_away).collect();
@@ -638,6 +646,7 @@ impl Main {
                 pane.abandon_load();
             }
         }
+        self.tree.release(held);
         self.images.drop_under(held, cx);
         if self.preview.as_ref().is_some_and(|p| inside(&p.path)) {
             self.drop_preview(cx);
@@ -774,6 +783,9 @@ impl Main {
                 | Request::Compress(_)
                 | Request::Extract(_)
                 | Request::Make(_)
+                // 結果寫的是原本的路徑，不代表那裡的資料夾不見了。
+                | Request::Restore { .. }
+                | Request::Purge { .. }
         ) {
             return;
         }

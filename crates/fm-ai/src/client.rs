@@ -152,6 +152,8 @@ fn explain(answer: Answer) -> Answer {
     let next = match code {
         // 這一則已經寫了使用者要做什麼。
         _ if message == UPDATED => "",
+        // 開關或連線限制的拒絕本身就寫了要改哪裡；接上「加入資料夾」會指錯方向。
+        Refusal::NotAllowed if message.ends_with("不要重試。") => "",
         Refusal::NotAllowed => NEXT_NOT_ALLOWED,
         Refusal::Busy => NEXT_BUSY,
         Refusal::BadRequest => NEXT_BAD_REQUEST,

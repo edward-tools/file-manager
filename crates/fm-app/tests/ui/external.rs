@@ -414,3 +414,50 @@ fn a_background_read_that_fails_is_reported(cx: &mut TestAppContext) {
     assert!(app.has("toast") || app.read(|m| m.notice.is_some()));
     assert!(app.requests().is_empty());
 }
+
+#[gpui_kit::test]
+fn files_from_another_program_can_be_dropped_on_the_recycle_bin(cx: &mut TestAppContext) {
+    let mut app = open(cx, ACTIONS);
+    let offer = outside_files();
+    let bin = app.bounds_of("recycle-bin").center();
+    // `Take`：來源准許搬走才收得下，Ctrl 與 Shift 都一樣。
+    assert_eq!(app.over(&offer, bin, Keys::default()), Effect::Take);
+    assert_eq!(
+        app.drag_text().as_deref(),
+        Some("把 1 個項目丟進資源回收筒")
+    );
+    assert_eq!(app.over(&offer, bin, shift()), Effect::Take);
+    let done = app.let_go(&offer, bin, Keys::default(), Ok(files(&offer)));
+    assert_eq!(done, Effect::Take);
+    let Some(Request::Recycle { items }) = app.requests().pop() else {
+        panic!("應該是丟進回收筒");
+    };
+    assert_eq!(items[0].path, offer.paths[0]);
+}
+
+#[gpui_kit::test]
+fn the_recycle_bin_refuses_what_is_not_a_local_file_to_take(cx: &mut TestAppContext) {
+    let mut app = open(cx, ACTIONS);
+    let bin = app.bounds_of("recycle-bin").center();
+    let attachment = Offer {
+        paths: Vec::new(),
+        count: 1,
+        copy_only: true,
+    };
+    let copy_only = Offer {
+        copy_only: true,
+        ..outside_files()
+    };
+    let binned = Offer {
+        paths: vec![PathBuf::from(r"E:\$Recycle.Bin\S-1\$RAB.txt")],
+        count: 1,
+        copy_only: false,
+    };
+    for offer in [attachment, copy_only, binned] {
+        assert_eq!(app.over(&offer, bin, Keys::default()), Effect::None);
+        assert_eq!(app.drag_text().as_deref(), Some("不能放到這裡"));
+        let done = app.let_go(&offer, bin, Keys::default(), Ok(files(&offer)));
+        assert_eq!(done, Effect::None);
+    }
+    assert!(app.requests().is_empty());
+}

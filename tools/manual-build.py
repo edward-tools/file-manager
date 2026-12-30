@@ -23,15 +23,15 @@ def patch_ai(image):
     """AI 視窗的指令框寫的是截圖時開程式的資料夾，換成一般安裝位置。座標以 1393 寬的圖為準。"""
     k = image.width / 1393
     draw = ImageDraw.Draw(image)
-    background = image.getpixel((int(1030 * k), int(474 * k)))  # 指令框裡的空白處
-    draw.rectangle((int(352 * k), int(462 * k), int(1040 * k), int(486 * k)), fill=background)
-    font = ImageFont.truetype("C:/Windows/Fonts/consola.ttf", round(12 * k))
+    background = image.getpixel((int(1030 * k), int(508 * k)))  # 指令框裡的空白處
+    draw.rectangle((int(352 * k), int(495 * k), int(1040 * k), int(522 * k)), fill=background)
+    font = ImageFont.truetype("C:/Windows/Fonts/consola.ttf", round(14 * k))
     line = 'claude mcp add --scope user fm -- "C:\\Users\\demo\\AppData\\Local\\Programs\\FileManagerFm\\fm-ai.exe" mcp'
     size = font.size
-    while size > 8 and draw.textlength(line, font=font) > 665 * k:
+    while size > 8 and draw.textlength(line, font=font) > 680 * k:
         size -= 1
         font = ImageFont.truetype("C:/Windows/Fonts/consola.ttf", size)
-    draw.text((int(357 * k), int(474 * k)), line, font=font, fill=(32, 34, 38), anchor="lm")
+    draw.text((int(358 * k), int(508 * k)), line, font=font, fill=(32, 34, 38), anchor="lm")
 
 
 # 預覽的圖本來就是裁好的一塊（拍的是虛構的樣本檔），不再裁框。

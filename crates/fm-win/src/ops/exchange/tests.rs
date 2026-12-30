@@ -291,6 +291,61 @@ impl DropSink for Sink {
     }
 }
 
+/// 一律回 `Take`（資源回收筒那一格）。
+#[derive(Default)]
+struct Taker(std::cell::RefCell<Vec<Vec<PathBuf>>>);
+
+impl DropSink for Taker {
+    fn over(&self, _: &Offer, _: i32, _: i32, _: Keys) -> Effect {
+        Effect::Take
+    }
+    fn leave(&self) {}
+    fn dropped(
+        &self,
+        _: &Offer,
+        _: i32,
+        _: i32,
+        _: Keys,
+        content: Result<Arrival, fm_core::api::FmError>,
+    ) -> Effect {
+        let paths = arrived(content.unwrap()).unwrap().paths;
+        self.0.borrow_mut().push(paths);
+        Effect::Take
+    }
+}
+
+/// 拿走原檔的地方：來源只准複製就不收；收下時用原來的檔案（暫存資料夾裡的
+/// 也不另存），並回「沒做」，來源不會再刪一次。
+#[test]
+fn taking_needs_a_source_that_allows_moving_and_uses_the_originals() {
+    let _ole = ole();
+    let config = scratch("take");
+    let ops = WindowsFileOps::new(config.path().to_path_buf());
+    let sink = Rc::new(Taker::default());
+    let target: IDropTarget = Target::new(ops.shared.clone(), HWND::default(), sink.clone()).into();
+    let temporary = scratch("take-source");
+    let inside = temporary.path().join("暫存.txt");
+    fs::write(&inside, b"t").unwrap();
+    let data = data_object(std::slice::from_ref(&inside)).unwrap();
+    let drop = |allowed: DROPEFFECT| {
+        let at = POINTL { x: 0, y: 0 };
+        let keys = MODIFIERKEYS_FLAGS(1);
+        let (mut over, mut done) = (allowed, allowed);
+        // SAFETY: 指標都是本地變數。
+        unsafe {
+            target.DragEnter(&data, keys, at, &mut over).unwrap();
+            target.Drop(&data, keys, at, &mut done).unwrap();
+        }
+        (over, done)
+    };
+    assert_eq!(drop(DROPEFFECT_COPY), (DROPEFFECT_NONE, DROPEFFECT_NONE));
+    assert!(sink.0.borrow().is_empty());
+    let both = DROPEFFECT(DROPEFFECT_COPY.0 | DROPEFFECT_MOVE.0);
+    assert_eq!(drop(both), (DROPEFFECT_MOVE, DROPEFFECT_NONE));
+    assert_eq!(sink.0.borrow()[0], std::slice::from_ref(&inside));
+    assert!(inside.exists(), "放置目標自己不動檔案");
+}
+
 /// 整個放置目標：複製回「複製」，搬移回「沒做」（由我們自己搬，來源不可以再刪）。
 #[test]
 fn the_drop_target_answers_copy_but_never_move() {

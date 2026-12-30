@@ -49,6 +49,7 @@ pub fn site(id: &str, port: u16, user: &str) -> Site {
         plain_accepted: false,
         direct: false,
         detected: false,
+        ai: Default::default(),
     }
 }
 

@@ -675,6 +675,7 @@ mod tests {
             plain_accepted: false,
             direct: false,
             detected: false,
+            ai: Default::default(),
         };
         owner.note_sites(&Command::Site {
             site: Box::new(site),

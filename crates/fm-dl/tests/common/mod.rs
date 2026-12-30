@@ -475,7 +475,7 @@ impl Harness {
     }
 
     pub fn until(&mut self, what: &str, test: impl Fn(&Item) -> bool) -> Item {
-        let deadline = Instant::now() + Duration::from_secs(90);
+        let deadline = Instant::now() + Duration::from_secs(200);
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             let event = self

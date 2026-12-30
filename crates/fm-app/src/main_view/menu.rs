@@ -350,6 +350,9 @@ impl Main {
         if let Some(side) = &menu.side {
             return self.side_groups(menu, side);
         }
+        if self.in_bin(menu.pane) {
+            return self.bin_groups(menu);
+        }
         if menu.results || menu.remote.is_some() {
             let mut groups = self.plain_groups(menu);
             let blank = match &menu.remote {
@@ -390,8 +393,15 @@ impl Main {
                 ),
             ]);
         }
+        let expand = self.usable(menu, &[(ExpandToCurrent, "展開到目前資料夾", "")]);
+        if matches!(side, Side::Sidebar) {
+            return vec![expand];
+        }
         let mut groups =
             vec![self.usable(menu, &[(Open, "開啟", ""), (NewTab, "在新分頁開啟", "")])];
+        if matches!(side, Side::Place(Location::RecycleBin)) {
+            groups.push(self.usable(menu, &[(EmptyBin, "清空資源回收筒", "")]));
+        }
         if matches!(side, Side::Place(Location::Folder(_))) {
             groups.push(self.usable(
                 menu,
@@ -400,6 +410,10 @@ impl Main {
                     (Archive(ArchiveItem::Eject), "退出", ""),
                 ],
             ));
+        }
+        // 只有前面會有箭頭的項目放得上這一項。
+        if self.in_tree(side) {
+            groups.push(expand);
         }
         drop_empty(groups)
     }
@@ -413,6 +427,31 @@ impl Main {
             rows.push(self.row(menu, command, "所有資料夾都用這個顯示方式", ""));
         }
         rows
+    }
+
+    /// 資源回收筒：點項目上給還原與永久刪除（不能用的變淡），空白處給排序與清空。
+    fn bin_groups(&self, menu: &Menu) -> Groups {
+        use MenuCommand::*;
+        let rows = |rows: &[(MenuCommand, &str, &'static str)]| -> Vec<MenuRow> {
+            rows.iter()
+                .map(|&(command, label, keys)| self.row(menu, command, label, keys))
+                .collect()
+        };
+        let empty = rows(&[(EmptyBin, "清空資源回收筒", "")]);
+        if menu.clicked.is_none() {
+            return vec![self.arrange_rows(menu), empty];
+        }
+        // 最上面那一排圖示的順序跟一般選單一樣：剪下、複製、改名、刪除。
+        vec![
+            rows(&[(Restore, "還原", ""), (Open, "開啟", "Enter")]),
+            rows(&[
+                (Cut, "剪下", "Ctrl+X"),
+                (Copy, "複製", "Ctrl+C"),
+                (Rename, "改名", "F2"),
+                (Recycle, "永久刪除", "Delete"),
+            ]),
+            empty,
+        ]
     }
 
     fn plain_groups(&self, menu: &Menu) -> Groups {
@@ -669,8 +708,7 @@ impl Main {
         let columns = [
             (SortColumn::Name, "名稱"),
             (SortColumn::Modified, self.modified_label(menu.pane)),
-            // 搜尋結果與「最近」的這一欄放的是位置。
-            (SortColumn::Kind, if menu.results { "位置" } else { "類型" }),
+            (SortColumn::Kind, self.kind_label(menu.pane, menu.results)),
             (SortColumn::Size, "大小"),
         ];
         vec![
@@ -684,11 +722,25 @@ impl Main {
         ]
     }
 
-    /// 「最近」的日期欄放的是開啟時間。
-    fn modified_label(&self, pane: u64) -> &'static str {
-        match self.in_recent(pane) && !self.finder.results.contains_key(&pane) {
-            true => "開啟時間",
-            false => "修改日期",
+    /// 日期欄放的是什麼：「最近」是開啟時間，資源回收筒是刪除日期。
+    pub(crate) fn modified_label(&self, pane: u64) -> &'static str {
+        if self.in_bin(pane) {
+            "刪除日期"
+        } else if self.in_recent(pane) && !self.finder.results.contains_key(&pane) {
+            "開啟時間"
+        } else {
+            "修改日期"
+        }
+    }
+
+    /// 類型欄：搜尋結果與「最近」放位置，資源回收筒放原位置。
+    pub(crate) fn kind_label(&self, pane: u64, results: bool) -> &'static str {
+        if self.in_bin(pane) {
+            "原位置"
+        } else if results {
+            "位置"
+        } else {
+            "類型"
         }
     }
 
@@ -706,7 +758,7 @@ impl Main {
             (Some(GroupBy::Modified), self.modified_label(menu.pane)),
             (
                 Some(GroupBy::Kind),
-                if menu.results { "位置" } else { "類型" },
+                self.kind_label(menu.pane, menu.results),
             ),
             (Some(GroupBy::Size), "大小"),
         ];

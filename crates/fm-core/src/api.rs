@@ -31,6 +31,9 @@ pub enum Location {
     },
     /// 側欄的「最近」。內容由畫面自己組，不向後端要。
     Recent,
+    /// 資源回收筒。項目的 `location` 是回收筒裡那個檔案，`type_name` 是原位置，
+    /// `modified` 是刪除日期。
+    RecycleBin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -11,8 +11,15 @@ fn fm_exe_lists_an_archive_as_a_worker() {
     let folder = std::env::temp_dir().join(format!("fm-test-worker-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("檔案.txt"), "內容").unwrap();
-    let status = Command::new(r"C:\Windows\System32\tar.exe")
-        .args(["-a", "-cf", "x.zip", "檔案.txt"])
+    // 不用 tar.exe 做樣本：英文版 Windows 上它不收中文檔名。
+    let status = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Compress-Archive -LiteralPath '檔案.txt' -DestinationPath 'x.zip'",
+        ])
+        .env_remove("PSModulePath")
         .current_dir(&folder)
         .status()
         .unwrap();

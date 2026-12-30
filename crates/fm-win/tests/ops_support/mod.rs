@@ -210,9 +210,15 @@ pub fn in_bin(roots: &[&Path]) -> Vec<(PathBuf, PathBuf, String)> {
                 let Some(original) = original_path(&entry.path()) else {
                     continue;
                 };
-                let mine = roots
-                    .iter()
-                    .any(|root| original.starts_with(&format!("{}\\", root.display())));
+                // `$I` 記的是長檔名；沙盒路徑可能是短檔名寫法（TEMP 是 `RUNNER~1` 之類）。
+                let mine = roots.iter().any(|root| {
+                    let long = fs::canonicalize(root).map(|p| p.display().to_string());
+                    let long = long.as_deref().map(|p| p.trim_start_matches(r"\\?\"));
+                    [Ok(root.display().to_string().as_str()), long]
+                        .into_iter()
+                        .flatten()
+                        .any(|root| original.starts_with(&format!("{root}\\")))
+                });
                 if mine {
                     let data = entry.path().with_file_name(format!("$R{tail}"));
                     found.push((entry.path(), data, original));

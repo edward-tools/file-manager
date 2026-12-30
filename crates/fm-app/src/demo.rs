@@ -544,13 +544,14 @@ fn script(world: &World, location: &Location) -> Vec<(u64, ListEvent)> {
             .and_then(|p| p.strip_prefix(r"\\"))
             .and_then(|p| p.split('\\').next())
             .map(str::to_lowercase),
-        Location::ThisPc | Location::Site { .. } | Location::Recent => None,
+        Location::ThisPc | Location::Site { .. } | Location::Recent | Location::RecycleBin => None,
     };
     let entries = match location {
         Location::ThisPc => Some(this_pc(world)),
         Location::Server(name) if ["nas", "slow-nas", "offline"].contains(&name.as_str()) => {
             Some(shares(name))
         }
+        Location::RecycleBin => Some(world.bin_entries()),
         Location::Server(_) | Location::Site { .. } | Location::Recent => None,
         Location::Folder(path) => world.entries(path),
     };

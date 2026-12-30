@@ -13,6 +13,8 @@ pub const EDITING: &str = "FileListEditing";
 pub const OVERLAY: &str = "Overlay";
 /// Tab 走得到的按鈕：焦點在上面時，Enter、空白鍵是按它，不是開清單裡的檔案。
 pub const BUTTON: &str = "Button";
+/// 左側欄有鍵盤焦點時。
+pub const SIDE: &str = "SideBar";
 /// 「看內容」視窗的清單。
 pub const ARCHIVE_LIST: &str = "ArchiveList";
 /// 右鍵選單（另外也帶 `OVERLAY`）。
@@ -70,6 +72,8 @@ actions!(
         FileNewFolder,
         DismissOverlay,
         LeaveButton,
+        FocusSidebar,
+        LeaveSidebar,
         MenuUp,
         MenuDown,
         MenuLeft,
@@ -160,6 +164,36 @@ pub fn bind(cx: &mut App) {
             .zip(NUMBERS)
             .map(|(n, key)| KeyBinding::new(key, GoToTab(n), list)),
     );
+    // Windows 的檔案總管：Shift+Tab 或 F6 到側欄。
+    cx.bind_keys([
+        KeyBinding::new("shift-tab", FocusSidebar, list),
+        KeyBinding::new("f6", FocusSidebar, list),
+    ]);
+    let side = Some(SIDE);
+    cx.bind_keys([
+        KeyBinding::new("up", CursorUp, side),
+        KeyBinding::new("down", CursorDown, side),
+        KeyBinding::new("left", CursorLeft, side),
+        KeyBinding::new("right", CursorRight, side),
+        KeyBinding::new("home", CursorHome, side),
+        KeyBinding::new("end", CursorEnd, side),
+        KeyBinding::new("enter", OpenItem, side),
+        KeyBinding::new("ctrl-enter", OpenInNewTab, side),
+        KeyBinding::new("menu", OpenContextMenu, side),
+        KeyBinding::new("shift-f10", OpenContextMenu, side),
+        KeyBinding::new("escape", CancelList, side),
+        KeyBinding::new("tab", LeaveSidebar, side),
+        KeyBinding::new("shift-tab", LeaveSidebar, side),
+        KeyBinding::new("f6", CancelList, side),
+        KeyBinding::new("f5", Refresh, side),
+        KeyBinding::new("alt-left", GoBack, side),
+        KeyBinding::new("alt-right", GoForward, side),
+        KeyBinding::new("alt-up", GoUp, side),
+        KeyBinding::new("ctrl-t", NewTab, side),
+        KeyBinding::new("ctrl-w", CloseTab, side),
+        KeyBinding::new("ctrl-tab", NextTab, side),
+        KeyBinding::new("ctrl-shift-tab", PreviousTab, side),
+    ]);
     let archive = Some(ARCHIVE_LIST);
     cx.bind_keys([
         KeyBinding::new("up", CursorUp, archive),
