@@ -677,23 +677,39 @@ fn eject_while_waiting(
     (app, result)
 }
 
+fn busy() -> Result<(), fm_core::api::FmError> {
+    Err(fm_core::api::FmError {
+        kind: fm_core::api::ErrorKind::InUse,
+        message: "使用中".into(),
+        code: None,
+    })
+}
+
 #[gpui_kit::test]
-fn a_failed_eject_does_not_restore_a_tab_after_user_navigation(cx: &mut TestAppContext) {
+fn a_failed_eject_brings_the_tab_back_even_after_switching_away(cx: &mut TestAppContext) {
+    let (mut app, result) = eject_while_waiting(cx);
+    // 掛載的光碟在第 2 個分頁；退出時人在第 1 個，之後又換到新分頁。
+    app.keys("ctrl-t");
+    result.try_send(busy()).unwrap();
+    app.settle();
+    assert_eq!(app.location(), DEMO_ARCHIVES);
+    assert!(app.notice().contains("沒有退出"));
+    app.main
+        .update_in(&mut app.cx, |m, w, cx| m.select_tab(1, w, cx));
+    app.settle();
+    assert_eq!(app.location(), r"E:\");
+}
+
+#[gpui_kit::test]
+fn a_failed_eject_does_not_restore_a_tab_the_user_moved(cx: &mut TestAppContext) {
     let (mut app, result) = eject_while_waiting(cx);
     app.main
         .update_in(&mut app.cx, |m, w, cx| m.select_tab(1, w, cx));
     app.settle();
     app.submit(DEMO_ARCHIVES);
-    result
-        .try_send(Err(fm_core::api::FmError {
-            kind: fm_core::api::ErrorKind::InUse,
-            message: "使用中".into(),
-            code: None,
-        }))
-        .unwrap();
+    result.try_send(busy()).unwrap();
     app.settle();
     assert_eq!(app.location(), DEMO_ARCHIVES);
-    assert!(app.notice().contains("沒有退出"));
 }
 
 #[gpui_kit::test]

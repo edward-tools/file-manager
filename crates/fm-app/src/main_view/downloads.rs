@@ -22,6 +22,9 @@ pub const FOLDER: usize = 1;
 pub const COUNT: usize = 2;
 pub const SHA: usize = 3;
 
+/// 已經下載這麼多，按取消先問一次。
+pub const ASK_BEFORE_CANCEL: u64 = 100 << 20;
+
 pub struct Form {
     pub inputs: Vec<Entity<InputState>>,
     /// 自己指定連線數。
@@ -34,6 +37,8 @@ pub struct Loads {
     pub(crate) backend: Option<Arc<dyn Downloads>>,
     pub items: Vec<Item>,
     pub open: bool,
+    /// 按了暫停或取消、正在那一列問「確定嗎」的指令。
+    pub asking: Option<Command>,
     /// 按了工具列的鈕、正在等清單；值是按的當下清單是不是空的。
     asked: Option<bool>,
     /// 引擎本身的問題。
@@ -52,6 +57,7 @@ impl Loads {
             backend,
             items: Vec::new(),
             open: false,
+            asking: None,
             asked: None,
             trouble: None,
             closing: false,
@@ -137,10 +143,43 @@ impl Main {
         if begins && self.closing_started() {
             return self.say(super::files::CLOSING, cx);
         }
+        self.loads.asking = None;
         if let Some(downloads) = &self.loads.backend {
             downloads.send(command);
         }
         cx.notify();
+    }
+
+    /// 清單上的鈕：會丟掉已下載部分的，先在那一列問一次。
+    pub fn press_download(&mut self, command: Command, cx: &mut Context<Self>) {
+        let find = |id: &str| self.loads.items.iter().find(|i| i.id == id);
+        let ask = match &command {
+            // 不能續傳的一暫停就要從頭來。
+            Command::Pause { id } => find(id).is_some_and(|i| i.single && i.done > 0),
+            Command::Cancel { id } => find(id).is_some_and(|i| i.done >= ASK_BEFORE_CANCEL),
+            // 重開之後按「繼續」，不能續傳的會整份重來，再說一次。
+            Command::Resume { id } => find(id).is_some_and(|i| i.single && i.done > 0),
+            // 失敗、網站換過檔的移除或重新下載會刪掉已下載的部分；完成的檔案不會動。
+            Command::Remove { id } | Command::Restart { id } => find(id).is_some_and(|i| {
+                matches!(i.state, ItemState::Failed { .. } | ItemState::Changed)
+                    && i.done >= ASK_BEFORE_CANCEL
+            }),
+            _ => false,
+        };
+        if ask {
+            self.loads.asking = Some(command);
+            cx.notify();
+        } else {
+            self.download_command(command, cx);
+        }
+    }
+
+    /// 回答那一列的詢問。
+    pub fn answer_download(&mut self, yes: bool, cx: &mut Context<Self>) {
+        match self.loads.asking.take() {
+            Some(command) if yes => self.download_command(command, cx),
+            _ => cx.notify(),
+        }
     }
 
     /// 工具列的下載鈕：開關清單；沒有清單就開新增視窗。
@@ -304,6 +343,21 @@ impl Main {
         self.leave_search(id, cx);
         self.go_reveal(Location::Folder(folder), file, window, cx);
         self.focus_pane(window, cx);
+    }
+
+    /// 還沒完成、關掉後接不起來的有幾個。
+    pub(crate) fn not_resumable(&self) -> usize {
+        let busy = |i: &&Item| {
+            matches!(
+                i.state,
+                ItemState::Queued
+                    | ItemState::Running
+                    | ItemState::Waiting { .. }
+                    | ItemState::Checking
+            )
+        };
+        let items = self.loads.items.iter().filter(busy);
+        items.filter(|i| i.single).count()
     }
 
     /// 有下載中的要先問。回傳現在可不可以直接關。

@@ -55,6 +55,9 @@ pub struct Record {
     pub single: bool,
     pub plain: bool,
     pub note: Option<String>,
+    /// 使用者答應過：拿到網頁也照樣存。
+    #[serde(default)]
+    pub web_ok: bool,
 }
 
 impl Record {
@@ -104,7 +107,11 @@ pub fn load(state_dir: &Path) -> (Vec<Record>, Option<String>) {
 fn settle(record: &mut Record) {
     if matches!(
         record.state,
-        ItemState::Queued | ItemState::Running | ItemState::Waiting { .. } | ItemState::Checking
+        ItemState::Queued
+            | ItemState::Running
+            | ItemState::Waiting { .. }
+            | ItemState::Checking
+            | ItemState::Unknown(_)
     ) {
         record.state = ItemState::Paused;
     }

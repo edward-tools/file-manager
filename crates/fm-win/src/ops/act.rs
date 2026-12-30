@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, OpenOptions};
+use std::io::Read as _;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
@@ -12,7 +13,7 @@ use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
 use fm_core::api::{ErrorKind, FmError};
-use fm_core::ops::{Choice, ItemResult};
+use fm_core::ops::{Choice, ItemResult, NewTemplate};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Storage::FileSystem::{
     FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle,
@@ -25,6 +26,7 @@ use super::step::{Known, PerVolume, Transfer};
 use super::undo::{self, Undo};
 use super::{check, names, prepare, tree};
 use crate::error;
+use crate::shell_new::LARGEST_FILE;
 
 /// 一個項目做完的結果，以及怎麼復原。
 pub(crate) struct Did {
@@ -95,6 +97,59 @@ pub(crate) fn create_folder(parent: &Known, name: &OsStr) -> Did {
             path: path.clone(),
             stamp,
         })
+    });
+    Did::done(Some(path), undo)
+}
+
+/// 讀範本。大小看開起來的那一個檔，讀到上限就停，不整份吞進來。
+fn read_template(source: &Path) -> Result<Vec<u8>, FmError> {
+    let too_large = || error::new(ErrorKind::Other, "範本太大");
+    let file = fs::File::open(source).map_err(|e| error::from_io(&e))?;
+    let size = file.metadata().map_err(|e| error::from_io(&e))?.len();
+    if size > LARGEST_FILE {
+        return Err(too_large());
+    }
+    let mut content = Vec::new();
+    file.take(LARGEST_FILE + 1)
+        .read_to_end(&mut content)
+        .map_err(|e| error::from_io(&e))?;
+    if content.len() as u64 > LARGEST_FILE {
+        return Err(too_large());
+    }
+    Ok(content)
+}
+
+/// 建新檔案；已經有同名的就不做，絕不蓋掉。
+pub(crate) fn create_file(parent: &Known, name: &OsStr, template: &NewTemplate) -> Did {
+    let path = parent.path.join(name);
+    let made = identity::expect_folder(&parent.path, &parent.stamp)
+        .and_then(|()| identity::verbatim(&path))
+        .and_then(|verbatim| {
+            let content = match template {
+                NewTemplate::Empty => Vec::new(),
+                NewTemplate::Bytes(bytes) => bytes.clone(),
+                NewTemplate::File(source) => read_template(source)?,
+            };
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(verbatim)
+                .and_then(|mut file| std::io::Write::write_all(&mut file, &content))
+                .map_err(|e| match e.raw_os_error() {
+                    Some(80 | 183) => prepare::exists_error(name),
+                    _ => error::from_io(&e),
+                })
+        });
+    if let Err(failure) = made {
+        return Did::failed(failure);
+    }
+    // 復原：檔案沒被改過才丟回收筒。
+    let undo = identity::stamp(&path).ok().map(|stamp| Undo::Copied {
+        now: Known {
+            path: path.clone(),
+            stamp,
+        },
+        manifest: None,
     });
     Did::done(Some(path), undo)
 }

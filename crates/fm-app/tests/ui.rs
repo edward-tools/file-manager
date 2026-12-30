@@ -25,6 +25,8 @@ use gpui_kit::{
 mod archive;
 #[path = "ui/batch.rs"]
 mod batch;
+#[path = "ui/busy.rs"]
+mod busy;
 #[path = "ui/downloads.rs"]
 mod downloads;
 #[path = "ui/drag.rs"]
@@ -49,12 +51,18 @@ mod remote;
 mod search;
 #[path = "ui/servers.rs"]
 mod servers;
+#[path = "ui/shortcuts.rs"]
+mod shortcuts;
 #[path = "ui/side.rs"]
 mod side;
 #[path = "ui/sizes.rs"]
 mod sizes;
+#[path = "ui/tabs.rs"]
+mod tabs;
 #[path = "ui/toolbox.rs"]
 mod toolbox;
+#[path = "ui/type_ahead.rs"]
+mod type_ahead;
 #[path = "ui/windows.rs"]
 mod windows;
 
@@ -115,7 +123,17 @@ struct Fake {
     real_disc: AtomicBool,
     /// 要求中斷過什麼：（位置, 是否強制）。
     disconnects: Mutex<Vec<(PathBuf, bool)>>,
+    /// 讀捷徑、追捷徑的回覆由測試自己送。
+    hold_shortcuts: AtomicBool,
+    held_targets: Mutex<Vec<Sent<LinkTarget>>>,
+    held_finds: Mutex<Vec<Sent<LinkFound>>>,
+    /// 捷徑搬走的目標現在在哪。
+    moved_to: Mutex<Option<PathBuf>>,
 }
+
+type Sent<T> = async_channel::Sender<Result<T, FmError>>;
+type LinkTarget = Option<(PathBuf, Option<bool>)>;
+type LinkFound = Option<(PathBuf, bool)>;
 
 impl Fake {
     fn thumbs_of(&self, file: &Path) -> usize {
@@ -255,6 +273,24 @@ impl Backend for Fake {
     fn open(&self, file: &Path) -> Reply<()> {
         self.demo.open(file)
     }
+    fn shortcut_target(&self, file: &Path) -> Reply<Option<(PathBuf, Option<bool>)>> {
+        if self.hold_shortcuts.load(Ordering::SeqCst) {
+            let (sender, receiver) = async_channel::unbounded();
+            self.held_targets.lock().unwrap().push(sender);
+            return receiver;
+        }
+        self.demo.shortcut_target(file)
+    }
+    fn shortcut_find(&self, _: &Path) -> Reply<Option<(PathBuf, bool)>> {
+        let (sender, receiver) = async_channel::unbounded();
+        if self.hold_shortcuts.load(Ordering::SeqCst) {
+            self.held_finds.lock().unwrap().push(sender);
+        } else {
+            let found = self.moved_to.lock().unwrap().clone();
+            let _ = sender.try_send(Ok(found.map(|path| (path, true))));
+        }
+        receiver
+    }
     fn disk_space(&self, root: &Path) -> Reply<DiskSpace> {
         self.spaces.lock().unwrap().push(root.to_owned());
         if self.hold_disks.lock().unwrap().contains(root) {
@@ -297,6 +333,10 @@ impl Backend for Fake {
             self.busy_share.store(false, Ordering::SeqCst);
         }
         self.demo.disconnect(root, force)
+    }
+
+    fn eject_drive(&self, root: &Path) -> Reply<()> {
+        self.demo.eject_drive(root)
     }
     fn drive_changes(&self) -> Receiver<u32> {
         let (sender, receiver) = async_channel::unbounded();
@@ -1287,6 +1327,30 @@ fn reordering_keeps_the_cursor_or_top_item_on_screen(cx: &mut TestAppContext) {
     app.keys("ctrl-f");
     app.type_text("IMG_01");
     assert_eq!(app.top_name(), top);
+}
+
+/// 存檔 → 重開時算出來的位置，跟存的時候同一個地方、同一個螢幕。
+#[gpui_kit::test]
+fn the_window_position_goes_from_saving_to_restoring(cx: &mut TestAppContext) {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/testdata")
+        .join(format!("ui-window-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let mut app = open_with(cx, Some(PROJECT), Some(folder.clone()));
+    app.cx
+        .simulate_resize(gpui_kit::size(gpui_kit::px(900.), gpui_kit::px(600.)));
+    let now = app
+        .cx
+        .update(|window, _| window.window_bounds().get_bounds());
+    app.main
+        .update_in(&mut app.cx, |m, w, cx| m.save_now(Some(w), cx));
+    app.settle();
+    let saved = fm_app::saved_window_size(&folder).unwrap();
+    assert!(saved.at.is_some_and(|at| at.area.is_some()), "{saved:?}");
+    let (restored, display) = app.cx.update(|_, cx| fm_app::bounds(Some(saved), cx));
+    assert_eq!(restored.get_bounds(), now);
+    let primary = app.cx.update(|_, cx| cx.primary_display().map(|d| d.id()));
+    assert_eq!(display, primary);
 }
 
 #[gpui_kit::test]

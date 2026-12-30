@@ -7,14 +7,16 @@ use std::rc::Rc;
 use fm_core::api::{Entry, EntryKind, ErrorKind, IconKey};
 use fm_core::drag::DropPlace;
 use fm_core::format::{error_text, size_text};
-use fm_core::listing::SortColumn;
+use fm_core::listing::{Listing, SortColumn};
 use fm_core::pane::{LoadState, ViewMode};
 use fm_core::preview;
+use fm_core::settings::Columns;
 use fm_core::tools::GitMark;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{self, Input};
 use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -24,7 +26,7 @@ use crate::images::ImageKey;
 use crate::keys::{EDITING, LIST};
 use crate::main_view::drag::OnRelease;
 use crate::main_view::{Main, Resizing, local_time_text};
-use crate::theme::{self, Palette, SMALL};
+use crate::theme::{self, Palette, SMALL, TEXT, UI_FONT};
 
 const HEADER_HEIGHT: f32 = 32.;
 /// 名稱欄至少留這麼寬，不夠就先藏類型、再藏日期、最後藏大小。
@@ -104,6 +106,36 @@ struct Look {
     index: usize,
     active: bool,
     colors: Palette,
+}
+
+/// 看不見的一層：清單有焦點時向系統登記可以打字。
+fn typing_target(focus: FocusHandle, main: Entity<Main>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |area, _, window, cx| {
+            window.handle_input(&focus, ElementInputHandler::new(area, main.clone()), cx);
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+/// 輸入法正在組的字。
+fn composing_note(text: &str, colors: Palette) -> Deferred {
+    let note = div()
+        .id("composing-note")
+        .absolute()
+        .left(px(12.))
+        .bottom(px(8.))
+        .px(px(8.))
+        .py(px(3.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(colors.accent)
+        .bg(colors.chrome)
+        .text_size(px(SMALL))
+        .child(SharedString::from(format!("找檔名：{text}")));
+    deferred(note.test_support())
 }
 
 /// 清單上的 Git 標記。
@@ -307,6 +339,12 @@ impl Main {
             );
         }
 
+        // 清單有焦點時可以直接打字（含輸入法）找檔名。
+        column = column.child(typing_target(focus, cx.entity()));
+        if active && !self.type_ahead.composing.is_empty() {
+            column = column.child(composing_note(&self.type_ahead.composing, colors));
+        }
+
         let pane = &self.ws.tab().panes[index];
         if pane.listing.is_empty() {
             return column.child(self.empty_state(look, cx));
@@ -314,6 +352,7 @@ impl Main {
         match pane.view {
             ViewMode::Details | ViewMode::Compact => column.child(self.details(look, cx)),
             ViewMode::Thumbnails => column.child(self.grid(look, window, cx)),
+            ViewMode::List => column.child(self.columns(look, window, cx)),
         }
     }
 
@@ -528,16 +567,23 @@ impl Main {
             )
             .child(self.measure(look.pane, cx))
             .child(list)
-            .child(
-                div()
+            .child({
+                let bar = div()
                     .absolute()
-                    .top_0()
                     .right_0()
                     .bottom_0()
-                    .w(px(SCROLLBAR))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(Scrollbar::vertical(scroll)),
-            )
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+                if self.ws.tab().panes[look.index].view == ViewMode::List {
+                    let handle = scroll.0.borrow().base_handle.clone();
+                    bar.left_0()
+                        .h(px(SCROLLBAR))
+                        .child(Scrollbar::horizontal(&handle))
+                } else {
+                    bar.top_0()
+                        .w(px(SCROLLBAR))
+                        .child(Scrollbar::vertical(scroll))
+                }
+            })
     }
 
     fn header(&self, look: Look, widths: Widths, cx: &mut Context<Self>) -> Div {
@@ -616,8 +662,12 @@ impl Main {
                             .occlude()
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(move |m, event: &MouseDownEvent, _, cx| {
+                                cx.listener(move |m, event: &MouseDownEvent, window, cx| {
                                     cx.stop_propagation();
+                                    if event.click_count == 2 {
+                                        m.resizing = None;
+                                        return m.fit_column(look.index, position, window, cx);
+                                    }
                                     let columns = m.settings.columns;
                                     let start_width = match position {
                                         1 => columns.modified,
@@ -638,6 +688,50 @@ impl Main {
             header = header.child(cell);
         }
         header
+    }
+
+    /// 欄寬調成剛好放得下這一欄最寬的內容（仍在可調的範圍內）。
+    fn fit_column(
+        &mut self,
+        index: usize,
+        position: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let results = self.widths(self.ws.tab().panes[index].id).results;
+        let listing = &self.ws.tab().panes[index].listing;
+        let mut texts: Vec<SharedString> = (0..listing.len())
+            .filter_map(|row| listing.entry(row))
+            .filter_map(|entry| match position {
+                1 => entry.modified.map(|at| local_time_text(at).into()),
+                2 if !results => Some(SharedString::from(entry.type_name.to_string())),
+                3 => entry.size.map(|size| size_text(size).into()),
+                _ => None,
+            })
+            .collect();
+        // 量寬度很花時間：只量字最多的那一些。
+        texts.sort_by_key(|t| std::cmp::Reverse(t.chars().count()));
+        texts.dedup();
+        let widest = texts
+            .iter()
+            .take(40)
+            .map(|t| text_width(t, SMALL, window))
+            .fold(0., f32::max);
+        // 欄名與排序箭頭也要放得下。
+        let label = match position {
+            1 => "修改日期",
+            2 => "類型",
+            _ => "大小",
+        };
+        let header = text_width(label, SMALL, window) + 16.;
+        let width = Columns::clamp(widest.max(header).ceil() + 20.);
+        match position {
+            1 => self.settings.columns.modified = width,
+            2 => self.settings.columns.kind = width,
+            _ => self.settings.columns.size = width,
+        }
+        self.save_soon(cx);
+        cx.notify();
     }
 
     fn details(&mut self, look: Look, cx: &mut Context<Self>) -> Div {
@@ -755,10 +849,19 @@ impl Main {
                 };
                 Some(crate::main_view::drag::zone(&self.drop_zones, place))
             });
+        let place = cursor.then(|| {
+            let found = self.cursor_bounds.clone();
+            canvas(move |area, _, _| found.set(area), |_, _, _, _| {})
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+        });
         div()
             .id(SharedString::from(format!("item-{index}-{row}")))
             .relative()
             .children(zone)
+            .children(place)
             .border_1()
             .border_color(transparent_black())
             .rounded(px(theme::ROW_RADIUS))
@@ -800,10 +903,9 @@ impl Main {
                 MouseButton::Middle,
                 cx.listener(move |m, _, _, cx| {
                     if let Some(row) = m.row_under_pointer(pane, &middle)
-                        && let Some(entry) = m.ws.pane().listing.entry(row)
-                        && let Some(location) = m.folder_location(pane, entry)
+                        && let Some(entry) = m.ws.pane().listing.entry(row).cloned()
                     {
-                        m.open_in_new_tab(location, cx);
+                        m.entry_to_new_tab(&entry, cx);
                     }
                 }),
             )
@@ -827,6 +929,7 @@ impl Main {
         let Some(row) = self.row_under_pointer(pane, file) else {
             return;
         };
+        self.stop_typing();
         let same = self
             .last_press
             .as_ref()
@@ -968,6 +1071,130 @@ impl Main {
             );
         }
         rows
+    }
+
+    /// 「清單」檢視：由上往下排滿再換下一欄，只畫看得到的那幾欄。
+    fn columns(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let pane = &self.ws.tab().panes[look.index];
+        let count = pane.listing.len();
+        // 量寬度要走過全部名稱：名稱與縮放沒變就用上次的，捲動與重畫不重算。
+        let key = (
+            pane.listing.names_version(),
+            window.scale_factor().to_bits(),
+        );
+        let ui = &self.panes[&look.pane];
+        let (width, fresh) = match ui.measured == Some(key) {
+            true => (ui.column, false),
+            false => {
+                let widest = longest_names(&pane.listing)
+                    .iter()
+                    .map(|name| text_width(name, TEXT, window))
+                    .fold(0., f32::max);
+                let width = (widest + LIST_EXTRA).clamp(LIST_NARROWEST, LIST_WIDEST);
+                (width.ceil(), true)
+            }
+        };
+        let row_height = theme::row_height(ViewMode::List);
+        let ui = self.panes.get_mut(&look.pane).expect("這一欄剛建立過");
+        let area = if ui.size.width > px(0.) {
+            ui.size
+        } else {
+            window.viewport_size()
+        };
+        let per = (((f32::from(area.height) - SCROLLBAR) / row_height) as usize).max(1);
+        ui.per_row = per;
+        ui.column = width;
+        ui.measured = Some(key);
+        ui.measures += u32::from(fresh);
+        let handle = ui.scroll.0.borrow().base_handle.clone();
+        let total = count.div_ceil(per);
+        let limit = (total as f32 * width - f32::from(area.width)).max(0.);
+        let offset = (-f32::from(handle.offset().x)).clamp(0., limit);
+        let first = (offset / width) as usize;
+        let last = (((offset + f32::from(area.width)) / width) as usize + 1).min(total);
+        let mut columns = Vec::new();
+        for column in first..last {
+            let mut cells = Vec::with_capacity(per);
+            for row in column * per..((column + 1) * per).min(count) {
+                let entry = self.ws.tab().panes[look.index].listing.entry(row).cloned();
+                let Some(entry) = entry else {
+                    break;
+                };
+                cells.push(
+                    div()
+                        .h(px(row_height))
+                        .w_full()
+                        .pl(px(theme::ROW_INSET))
+                        .py(px(1.))
+                        .child(
+                            self.list_cell(look, row, &entry, width, window, cx)
+                                .test_support(),
+                        ),
+                );
+            }
+            columns.push(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(column as f32 * width))
+                    .w(px(width))
+                    .children(cells),
+            );
+        }
+        let list = div()
+            .id(("columns", look.index))
+            .size_full()
+            .overflow_x_scroll()
+            .track_scroll(&handle)
+            .child(
+                div()
+                    .relative()
+                    .h_full()
+                    .w(px(total as f32 * width))
+                    .children(columns),
+            );
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(self.list_frame(look, list, cx))
+    }
+
+    fn list_cell(
+        &mut self,
+        look: Look,
+        row: usize,
+        entry: &Entry,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let symbol = self.entry_icon(entry, 16., window, cx);
+        let dim = entry.flags.hidden || entry.flags.system;
+        let cut = self.is_cut(&entry.location);
+        let name: SharedString = entry.display.to_string().into();
+        // 放不下的名稱，停上去看全名。
+        let clipped = text_width(&name, TEXT, window) + LIST_EXTRA > width;
+        let editor = self.rename_editor(look, entry, window, cx);
+        self.item(look, row, cx)
+            .w_full()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(7.))
+            .when(dim, |this| this.opacity(0.55))
+            .when(cut, |this| this.opacity(0.45))
+            .when(clipped, |this| {
+                let full = name.clone();
+                this.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+            })
+            .child(symbol)
+            .child(match editor {
+                Some(editor) => div().flex_1().min_w_0().child(editor),
+                None => line(name).flex_1(),
+            })
     }
 
     fn grid(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -1149,6 +1376,8 @@ impl Main {
             .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())
             .on_action(cx.listener(|m, _: &input::Escape, w, cx| m.cancel_rename(w, cx)))
+            .on_action(cx.listener(|m, _: &input::IndentInline, w, cx| m.rename_step(1, w, cx)))
+            .on_action(cx.listener(|m, _: &input::OutdentInline, w, cx| m.rename_step(-1, w, cx)))
             .child(
                 canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {})
                     .absolute()
@@ -1175,4 +1404,44 @@ impl Main {
             });
         Some(editor.test_support().into_any_element())
     }
+}
+
+/// 「清單」一格裡名稱以外佔的寬度：邊距、圖示、間隔。
+const LIST_EXTRA: f32 = 48.;
+const LIST_NARROWEST: f32 = 120.;
+const LIST_WIDEST: f32 = 320.;
+
+/// 看起來最長的幾個名稱（中文算兩格）；一萬個也只走一遍，量寬度只量這幾個。
+fn longest_names(listing: &Listing) -> Vec<String> {
+    let mut found: Vec<(usize, &str)> = Vec::new();
+    for entry in (0..listing.len()).filter_map(|row| listing.entry(row)) {
+        let weight = entry
+            .display
+            .chars()
+            .map(|c| if c.is_ascii() { 1 } else { 2 })
+            .sum::<usize>();
+        if found.len() < 8 {
+            found.push((weight, &entry.display));
+        } else if let Some(least) = found.iter_mut().min_by_key(|f| f.0)
+            && least.0 < weight
+        {
+            *least = (weight, &entry.display);
+        }
+    }
+    found.into_iter().map(|f| f.1.to_owned()).collect()
+}
+
+/// 一段介面文字畫出來多寬。
+fn text_width(text: &str, size: f32, window: &Window) -> f32 {
+    let style = TextStyle {
+        font_family: UI_FONT.into(),
+        ..TextStyle::default()
+    };
+    let shaped = window.text_system().shape_line(
+        SharedString::from(text.to_owned()),
+        px(size),
+        &[style.to_run(text.len())],
+        None,
+    );
+    f32::from(shaped.width)
 }

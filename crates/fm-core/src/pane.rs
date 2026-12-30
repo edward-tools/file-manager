@@ -15,6 +15,8 @@ pub enum ViewMode {
     Thumbnails,
     /// 欄位同詳細檢視，列比較密。
     Compact,
+    /// 「清單」：只有圖示與檔名，由上往下排滿再換下一欄。
+    List,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,12 +204,9 @@ impl Pane {
             self.listing.shrink();
         }
         // 第一次列目錄：要的都到了就先選；重新列出要等換上新清單。
-        let complete = self.pending.is_none()
-            && self
-                .reveal
-                .iter()
-                .all(|path| self.listing.row_of_path(path).is_some());
-        if !self.reveal.is_empty() && (applied.finished || complete) {
+        if !self.reveal.is_empty()
+            && (applied.finished || self.pending.is_none() && self.listing.has_all(&self.reveal))
+        {
             applied.revealed = self.listing.select_paths(&self.reveal);
             self.reveal.clear();
         }

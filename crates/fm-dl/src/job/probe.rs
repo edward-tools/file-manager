@@ -3,14 +3,15 @@
 use std::time::Duration;
 
 use super::transfer::Stream;
-use super::worker::{Answer, Target, Whole, classify};
-use super::{Job, Open, Stop, failed, too_big};
+use super::worker::{Answer, Target, Whole, classify, is_page, packed, unpack};
+use super::{Job, OFFLINE_TRIES, Open, Stop, failed, too_big};
+use crate::disk;
 use crate::headers::{self, Validator};
 use crate::name;
 use crate::net::{Response, fetch};
 use crate::plan::{self, Range};
 use crate::progress::{self, Progress};
-use crate::url::Url;
+use crate::url::{Url, percent_decode};
 
 const TRIES: u32 = 5;
 const LONGEST_WAIT: u64 = 600;
@@ -56,9 +57,18 @@ fn again(job: &mut Job, open: Open, resume: Resume) -> Result<(Open, Option<Stre
     let Some(from) = first_gap(&resume) else {
         return Ok((open, None));
     };
-    job.check_space(resume.total - job.record.done)?;
+    // 不是稀疏檔的暫存檔可能已經占到很後面，那些不用再跟磁碟要。
+    let taken = disk::allocated(&open.temp)
+        .unwrap_or(0)
+        .max(job.record.done);
+    job.check_space(resume.total.saturating_sub(taken))?;
     let validator = resume.validator.clone();
     let (response, url, answer) = ask(job, Some(from), Some(validator.text().to_string()))?;
+    // 下載到一半才變成網頁（多半是登入過期）：不接進檔案，也不當成「換過了」。
+    let page = is_page(&response) && !downloads_a_page(job);
+    if page && !job.record.web_ok {
+        return Err(Stop::WebPage);
+    }
     match answer {
         Answer::Partial(range) => {
             let same = headers::same_version(
@@ -79,6 +89,7 @@ fn again(job: &mut Job, open: Open, resume: Resume) -> Result<(Open, Option<Stre
                 validator: Some(validator),
                 done: resume.done,
                 clean_end: true,
+                unpacked: false,
             };
             Ok((open, Some(stream)))
         }
@@ -103,7 +114,6 @@ fn refused(validator: &Validator, response: &Response, total: u64) -> Stop {
 
 /// 從頭開始（也用在沒辦法續傳的舊下載：清掉自己的暫存檔）。
 fn fresh(job: &mut Job, existing: Option<Open>) -> Result<(Open, Stream), Stop> {
-    job.record.done = 0;
     let (mut response, mut url, mut answer) = ask(job, Some(0), None)?;
     let whole = matches!(answer, Answer::Partial(r) if r.start == 0 && r.end + 1 == r.total);
     if !whole && !matches!(answer, Answer::Full) {
@@ -113,8 +123,34 @@ fn fresh(job: &mut Job, existing: Option<Open>) -> Result<(Open, Stream), Stop> 
             return Err(Stop::Failed("伺服器回的區間不對。".into()));
         }
     }
-    let stream = describe(response, url, answer);
+    let mut stream = describe(response, url, answer);
+    // 在動到舊暫存檔之前先問。壓縮過的登入頁也是網頁，先認出來再看壓縮。
+    // 已經下載一部分的檔案，拿到網頁（多半是登入過期）一律停下來，不蓋掉。
+    let refused = if existing.is_some() && job.record.done > 0 {
+        is_page(&stream.response) && !job.record.web_ok && !downloads_a_page(job)
+    } else {
+        unwanted_page(job, &stream.response, &stream.url)
+    };
+    if refused {
+        // 有下載到一半的：名稱與進度都照舊。
+        if existing.is_none() {
+            // 詢問時顯示使用者原本要的名稱，不是轉過去那一頁的。
+            job.record.name = name::choose(None, &job.url.last_segment(), None);
+            job.record.done = 0;
+        }
+        return Err(Stop::WebPage);
+    }
+    // 拿到的是真正的檔案：之前答應存網頁的事不留著。
+    job.record.web_ok &= is_page(&stream.response);
+    if unpack(&mut stream.response, &stream.url) {
+        // 解開後的大小不知道，也不能分段。
+        stream.unpacked = true;
+        stream.total = None;
+        stream.validator = None;
+        stream.clean_end = true;
+    }
     reject_compressed(&stream)?;
+    job.record.done = 0;
     // 放不下的大小在建立暫存檔之前就說。
     if let Some(total) = stream.total
         && job.volume.max_file.is_some_and(|max| total > max)
@@ -130,6 +166,10 @@ fn fresh(job: &mut Job, existing: Option<Open>) -> Result<(Open, Stream), Stop> 
         }
         None => create(job, &stream)?,
     };
+    // 只有分段會跳著寫。磁碟不支援就照舊。
+    if stream.validator.is_some() && !job.volume.sequential {
+        let _ = disk::set_sparse(&open.temp, true);
+    }
     job.record.total = stream.total;
     job.record.single = stream.validator.is_none();
     if let Some(total) = stream.total {
@@ -137,6 +177,54 @@ fn fresh(job: &mut Job, existing: Option<Open>) -> Result<(Open, Stream), Stop> 
     }
     save_first(job, &open, &stream)?;
     Ok((open, stream))
+}
+
+/// 拿到的是網頁，但要的不是網頁（網址與伺服器給的檔名都不像，也不是正常的轉址）。
+fn unwanted_page(job: &Job, response: &Response, to: &Url) -> bool {
+    if job.record.web_ok || !is_page(response) {
+        return false;
+    }
+    let given = response
+        .header("content-disposition")
+        .and_then(name::from_disposition);
+    let named = [Some(job.url.last_segment()), given]
+        .into_iter()
+        .flatten()
+        .any(|file| page_stem(&file).is_some());
+    !named && !moved_to_its_page(&job.url, to)
+}
+
+/// 這個下載要的本來就是網頁。
+fn downloads_a_page(job: &Job) -> bool {
+    let saved = job.record.files.as_ref().map(|f| f.name.clone());
+    [Some(job.url.last_segment()), saved]
+        .into_iter()
+        .flatten()
+        .any(|file| page_stem(&file).is_some())
+}
+
+/// 像網頁的檔名去掉副檔名；不像就是 `None`。
+pub(super) fn page_stem(file: &str) -> Option<String> {
+    let file = file.to_ascii_lowercase();
+    [".html", ".htm", ".xhtml", ".shtml"]
+        .iter()
+        .find_map(|e| file.strip_suffix(e).map(str::to_string))
+}
+
+/// `/guide` 轉到 `/guide.html`、`/docs` 轉到 `/docs/index.html` 這種。
+/// 轉到別的名稱（多半是登入頁）照樣要問。
+fn moved_to_its_page(from: &Url, to: &Url) -> bool {
+    let Some(stem) = page_stem(&to.last_segment()) else {
+        return false;
+    };
+    let path = from.path.split('?').next().unwrap_or("");
+    let asked = from.last_segment().to_ascii_lowercase();
+    let folder = path.trim_end_matches('/');
+    let folder = percent_decode(folder.rsplit('/').next().unwrap_or("")).to_ascii_lowercase();
+    let index = matches!(stem.as_str(), "index" | "default");
+    let parent = to.path.split('?').next().unwrap_or("").rsplit('/').nth(1);
+    let parent = percent_decode(parent.unwrap_or("")).to_ascii_lowercase();
+    stem == asked || (index && parent == folder)
 }
 
 fn describe(response: Response, url: Url, answer: Answer) -> Stream {
@@ -160,6 +248,7 @@ fn describe(response: Response, url: Url, answer: Answer) -> Stream {
         total,
         validator,
         done: Vec::new(),
+        unpacked: false,
     }
 }
 
@@ -170,23 +259,26 @@ fn reject_compressed(stream: &Stream) -> Result<(), Stop> {
         .header("content-encoding")
         .map(str::to_ascii_lowercase);
     let plain = encoding.as_deref().is_none_or(|e| e == "identity");
-    let file = stream.url.last_segment().to_ascii_lowercase();
-    let packed = [".gz", ".tgz"].iter().any(|e| file.ends_with(e));
-    if plain || (packed && encoding.as_deref() == Some("gzip")) {
+    if plain || (packed(&stream.url) && encoding.as_deref() == Some("gzip")) {
         return Ok(());
     }
     Err(Stop::Failed("伺服器回傳壓縮過的內容，沒有下載。".into()))
 }
 
 fn create(job: &mut Job, stream: &Stream) -> Result<Open, Stop> {
-    let wanted = name::choose(
-        stream.response.header("content-disposition"),
-        &stream.url.last_segment(),
-    );
+    let wanted = wanted_name(stream);
     if let Some(total) = stream.total {
         job.check_space(total)?;
     }
     job.create(&wanted)
+}
+
+fn wanted_name(stream: &Stream) -> String {
+    name::choose(
+        stream.response.header("content-disposition"),
+        &stream.url.last_segment(),
+        stream.response.header("content-type"),
+    )
 }
 
 /// 開始寫資料前先把驗證資訊記下來。
@@ -217,6 +309,8 @@ fn ask(
     if_range: Option<String>,
 ) -> Result<(Response, Url, Answer), Stop> {
     let mut tries = 0;
+    // 之前連得上過（有暫存檔）的下載，連不上時多等幾輪。
+    let reached = job.record.files.is_some();
     loop {
         let target = Target {
             url: job.url.clone(),
@@ -228,7 +322,7 @@ fn ask(
             let headers = target.headers();
             fetch(transport.as_ref(), &target.url, &headers)
         })?;
-        let base = job.env.tuning.retry_base;
+        let mut offline = false;
         let (message, delay) = match result {
             Ok((response, url)) => match classify(&response) {
                 Ok(answer) => return Ok((response, url, answer)),
@@ -236,14 +330,34 @@ fn ask(
                 Err(problem) => (problem.message, problem.wait),
             },
             Err(e) if e.fatal => return Err(Stop::Failed(e.message)),
-            Err(e) => (e.message, None),
+            Err(e) => {
+                offline = e.offline && reached;
+                (e.message, None)
+            }
         };
         tries += 1;
-        if tries > TRIES {
+        if tries > if offline { OFFLINE_TRIES } else { TRIES } {
             return Err(Stop::Failed(message));
         }
-        pause_before_retry(job, delay, base * (1 << (tries - 1)))?;
+        let backoff = job.env.tuning.backoff(tries);
+        if offline {
+            wait_for_network(job, backoff, tries)?;
+        } else {
+            pause_before_retry(job, delay, backoff)?;
+        }
     }
+}
+
+fn wait_for_network(job: &mut Job, time: Duration, attempt: u32) -> Result<(), Stop> {
+    let seconds = time.as_secs_f64().ceil() as u64;
+    job.set_state(fm_core::download::ItemState::Waiting {
+        seconds,
+        offline: true,
+        attempt,
+    });
+    job.wait(time)?;
+    job.set_state(fm_core::download::ItemState::Running);
+    Ok(())
 }
 
 fn pause_before_retry(job: &mut Job, asked: Option<u64>, backoff: Duration) -> Result<(), Stop> {
@@ -255,7 +369,11 @@ fn pause_before_retry(job: &mut Job, asked: Option<u64>, backoff: Duration) -> R
             "伺服器要求 {seconds} 秒後再試，請晚點按「繼續」。"
         )));
     }
-    job.set_state(fm_core::download::ItemState::Waiting { seconds });
+    job.set_state(fm_core::download::ItemState::Waiting {
+        seconds,
+        offline: false,
+        attempt: 0,
+    });
     job.wait(Duration::from_secs(seconds).max(backoff))?;
     job.set_state(fm_core::download::ItemState::Running);
     Ok(())

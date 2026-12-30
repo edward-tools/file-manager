@@ -966,10 +966,7 @@ fn the_window_says_exactly_what_will_happen(cx: &mut TestAppContext) {
     }));
     assert!(card(&mut app).is_none() && !kept.complete, "{kept:?}");
     assert_eq!(kept.skipped.len(), 1);
-    assert_eq!(
-        kept.notes,
-        ["已經有同名資料夾，不能取代；可以改成把裡面的項目上傳到那個資料夾"]
-    );
+    assert_eq!(kept.notes, ["資料夾不能取代。"]);
 
     // 父資料夾和裡面的項目一起給：只數一次；每個資料夾寫裡面有什麼；反轉字元看得出來。
     let odd = "/home/demo/文件/a\u{202e}fdp.exe";

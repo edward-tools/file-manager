@@ -15,8 +15,9 @@ use std::thread;
 
 use async_channel::{Receiver, Sender};
 use fm_core::STALE;
-use fm_core::download::{BUSY_ELSEWHERE, Command, Downloads, Event, Item, ItemState, NewDownload};
-use serde_json::Value;
+use fm_core::download::{
+    BUSY_ELSEWHERE, Command, Downloads, Event, Item, ItemState, NewDownload, Unknown,
+};
 
 use crate::child::{Child, Watch};
 
@@ -90,50 +91,59 @@ fn locked(state_dir: &Path) -> bool {
         Err(e) if e.raw_os_error() == Some(SHARING_VIOLATION))
 }
 
-/// 認不得的一筆（引擎比這個視窗新）：那一列照樣在，寫請重新開啟，沒有按鈕。
-/// `known` 是這一列原本的樣子。認不出是哪一列的回 `None`。
-fn stale(value: &Value, known: Option<Item>) -> Option<Item> {
-    let text = |key: &str| value[key].as_str().map(str::to_owned);
-    let id = text("id")?;
-    let mut item = match known {
-        Some(item) => item,
-        None => Item {
-            id,
-            name: text("name")?,
-            host: text("host").unwrap_or_default(),
-            folder: text("folder").unwrap_or_default().into(),
-            file: None,
-            state: ItemState::Queued,
-            done: value["done"].as_u64().unwrap_or_default(),
-            total: value["total"].as_u64(),
-            bytes_per_second: 0,
-            connections: 0,
-            single: false,
-            plain: false,
-            note: None,
-            retryable: false,
-        },
-    };
-    item.state = ItemState::Failed {
-        message: STALE.to_owned(),
-    };
-    (item.bytes_per_second, item.connections, item.retryable) = (0, 0, false);
-    Some(item)
-}
-
 /// 紀錄裡的一筆，照引擎重新開啟時的看法：上次沒做完的是暫停。
-fn listed(mut record: Value) -> Option<Item> {
+fn listed(mut record: serde_json::Value) -> Option<Item> {
     let fields = record.as_object_mut()?;
     fields.insert("bytes_per_second".into(), 0.into());
     fields.insert("connections".into(), 0.into());
     let url = fields.get("url").and_then(|u| u.as_str());
     let retryable = url.is_some_and(|u| !u.is_empty());
     fields.insert("retryable".into(), retryable.into());
-    let mut item: Item = serde_json::from_value(record).ok()?;
+    let Ok(mut item) = serde_json::from_value::<Item>(record.clone()) else {
+        return unknown(&record);
+    };
     if busy(&item.state) {
         item.state = ItemState::Paused;
     }
     Some(item)
+}
+
+/// 比較新版寫的、這一版讀不懂的一項：只要認得出是哪一個，就留一列請使用者重開。
+fn unknown(value: &serde_json::Value) -> Option<Item> {
+    let text = |key: &str| value.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+    let number = |key: &str| value.get(key).and_then(|v| v.as_u64());
+    let id = text("id")?;
+    Some(Item {
+        name: text("name").unwrap_or_else(|| id.clone()),
+        id,
+        host: text("host").unwrap_or_default(),
+        folder: text("folder").map(PathBuf::from).unwrap_or_default(),
+        file: None,
+        state: ItemState::Unknown(Unknown),
+        done: number("done").unwrap_or(0),
+        total: number("total"),
+        bytes_per_second: 0,
+        connections: 0,
+        single: false,
+        plain: false,
+        note: None,
+        retryable: false,
+    })
+}
+
+/// 引擎送來的一行。讀不懂但指得出是哪個下載的，那一列標成不認得。
+fn parse(line: &str, known: &HashMap<String, Item>) -> Option<Event> {
+    if let Ok(event) = serde_json::from_str(line) {
+        return Some(event);
+    }
+    let value: serde_json::Value = serde_json::from_str(line).ok()?;
+    let mut item = unknown(&value)?;
+    if let Some(old) = known.get(&item.id) {
+        item = old.clone();
+        item.state = ItemState::Unknown(Unknown);
+        item.bytes_per_second = 0;
+    }
+    Some(Event::Item(item))
 }
 
 impl Drop for WindowsDownloads {
@@ -291,14 +301,10 @@ impl Owner {
         // 別的視窗正在用：沒做完的是它的事，這裡只列完成的，也不提示。
         let busy = locked(&self.state_dir);
         let items: Option<Vec<Item>> = match std::fs::read(self.state_dir.join("downloads.json")) {
-            Ok(text) => serde_json::from_slice::<Vec<Value>>(&text).ok().map(|all| {
+            Ok(text) => serde_json::from_slice::<Vec<serde_json::Value>>(&text)
+                .ok()
                 // 某一筆認不得不能讓整份清單讀不出來。
-                let each = |record: Value| {
-                    let unknown = stale(&record, None);
-                    listed(record).or(unknown)
-                };
-                all.into_iter().filter_map(each).collect()
-            }),
+                .map(|all| all.into_iter().filter_map(listed).collect()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Some(Vec::new()),
             Err(_) => None,
         };
@@ -441,19 +447,10 @@ impl Reader {
             let Ok(line) = line else {
                 break;
             };
-            let event = match serde_json::from_str::<Event>(&line) {
-                Ok(event) => event,
-                Err(_) => {
-                    let value: Value = serde_json::from_str(&line).unwrap_or_default();
-                    let known = value["id"].as_str().and_then(|id| unfinished.remove(id));
-                    match stale(&value, known) {
-                        Some(item) => Event::Item(item),
-                        None => Event::Trouble {
-                            message: STALE.to_owned(),
-                        },
-                    }
-                }
-            };
+            // 指不出是哪一列的看不懂的話：提示重新開啟。
+            let event = parse(&line, &unfinished).unwrap_or_else(|| Event::Trouble {
+                message: STALE.to_owned(),
+            });
             if let Event::Idle { commands } = event {
                 let generation = self.generation;
                 let _ = self.requests.send(Request::Idle {
@@ -505,33 +502,6 @@ impl Reader {
 mod tests {
     use super::*;
 
-    #[test]
-    fn an_unknown_state_only_marks_its_own_row() {
-        let record = |id: &str, state: &str| {
-            format!(
-                r#"{{"id":"{id}","url":"http://127.0.0.1/f","folder":"C:\\x","name":"f","host":"127.0.0.1",
-                "file":null,"state":"{state}","done":0,"total":null,"single":false,"plain":true,"note":null}}"#
-            )
-        };
-        let old: Value = serde_json::from_str(&record("a", "paused")).unwrap();
-        let new: Value = serde_json::from_str(&record("b", "new_state")).unwrap();
-        assert!(listed(new.clone()).is_none());
-        let item = stale(&new, None).unwrap();
-        assert_eq!(item.id, "b");
-        assert_eq!(
-            item.state,
-            ItemState::Failed {
-                message: STALE.to_owned()
-            }
-        );
-        assert!(!item.retryable);
-        // 認得的照舊；只有代號的事件沿用原本那一列的名稱。
-        let known = listed(old).unwrap();
-        let event: Value = serde_json::from_str(r#"{"event":"new","id":"a"}"#).unwrap();
-        assert_eq!(stale(&event, Some(known)).unwrap().name, "f");
-        assert!(stale(&event, None).is_none());
-    }
-
     /// 自己剛送出「繼續」的那一項，紀錄裡還是舊的狀況。
     #[test]
     fn the_old_record_does_not_override_what_this_window_started() {
@@ -573,5 +543,40 @@ mod tests {
         ids.sort();
         assert_eq!(ids, ["mine", "new", "other"]);
         assert_eq!(shared.active().len(), 2);
+    }
+
+    #[test]
+    fn what_a_newer_version_says_stays_on_its_own_row() {
+        let record = |id: &str, state: &str| {
+            format!(
+                r#"{{"id":"{id}","url":"http://127.0.0.1/f","folder":"C:\\x","name":"f","host":"127.0.0.1",
+                "file":null,"state":{state},"done":3,"total":9,"single":false,"plain":true,"note":null}}"#
+            )
+        };
+        let read = |text: String| listed(serde_json::from_str(&text).unwrap()).unwrap();
+        let future = ItemState::Unknown(Unknown);
+        for state in [r#""mirroring""#, r#"{"scheduled":{"at":5}}"#] {
+            assert_eq!(read(record("a", state)).state, future, "{state}");
+        }
+        // 別的欄位也變了：整份清單還是讀得出來。
+        let odd = record("a", r#""paused""#).replace(r#""done":3"#, r#""done":"3""#);
+        assert_eq!(read(odd).state, future);
+        assert_eq!(read(record("b", r#""done""#)).state, ItemState::Done);
+
+        let mut known = HashMap::new();
+        known.insert("a".to_owned(), read(record("a", r#""paused""#)));
+        for line in [
+            r#"{"event":"progress_v2","id":"a"}"#.to_owned(),
+            record("a", r#""mirroring""#).replacen('{', r#"{"event":"item","#, 1),
+        ]
+        .map(|l| l.replace('\n', " "))
+        {
+            let Some(Event::Item(item)) = parse(&line, &known) else {
+                panic!("{line}");
+            };
+            assert_eq!((item.id.as_str(), item.name.as_str()), ("a", "f"));
+            assert!(matches!(item.state, ItemState::Unknown(_)), "{item:?}");
+        }
+        assert_eq!(parse(r#"{"event":"something_new"}"#, &known), None);
     }
 }

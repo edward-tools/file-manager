@@ -29,6 +29,9 @@ actions!(
         FocusFilter,
         FocusSearch,
         ToggleHidden,
+        OpenNewWindow,
+        ShowProperties,
+        OpenContextMenu,
         Refresh,
         GoBack,
         GoForward,
@@ -72,12 +75,22 @@ actions!(
     ]
 );
 
+/// Ctrl+1～9。
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = fm, no_json)]
+pub struct GoToTab(pub usize);
+
 pub fn bind(cx: &mut App) {
     let app = Some(APP);
     let list = Some(LIST);
     cx.bind_keys([
         KeyBinding::new("ctrl-l", EditAddress, app),
         KeyBinding::new("ctrl-f", FocusFilter, app),
+        KeyBinding::new("ctrl-e", FocusFilter, app),
+        KeyBinding::new("f3", FocusFilter, app),
+        KeyBinding::new("alt-d", EditAddress, app),
+        KeyBinding::new("f4", EditAddress, app),
+        KeyBinding::new("ctrl-n", OpenNewWindow, app),
         KeyBinding::new("ctrl-shift-f", FocusSearch, app),
         KeyBinding::new("f9", ToggleDual, app),
         KeyBinding::new("f1", OpenManual, app),
@@ -86,6 +99,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-w", CloseTab, list),
         KeyBinding::new("ctrl-tab", NextTab, list),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, list),
+        KeyBinding::new("alt-enter", ShowProperties, list),
+        KeyBinding::new("menu", OpenContextMenu, list),
+        KeyBinding::new("shift-f10", OpenContextMenu, list),
         KeyBinding::new("f5", Refresh, list),
         KeyBinding::new("alt-left", GoBack, list),
         KeyBinding::new("alt-right", GoForward, list),
@@ -128,6 +144,14 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("right", MenuRight, Some(MENU)),
         KeyBinding::new("enter", MenuEnter, Some(MENU)),
     ]);
+    const NUMBERS: [&str; 9] = [
+        "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9",
+    ];
+    cx.bind_keys(
+        (1..)
+            .zip(NUMBERS)
+            .map(|(n, key)| KeyBinding::new(key, GoToTab(n), list)),
+    );
     let archive = Some(ARCHIVE_LIST);
     cx.bind_keys([
         KeyBinding::new("up", CursorUp, archive),

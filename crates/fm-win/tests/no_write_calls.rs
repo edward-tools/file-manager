@@ -94,7 +94,9 @@ fn only_the_ops_folder_can_change_files() {
         .filter(|p| !is_preview_cleanup(p))
         .collect();
     assert!(outside.len() > 10, "沒掃到原始碼");
-    let found = hits(&outside, OUTSIDE_OPS);
+    let mut found = hits(&outside, OUTSIDE_OPS);
+    // 退讀卡機裡的一張卡要鎖住磁碟區，非得用寫入權限開它不可（開的是 `\\.\E:`，不是任何檔案）。
+    found.retain(|hit| !(hit.contains("eject_card.rs:") && hit.ends_with(" GENERIC_WRITE")));
     assert!(found.is_empty(), "{found:#?}");
 }
 

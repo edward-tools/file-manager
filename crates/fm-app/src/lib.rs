@@ -10,7 +10,7 @@ use fm_core::net::Servers;
 use fm_core::ops::FileOps;
 use fm_core::remote::Remote;
 use fm_core::search::{Search, Sizes};
-use fm_core::settings::{Store, WindowSize};
+use fm_core::settings::{Screen, Store, WindowSize};
 use fm_core::shell::Shell;
 use fm_core::shell_menu::ShellMenu;
 use fm_core::tools::Tools;
@@ -28,7 +28,7 @@ mod ui;
 
 pub use main_view::Main;
 pub use theme::ThemeChoice;
-pub use ui::{job_status, transfer_status};
+pub use ui::{download_buttons, job_status, transfer_status, web_page_help};
 
 pub struct Options {
     pub backend: Arc<dyn Backend>,
@@ -79,7 +79,7 @@ pub fn run(options: Options, beside: Option<(f32, f32)>) {
             let size = options.config_dir.as_deref().and_then(saved_window_size);
             let (window_bounds, display_id) = match options.secondary {
                 true => beside_bounds(size, beside, cx),
-                false => (bounds(size, cx), None),
+                false => bounds(size, cx),
             };
             // 量測與截圖腳本用：不搶焦點（腳本再把視窗壓到最下面）。
             let quiet = std::env::var_os("FM_QUIET_WINDOW").is_some();
@@ -174,9 +174,10 @@ fn beside_bounds(
 ) -> (WindowBounds, Option<DisplayId>) {
     let saved = saved.map(|s| WindowSize {
         maximized: false,
+        at: None,
         ..s
     });
-    let mut wanted = bounds(saved, cx).get_bounds();
+    let mut wanted = bounds(saved, cx).0.get_bounds();
     let from = beside.map(|(x, y)| point(px(x), px(y)));
     // 沒有給位置的話，原本那個視窗就在正中間。
     let from = from.unwrap_or(wanted.origin);
@@ -203,22 +204,53 @@ fn beside_bounds(
     (WindowBounds::Windowed(wanted), display.map(|d| d.id()))
 }
 
-fn bounds(saved: Option<WindowSize>, cx: &mut App) -> WindowBounds {
-    let saved = saved.unwrap_or(WindowSize {
+fn screen_of(display: &dyn PlatformDisplay) -> Screen {
+    let area = display.visible_bounds();
+    Screen {
+        id: display.uuid().map_or(0, |id| id.as_u128() as u64),
+        x: area.origin.x.into(),
+        y: area.origin.y.into(),
+        width: area.size.width.into(),
+        height: area.size.height.into(),
+    }
+}
+
+/// 開在上次的位置；沒記過、或那個螢幕不在了就放主螢幕中間。
+#[doc(hidden)]
+pub fn bounds(saved: Option<WindowSize>, cx: &mut App) -> (WindowBounds, Option<DisplayId>) {
+    let mut saved = saved.unwrap_or(WindowSize {
         width: 1100.,
         height: 720.,
         maximized: false,
+        at: None,
     });
-    let size = size(
-        px(saved.width.clamp(560., 8000.)),
-        px(saved.height.clamp(360., 6000.)),
-    );
-    let bounds = Bounds::centered(None, size, cx);
-    if saved.maximized {
+    saved.width = saved.width.clamp(560., 8000.);
+    saved.height = saved.height.clamp(360., 6000.);
+    let displays = cx.displays();
+    let screens: Vec<Screen> = displays.iter().map(|d| screen_of(d.as_ref())).collect();
+    let placed = saved.placed(&screens);
+    let mut display = placed.map(|(index, _)| displays[index].id());
+    let saved = match placed {
+        Some((_, placed)) => placed,
+        None => match cx.primary_display() {
+            Some(primary) => {
+                display = Some(primary.id());
+                saved.centered(&screen_of(primary.as_ref()))
+            }
+            None => WindowSize { at: None, ..saved },
+        },
+    };
+    let size = size(px(saved.width), px(saved.height));
+    let bounds = match saved.at {
+        Some(at) => Bounds::new(point(px(at.x), px(at.y)), size),
+        None => Bounds::centered(None, size, cx),
+    };
+    let bounds = if saved.maximized {
         WindowBounds::Maximized(bounds)
     } else {
         WindowBounds::Windowed(bounds)
-    }
+    };
+    (bounds, display)
 }
 
 #[cfg(test)]

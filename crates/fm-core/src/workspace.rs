@@ -2,7 +2,7 @@
 
 use crate::api::Location;
 use crate::listing::Sort;
-use crate::pane::{LoadState, Pane};
+use crate::pane::{LoadState, Pane, ViewMode};
 use crate::settings::{SavedPane, SavedTab};
 
 pub const LEFT: usize = 0;
@@ -81,7 +81,11 @@ impl Workspace {
 
     fn restore_pane(&mut self, saved: &SavedPane) -> Pane {
         let mut pane = self.make_pane((&saved.location).into(), saved.sort);
-        pane.view = saved.view;
+        pane.view = if saved.list {
+            ViewMode::List
+        } else {
+            saved.view
+        };
         pane.thumb = saved.thumb;
         pane
     }
@@ -173,6 +177,50 @@ impl Workspace {
         closed.panes.iter().map(|p| p.id).collect()
     }
 
+    /// 拖分頁改順序。作用中的分頁跟著它走。
+    pub fn move_tab(&mut self, from: usize, to: usize) {
+        if from >= self.tabs.len() || to >= self.tabs.len() || from == to {
+            return;
+        }
+        let active = self.tabs[self.active].panes[LEFT].id;
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        let found = self.tabs.iter().position(|t| t.panes[LEFT].id == active);
+        self.active = found.unwrap_or(0);
+    }
+
+    /// 在右邊開一個一樣的分頁（位置、檢視、排序、雙欄）並切過去。
+    pub fn duplicate_tab(&mut self, index: usize) {
+        let Some(source) = self.tabs.get(index) else {
+            return;
+        };
+        let (dual, active) = (source.dual, source.active);
+        let kept = [LEFT, RIGHT].map(|side| {
+            let pane = &source.panes[side];
+            (
+                pane.location.clone(),
+                pane.listing.sort(),
+                pane.view,
+                pane.thumb,
+            )
+        });
+        let panes = kept.map(|(location, sort, view, thumb)| {
+            let mut pane = self.make_pane(location, sort);
+            pane.view = view;
+            pane.thumb = thumb;
+            pane
+        });
+        self.tabs.insert(
+            index + 1,
+            Tab {
+                panes,
+                dual,
+                active,
+            },
+        );
+        self.active = index + 1;
+    }
+
     pub fn select_tab(&mut self, index: usize) {
         if index < self.tabs.len() {
             self.active = index;
@@ -200,8 +248,12 @@ impl Workspace {
         let save = |pane: &Pane| SavedPane {
             location: (&pane.location).into(),
             sort: pane.listing.sort(),
-            view: pane.view,
+            view: match pane.view {
+                ViewMode::List => ViewMode::Details,
+                view => view,
+            },
             thumb: pane.thumb,
+            list: pane.view == ViewMode::List,
         };
         self.tabs
             .iter()

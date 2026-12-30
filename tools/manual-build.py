@@ -8,6 +8,7 @@ import base64
 import html
 import io
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -100,7 +101,18 @@ def ai_dialog(name, image):
     return out
 
 
-def data_uri(name):
+def previous(alt):
+    """AI 確認視窗要手動截；沒有重截時沿用上一份手冊裡同一張（用圖說明認）。"""
+    pattern = rf'<img src="(data:image/webp;base64,[^"]+)" width="(\d+)" height="(\d+)" alt="{re.escape(html.escape(alt))}">'
+    found = re.search(pattern, OUT.read_text(encoding="utf-8"))
+    if not found:
+        raise SystemExit(f"沒有這張圖，上一份手冊裡也找不到：{alt}")
+    return found.group(1), (int(found.group(2)), int(found.group(3)))
+
+
+def data_uri(name, alt):
+    if name in ("ai-delete", "ai-upload") and not (SHOTS / f"{name}.png").exists():
+        return previous(alt)
     image = Image.open(SHOTS / f"{name}.png").convert("RGB")
     if name == "ai":
         patch_ai(image)
@@ -120,8 +132,8 @@ def data_uri(name):
     return f"data:image/webp;base64,{encoded}", image.size
 
 
-def picture(name, alt):
-    uri, (width, height) = data_uri(name)
+def picture(name, alt, images):
+    uri, (width, height) = images[name, alt].result()
     return (
         f'<button type="button" class="zoom" aria-label="放大圖片">'
         f'<img src="{uri}" width="{width}" height="{height}" alt="{html.escape(alt)}">'
@@ -131,17 +143,22 @@ def picture(name, alt):
 
 def main():
     text = TEMPLATE.read_text(encoding="utf-8")
+    pool = ThreadPoolExecutor(8)
+    images = {
+        key: pool.submit(data_uri, *key)
+        for key in {tuple(m.split("|")[:2]) for m in re.findall(r"<!--(?:shot|img):(.*?)-->", text)}
+    }
 
     def shot(match):
         name, alt, caption = match.group(1).split("|")
         return (
-            f'<figure class="shot">{picture(name, alt)}'
+            f'<figure class="shot">{picture(name, alt, images)}'
             f"<figcaption>{caption}</figcaption></figure>"
         )
 
     def bare(match):
         name, alt = match.group(1).split("|")
-        return picture(name, alt)
+        return picture(name, alt, images)
 
     text = re.sub(r"<!--shot:(.*?)-->", shot, text)
     text = re.sub(r"<!--img:(.*?)-->", bare, text)

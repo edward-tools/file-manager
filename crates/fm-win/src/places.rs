@@ -459,6 +459,7 @@ fn places() -> Vec<Place> {
                 DRIVE_REMOTE => PlaceKind::Network,
                 // 只有退得掉的（掛載的 ISO）算光碟；實體光碟機照一般磁碟列。
                 DRIVE_CDROM if crate::disc::is_image(drive.letter as char) => PlaceKind::Disc,
+                _ if crate::eject::is_removable(drive.letter as char) => PlaceKind::Removable,
                 _ => PlaceKind::Drive,
             },
         });

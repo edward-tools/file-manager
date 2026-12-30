@@ -1097,6 +1097,8 @@ fn a_dialog_closing_does_not_focus_a_rename_box_out_of_sight(cx: &mut TestAppCon
     app.cx
         .update(|window, cx| window.click(("tab", 0usize), cx));
     app.settle();
+    // 看不到又閒著的框收掉了，不會鎖住這一頁的拖放。
+    assert_eq!(app.renaming(), None);
     app.pick("README.md");
     app.click_item("main.rs", ctrl());
     app.keys("f2");
@@ -1147,4 +1149,25 @@ fn going_back_to_a_rename_scrolled_out_of_view_brings_the_row_back(cx: &mut Test
         assert_eq!(app.renaming(), None, "{answer}");
         assert!(app.read_list_focused(), "{answer}");
     }
+}
+
+#[gpui_kit::test]
+fn tab_renames_this_one_and_moves_to_the_next(cx: &mut TestAppContext) {
+    let mut app = open(cx, PROJECT);
+    let names = app.names();
+    let at = names.iter().position(|n| n == "main.rs").unwrap();
+    let next = names[at + 1].clone();
+    app.pick("main.rs");
+    app.keys("f2");
+    // 沒改就按 Tab：直接換下一個，再按 Shift+Tab 回來。
+    app.keys("tab");
+    assert_eq!(app.renaming().as_deref(), Some(next.as_str()));
+    app.keys("shift-tab");
+    assert_eq!(app.renaming().as_deref(), Some("main.rs"));
+    app.type_text("app");
+    app.keys("tab");
+    assert!(app.names().contains(&"app.rs".to_owned()));
+    assert_eq!(app.renaming().as_deref(), Some(next.as_str()));
+    app.keys("escape");
+    assert_eq!(app.renaming(), None);
 }

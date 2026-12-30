@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use async_channel::{Receiver, Sender};
 use fm_core::api::WatchEvent;
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_IO_INCOMPLETE, ERROR_NOTIFY_ENUM_DIR, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, ERROR_INVALID_FUNCTION, ERROR_IO_INCOMPLETE, ERROR_NOT_SUPPORTED,
+    ERROR_NOTIFY_ENUM_DIR, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY,
@@ -132,13 +133,42 @@ enum Issue {
     Waiting,
     /// 變化太多，這次沒有排進去：當成有變化，下一輪重送。
     Overflow,
+    /// 這個位置不會通知變更（例如 WSL 的 `\\wsl.localhost`），資料夾本身沒事。
+    Unsupported,
     Broken,
+}
+
+/// 一次送出或完成之後監看要怎麼走。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Wait,
+    Changed,
+    /// 結束監看；`lost` 才回報「看不到了」。
+    Stop {
+        lost: bool,
+    },
+}
+
+/// `done`：這是非同步完成的結果。WSL 兩種時候都可能回「不支援」。
+fn step(issue: Issue, done: bool) -> Step {
+    match issue {
+        Issue::Waiting if !done => Step::Wait,
+        Issue::Waiting | Issue::Overflow => Step::Changed,
+        Issue::Unsupported => Step::Stop { lost: false },
+        Issue::Broken => Step::Stop { lost: true },
+    }
 }
 
 fn issue_outcome(result: windows::core::Result<()>) -> Issue {
     match result {
         Ok(()) => Issue::Waiting,
         Err(failure) if failure.code() == ERROR_NOTIFY_ENUM_DIR.to_hresult() => Issue::Overflow,
+        Err(failure)
+            if failure.code() == ERROR_INVALID_FUNCTION.to_hresult()
+                || failure.code() == ERROR_NOT_SUPPORTED.to_hresult() =>
+        {
+            Issue::Unsupported
+        }
         Err(_) => Issue::Broken,
     }
 }
@@ -182,17 +212,16 @@ impl<'a> Pending<'a> {
         outcome
     }
 
-    /// 不等待地回收結果。`Some(true)` 有變化（含緩衝區溢位），`Some(false)` 還沒完成，
-    /// `None` 監看中斷。
-    fn finish(&mut self) -> Option<bool> {
+    /// 不等待地回收結果。`None` 表示還沒完成。
+    fn finish(&mut self) -> Option<Issue> {
         let mut bytes = 0u32;
         // SAFETY: overlapped 是目前這一次讀取。
         match unsafe { GetOverlappedResult(self.directory.0, &*self.overlapped, &mut bytes, false) }
         {
-            Err(failure) if failure.code() == ERROR_IO_INCOMPLETE.to_hresult() => Some(false),
+            Err(failure) if failure.code() == ERROR_IO_INCOMPLETE.to_hresult() => None,
             result => {
                 self.active = false;
-                (issue_outcome(result) != Issue::Broken).then_some(true)
+                Some(issue_outcome(result))
             }
         }
     }
@@ -239,17 +268,26 @@ pub(crate) fn watch(folder: &Path, events: &Sender<WatchEvent>) -> Option<()> {
     let mut checked = Instant::now();
     while !events.is_closed() {
         if !pending.active {
-            match pending.issue() {
-                Issue::Waiting => {}
-                Issue::Overflow => {
+            match step(pending.issue(), false) {
+                Step::Wait => {}
+                Step::Changed => {
                     changed.get_or_insert_with(Instant::now);
                 }
-                Issue::Broken => return None,
+                // 不支援通知的位置：直接結束，不佔著資料夾與名額，手動重新整理照常。
+                Step::Stop { lost } => return (!lost).then_some(()),
             }
         }
         // SAFETY: event 有效。沒有送出中的讀取時，這裡就是重送前的間隔。
-        if unsafe { WaitForSingleObject(event.0, TICK_MS) } == WAIT_OBJECT_0 && pending.finish()? {
-            changed.get_or_insert_with(Instant::now);
+        if unsafe { WaitForSingleObject(event.0, TICK_MS) } == WAIT_OBJECT_0
+            && let Some(issue) = pending.finish()
+        {
+            match step(issue, true) {
+                Step::Wait => {}
+                Step::Changed => {
+                    changed.get_or_insert_with(Instant::now);
+                }
+                Step::Stop { lost } => return (!lost).then_some(()),
+            }
         }
         if changed.is_some_and(|since| since.elapsed() >= MERGE) {
             changed = None;
@@ -286,6 +324,18 @@ mod tests {
             issue_outcome(failed(ERROR_NOTIFY_ENUM_DIR)),
             Issue::Overflow
         );
+        // WSL 資料夾回的就是這個：不是資料夾不見了。
+        assert_eq!(
+            issue_outcome(failed(ERROR_INVALID_FUNCTION)),
+            Issue::Unsupported
+        );
+        // 晚一步（非同步完成）才回不支援：不算變化，也不算看不到了。
+        for code in [ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED] {
+            let done = step(issue_outcome(failed(code)), true);
+            assert_eq!(done, Step::Stop { lost: false });
+        }
+        assert_eq!(step(Issue::Waiting, true), Step::Changed);
+        assert_eq!(step(Issue::Broken, true), Step::Stop { lost: true });
         let denied = windows::Win32::Foundation::ERROR_ACCESS_DENIED;
         assert_eq!(issue_outcome(failed(denied)), Issue::Broken);
     }
@@ -303,7 +353,7 @@ mod tests {
             let _ = done.send((pending.finish(), pending.active));
         });
         let result = wait.recv_timeout(Duration::from_secs(5));
-        assert_eq!(result.expect("回收結果卡住了"), (Some(false), true));
+        assert_eq!(result.expect("回收結果卡住了"), (None, true));
     }
 
     const WAIT: Duration = Duration::from_secs(5);

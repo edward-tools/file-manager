@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
 use fm_core::api::{ErrorKind, FmError};
-use fm_core::ops::{Blocked, Conflict, Request, Target};
+use fm_core::ops::{Blocked, Conflict, NewTemplate, Request, Target};
 use fm_core::rename_many::{self, Problem, ProblemKind};
 
 use super::check::{self, Cancelled};
@@ -21,6 +21,11 @@ pub(crate) fn draft(
 ) -> Result<Draft, FmError> {
     match request {
         Request::CreateFolder { parent, name } => create_folder(parent, name),
+        Request::CreateFile {
+            parent,
+            name,
+            template,
+        } => create_file(parent, name, template),
         Request::Rename { item, name } => rename(item, name),
         Request::RenameMany { items, names } => rename_many(items, names),
         Request::Copy { items, into } => transfer(items, into, false, cancelled),
@@ -52,6 +57,23 @@ fn create_folder(parent: &Path, name: &OsStr) -> Result<Draft, FmError> {
         steps: vec![Step::CreateFolder {
             parent,
             name: name.to_os_string(),
+        }],
+        ..Draft::default()
+    })
+}
+
+fn create_file(parent: &Path, name: &OsStr, template: &NewTemplate) -> Result<Draft, FmError> {
+    names::check(name)?;
+    let parent = check::folder(parent)?;
+    if identity::exists(&parent.path.join(name))? {
+        return Err(exists_error(name));
+    }
+    Ok(Draft {
+        label: format!("新增「{}」", name.to_string_lossy()),
+        steps: vec![Step::CreateFile {
+            parent,
+            name: name.to_os_string(),
+            template: template.clone(),
         }],
         ..Draft::default()
     })

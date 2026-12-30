@@ -30,6 +30,7 @@ use crate::main_view::{Main, PREVIEW_EDGE, SIDEBAR_EDGE};
 use crate::theme::{self, Palette, SMALL, TEXT, UI_FONT};
 
 pub use activity::job_status;
+pub use downloads::{download_buttons, web_page_help};
 pub use net::transfer_status;
 pub(crate) use pane::{cell_height, fit_middle};
 
@@ -287,6 +288,23 @@ fn actions(root: Div, cx: &mut Context<Main>) -> Div {
                 m.toggle_hidden(cx);
             }
         }))
+        .on_action(cx.listener(|m, to: &GoToTab, w, cx| m.go_to_tab(to.0, w, cx)))
+        .on_action(cx.listener(|m, _: &OpenNewWindow, w, cx| {
+            if m.files.dialog.is_none() {
+                m.close_menu(w, cx);
+                m.new_window_here(w, cx);
+            }
+        }))
+        .on_action(cx.listener(|m, _: &ShowProperties, w, cx| {
+            if m.list_focused(w) {
+                m.properties_here(cx);
+            }
+        }))
+        .on_action(cx.listener(|m, _: &OpenContextMenu, w, cx| {
+            if m.list_focused(w) {
+                m.keyboard_menu(w, cx);
+            }
+        }))
         .on_action(cx.listener(|m, _: &Refresh, _, cx| m.refresh(cx)))
         .on_action(cx.listener(|m, _: &GoBack, w, cx| m.go_back(w, cx)))
         .on_action(cx.listener(|m, _: &GoForward, w, cx| m.go_forward(w, cx)))
@@ -295,6 +313,10 @@ fn actions(root: Div, cx: &mut Context<Main>) -> Div {
         .on_action(cx.listener(|m, _: &OpenItem, w, cx| m.open_cursor(w, cx)))
         .on_action(cx.listener(|m, _: &OpenInNewTab, _, cx| m.open_cursor_in_new_tab(cx)))
         .on_action(cx.listener(|m, _: &TogglePreview, w, cx| {
+            // 打字找檔名打到一半的空白是檔名的一部分。
+            if m.list_focused(w) && m.typing(cx) {
+                return m.type_to_find(" ", cx);
+            }
             let fits = m.sides(w).fits;
             m.toggle_preview_panel(fits, cx);
         }))
@@ -434,6 +456,7 @@ impl Render for Main {
         self.probe.borrow_mut().render_started = Some(started);
         self.leave_folders(cx);
         self.images.next_frame(window, cx);
+        self.forget_typing_elsewhere(window);
         self.rename_new_folder(window, cx);
         self.check_rename(window, cx);
         // 改名框這一格有畫到才會再記下位置。
@@ -445,6 +468,8 @@ impl Render for Main {
         // 游標旁那句話要在清掉上一格的範圍之前算好（畫的時候會重新登記）。
         let drag_view = self.drag_view(window);
         self.drop_zones.borrow_mut().clear();
+        self.tab_bounds.borrow_mut().clear();
+        self.cursor_bounds.set(Bounds::default());
         let colors = theme::palette(cx);
         let probe = self.probe.clone();
         let this = cx.weak_entity();

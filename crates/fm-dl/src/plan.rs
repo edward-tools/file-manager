@@ -11,6 +11,8 @@ struct Segment {
     pos: u64,
     taken: bool,
     failures: u32,
+    /// 連續幾次網路不通；有實質進展就重新算。
+    offline: u32,
 }
 
 #[derive(Debug)]
@@ -101,6 +103,13 @@ impl Plan {
         s.failures
     }
 
+    /// 記一次網路不通，回傳連續幾次。不算在 `failed` 的次數裡。
+    pub fn offline(&mut self, index: usize, progressed: bool) -> u32 {
+        let s = &mut self.segments[index];
+        s.offline = if progressed { 1 } else { s.offline + 1 };
+        s.offline
+    }
+
     pub fn done(&self) -> Vec<Range> {
         let written = self.segments.iter().map(|s| (s.start, s.pos)).collect();
         merge(written, u64::MAX)
@@ -122,6 +131,7 @@ fn piece(start: u64, end: u64, pos: u64) -> Segment {
         pos,
         taken: false,
         failures: 0,
+        offline: 0,
     }
 }
 

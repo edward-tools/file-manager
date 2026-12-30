@@ -218,6 +218,15 @@ pub struct Document {
     pub truncated: bool,
 }
 
+/// 「新增」選單上的一種文件。
+#[derive(Clone, Debug)]
+pub struct NewFileType {
+    pub label: String,
+    /// 含點，例如 `.docx`。
+    pub extension: String,
+    pub template: crate::ops::NewTemplate,
+}
+
 #[derive(Clone, Debug)]
 pub struct Place {
     pub display: Arc<str>,
@@ -234,6 +243,8 @@ pub enum PlaceKind {
     Network,
     /// 掛載的 ISO（退得掉的光碟機）；側欄跟本機磁碟放在一起。實體光碟機是 `Drive`。
     Disc,
+    /// USB 隨身碟、外接硬碟、記憶卡（可以退出）；側欄跟本機磁碟放在一起。
+    Removable,
 }
 
 /// 一個磁碟的總容量與目前可用（位元組）。
@@ -266,6 +277,26 @@ pub trait Backend: Send + Sync + 'static {
     fn open_at(&self, page: &Path, _section: &str) -> Reply<()> {
         self.open(page)
     }
+    /// 捷徑（`.lnk`）記的目標，與它是不是資料夾（捷徑檔沒記就是 `None`）。
+    /// 只讀捷徑檔本身，不碰目標。整個是 `None` 表示沒有路徑可開。
+    fn shortcut_target(&self, _file: &Path) -> Reply<Option<(PathBuf, Option<bool>)>> {
+        let (sender, receiver) = async_channel::bounded(1);
+        let _ = sender.try_send(Ok(None));
+        receiver
+    }
+    /// 目標搬走了就照 Windows 的方式追（不跳視窗、不改寫捷徑）；
+    /// 回現在找得到的位置與它是不是資料夾。
+    fn shortcut_find(&self, _file: &Path) -> Reply<Option<(PathBuf, bool)>> {
+        let (sender, receiver) = async_channel::bounded(1);
+        let _ = sender.try_send(Ok(None));
+        receiver
+    }
+    /// 這台電腦登記的新文件類型（文字文件以外的）。沒實作的後端沒有。
+    fn new_file_types(&self) -> Reply<Vec<NewFileType>> {
+        let (sender, receiver) = async_channel::bounded(1);
+        let _ = sender.try_send(Ok(Vec::new()));
+        receiver
+    }
     /// 常用位置與磁碟。`reread` 是名稱要重讀的磁碟代號（A 是最低位）：
     /// 啟動與 F5 給全部，磁碟變動給有變的，其他沿用已知的。
     fn places(&self, reread: u32) -> Reply<Vec<Place>>;
@@ -288,6 +319,17 @@ pub trait Backend: Send + Sync + 'static {
     /// 的登記一起拿掉。不刪 Windows 存的帳號密碼。`force` 是 false 時，還有檔案開著就
     /// 什麼都不做、回 `InUse`。沒實作的後端丟掉通道。
     fn disconnect(&self, _root: &Path, _force: bool) -> Reply<()> {
+        async_channel::bounded(1).1
+    }
+    /// 退出 `root` 會一起消失的磁碟代號（同一顆磁碟的其他分割區，含自己）。
+    fn drive_group(&self, root: &Path) -> Reply<Vec<PathBuf>> {
+        let (sender, receiver) = async_channel::bounded(1);
+        let _ = sender.try_send(Ok(vec![root.to_path_buf()]));
+        receiver
+    }
+    /// 退出抽得走的裝置（`E:\`）。有程式開著上面的檔案時什麼都不做、回 `InUse`。
+    /// 沒實作的後端丟掉通道。
+    fn eject_drive(&self, _root: &Path) -> Reply<()> {
         async_channel::bounded(1).1
     }
 }

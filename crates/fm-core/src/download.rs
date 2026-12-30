@@ -118,9 +118,15 @@ pub enum ItemState {
     /// 前面還有別的（預設同時 3 個）。
     Queued,
     Running,
-    /// 伺服器要求慢一點，幾秒後再試。
+    /// 伺服器要求慢一點，或網路連不上，幾秒後再試。
     Waiting {
         seconds: u64,
+        /// 連不上伺服器（例如電腦剛睡醒、那台伺服器沒回應）。
+        #[serde(default)]
+        offline: bool,
+        /// 連不上時是第幾次重試。
+        #[serde(default)]
+        attempt: u32,
     },
     Paused,
     /// 核對 SHA-256。
@@ -128,9 +134,32 @@ pub enum ItemState {
     Done,
     /// 伺服器上已經是另一個檔案，要使用者決定重來或取消。
     Changed,
+    /// 要的是檔案卻拿到網頁（多半是登入或錯誤頁）。還沒下載任何東西時「繼續」表示照樣存；
+    /// 下載到一半的是再試一次原本的檔案。
+    WebPage,
     Failed {
         message: String,
     },
+    /// 比較新版的下載程式給的狀況（升級時舊視窗還開著）。
+    #[serde(untagged)]
+    Unknown(Unknown),
+}
+
+/// 不認得的內容整個收下、不看。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unknown;
+
+impl Serialize for Unknown {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str("unknown")
+    }
+}
+
+impl<'de> Deserialize<'de> for Unknown {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        serde::de::IgnoredAny::deserialize(deserializer)?;
+        Ok(Unknown)
+    }
 }
 
 pub trait Downloads: Send + Sync + 'static {

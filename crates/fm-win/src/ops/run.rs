@@ -166,6 +166,11 @@ fn watch_stall(pulse: &Pulse, done: &Arc<AtomicBool>, events: Sender<OpEvent>, l
 fn act_on(step: &Step, choices: &[Choice], context: &Context) -> Did {
     match step {
         Step::CreateFolder { parent, name } => act::create_folder(parent, name),
+        Step::CreateFile {
+            parent,
+            name,
+            template,
+        } => act::create_file(parent, name, template),
         Step::Rename { source, name } => act::rename(source, name),
         Step::Recycle { source } => act::recycle_item(source, context),
         Step::Transfer(item) => {
@@ -291,6 +296,7 @@ fn run_steps(shared: &Shared, draft: &Draft, choices: &[Choice], live: &Rc<Live>
 fn label(draft: &Draft, done: usize) -> String {
     let verb = match draft.steps.first() {
         Some(Step::CreateFolder { .. }) => "新增資料夾",
+        Some(Step::CreateFile { .. }) => "新增檔案",
         Some(Step::Rename { .. }) => "改名",
         Some(Step::Recycle { .. }) => "丟到資源回收筒",
         Some(Step::Transfer(t)) if t.moving => "搬移",

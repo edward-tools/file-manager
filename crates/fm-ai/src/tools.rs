@@ -312,7 +312,7 @@ pub const TOOLS: &[Tool] = &[
         name: "remote_upload",
         command: "remote-upload",
         effect: Effect::Destroy,
-        description: "把允許資料夾裡的檔案或資料夾上傳到遠端連線的資料夾，沒連線時會自己連；走檔案總管的傳輸清單（標「AI 要求」，使用者能取消）。只在使用者要求上傳時用。遠端已經有同名的就略過（資料夾同名是整個略過，不合併；只有接續上次沒傳完的同一個上傳時會併進去接著傳），列在 transferred.skipped；使用者要求覆蓋時給 replace，檔案總管會問使用者，按「覆蓋」就是同意，不必在對話裡再問一次。回傳 transferred.outputs（遠端實際路徑）、skipped、failed[]（path、reason）、complete、notes；skipped 與 failed 要告訴使用者。要密碼或確認主機時視窗問使用者（waiting_user）。20 秒內做不完回 job.id，用 job 查。",
+        description: "把允許資料夾裡的檔案或資料夾上傳到遠端連線的資料夾，沒連線時會自己連；走檔案總管的傳輸清單（標「AI 要求」，使用者能取消）。只在使用者要求上傳時用。遠端已經有同名資料夾就併進去（沒有的傳上去、遠端多出來的不動、不跟進捷徑連結）；同名的檔案略過，列在 transferred.skipped，使用者要求覆蓋時給 replace，檔案總管會問使用者，按「覆蓋」就是同意，不必在對話裡再問一次。回傳 transferred.outputs（遠端實際路徑）、skipped、failed[]（path、reason）、complete、notes；skipped 與 failed 要告訴使用者。要密碼或確認主機時視窗問使用者（waiting_user）。20 秒內做不完回 job.id，用 job 查。",
         properties: || {
             json!({
                 "connection": text("連線的名稱或 id"),

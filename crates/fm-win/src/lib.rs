@@ -13,6 +13,8 @@ mod devices;
 mod disc;
 mod disk;
 mod downloads;
+mod eject;
+mod eject_card;
 mod error;
 mod file_icon;
 mod hash;
@@ -21,6 +23,7 @@ mod html_preview;
 mod icons;
 mod index;
 mod link;
+mod link_target;
 mod list;
 mod meta;
 mod netdrive;
@@ -38,6 +41,7 @@ mod sched;
 mod servers;
 mod shell;
 mod shell_menu;
+mod shell_new;
 mod sizes;
 mod thumbnail;
 mod walk;
@@ -48,8 +52,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fm_core::api::{
-    Backend, Bitmap, DiskSpace, Document, DocumentRequest, IconKey, ListEvent, Location, Place,
-    Preview, Receiver, Reply, WatchEvent,
+    Backend, Bitmap, DiskSpace, Document, DocumentRequest, IconKey, ListEvent, Location,
+    NewFileType, Place, Preview, Receiver, Reply, WatchEvent,
 };
 
 pub use crate::appearance::{LookWatcher, SystemLook, system_look, watch_look};
@@ -230,6 +234,26 @@ impl Backend for WindowsBackend {
         // 寫不了暫存檔：至少打開說明本身（要看的那一段就在最前面）。
         let jump = ops::jump_page(&std::env::temp_dir(), page, section);
         open::start(jump.unwrap_or_else(|_| page.to_path_buf()))
+    }
+
+    fn shortcut_target(&self, file: &Path) -> Reply<Option<(std::path::PathBuf, Option<bool>)>> {
+        link_target::target(file.to_path_buf())
+    }
+
+    fn shortcut_find(&self, file: &Path) -> Reply<Option<(std::path::PathBuf, bool)>> {
+        link_target::find(file.to_path_buf())
+    }
+
+    fn eject_drive(&self, root: &Path) -> Reply<()> {
+        eject::start(root)
+    }
+
+    fn drive_group(&self, root: &Path) -> Reply<Vec<std::path::PathBuf>> {
+        eject::drive_group(root)
+    }
+
+    fn new_file_types(&self) -> Reply<Vec<NewFileType>> {
+        shell_new::start()
     }
 
     fn places(&self, reread: u32) -> Reply<Vec<Place>> {

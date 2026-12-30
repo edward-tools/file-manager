@@ -23,7 +23,7 @@ use crate::engine::Shared;
 use crate::local;
 use crate::plan::{Node, Origin, Plan, Task, Top};
 use crate::pool::{Host, TRANSFER_LINES, TransferLane, lock};
-use crate::resume::{Claim, Record, key, tag};
+use crate::resume::{Claim, Record, copies_of, copy_key, key, tag};
 use crate::run::{Left, Problem, as_seen, free_name, numbered, put_in_place, sure};
 use crate::session::{Fail, Result, Session, Writer};
 
@@ -75,6 +75,16 @@ impl Place {
             Self::Local(path) => path.display().to_string(),
         }
     }
+
+    fn file_name(&self) -> String {
+        match self {
+            Self::Remote(path) => path.name().unwrap_or_default().to_owned(),
+            Self::Local(path) => path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        }
+    }
 }
 
 struct File {
@@ -85,6 +95,8 @@ struct File {
     /// 使用者選了取代時，詢問時看到的舊檔。
     replace: Option<(Option<u64>, Option<i64>)>,
     retried: bool,
+    /// 「兩個都留」改了名字：傳好後記下來，接著傳才認得。
+    copy: Option<(String, Record)>,
 }
 
 #[derive(Default)]
@@ -245,6 +257,8 @@ struct Job {
     direct_used: AtomicBool,
     /// 正在直接蓋掉原檔的有幾個。
     overwriting: AtomicUsize,
+    /// 寫好了、還沒記進續傳紀錄的另一份。
+    copies: Mutex<Vec<(String, Record)>>,
 }
 
 /// 活著的時候算一個。
@@ -345,6 +359,15 @@ impl Job {
                 ..Default::default()
             },
         );
+    }
+
+    fn copies_of(&self, top: &str) -> String {
+        copies_of(&self.site, self.direction(), &self.into, top)
+    }
+
+    fn save_copies(&self) {
+        let new = std::mem::take(&mut *lock(&self.copies));
+        self.shared.resume.put_all(new);
     }
 
     fn part_key(&self, source: &str, dest: &str) -> String {
@@ -1120,6 +1143,7 @@ impl Job {
         let top = file.top;
         match result {
             Ok(()) => {
+                lock(&self.copies).extend(file.copy.take());
                 self.files.fetch_add(1, Ordering::Relaxed);
                 let mut outcomes = lock(&self.outcomes);
                 outcomes[top].done += 1;
@@ -1431,7 +1455,25 @@ impl Walk<'_> {
                 return Ok(());
             }
         };
+        let copy = if keep_both && !root {
+            let top_source = lock(&self.job.outcomes)[top].source.clone();
+            Some((
+                copy_key(
+                    &self.job.copies_of(&top_source),
+                    &node.from.shown(),
+                    &parent.shown(),
+                ),
+                Record {
+                    size: node.size,
+                    name: place.file_name(),
+                    ..Default::default()
+                },
+            ))
+        } else {
+            None
+        };
         if node.folder {
+            lock(&self.job.copies).extend(copy);
             for child in &node.children {
                 Box::pin(self.walk(lane, top, &place, child, false)).await?;
             }
@@ -1446,6 +1488,7 @@ impl Walk<'_> {
                 size: node.size,
                 replace: node.seen.filter(|_| decision == Some(Decision::Replace)),
                 retried: false,
+                copy,
             });
         }
         Ok(())
@@ -1471,6 +1514,7 @@ async fn ticker(job: Arc<Job>) {
             }
         });
         job.progress(speed);
+        job.save_copies();
     }
 }
 
@@ -1537,6 +1581,7 @@ pub async fn run(
         warned: plan.direct,
         direct_used: AtomicBool::new(false),
         overwriting: AtomicUsize::new(0),
+        copies: Default::default(),
     });
     let progress = tokio::spawn(ticker(job.clone()));
     let mut failure = None;
@@ -1618,6 +1663,13 @@ pub async fn run(
             job.remember_top(outcome);
         } else {
             shared.resume.remove(&job.top_key(&outcome.source));
+        }
+    }
+    if resumable {
+        job.save_copies();
+    } else {
+        for outcome in &outcomes {
+            shared.resume.remove_prefix(&job.copies_of(&outcome.source));
         }
     }
     job.progress(0);

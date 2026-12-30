@@ -139,6 +139,7 @@ fn paths_to_hold(request: &Request) -> Vec<PathBuf> {
         | Request::Recycle { items }
         | Request::RenameMany { items, .. } => items.iter().map(|t| t.path.clone()).collect(),
         Request::CreateFolder { .. }
+        | Request::CreateFile { .. }
         | Request::Copy { .. }
         | Request::Extract(_)
         | Request::Compress(_)
@@ -180,7 +181,12 @@ impl Main {
             .running
             .iter()
             .filter_map(|r| match &r.op.request {
-                Request::CreateFolder { parent, name } if parent == folder => Some(name.clone()),
+                Request::CreateFolder { parent, name }
+                | Request::CreateFile { parent, name, .. }
+                    if parent == folder =>
+                {
+                    Some(name.clone())
+                }
                 _ => None,
             })
             .collect()
@@ -339,7 +345,7 @@ impl Main {
         if let Some((order, token)) = op.undo {
             self.files.undo.push(order, token);
         }
-        if matches!(op.request, Request::Rename { .. }) {
+        if self.renaming_is(op.key) {
             self.files.rename = None;
         }
     }
@@ -353,7 +359,7 @@ impl Main {
         if let Some((order, token)) = cancelled.undo {
             self.files.undo.push(order, token);
         }
-        if matches!(cancelled.request, Request::Rename { .. }) {
+        if self.renaming_is(cancelled.key) {
             self.files.rename = None;
             self.focus_pane(window, cx);
         }
@@ -427,7 +433,7 @@ impl Main {
 
     /// 整件都不能做。
     fn refused(&mut self, mut op: Op, why: String, cx: &mut Context<Self>) {
-        if op.is_rename() && self.rename_failed(&why, cx) {
+        if self.renaming_is(op.key) && self.rename_failed(&why, cx) {
             return;
         }
         if let Some((order, token)) = op.undo.take() {
@@ -621,6 +627,9 @@ impl Main {
                 ui.load = None;
                 ui.probe = None;
                 ui.watch_lost = true;
+                // 排好的重列也取消，免得做到一半又把資料夾開住；做完會全部重列。
+                ui.later = None;
+                ui.reload_again = false;
             }
             if let Some(pane) = self.ws.pane_by_id_mut(id) {
                 pane.abandon_load();
@@ -839,9 +848,12 @@ impl Main {
         true
     }
 
-    /// 新建的資料夾：清單出現後進入改名。
+    /// 新建的資料夾或檔案：清單出現後進入改名。
     fn rename_when_listed(&mut self, op: &Op, outcome: &Outcome) {
-        if !matches!(op.request, Request::CreateFolder { .. }) {
+        if !matches!(
+            op.request,
+            Request::CreateFolder { .. } | Request::CreateFile { .. }
+        ) {
             return;
         }
         let made = outcome.items.iter().find_map(|item| match &item.result {

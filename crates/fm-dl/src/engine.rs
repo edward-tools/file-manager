@@ -274,7 +274,12 @@ impl Engine {
             return self.unknown(id);
         };
         let record = &mut self.records[at];
-        let can = matches!(record.state, ItemState::Paused | ItemState::Failed { .. });
+        // 「照樣存」只有還沒下載任何東西時才算數；下載到一半的「繼續」是再要一次原本的檔案。
+        record.web_ok |= record.state == ItemState::WebPage && record.done == 0;
+        let can = matches!(
+            record.state,
+            ItemState::Paused | ItemState::Failed { .. } | ItemState::WebPage
+        );
         if can && !record.url.is_empty() {
             record.state = ItemState::Queued;
             record.note = None;
@@ -398,6 +403,7 @@ fn blank(new: NewDownload) -> Record {
         single: false,
         plain: false,
         note: None,
+        web_ok: false,
     }
 }
 

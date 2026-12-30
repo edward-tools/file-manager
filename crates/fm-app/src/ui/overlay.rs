@@ -25,6 +25,8 @@ use crate::theme::{self, Palette, SMALL};
 pub(super) const MENU_WIDTH: f32 = 248.;
 const MENU_ROW: f32 = 31.;
 const SUB_WIDTH: f32 = 232.;
+/// 「新增」的子選單：裝得下常見的長類型名稱（視窗窄才截）。
+const NEW_WIDTH: f32 = 312.;
 /// 剪下、複製、改名、刪除那一列（含分隔線）。
 const QUICK_HEIGHT: f32 = 58.;
 const MENU_VISIBLE: f32 = 48.;
@@ -107,6 +109,8 @@ fn row_icon(row: &MenuRow) -> IconName {
         return match sub {
             SubMenu::Extract => IconName::PackageOpen,
             SubMenu::Compress => IconName::Archive,
+            SubMenu::Sort => IconName::ArrowUpDown,
+            SubMenu::New => IconName::Plus,
             SubMenu::Tools => IconName::Wrench,
             SubMenu::SendTo => IconName::Send,
             SubMenu::CopyPath => IconName::Link,
@@ -117,6 +121,12 @@ fn row_icon(row: &MenuRow) -> IconName {
         Some(MenuCommand::Manual) => IconName::BookOpen,
         Some(MenuCommand::WhatsNew) => IconName::Sparkles,
         Some(MenuCommand::About) => IconName::Info,
+        // 排序的兩種用勾選的圓點，不會走到這裡。
+        Some(MenuCommand::SortBy(_) | MenuCommand::SortDirection(_)) => IconName::ArrowUpDown,
+        Some(MenuCommand::NewFile(_)) => IconName::FilePlus,
+        Some(MenuCommand::DuplicateTab) => IconName::CopyPlus,
+        Some(MenuCommand::CloseTab) => IconName::X,
+        Some(MenuCommand::CloseOtherTabs | MenuCommand::CloseTabsRight) => IconName::X,
         Some(MenuCommand::Open) => IconName::FolderOpen,
         Some(MenuCommand::OpenContaining) => IconName::FolderSearch,
         Some(MenuCommand::CalcSize | MenuCommand::CalcAllSizes) => IconName::Calculator,
@@ -208,23 +218,23 @@ fn quick_button(
 }
 
 /// 回傳挪動後的主選單左緣、子選單左緣與子選單寬度。
-fn submenu_position(x: f32, width: f32, main_width: f32) -> (f32, f32, f32) {
-    if x + main_width + SUB_WIDTH <= width {
-        return (x, x + main_width, SUB_WIDTH);
+fn submenu_position(x: f32, width: f32, main_width: f32, sub: f32) -> (f32, f32, f32) {
+    if x + main_width + sub <= width {
+        return (x, x + main_width, sub);
     }
-    if x >= SUB_WIDTH {
-        return (x, x - SUB_WIDTH, SUB_WIDTH);
+    if x >= sub {
+        return (x, x - sub, sub);
     }
-    if main_width + SUB_WIDTH <= width {
-        let move_left = width - main_width - SUB_WIDTH;
+    if main_width + sub <= width {
+        let move_left = width - main_width - sub;
         // 兩側都能靠移動騰出空間，選挪得比較少的一邊。
-        return if x - move_left <= SUB_WIDTH - x {
-            (move_left, move_left + main_width, SUB_WIDTH)
+        return if x - move_left <= sub - x {
+            (move_left, move_left + main_width, sub)
         } else {
-            (SUB_WIDTH, 0., SUB_WIDTH)
+            (sub, 0., sub)
         };
     }
-    let sub_x = (width - SUB_WIDTH).max(MENU_VISIBLE).min(width);
+    let sub_x = (width - sub).max(MENU_VISIBLE).min(width);
     (0., sub_x, width - sub_x)
 }
 
@@ -493,7 +503,12 @@ impl Main {
         let mut opened = menu.nav.sub.map(|sub| {
             let rows = self.submenu_groups(menu, sub);
             let height = menu_height(&rows, false).min(limit);
-            let (main_x, left, sub_width) = submenu_position(x, width, main_width);
+            let wanted = if sub == SubMenu::New {
+                NEW_WIDTH
+            } else {
+                SUB_WIDTH
+            };
+            let (main_x, left, sub_width) = submenu_position(x, width, main_width, wanted);
             x = main_x;
             let top =
                 y + row_top(&groups, sub, has_quick) - 5. + f32::from(menu.nav.scroll.offset().y);

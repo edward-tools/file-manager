@@ -1,16 +1,91 @@
 //! 使用者的指令：導覽、分頁、雙欄、選取、開啟、過濾、釘選。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use fm_core::api::{EntryKind, ErrorKind, Location};
+use fm_core::api::{Entry, EntryKind, ErrorKind, FmError, Location, Receiver};
 use fm_core::format::error_text;
 use fm_core::listing::{Sort, SortColumn};
 use fm_core::pane::{ThumbSize, ViewMode};
 use fm_core::{path, site};
 use gpui_kit::*;
 
-use super::Main;
+use super::loading::{Arrive, gone_text};
+use super::{Main, PaneUi};
 use crate::theme::row_height;
+
+/// 捷徑的回覆超過這麼久就在狀態列寫在等哪裡。
+const SHORTCUT_SLOW: Duration = Duration::from_millis(500);
+/// 最久等多久。
+const SHORTCUT_LIMIT: Duration = Duration::from_secs(10);
+
+const NO_REPLY: &str = "超過時間沒有回應";
+
+/// 狀態列放不下時截名稱或路徑的中間，後面的原因才看得到。
+pub(crate) fn short(text: &str) -> String {
+    const HEAD: usize = 10;
+    const TAIL: usize = 14;
+    let count = text.chars().count();
+    if count <= HEAD + TAIL + 1 {
+        return text.to_owned();
+    }
+    let head: String = text.chars().take(HEAD).collect();
+    let tail: String = text.chars().skip(count - TAIL).collect();
+    format!("{head}…{tail}")
+}
+
+fn cannot_open(link: &Path, reason: &str) -> SharedString {
+    let name = link.file_name().unwrap_or(link.as_os_str());
+    format!("開不了「{}」：{reason}", short(&name.to_string_lossy())).into()
+}
+
+/// 捷徑指到哪一種東西。
+enum Shortcut {
+    /// 資料夾；第二個值是目標不在時拿來追的捷徑檔。
+    Folder(PathBuf, Option<PathBuf>),
+    /// 檔案、程式或讀不懂的。
+    Other,
+    /// 沒問到，不知道是什麼。
+    Unanswered(String),
+}
+
+/// 等捷徑的回覆。逾時回 `None`；畫面照常可以做別的。
+async fn shortcut_reply<T>(
+    this: &WeakEntity<Main>,
+    receiver: Receiver<Result<T, FmError>>,
+    place: &str,
+    here: (u64, u64),
+    cx: &mut AsyncApp,
+) -> Option<Result<T, FmError>> {
+    let executor = cx.background_executor().clone();
+    if let Ok(answer) = receiver.recv().with_timeout(SHORTCUT_SLOW, &executor).await {
+        return answer.ok();
+    }
+    let waiting = SharedString::from(format!("等待回應：{}", short(place)));
+    // 切走了、或狀態列上已經有別的話，就不蓋掉。
+    let _ = this.update(cx, |main, cx| {
+        if main.here() == here && main.notice.is_none() {
+            main.notice = Some(waiting.clone());
+            cx.notify();
+        }
+    });
+    let answer = receiver
+        .recv()
+        .with_timeout(SHORTCUT_LIMIT - SHORTCUT_SLOW, &executor)
+        .await;
+    let _ = this.update(cx, |main, cx| {
+        if main.notice.as_ref() == Some(&waiting) {
+            main.notice = None;
+            cx.notify();
+        }
+    });
+    answer.ok()?.ok()
+}
+
+fn is_shortcut(file: &Path) -> bool {
+    file.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+}
 
 /// 清單順序要變之前記下的位置。
 struct Anchor {
@@ -20,11 +95,37 @@ struct Anchor {
     top: Option<PathBuf>,
 }
 
-fn item_height(view: ViewMode, thumb: ThumbSize) -> f32 {
-    match view {
-        ViewMode::Details | ViewMode::Compact => row_height(view),
-        ViewMode::Thumbnails => crate::ui::cell_height(thumb.pixels()),
+/// 捲動方向上一格多長、看得到多長、現在捲到哪。「清單」是橫的，其他是直的。
+pub(crate) fn scroll_extent(view: ViewMode, thumb: ThumbSize, ui: &PaneUi) -> (f32, f32, f32) {
+    let handle = ui.scroll.0.borrow().base_handle.clone();
+    if view == ViewMode::List {
+        let width = f32::from(ui.size.width);
+        return (ui.column.max(1.), width, -f32::from(handle.offset().x));
     }
+    let height = match view {
+        ViewMode::Thumbnails => crate::ui::cell_height(thumb.pixels()),
+        view => row_height(view),
+    };
+    let now = coming_offset(&ui.scroll, height, f32::from(ui.size.height));
+    (height, f32::from(ui.size.height), now)
+}
+
+/// 捲到第 `row` 個項目看得見。
+pub(crate) fn reveal(view: ViewMode, ui: &PaneUi, row: usize, strategy: ScrollStrategy) {
+    let line = row / ui.per_row.max(1);
+    if view != ViewMode::List {
+        return ui.scroll.scroll_to_item(line, strategy);
+    }
+    let (width, shown, now) = scroll_extent(view, ThumbSize::default(), ui);
+    let start = line as f32 * width;
+    let next = match strategy {
+        ScrollStrategy::Nearest if start >= now && start + width <= now + shown => return,
+        ScrollStrategy::Nearest if start > now => start + width - shown,
+        ScrollStrategy::Center => start - (shown - width) / 2.,
+        _ => start,
+    };
+    let handle = ui.scroll.0.borrow().base_handle.clone();
+    handle.set_offset(point(px(-next.max(0.)), handle.offset().y));
 }
 
 /// 下一次重畫後的捲動位置。連打字時兩次變動之間可能還沒重畫，要算進還沒套用的捲動。
@@ -44,13 +145,16 @@ fn coming_offset(scroll: &UniformListScrollHandle, height: f32, view: f32) -> f3
 }
 
 impl Main {
+    /// 哪個分頁、第幾次導覽：晚到的結果只在使用者還在原地時用。
+    pub(crate) fn here(&self) -> (u64, u64) {
+        (self.active_id(), self.ws.pane().navigation())
+    }
+
     fn anchor(&self, id: u64) -> Option<Anchor> {
         let pane = self.ws.pane_by_id(id)?;
         let ui = self.panes.get(&id)?;
         let per_row = ui.per_row.max(1);
-        let height = item_height(pane.view, pane.thumb);
-        let view = f32::from(ui.size.height);
-        let offset = coming_offset(&ui.scroll, height, view);
+        let (height, view, offset) = scroll_extent(pane.view, pane.thumb, ui);
         let bottom = offset + view;
         let listing = &pane.listing;
         let path = |row: usize| listing.entry(row).map(|e| e.location.clone());
@@ -76,12 +180,15 @@ impl Main {
         let row =
             |path: &Option<PathBuf>| path.as_deref().and_then(|p| pane.listing.row_of_path(p));
         if let Some(row) = row(&anchor.cursor) {
-            ui.scroll
-                .scroll_to_item(row / per_row, ScrollStrategy::Nearest);
+            reveal(pane.view, ui, row, ScrollStrategy::Nearest);
         } else if anchor.top.is_some() {
             let row = row(&anchor.top).unwrap_or(0);
-            ui.scroll
-                .scroll_to_item_strict(row / per_row, ScrollStrategy::Top);
+            if pane.view == ViewMode::List {
+                reveal(pane.view, ui, row, ScrollStrategy::Top);
+            } else {
+                ui.scroll
+                    .scroll_to_item_strict(row / per_row, ScrollStrategy::Top);
+            }
         }
     }
 
@@ -91,6 +198,8 @@ impl Main {
             ui.scroll = UniformListScrollHandle::new();
             ui.probe = None;
             ui.reload_again = false;
+            ui.watched_at = None;
+            ui.later = None;
             ui.stale = false;
         }
         self.start_watch(id, cx);
@@ -209,9 +318,100 @@ impl Main {
         for id in self.ws.close_tab(index) {
             self.drop_request(id);
             self.panes.remove(&id);
+            // 改到一半的名字跟著分頁一起算了，不然拖放會一直鎖著。
+            // 副檔名改了、還沒送出的除外：馬上會問「改副檔名？」，回答完自己會丟掉。
+            let asking = self
+                .files
+                .rename
+                .as_ref()
+                .is_some_and(|r| r.will_ask(&self.rename_input.read(cx).value()));
+            if !asking && self.files.rename.as_ref().is_some_and(|r| r.pane == id) {
+                self.files.rename = None;
+            }
+            if self.files.rename_next.as_ref().is_some_and(|n| n.0 == id) {
+                self.files.rename_next = None;
+            }
             self.forget_search(id);
         }
         self.tabs_changed(window, cx);
+    }
+
+    /// Ctrl+N：在目前的資料夾開新視窗。
+    pub fn new_window_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = match &self.ws.pane().location {
+            Location::ThisPc => PathBuf::from("本機"),
+            Location::Folder(path) if !site::is_key(path) => path.clone(),
+            _ => return self.say("遠端連線的資料夾不能開在新視窗。", cx),
+        };
+        let at = window.bounds().origin;
+        self.open_window(&folder, (at.x.into(), at.y.into()), cx);
+    }
+
+    /// Alt+Enter：選取項目的「內容」，沒選就是目前的資料夾。
+    pub fn properties_here(&mut self, cx: &mut Context<Self>) {
+        let id = self.active_id();
+        if self.remote_pane(id).is_some() {
+            return self.say("遠端的項目沒有「內容」。", cx);
+        }
+        let mut items = self.ws.pane().listing.selected_paths();
+        items.retain(|p| !site::is_key(p));
+        if items.is_empty()
+            && !self.showing_results(id)
+            && let Some(folder) = self.folder_of(id)
+        {
+            items.push(folder);
+        }
+        if !items.is_empty() {
+            self.show_properties(items, cx);
+        }
+    }
+
+    /// 選單鍵、Shift+F10：在游標那一列上開右鍵選單；沒選東西就是空白處的選單。
+    pub fn keyboard_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_typing();
+        let listing = &self.ws.pane().listing;
+        let cursor = listing
+            .cursor_entry()
+            .filter(|_| listing.selected_count() > 0)
+            .map(|e| (e.location.clone(), e.kind));
+        let area = self.panes.get(&self.active_id()).map(|ui| ui.area);
+        let area = area.unwrap_or_default();
+        let row = self.cursor_bounds.get();
+        let at = if cursor.is_some() && area.intersects(&row) {
+            point(row.left() + px(24.), row.bottom())
+        } else {
+            area.origin + point(px(24.), px(8.))
+        };
+        self.open_menu(at, cursor, window, cx);
+    }
+
+    pub fn duplicate_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.ws.duplicate_tab(index);
+        self.tabs_changed(window, cx);
+    }
+
+    pub fn close_other_tabs(&mut self, keep: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_tab(keep, window, cx);
+        for index in (0..self.ws.tabs().len()).rev() {
+            if index != keep {
+                self.close_tab(index, window, cx);
+            }
+        }
+    }
+
+    pub fn close_tabs_right(&mut self, of: usize, window: &mut Window, cx: &mut Context<Self>) {
+        for index in (of + 1..self.ws.tabs().len()).rev() {
+            self.close_tab(index, window, cx);
+        }
+    }
+
+    /// Ctrl+1～8 到第幾個分頁，Ctrl+9 到最後一個（跟瀏覽器、Windows 一樣）。
+    pub fn go_to_tab(&mut self, number: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.ws.tabs().len();
+        let index = if number == 9 { count - 1 } else { number - 1 };
+        if index < count {
+            self.select_tab(index, window, cx);
+        }
     }
 
     pub fn select_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -339,6 +539,18 @@ impl Main {
         cx.notify();
     }
 
+    /// 右鍵「排序方式」：每一種檢視都一樣。
+    pub fn set_order(&mut self, sort: Sort, cx: &mut Context<Self>) {
+        let id = self.active_id();
+        let anchor = self.anchor(id);
+        self.ws.pane_mut().listing.set_sort(sort);
+        if let Some(anchor) = anchor {
+            self.keep_in_view(id, anchor);
+        }
+        self.save_soon(cx);
+        cx.notify();
+    }
+
     pub fn set_view(&mut self, view: ViewMode, cx: &mut Context<Self>) {
         self.ws.pane_mut().view = view;
         self.view_changed(cx);
@@ -362,12 +574,12 @@ impl Main {
     /// 游標移動後捲到看得見。
     pub(crate) fn move_cursor(&mut self, delta: isize, extend: bool, cx: &mut Context<Self>) {
         let id = self.active_id();
+        self.stop_typing();
         let Some(row) = self.ws.pane_mut().listing.move_cursor(delta, extend) else {
             return;
         };
         if let Some(ui) = self.panes.get(&id) {
-            ui.scroll
-                .scroll_to_item(row / ui.per_row.max(1), ScrollStrategy::Nearest);
+            reveal(self.ws.pane().view, ui, row, ScrollStrategy::Nearest);
         }
         self.sync_preview(cx);
         cx.notify();
@@ -379,22 +591,32 @@ impl Main {
         let Some(ui) = self.panes.get(&pane.id) else {
             return (1, 1);
         };
+        // 「清單」：上下一個，翻頁是看得到的那幾欄。
+        if pane.view == ViewMode::List {
+            let columns = (f32::from(ui.size.width) / ui.column.max(1.)).floor();
+            return (1, (columns.max(1.) as usize * ui.per_row.max(1)) as isize);
+        }
         let per_row = match pane.view {
-            ViewMode::Details | ViewMode::Compact => 1,
             ViewMode::Thumbnails => ui.per_row.max(1),
+            _ => 1,
         };
         let height = match pane.view {
-            ViewMode::Details | ViewMode::Compact => row_height(pane.view),
             ViewMode::Thumbnails => crate::ui::cell_height(pane.thumb.pixels()),
+            view => row_height(view),
         };
         let rows = (f32::from(ui.size.height) / height).floor().max(1.0) as usize;
         (per_row as isize, (rows * per_row) as isize)
     }
 
-    /// 左右鍵只有縮圖檢視用得到。
+    /// 左右鍵只有縮圖與清單檢視用得到；清單是跳到隔壁欄的同一列。
     pub(crate) fn move_sideways(&mut self, delta: isize, extend: bool, cx: &mut Context<Self>) {
-        if self.ws.pane().view == ViewMode::Thumbnails {
-            self.move_cursor(delta, extend, cx);
+        match self.ws.pane().view {
+            ViewMode::Thumbnails => self.move_cursor(delta, extend, cx),
+            ViewMode::List => {
+                let per = self.panes.get(&self.active_id()).map_or(1, |ui| ui.per_row);
+                self.move_cursor(delta * per.max(1) as isize, extend, cx);
+            }
+            ViewMode::Details | ViewMode::Compact => {}
         }
     }
 
@@ -405,6 +627,7 @@ impl Main {
     }
 
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.stop_typing();
         self.ws.pane_mut().listing.clear_selection();
         self.sync_preview(cx);
         cx.notify();
@@ -412,6 +635,7 @@ impl Main {
 
     /// 清單上按 Esc：先關預覽，再取消選取，沒有第三件事。
     pub fn cancel_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_typing();
         if self.preview_open {
             self.close_preview(cx);
         } else if self.active_showing_results() {
@@ -462,6 +686,123 @@ impl Main {
         if site::is_key(&file) {
             return;
         }
+        if is_shortcut(&file) {
+            return self.open_shortcut(file, false, cx);
+        }
+        self.launch_file(file, cx);
+    }
+
+    /// 指向資料夾的捷徑在這裡打開（`new_tab`：開到新分頁）；其他捷徑照舊交給 Windows。
+    fn open_shortcut(&mut self, file: PathBuf, new_tab: bool, cx: &mut Context<Self>) {
+        self.notice = None;
+        let receiver = self.backend.shortcut_target(&file);
+        let here = self.here();
+        let window = self.window;
+        let finder = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let name = file.to_string_lossy().into_owned();
+            let found = match shortcut_reply(&this, receiver, &name, here, cx).await {
+                Some(Ok(Some((target, Some(true))))) => {
+                    Shortcut::Folder(target, Some(file.clone()))
+                }
+                // 捷徑檔沒記目標是不是資料夾：背景去看（順便追搬走的）。
+                Some(Ok(Some((target, None)))) => {
+                    let asked = finder.shortcut_find(&file);
+                    let place = target.to_string_lossy().into_owned();
+                    match shortcut_reply(&this, asked, &place, here, cx).await {
+                        Some(Ok(Some((found, true)))) => Shortcut::Folder(found, None),
+                        Some(Ok(_)) => Shortcut::Other,
+                        Some(Err(error)) => Shortcut::Unanswered(error_text(&error)),
+                        None => Shortcut::Unanswered(NO_REPLY.into()),
+                    }
+                }
+                Some(Ok(_)) => Shortcut::Other,
+                Some(Err(error)) => Shortcut::Unanswered(error_text(&error)),
+                None => Shortcut::Unanswered(NO_REPLY.into()),
+            };
+            let _ = cx.update_window(window, |_, window, cx| {
+                this.update(cx, |main, cx| match found {
+                    // 換資料夾只在使用者還在原地時做。
+                    Shortcut::Folder(folder, link) => {
+                        if main.here() == here {
+                            let arrive = Arrive::Shortcut {
+                                new_tab,
+                                link,
+                                from: here,
+                            };
+                            main.go_shortcut(folder, arrive, window, cx);
+                        }
+                    }
+                    Shortcut::Unanswered(reason) if new_tab => {
+                        if main.here() == here {
+                            main.notice = Some(cannot_open(&file, &reason));
+                            cx.notify();
+                        }
+                    }
+                    Shortcut::Other if new_tab => {}
+                    // 開檔案、程式（沒問到的也照原本交給 Windows）不受切分頁影響。
+                    Shortcut::Other | Shortcut::Unanswered(_) => {
+                        let kept = (main.here() != here).then(|| main.notice.clone());
+                        main.launch_file(file, cx);
+                        if let Some(notice) = kept {
+                            main.notice = notice;
+                        }
+                    }
+                })
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// 捷徑指向的資料夾不在原位：背景追一次，追到就開，追不到才說找不到。不改寫捷徑檔。
+    pub(crate) fn find_moved(
+        &mut self,
+        link: PathBuf,
+        missing: String,
+        new_tab: bool,
+        here: (u64, u64),
+        cx: &mut Context<Self>,
+    ) {
+        let receiver = self.backend.shortcut_find(&link);
+        let window = self.window;
+        cx.spawn(async move |this, cx| {
+            let found = shortcut_reply(&this, receiver, &missing, here, cx).await;
+            let _ = cx.update_window(window, |_, window, cx| {
+                this.update(cx, |main, cx| {
+                    if main.here() != here {
+                        return;
+                    }
+                    match found {
+                        Some(Ok(Some((folder, true)))) => {
+                            let arrive = Arrive::Shortcut {
+                                new_tab,
+                                link: None,
+                                from: here,
+                            };
+                            main.go_shortcut(folder, arrive, window, cx);
+                        }
+                        Some(Ok(_)) => {
+                            main.notice = Some(gone_text(&missing).into());
+                            cx.notify();
+                        }
+                        // 沒問到不等於不見了。
+                        other => {
+                            let reason = match other {
+                                Some(Err(error)) => error_text(&error),
+                                _ => NO_REPLY.into(),
+                            };
+                            main.notice = Some(cannot_open(&link, &reason));
+                            cx.notify();
+                        }
+                    }
+                })
+            });
+        })
+        .detach();
+    }
+
+    fn launch_file(&mut self, file: PathBuf, cx: &mut Context<Self>) {
         self.notice = None;
         let receiver = self.backend.open(&file);
         let found = self.active_showing_results();
@@ -497,9 +838,21 @@ impl Main {
         if self.results_stale(self.active_id()) {
             return;
         }
-        let entry = self.ws.pane().listing.cursor_entry();
-        if let Some(location) = entry.and_then(|e| self.folder_location(self.active_id(), e)) {
+        if let Some(entry) = self.ws.pane().listing.cursor_entry().cloned() {
+            self.entry_to_new_tab(&entry, cx);
+        }
+    }
+
+    /// Ctrl+Enter、中鍵：資料夾（含指向資料夾的捷徑）開到新分頁。
+    pub(crate) fn entry_to_new_tab(&mut self, entry: &Entry, cx: &mut Context<Self>) {
+        if let Some(location) = self.folder_location(self.active_id(), entry) {
             self.open_in_new_tab(location, cx);
+        } else if entry.kind == EntryKind::File
+            && entry.remote.is_none()
+            && !site::is_key(&entry.location)
+            && is_shortcut(&entry.location)
+        {
+            self.open_shortcut(entry.location.clone(), true, cx);
         }
     }
 

@@ -21,9 +21,17 @@ impl Main {
             .map(|p| p.kind)
     }
 
-    /// 退得掉的光碟機（掛載的 ISO）。
+    /// 可以「退出」的：掛載的 ISO、USB 裝置與記憶卡。
     pub(crate) fn ejectable(&self, path: &Path) -> bool {
-        self.place_of(path) == Some(PlaceKind::Disc)
+        matches!(
+            self.place_of(path),
+            Some(PlaceKind::Disc | PlaceKind::Removable)
+        )
+    }
+
+    /// 不是 USB 裝置的就是光碟那一邊（也可能是掛著的 ISO 檔本身）。
+    pub(crate) fn disc_place(&self, path: &Path) -> bool {
+        self.place_of(path) != Some(PlaceKind::Removable)
     }
 
     /// 網路磁碟，或連著的共用。
@@ -47,12 +55,22 @@ impl Main {
             Side::Place(Location::Folder(path)) => self.place_of(path),
             _ => None,
         };
+        if let Side::Tab(index) = side {
+            let count = self.ws.tabs().len();
+            return match command {
+                MenuCommand::DuplicateTab | MenuCommand::CloseTab => true,
+                MenuCommand::CloseOtherTabs => count > 1,
+                MenuCommand::CloseTabsRight => index + 1 < count,
+                _ => false,
+            };
+        }
         match command {
             MenuCommand::Open | MenuCommand::NewTab => true,
             MenuCommand::Manual | MenuCommand::WhatsNew | MenuCommand::About => true,
             MenuCommand::Disconnect => kind == Some(PlaceKind::Network),
             MenuCommand::Archive(ArchiveItem::Eject) => {
-                self.discs.is_some() && kind == Some(PlaceKind::Disc)
+                kind == Some(PlaceKind::Removable)
+                    || self.discs.is_some() && kind == Some(PlaceKind::Disc)
             }
             _ => false,
         }
@@ -104,6 +122,16 @@ impl Main {
         cx: &mut Context<Self>,
     ) {
         match (command, side) {
+            (MenuCommand::DuplicateTab, Side::Tab(index)) => {
+                self.duplicate_tab(index, window, cx);
+            }
+            (MenuCommand::CloseTab, Side::Tab(index)) => self.close_tab(index, window, cx),
+            (MenuCommand::CloseOtherTabs, Side::Tab(index)) => {
+                self.close_other_tabs(index, window, cx);
+            }
+            (MenuCommand::CloseTabsRight, Side::Tab(index)) => {
+                self.close_tabs_right(index, window, cx);
+            }
             (MenuCommand::Manual, Side::Help) => self.open_manual(cx),
             (MenuCommand::WhatsNew, Side::Help) => self.open_whats_new(cx),
             (MenuCommand::About, Side::Help) => self.show_about(window, cx),
@@ -149,6 +177,77 @@ impl Main {
         self.show_dialog(Dialog::Disconnect(ask), window, cx);
     }
 
+    /// 退出 USB 裝置或記憶卡：先把停在上面的分頁移走；有程式在用就說明、放回去。
+    pub(crate) fn eject_drive(
+        &mut self,
+        root: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.closing_started() {
+            return;
+        }
+        // 同一顆磁碟上的其他代號會一起消失。
+        let group = self.backend.drive_group(&root);
+        cx.spawn_in(window, async move |this, cx| {
+            let found = group.recv().await.ok().and_then(Result::ok);
+            let group = found
+                .filter(|group| !group.is_empty())
+                .unwrap_or_else(|| vec![root.clone()]);
+            let _ = this.update_in(cx, |main, window, cx| {
+                main.eject_group(root, group, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn eject_group(
+        &mut self,
+        root: PathBuf,
+        group: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.closing_started() {
+            return;
+        }
+        let name = self.place_name(&root);
+        let jobs: usize = group.iter().map(|root| self.jobs_using(root)).sum();
+        if jobs > 0 {
+            let why = format!("還有 {jobs} 個工作在用「{name}」，做完再退出。");
+            return self.say(why, cx);
+        }
+        let mut left = Vec::new();
+        for root in &group {
+            left.extend(self.leave_drive(root, window, cx));
+        }
+        let drives = group.iter().fold(0, |bits, root| bits | drive_bit(root));
+        self.say("正在退出…", cx);
+        let reply = self.backend.eject_drive(&root);
+        cx.spawn_in(window, async move |this, cx| {
+            let result = reply.recv().await;
+            let _ = this.update_in(cx, |main, window, cx| {
+                match result {
+                    Ok(Ok(())) => {
+                        main.say(format!("已退出「{name}」，可以拔掉了。"), cx);
+                        main.drives_changed(drives, cx);
+                    }
+                    failure => {
+                        main.return_panes(left, window, cx);
+                        main.reload_all(cx);
+                        let why = match failure {
+                            Ok(Err(error)) => error_text(&error),
+                            _ => "沒有回應。".to_owned(),
+                        };
+                        main.say(format!("沒有退出「{name}」：{why}"), cx);
+                    }
+                }
+                main.save_soon(cx);
+            });
+        })
+        .detach();
+    }
+
     /// FM 自己還沒做完、來源或目的在這裡的工作：檔案動作、傳輸、下載、AI 的遠端傳輸。
     #[doc(hidden)]
     pub fn jobs_using(&self, root: &Path) -> usize {
@@ -164,7 +263,9 @@ impl Main {
     ) -> usize {
         let inside = |path: &PathBuf| in_place(path, root, target);
         let files = self.pending_requests().filter(|request| match request {
-            Request::CreateFolder { parent, .. } => inside(parent),
+            Request::CreateFolder { parent, .. } | Request::CreateFile { parent, .. } => {
+                inside(parent)
+            }
             Request::Rename { item, .. } => inside(&item.path),
             Request::RenameMany { items, .. } | Request::Recycle { items } => {
                 items.iter().any(|t| inside(&t.path))
@@ -213,7 +314,6 @@ impl Main {
             return;
         }
         let name = self.place_name(&root);
-        let active = self.ws.pane().id;
         let left = self.leave_drive(&root, window, cx);
         self.say("正在中斷…", cx);
         let reply = self.backend.disconnect(&root, force);
@@ -227,7 +327,7 @@ impl Main {
                         main.drives_changed(drive_bit(&root), cx);
                     }
                     failure => {
-                        main.return_panes(Some(active), left, window, cx);
+                        main.return_panes(left, window, cx);
                         main.reload_all(cx);
                         match failure {
                             Ok(Err(error)) if error.kind == ErrorKind::InUse && !force => {

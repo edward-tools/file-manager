@@ -3,10 +3,12 @@
 use std::fs::File;
 use std::io;
 use std::os::windows::fs::FileExt;
+use std::path::Path;
 
 use fm_core::download::ItemState;
 use sha2::{Digest, Sha256};
 
+use super::probe::page_stem;
 use super::transfer::Ended;
 use super::{Job, Open, Stop, failed};
 use crate::disk;
@@ -30,6 +32,8 @@ pub(super) fn run(job: &mut Job, open: Open, ended: Ended) -> Result<(), Stop> {
     if job.volume.streams {
         mark(job)?;
     }
+    // 全部寫滿了，稀疏的記號拿掉；拿不掉也只是屬性不同。
+    let _ = disk::set_sparse(&open.temp, false);
     publish(job, &open.temp)?;
     let _ = disk::delete(open.progress);
     job.record.files = None;
@@ -114,13 +118,73 @@ fn mark(job: &Job) -> Result<(), Stop> {
         .map_err(|_| Stop::Failed("沒辦法標記「來自網際網路」，沒有改成正式檔名。".into()))
 }
 
+fn looks_like_html(file: &File) -> bool {
+    let mut head = [0; 512];
+    let read = file.seek_read(&mut head, 0).unwrap_or(0);
+    is_html(&head[..read])
+}
+
+fn is_html(head: &[u8]) -> bool {
+    // UTF-16（有 BOM）的網頁：標籤都是 ASCII，轉成位元組再看。
+    let narrow = |little: bool| -> Vec<u8> {
+        head[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| {
+                let unit = match little {
+                    true => u16::from_le_bytes(*pair),
+                    false => u16::from_be_bytes(*pair),
+                };
+                u8::try_from(unit).unwrap_or(b'?')
+            })
+            .collect()
+    };
+    let text = match head {
+        [0xff, 0xfe, ..] => narrow(true),
+        [0xfe, 0xff, ..] => narrow(false),
+        _ => head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head).to_vec(),
+    };
+    let text = text.trim_ascii_start().to_ascii_lowercase();
+    // 標籤名稱後面要接空白、`>` 或 `/`，`<pkg>` 之類的不算 `<p>`。
+    let opens = |text: &[u8], tag: &str| {
+        text.strip_prefix(tag.as_bytes()).is_some_and(|rest| {
+            rest.first()
+                .is_none_or(|&c| c.is_ascii_whitespace() || c == b'>' || c == b'/')
+        })
+    };
+    let doctype = text.strip_prefix(b"<!doctype").is_some_and(|rest| {
+        rest.first().is_some_and(u8::is_ascii_whitespace) && opens(rest.trim_ascii_start(), "html")
+    });
+    let tags = [
+        "<html", "<head", "<body", "<meta", "<title", "<script", "<form", "<div", "<h1", "<h2",
+        "<h3", "<h4", "<h5", "<h6", "<p", "<center", "<table", "<style", "<link",
+    ];
+    doctype
+        || text.starts_with(b"<!--")
+        || tags.iter().any(|tag| opens(&text, tag))
+        || text.starts_with(b"<?xml") && text.windows(5).any(|w| w == b"<html")
+}
+
+/// `report.xlsx` → `report.html`。
+fn as_page(file: &str) -> String {
+    let stem = Path::new(file).file_stem().and_then(|s| s.to_str());
+    let page = format!("{}.html", stem.unwrap_or(file));
+    name::clean(&page).unwrap_or(page)
+}
+
 /// 正式檔名這時才決定；同名就加編號，絕不覆蓋。
 fn publish(job: &mut Job, temp: &File) -> Result<(), Stop> {
-    let wanted = job
+    let mut wanted = job
         .record
         .files
         .as_ref()
         .map_or_else(|| job.record.name.clone(), |f| f.name.clone());
+    // 使用者答應照樣存的網頁，名稱要看得出是網頁。有的伺服器把 zip 標成網頁，
+    // 所以看內容開頭真的像網頁才改。
+    if job.record.web_ok && page_stem(&wanted).is_none() && looks_like_html(temp) {
+        wanted = as_page(&wanted);
+    }
     for n in 0..1000 {
         let candidate = name::numbered(&wanted, n);
         if !name::is_single_component(&candidate) {
@@ -140,4 +204,47 @@ fn publish(job: &mut Job, temp: &File) -> Result<(), Stop> {
         }
     }
     Err(Stop::Failed("找不到可以用的檔名。".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_html;
+
+    #[test]
+    fn what_counts_as_a_web_page() {
+        let wide: Vec<u8> = "\u{feff}<!DOCTYPE html>"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let big: Vec<u8> = "\u{feff}<html>"
+            .encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .collect();
+        for page in [
+            &wide[..],
+            &big,
+            b"<!DOCTYPE   html>",
+            b"<!doctype\r\nHTML PUBLIC",
+            b"  <FORM action=/login>",
+            b"<div class=x>",
+            b"<h3>Sign in</h3>",
+            b"<p>moved</p>",
+            b"<center>",
+            b"<table>",
+            b"<style>",
+            b"<link rel=icon>",
+        ] {
+            assert!(is_html(page), "{:?}", String::from_utf8_lossy(page));
+        }
+        for other in [
+            &b"PK\x03\x04"[..],
+            b"<pkg>",
+            b"<!doctype svg>",
+            b"<h7>",
+            b"\xff\xfe",
+            b"",
+        ] {
+            assert!(!is_html(other), "{other:?}");
+        }
+    }
 }

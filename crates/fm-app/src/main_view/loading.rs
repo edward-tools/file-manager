@@ -1,5 +1,6 @@
 //! 列目錄、監看、常用位置。
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use fm_core::api::{ErrorKind, FmError, ListEvent, Location, Receiver, WatchEvent};
@@ -9,11 +10,30 @@ use fm_core::path;
 use gpui_kit::*;
 
 use super::Main;
-use crate::theme::row_height;
+use super::actions::short;
 
 /// 後面還有批次時，隔一下再處理，避免每批都重排重畫。
 const DRAIN_PAUSE: Duration = Duration::from_millis(30);
+/// 資料夾一直在變（下載中、記錄檔、編譯輸出）時，列完之後隔多久才再列一次。
+const BUSY_GAP: Duration = Duration::from_secs(1);
 const LOST_NOTICE: &str = "這個資料夾已經看不到了，停止自動更新。";
+
+/// 列得出來之後要做什麼。
+pub(crate) enum Arrive {
+    /// 網址列打的路徑。
+    Address,
+    /// 捷徑指向的資料夾；`link` 是捷徑檔，目標不在時拿它追一次，追過就是 `None`。
+    Shortcut {
+        new_tab: bool,
+        link: Option<PathBuf>,
+        /// 按下捷徑時的分頁與導覽次數。
+        from: (u64, u64),
+    },
+}
+
+pub(crate) fn gone_text(place: &str) -> String {
+    format!("捷徑指向的資料夾找不到了：{place}")
+}
 
 fn lost() -> ListEvent {
     ListEvent::Failed(FmError {
@@ -143,13 +163,11 @@ impl Main {
         };
         // 重新列出會整批換掉，先記住畫面最上面那一項。
         let per_row = ui.per_row.max(1);
-        let item_height = match pane.view {
-            fm_core::pane::ViewMode::Details | fm_core::pane::ViewMode::Compact => {
-                row_height(pane.view)
-            }
-            fm_core::pane::ViewMode::Thumbnails => crate::ui::cell_height(pane.thumb.pixels()),
-        };
-        let offset = -f32::from(ui.scroll.0.borrow().base_handle.offset().y);
+        let now = cx.background_executor().now();
+        let view = pane.view;
+        let (item_height, _, offset) = super::actions::scroll_extent(view, pane.thumb, ui);
+        // 最上面那一列只露出一半的話，重列完也維持一半。
+        let shown_part = offset % item_height;
         let top = (offset > 0.0)
             .then(|| (offset / item_height) as usize * per_row)
             .and_then(|row| pane.listing.entry(row))
@@ -162,14 +180,19 @@ impl Main {
             && had_rows
             && let Some(row) = top.and_then(|name| pane.listing.row_of_name(&name))
         {
-            ui.scroll
-                .scroll_to_item_strict(row / per_row, ScrollStrategy::Top);
+            let handle = ui.scroll.0.borrow().base_handle.clone();
+            let at = (row / per_row) as f32 * item_height + shown_part;
+            let offset = handle.offset();
+            handle.set_offset(if view == fm_core::pane::ViewMode::List {
+                point(px(-at), offset.y)
+            } else {
+                point(offset.x, px(-at))
+            });
         }
         if let Some(row) = applied.revealed
             && !std::mem::take(&mut ui.keep_scroll)
         {
-            ui.scroll
-                .scroll_to_item(row / per_row, ScrollStrategy::Center);
+            super::actions::reveal(view, ui, row, ScrollStrategy::Center);
         }
         if applied.finished {
             // 失敗的話清單上已經寫了原因，不再自動重列，也不再多講一句。
@@ -177,15 +200,21 @@ impl Main {
             if std::mem::take(&mut ui.lost_pending) && done && active {
                 self.notice = Some(LOST_NOTICE.into());
             }
-            if std::mem::take(&mut ui.reload_again) && done {
+            // 重列的間隔從列完起算。
+            if std::mem::take(&mut ui.paced_load) {
+                ui.watched_at = Some(now);
+            }
+            // 這一次讀失敗，途中收到的變更照樣要再列；資料夾已經不見的就不用了。
+            if std::mem::take(&mut ui.reload_again) && (done || !ui.watch_lost) {
                 if visible {
                     let this = cx.entity();
-                    cx.defer(move |cx| this.update(cx, |main, cx| main.start_load(id, true, cx)));
+                    cx.defer(move |cx| this.update(cx, |main, cx| main.reload_paced(id, cx)));
                 } else {
                     ui.stale = true;
                 }
             }
         }
+        self.find_again(id, applied.finished);
         if applied.finished {
             self.fill_sizes(id);
             self.check_jump(id);
@@ -248,6 +277,9 @@ impl Main {
             return;
         };
         ui.watch_lost |= lost;
+        if lost {
+            ui.later = None;
+        }
         // 背景分頁只記下來，切回來才重列。
         if !visible {
             ui.stale = true;
@@ -262,9 +294,63 @@ impl Main {
             }
             cx.notify();
         }
-        if pane.is_loading() {
+        if lost {
+            self.reload_changed(id, cx);
+        } else {
+            self.reload_paced(id, cx);
+        }
+    }
+
+    /// 偶爾變一下馬上重列；連續一直變的話改成列完隔 `BUSY_GAP` 再列，最後一次變化不會漏掉。
+    fn reload_paced(&mut self, id: u64, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        // 看不到或正在列的先記著，列完再回到這裡。
+        if !self.is_visible(id) || self.ws.pane_by_id(id).is_some_and(|p| p.is_loading()) {
+            return self.reload_changed(id, cx);
+        }
+        let Some(ui) = self.panes.get_mut(&id) else {
+            return;
+        };
+        // 已經排好下一次了。
+        if ui.later.is_some() {
+            return;
+        }
+        let since = ui.watched_at.map(|at| now.saturating_duration_since(at));
+        ui.streak = match since {
+            Some(since) if since < BUSY_GAP => ui.streak.saturating_add(1),
+            _ => 0,
+        };
+        match since {
+            // 改名、存檔這種連續兩三下的不算忙。
+            Some(since) if ui.streak >= 2 => {
+                let timer = cx.background_executor().timer(BUSY_GAP - since);
+                ui.later = Some(cx.spawn(async move |this, cx| {
+                    timer.await;
+                    let _ = this.update(cx, |main, cx| {
+                        if let Some(ui) = main.panes.get_mut(&id) {
+                            ui.later = None;
+                        }
+                        main.reload_changed(id, cx);
+                    });
+                }));
+            }
+            _ => self.reload_changed(id, cx),
+        }
+    }
+
+    /// 資料夾變了要重列：看不到就先記著，正在列就列完再一次。
+    fn reload_changed(&mut self, id: u64, cx: &mut Context<Self>) {
+        let visible = self.is_visible(id);
+        let loading = self.ws.pane_by_id(id).is_some_and(|p| p.is_loading());
+        let Some(ui) = self.panes.get_mut(&id) else {
+            return;
+        };
+        if !visible {
+            ui.stale = true;
+        } else if loading {
             ui.reload_again = true;
         } else {
+            ui.paced_load = true;
             self.start_load(id, true, cx);
         }
     }
@@ -301,6 +387,33 @@ impl Main {
             self.reload(id, cx);
             return;
         }
+        self.probe_location(location, Arrive::Address, window, cx);
+    }
+
+    /// 從捷徑走到資料夾：跟網址列一樣先確認開得了，離線的 NAS 只顯示「等待回應」。
+    pub(crate) fn go_shortcut(
+        &mut self,
+        folder: PathBuf,
+        arrive: Arrive,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = folder.to_string_lossy();
+        // `\\伺服器` 這種要當成伺服器列共用資料夾。
+        let location =
+            path::parse(&text, |_| None).unwrap_or_else(|_| Location::Folder(folder.clone()));
+        self.probe_location(location, arrive, window, cx);
+    }
+
+    /// 先列列看，有結果才換過去。
+    fn probe_location(
+        &mut self,
+        location: Location,
+        arrive: Arrive,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self.active_id();
         let receiver = self.backend.list(&location);
         let waiting = SharedString::from(format!("等待回應：{}", path::text_of(&location)));
         let task = cx.spawn_in(window, async move |this, cx| {
@@ -325,7 +438,7 @@ impl Main {
                     main.notice = None;
                     cx.notify();
                 }
-                main.finish_probe(id, location, receiver, first, window, cx);
+                main.finish_probe((id, arrive), location, receiver, first, window, cx);
             });
         });
         if let Some(ui) = self.panes.get_mut(&id) {
@@ -336,30 +449,56 @@ impl Main {
 
     fn finish_probe(
         &mut self,
-        id: u64,
+        (id, arrive): (u64, Arrive),
         location: Location,
         receiver: Receiver<ListEvent>,
         first: ListEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let ListEvent::Failed(error) = &first
-            && matches!(
-                error.kind,
-                ErrorKind::NotFound | ErrorKind::Unsupported | ErrorKind::Other
-            )
+        // 捷徑的結果：使用者已經切走或去了別的地方就整個不要。
+        if let Arrive::Shortcut { from, .. } = &arrive
+            && *from != self.here()
         {
+            return;
+        }
+        let new_tab = matches!(arrive, Arrive::Shortcut { new_tab: true, .. });
+        // 開新分頁的捷徑：任何失敗都在原地說明，不開出打不開的分頁。
+        if let ListEvent::Failed(error) = &first
+            && (new_tab
+                || matches!(
+                    error.kind,
+                    ErrorKind::NotFound | ErrorKind::Unsupported | ErrorKind::Other
+                ))
+        {
+            let place = path::text_of(&location);
+            let gone =
+                matches!(arrive, Arrive::Shortcut { .. }) && error.kind == ErrorKind::NotFound;
+            // 目標不在原位：先追一次。
+            if gone
+                && let Arrive::Shortcut {
+                    new_tab,
+                    link: Some(link),
+                    from,
+                } = arrive
+            {
+                return self.find_moved(link, place, new_tab, from, cx);
+            }
             self.notice = Some(
-                format!(
-                    "開不了「{}」：{}",
-                    path::text_of(&location),
-                    error_text(error)
-                )
+                match gone {
+                    true => gone_text(&place),
+                    false => format!("開不了「{}」：{}", short(&place), error_text(error)),
+                }
                 .into(),
             );
             cx.notify();
             return;
         }
+        if new_tab {
+            return self.open_in_new_tab(location, cx);
+        }
+        self.want(&location);
+        self.jump = None;
         self.leave_search(id, cx);
         let Some(pane) = self.ws.pane_by_id_mut(id) else {
             return;

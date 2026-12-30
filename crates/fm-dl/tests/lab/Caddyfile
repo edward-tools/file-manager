@@ -1,0 +1,51 @@
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+}
+
+http://:8080 {
+	root * /data
+
+	redir /r/301 "/中文資料夾/中文檔案.bin" 301
+	redir /r/302 "/%E4%B8%AD%E6%96%87%E8%B3%87%E6%96%99%E5%A4%BE/%E4%B8%AD%E6%96%87%E6%AA%94%E6%A1%88.bin" 302
+	redir /r/307 "/中文資料夾/中文 檔案 (1).bin" 307
+
+	# 同時超過 4 個要求就不轉（503），改成 403 回給下載的人。
+	handle /limit/* {
+		uri strip_prefix /limit
+		reverse_proxy 127.0.0.1:8081 {
+			unhealthy_request_count 4
+		}
+	}
+	handle_errors {
+		respond 403
+	}
+
+	handle /cd/utf8 {
+		header Content-Disposition "attachment; filename=\"報表 中文.bin\""
+		rewrite * /small.bin
+		file_server
+	}
+	handle /cd/star {
+		header Content-Disposition "attachment; filename=\"fallback.bin\"; filename*=UTF-8''%E5%A0%B1%E8%A1%A8.bin"
+		rewrite * /small.bin
+		file_server
+	}
+	handle {
+		file_server
+	}
+}
+
+# 上面 /limit/ 轉過來的。
+http://127.0.0.1:8081 {
+	root * /data
+	file_server
+}
+
+# 自簽憑證（Caddy 自己的內部 CA，這台電腦不信任它）。
+https://localhost:8443 {
+	tls internal
+	root * /data
+	file_server
+}

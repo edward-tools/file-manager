@@ -393,6 +393,7 @@ impl Main {
 
     /// 畫面畫到最後：接滑鼠事件、框出要放的地方、換游標。
     pub(crate) fn paint_drag(&mut self, accent: Hsla, window: &mut Window, cx: &mut Context<Self>) {
+        self.paint_tab_drag(window, cx);
         let Some(drag) = &self.drag else {
             return;
         };
@@ -491,10 +492,20 @@ impl Main {
                 continue;
             };
             let area = ui.area;
-            if at.x < area.left() || at.x > area.right() {
+            let sideways = pane.view == fm_core::pane::ViewMode::List;
+            let outside = if sideways {
+                at.y < area.top() || at.y > area.bottom()
+            } else {
+                at.x < area.left() || at.x > area.right()
+            };
+            if outside {
                 continue;
             }
-            let (above, below) = (at.y - area.top(), area.bottom() - at.y);
+            let (above, below) = if sideways {
+                (at.x - area.left(), area.right() - at.x)
+            } else {
+                (at.y - area.top(), area.bottom() - at.y)
+            };
             let step = if above >= px(-EDGE) && above < px(EDGE) {
                 px(SCROLL_STEP)
             } else if below >= px(-EDGE) && below < px(EDGE) {
@@ -504,9 +515,14 @@ impl Main {
             };
             let handle = ui.scroll.0.borrow().base_handle.clone();
             let mut offset = handle.offset();
-            let next = (offset.y + step).min(px(0.)).max(-handle.max_offset().y);
-            if next != offset.y {
-                offset.y = next;
+            let (now, limit) = if sideways {
+                (&mut offset.x, handle.max_offset().x)
+            } else {
+                (&mut offset.y, handle.max_offset().y)
+            };
+            let next = (*now + step).min(px(0.)).max(-limit);
+            if next != *now {
+                *now = next;
                 handle.set_offset(offset);
                 cx.notify();
             }

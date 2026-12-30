@@ -1,4 +1,5 @@
-//! 接著傳需要記得的事：半檔對應的來源大小與時間、資料夾或「保留兩者」實際用的名稱。
+//! 接著傳需要記得的事：半檔對應的來源大小與時間、資料夾或「保留兩者」實際用的名稱
+//! （頂層的項目，以及併資料夾時裡面的）。
 //! 存在狀態資料夾的 `net-resume.json`，只有名稱、路徑與大小，沒有任何帳密。
 //!
 //! 好幾個視窗（各自的 `fm-net.exe`）共用這個檔：改的時候「鎖住 → 重讀 → 改一筆 → 換檔」。
@@ -52,6 +53,16 @@ pub fn key(parts: &[&str]) -> String {
     parts.join("\u{1}")
 }
 
+/// 頂層一項裡「兩個都留」寫出的名稱，都放在這個開頭底下。
+pub fn copies_of(site: &str, direction: &str, into: &str, top: &str) -> String {
+    key(&["copy", site, direction, into, top, ""])
+}
+
+/// `source` 傳進 `folder` 時實際用的名稱。
+pub fn copy_key(copies: &str, source: &str, folder: &str) -> String {
+    format!("{copies}{}", key(&[source, folder]))
+}
+
 /// 短雜湊：放進半檔名，來源換版本、連到別台主機、換目的地都會是不同的名稱。
 pub fn tag(parts: &[&str]) -> String {
     Sha256::digest(key(parts))
@@ -95,8 +106,16 @@ impl Resume {
     }
 
     pub fn put(&self, key: String, record: Record) {
+        self.put_all(vec![(key, record)]);
+    }
+
+    /// 一次寫好幾筆：只換一次檔。
+    pub fn put_all(&self, new: Vec<(String, Record)>) {
+        if new.is_empty() {
+            return;
+        }
         self.change(|records| {
-            records.insert(key, record);
+            records.extend(new);
             while records.len() > MOST {
                 records.pop_first();
             }
@@ -108,6 +127,14 @@ impl Resume {
         if self.get(key).is_some() {
             self.change(|records| records.remove(key).is_some());
         }
+    }
+
+    pub fn remove_prefix(&self, prefix: &str) {
+        self.change(|records| {
+            let before = records.len();
+            records.retain(|key, _| !key.starts_with(prefix));
+            records.len() != before
+        });
     }
 
     /// 寫不進去只是下次不能接著傳，不算錯。

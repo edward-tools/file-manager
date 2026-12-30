@@ -24,6 +24,8 @@ pub struct Rename {
     epoch: u64,
     /// 已經送出去，等結果。
     pub busy: bool,
+    /// 送出去的那一件工作；別的改名回來的結果不動這個框。
+    sent: Option<u64>,
     pub error: Option<SharedString>,
     /// 上一次送出的文字；失敗後沒改字就點別處，不再送一次。
     tried: Option<String>,
@@ -37,6 +39,15 @@ pub(crate) struct NewFolder {
     pub(crate) location: Location,
     pub(crate) epoch: u64,
     pub(crate) path: PathBuf,
+}
+
+impl Rename {
+    /// 框裡現在的字一送出就會先問「改副檔名？」。
+    pub(crate) fn will_ask(&self, text: &str) -> bool {
+        !self.busy
+            && self.error.is_none()
+            && fileops::changes_extension(&self.original, text, self.folder)
+    }
 }
 
 impl Main {
@@ -118,9 +129,8 @@ impl Main {
         let epoch = listing.epoch();
         let original = entry.name.to_string_lossy().into_owned();
         let selected = 0..fileops::stem_len(&original, folder);
-        if let Some(ui) = self.panes.get(&pane) {
-            ui.scroll
-                .scroll_to_item(row / ui.per_row.max(1), ScrollStrategy::Nearest);
+        if let (Some(ui), Some(state)) = (self.panes.get(&pane), self.ws.pane_by_id(pane)) {
+            super::actions::reveal(state.view, ui, row, ScrollStrategy::Nearest);
         }
         self.files.rename = Some(Rename {
             pane,
@@ -129,6 +139,7 @@ impl Main {
             folder,
             epoch,
             busy: false,
+            sent: None,
             error: None,
             tried: None,
         });
@@ -209,7 +220,41 @@ impl Main {
         let name = fileops::as_name(&text);
         let mut op = self.new_op(pane, Request::Rename { item, name });
         op.epoch = epoch;
+        if let Some(rename) = &mut self.files.rename {
+            rename.sent = Some(op.key);
+        }
         self.submit(op, window, cx);
+    }
+
+    /// 改名框現在等的是不是 `key` 這件工作。
+    pub(crate) fn renaming_is(&self, key: u64) -> bool {
+        self.files
+            .rename
+            .as_ref()
+            .is_some_and(|r| r.busy && r.sent == Some(key))
+    }
+
+    /// 改名框那一格看不到了（換分頁、關雙欄）：照「點別處」送出；
+    /// 送不出去、還閒著的框收掉，免得把別頁的拖放鎖住。
+    pub(crate) fn leave_hidden_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let visible = self.ws.tab().visible();
+        let hidden = |pane: u64| !visible.iter().any(|p| p.id == pane);
+        if !self
+            .files
+            .rename
+            .as_ref()
+            .is_some_and(|r| !r.busy && hidden(r.pane))
+        {
+            return;
+        }
+        self.files.rename_next = None;
+        self.commit_rename(true, window, cx);
+        // 正在問「改副檔名？」的留著，回答完自己會收。
+        if !matches!(self.files.dialog, Some(Dialog::Extension))
+            && self.files.rename.as_ref().is_some_and(|r| !r.busy)
+        {
+            self.files.rename = None;
+        }
     }
 
     /// 「改了副檔名」的回答。否：回到框裡，打的字還在。
@@ -242,8 +287,7 @@ impl Main {
             && let Some(row) = pane.listing.row_of_path(&rename.target.path)
             && let Some(ui) = self.panes.get(&rename.pane)
         {
-            ui.scroll
-                .scroll_to_item(row / ui.per_row.max(1), ScrollStrategy::Nearest);
+            super::actions::reveal(pane.view, ui, row, ScrollStrategy::Nearest);
         }
         self.rename_input
             .update(cx, |input, cx| input.focus(window, cx));
@@ -265,7 +309,45 @@ impl Main {
     pub fn cancel_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.files.rename.as_ref().is_some_and(|r| !r.busy) {
             self.files.rename = None;
+            self.files.rename_next = None;
             self.focus_pane(window, cx);
+        }
+    }
+
+    /// 改名時按 Tab（`step` 是 1）或 Shift+Tab（-1）：改好這一個，接著改下一個。
+    pub fn rename_step(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rename) = self.files.rename.as_ref().filter(|r| !r.busy) else {
+            return;
+        };
+        let pane = rename.pane;
+        let next = self.ws.pane_by_id(pane).and_then(|p| {
+            let row = p.listing.row_of_path(&rename.target.path)?;
+            let entry = p.listing.entry(row.checked_add_signed(step)?)?;
+            Some(Target {
+                path: entry.location.clone(),
+                id: entry.id,
+            })
+        });
+        self.files.rename_next = next.map(|target| (pane, target));
+        self.commit_rename(false, window, cx);
+        // 名稱沒改：直接換下一個。
+        if self.files.rename.is_none() {
+            self.start_next_rename(window, cx);
+        }
+    }
+
+    fn start_next_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((pane, target)) = self.files.rename_next.take() else {
+            return;
+        };
+        if self.active_id() != pane {
+            return;
+        }
+        let listing = &mut self.ws.pane_mut().listing;
+        if let Some(row) = listing.row_of_path(&target.path) {
+            listing.click(row);
+            self.sync_preview(cx);
+            self.begin_rename(pane, target, window, cx);
         }
     }
 
@@ -298,7 +380,7 @@ impl Main {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !op.is_rename() || self.files.rename.as_ref().is_none_or(|r| !r.busy) {
+        if !op.is_rename() || !self.renaming_is(op.key) {
             return;
         }
         let focused = self
@@ -312,11 +394,17 @@ impl Main {
             && !line.uncertain
             && self.rename_failed(&line.text, cx)
         {
+            self.files.rename_next = None;
             return;
         }
         self.files.rename = None;
         if focused {
             self.focus_pane(window, cx);
+        }
+        if matches!(summary, Summary::Problems(_)) {
+            self.files.rename_next = None;
+        } else {
+            self.start_next_rename(window, cx);
         }
     }
 

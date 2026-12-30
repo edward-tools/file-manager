@@ -41,6 +41,10 @@ enum Step {
         parent: PathBuf,
         name: String,
     },
+    NewFile {
+        parent: PathBuf,
+        name: String,
+    },
     /// `copy`：複製；否則搬移或改名。
     Put {
         from: Target,
@@ -283,6 +287,17 @@ impl Shared {
         match request {
             Request::CreateFolder { parent, name } => {
                 self.draft_folder(&mut draft, parent, name)?
+            }
+            Request::CreateFile { parent, name, .. } => {
+                let name = name.to_string_lossy().into_owned();
+                if self.names_in(parent).contains(&name.to_lowercase()) {
+                    return Err(error(ErrorKind::Exists, "已經有同名的項目。"));
+                }
+                let step = Step::NewFile {
+                    parent: parent.clone(),
+                    name: name.clone(),
+                };
+                draft.add(&parent.join(&name), step);
             }
             Request::Rename { item, name } => self.draft_rename(&mut draft, item, name)?,
             Request::RenameMany { items, names } => self.draft_many(&mut draft, items, names)?,
@@ -790,6 +805,20 @@ impl Shared {
                 };
                 Ok((Some(path), vec![revert]))
             }
+            Step::NewFile { parent, name } => {
+                let mut entry = new_folder(parent, name, self.world.next_id());
+                entry.kind = EntryKind::File;
+                entry.size = Some(0);
+                entry.type_name = "文字文件".into();
+                let children = Vec::new();
+                let path = self.world.put(parent, Tree { entry, children }, name);
+                let target = self.target(&path);
+                let revert = Revert::Discard {
+                    path: target,
+                    empty: false,
+                };
+                Ok((Some(path), vec![revert]))
+            }
             Step::Put {
                 from,
                 into,
@@ -1243,6 +1272,7 @@ fn undo_label(request: &Request) -> String {
     let count = |n: usize| format!(" {n} 個項目");
     match request {
         Request::CreateFolder { .. } => "新增資料夾".into(),
+        Request::CreateFile { .. } => "新增檔案".into(),
         Request::Rename { .. } => "改名".into(),
         Request::RenameMany { items, .. } => format!("批次改名{}", count(items.len())),
         Request::Copy { items, .. } => format!("複製{}", count(items.len())),

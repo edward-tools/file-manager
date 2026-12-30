@@ -115,8 +115,10 @@ fn request_path(tail: &str) -> String {
     out
 }
 
+/// 解出來照 UTF-8、Big5 認字；都不是就一個位元組一個字。
 pub fn percent_decode(text: &str) -> String {
-    String::from_utf8_lossy(&percent_bytes(text)).into_owned()
+    let bytes = percent_bytes(text);
+    crate::name::decode(&bytes).unwrap_or_else(|| bytes.iter().copied().map(char::from).collect())
 }
 
 pub fn percent_bytes(text: &str) -> Vec<u8> {

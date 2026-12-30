@@ -476,6 +476,7 @@ fn restored_tabs_wait_and_disconnect_says_why(cx: &mut TestAppContext) {
         sort: Sort::default(),
         view: ViewMode::Details,
         thumb: ThumbSize::default(),
+        list: false,
     };
     settings.tabs = vec![SavedTab {
         panes: [pane.clone(), pane],
@@ -1433,4 +1434,13 @@ fn an_old_file_backup_left_behind_has_its_own_title(cx: &mut TestAppContext) {
             assert!(report.title.starts_with(title), "{}", report.title);
         });
     }
+}
+
+#[gpui_kit::test]
+fn typing_jumps_to_a_name_in_a_remote_folder(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.connect("a");
+    let last = net.app.names().pop().unwrap();
+    net.app.type_text(&last);
+    assert_eq!(super::type_ahead::at(&mut net.app), last);
 }

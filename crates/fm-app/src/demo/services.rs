@@ -172,7 +172,6 @@ fn samples() -> Vec<Item> {
     let mut single = sample("demo-2", "舊版工具.zip", ItemState::Paused, 90 << 20);
     single.plain = true;
     single.single = true;
-    single.note = Some("伺服器不支援分段，只能一條、不能續傳。".into());
     let changed = sample("demo-3", "每日資料.csv", ItemState::Changed, 3 << 20);
     let failed = sample(
         "demo-4",

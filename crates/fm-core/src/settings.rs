@@ -66,6 +66,9 @@ pub struct SavedPane {
     pub sort: Sort,
     pub view: ViewMode,
     pub thumb: ThumbSize,
+    /// 「清單」檢視另外記：舊版認不得新的 `view` 值，整份設定會讀不進去。
+    #[serde(default)]
+    pub list: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -107,6 +110,93 @@ pub struct WindowSize {
     pub width: f32,
     pub height: f32,
     pub maximized: bool,
+    /// 放在哪裡；舊版的設定檔沒有。
+    #[serde(default)]
+    pub at: Option<WindowAt>,
+}
+
+/// 視窗左上角（跟大小一樣是照那個螢幕的縮放比例算的），與它在哪個螢幕。
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowAt {
+    pub x: f32,
+    pub y: f32,
+    pub screen: u64,
+    /// 記的時候那個螢幕可用範圍（左、上、寬、高）：縮放或解析度改了照它換算。
+    #[serde(default)]
+    pub area: Option<[f32; 4]>,
+}
+
+/// 現在接著的一個螢幕可以放視窗的範圍（不含工作列）。
+#[derive(Clone, Copy, Debug)]
+pub struct Screen {
+    pub id: u64,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl WindowSize {
+    /// 照現在的螢幕決定放回哪裡：第幾個螢幕、調整過的大小與位置（位置一定在裡面）。
+    /// 原本那個螢幕還在就用它；不在了才看哪個螢幕蓋到那裡。
+    /// 沒記位置，或都沒有，回 `None`（放主螢幕中間，見 `centered`）。
+    pub fn placed(&self, screens: &[Screen]) -> Option<(usize, WindowSize)> {
+        let at = self.at?;
+        let same = screens.iter().position(|s| s.id == at.screen);
+        let index = same.or_else(|| {
+            let center = (at.x + self.width / 2., at.y + self.height / 2.);
+            screens.iter().position(|s| {
+                (s.x..s.x + s.width).contains(&center.0)
+                    && (s.y..s.y + s.height).contains(&center.1)
+            })
+        })?;
+        let s = screens[index];
+        let (mut x, mut y) = (at.x, at.y);
+        if same.is_some()
+            && let Some([left, top, width, height]) = at.area
+            && width > 0.
+            && height > 0.
+        {
+            x = s.x + (x - left) * (s.width / width);
+            y = s.y + (y - top) * (s.height / height);
+        }
+        let width = self.width.min(s.width);
+        let height = self.height.min(s.height);
+        // 中心留在螢幕裡、上緣不超出去，標題列才抓得到；半邊在外面是使用者自己擺的，照舊。
+        let x = x
+            .max(s.x - width / 2. + 1.)
+            .min(s.x + s.width - width / 2. - 1.);
+        let y = y.max(s.y).min(s.y + s.height - height / 2. - 1.);
+        let placed = WindowSize {
+            width,
+            height,
+            maximized: self.maximized,
+            at: Some(WindowAt {
+                x,
+                y,
+                screen: s.id,
+                area: Some([s.x, s.y, s.width, s.height]),
+            }),
+        };
+        Some((index, placed))
+    }
+
+    /// 放到這個螢幕中間：太大先縮到放得下，標題列一定在畫面裡。
+    pub fn centered(&self, s: &Screen) -> WindowSize {
+        let width = self.width.min(s.width);
+        let height = self.height.min(s.height);
+        WindowSize {
+            width,
+            height,
+            maximized: self.maximized,
+            at: Some(WindowAt {
+                x: s.x + (s.width - width) / 2.,
+                y: s.y + (s.height - height) / 2.,
+                screen: s.id,
+                area: Some([s.x, s.y, s.width, s.height]),
+            }),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -465,6 +555,7 @@ mod tests {
             sort: Sort::default(),
             view,
             thumb: ThumbSize::Medium,
+            list: false,
         };
         let settings = Settings {
             tabs: vec![SavedTab {
@@ -671,6 +762,85 @@ mod tests {
 
     fn folder(name: &str) -> SavedLocation {
         SavedLocation::Folder(name.into())
+    }
+
+    #[test]
+    fn the_window_goes_back_where_it_was_or_somewhere_visible() {
+        let screen = |id, x, width, height| Screen {
+            id,
+            x,
+            y: 0.,
+            width,
+            height,
+        };
+        let saved = |x, y, on| WindowSize {
+            width: 1000.,
+            height: 600.,
+            maximized: true,
+            at: Some(WindowAt {
+                x,
+                y,
+                screen: on,
+                area: None,
+            }),
+        };
+        let place = |w: WindowSize, screens: &[Screen]| {
+            w.placed(screens)
+                .map(|(i, p)| (i, p.at.unwrap().x, p.at.unwrap().y, p.width, p.height))
+        };
+        let two = [screen(1, 0., 1920., 1040.), screen(2, -1280., 1280., 720.)];
+        // 第二個螢幕（在左邊，座標是負的）。
+        assert_eq!(
+            place(saved(-1200., 50., 2), &two),
+            Some((1, -1200., 50., 1000., 600.))
+        );
+        // 拔掉第二個螢幕：主螢幕中間（由呼叫端決定）。
+        assert_eq!(place(saved(-1200., 50., 2), &two[..1]), None);
+        // 解析度變小：拉回裡面，上緣不超出去。
+        let small = [screen(1, 0., 800., 500.)];
+        assert_eq!(
+            place(saved(1500., -30., 1), &small),
+            Some((0, 399., 0., 800., 500.))
+        );
+        // 半邊在螢幕外是使用者自己擺的。
+        assert_eq!(
+            place(saved(1300., 100., 1), &two),
+            Some((0, 1300., 100., 1000., 600.))
+        );
+        // 縮放比例不同：兩個螢幕換算後重疊，認原本那一個。
+        let overlap = [screen(1, 0., 1920., 1040.), screen(2, 960., 1920., 1040.)];
+        assert_eq!(place(saved(700., 0., 2), &overlap).unwrap().0, 1);
+        // 右邊那個螢幕從 150% 改成 100%：座標的單位變了，照原本螢幕裡的比例換算。
+        let mut scaled = saved(1380., 100., 2);
+        scaled.at.as_mut().unwrap().area = Some([1280., 0., 1280., 680.]);
+        let now = [screen(1, 0., 1920., 1040.), screen(2, 1920., 1920., 1020.)];
+        assert_eq!(place(scaled, &now), Some((1, 2070., 150., 1000., 600.)));
+        // 比主螢幕大的視窗置中前先縮小，上緣在畫面裡。
+        let mut big = saved(0., 0., 9);
+        (big.width, big.height) = (3000., 2000.);
+        let at = big.centered(&two[0]);
+        assert_eq!(
+            (at.width, at.height, at.at.unwrap().x, at.at.unwrap().y),
+            (1920., 1040., 0., 0.)
+        );
+        // 沒記位置。
+        let mut old = saved(0., 0., 1);
+        old.at = None;
+        assert_eq!(old.placed(&two), None);
+    }
+
+    #[test]
+    fn a_settings_file_without_a_window_position_still_loads() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"window":{"width":900.0,"height":500.0,"maximized":true},"show_hidden":true}"#,
+        )
+        .unwrap();
+        let window = settings.window.unwrap();
+        assert_eq!(
+            (window.width, window.maximized, window.at),
+            (900., true, None)
+        );
+        assert!(settings.show_hidden);
     }
 
     #[test]

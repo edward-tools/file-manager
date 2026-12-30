@@ -2,6 +2,7 @@
 
 use std::io;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -9,7 +10,7 @@ use std::time::{Duration, Instant};
 use fm_core::download::{Connections, ItemState};
 
 use super::worker::{self, Context, Outcome, Shared, Whole};
-use super::{Job, Open, Stop, TICK, failed};
+use super::{Job, OFFLINE_TRIES, Open, Stop, TICK, failed};
 use crate::headers::Validator;
 use crate::net::Response;
 use crate::plan::{Plan, Range};
@@ -32,6 +33,8 @@ pub(super) struct Stream {
     pub done: Vec<Range>,
     /// 串流結束能不能確認是完整的（有大小或分塊結尾）。
     pub clean_end: bool,
+    /// 內容是邊收邊解壓的網頁。
+    pub unpacked: bool,
 }
 
 pub(super) enum Ended {
@@ -50,10 +53,16 @@ struct Transfer {
     active: u8,
     /// 等著重試的段。
     retries: Vec<(Instant, usize)>,
+    /// 最近一次是連不上。
+    offline: bool,
+    /// 連不上時是第幾次重試。
+    attempt: u32,
     not_before: Instant,
     throttles: u32,
     /// 上次被要求放慢時已經收到多少。
     throttled_at: u64,
+    /// 上次有連線被 403 擋下時已經收到多少。
+    refused_at: u64,
     first: Option<Response>,
     /// 大小不明的串流已經正常結束。
     stream_ended: bool,
@@ -86,6 +95,10 @@ pub(super) fn run(job: &mut Job, open: Open, stream: Stream) -> Result<(Open, En
         max_file: job.volume.max_file,
         validator: stream.validator,
         first: Whole::with(&stream.response, stream.total, stream.clean_end),
+        want_page: worker::is_page(&stream.response),
+        unpacked: stream.unpacked,
+        folder: job.real.clone(),
+        receiving: AtomicUsize::new(0),
     });
     let (sender, results) = mpsc::channel();
     let mut transfer = Transfer {
@@ -102,9 +115,12 @@ pub(super) fn run(job: &mut Job, open: Open, stream: Stream) -> Result<(Open, En
         results,
         active: 0,
         retries: Vec::new(),
+        offline: false,
+        attempt: 0,
         not_before: Instant::now(),
         throttles: 0,
         throttled_at: 0,
+        refused_at: job.record.done,
         first: Some(stream.response),
         stream_ended: false,
         saved_at: Instant::now(),
@@ -189,6 +205,11 @@ impl Transfer {
     fn settle(&mut self, job: &mut Job, index: usize, outcome: Outcome) -> Result<(), Stop> {
         self.active -= 1;
         match outcome {
+            Outcome::Offline {
+                message,
+                progressed,
+            } => self.no_network(index, message, progressed)?,
+            Outcome::WebPage => return Err(Stop::WebPage),
             Outcome::Finished => {
                 self.stream_ended = true;
                 self.throttles = 0;
@@ -197,46 +218,50 @@ impl Transfer {
             Outcome::Failed {
                 message,
                 progressed,
-            } => self.failed(job, index, message, progressed)?,
+            } => self.failed(index, message, progressed)?,
             Outcome::Fatal(message) => return Err(Stop::Failed(message)),
             Outcome::Throttled(seconds) => self.throttled(index, seconds, job.record.done)?,
+            Outcome::Refused { message, dropped } => {
+                self.refused(index, message, dropped, job.record.done)?;
+            }
             Outcome::Changed => return Err(Stop::Changed),
             Outcome::Disk(error) => return Err(failed("寫不進磁碟", &error)),
+            Outcome::Discard(message) => return Err(Stop::Discard(message)),
             Outcome::Stopped => job.check_stop()?,
         }
         Ok(())
     }
 
-    fn failed(
-        &mut self,
-        job: &mut Job,
-        index: usize,
-        message: String,
-        progressed: bool,
-    ) -> Result<(), Stop> {
+    fn failed(&mut self, index: usize, message: String, progressed: bool) -> Result<(), Stop> {
+        self.offline = false;
         // 不能續傳的下載斷線就整份重來，收到再多也不算進展。
         let progressed = progressed && self.context.validator.is_some();
         let count = self.context.shared.lock().plan.failed(index, progressed);
         if count > TRIES {
             return Err(Stop::Failed(format!("重試 {TRIES} 次仍然失敗：{message}")));
         }
-        if self.context.validator.is_none() {
-            self.start_over(job)?;
-        }
-        let delay = self.context.env.tuning.retry_base * (1 << (count - 1));
-        self.retries.push((Instant::now() + delay, index));
+        self.retry_later(index, count);
         Ok(())
     }
 
-    /// 不能續傳的下載斷掉了：清空自己的暫存檔，從頭來。
-    fn start_over(&mut self, job: &mut Job) -> Result<(), Stop> {
-        let mut sink = self.context.shared.lock();
-        sink.plan.rewind(0, 0);
-        if let Some(file) = &sink.file {
-            file.set_len(0).map_err(|e| failed("清不掉暫存檔", &e))?;
+    fn retry_later(&mut self, index: usize, count: u32) {
+        let delay = self.context.env.tuning.backoff(count);
+        self.retries.push((Instant::now() + delay, index));
+    }
+
+    /// 網路斷了（例如電腦剛睡醒）：多等幾輪，回來就接著下載。
+    fn no_network(&mut self, index: usize, message: String, progressed: bool) -> Result<(), Stop> {
+        // 不能續傳的下載斷線就整份重來，收到再多也不算進展。
+        let progressed = progressed && self.context.validator.is_some();
+        let count = self.context.shared.lock().plan.offline(index, progressed);
+        if count > OFFLINE_TRIES {
+            return Err(Stop::Failed(format!(
+                "重試 {OFFLINE_TRIES} 次仍然失敗：{message}"
+            )));
         }
-        job.record.done = 0;
-        job.samples.clear();
+        self.offline = true;
+        self.attempt = count;
+        self.retry_later(index, count);
         Ok(())
     }
 
@@ -267,6 +292,30 @@ impl Transfer {
         Ok(())
     }
 
+    /// 別的連線正在收內容，只有這條被擋：伺服器在限制連線數，跟 429／503 一樣放慢。
+    fn refused(
+        &mut self,
+        index: usize,
+        message: String,
+        dropped: bool,
+        done: u64,
+    ) -> Result<(), Stop> {
+        let others = self.context.receiving.load(Ordering::SeqCst) > 0;
+        if dropped {
+            return if others {
+                self.throttled(index, 0, done)
+            } else {
+                self.no_network(index, message, false)
+            };
+        }
+        // 沒有別條在收或在等回應，上次被擋之後也沒有進展：就是拒絕（例如網址過期）。
+        if !others && self.active == 0 && done <= self.refused_at {
+            return Err(Stop::Failed(message));
+        }
+        self.refused_at = done;
+        self.throttled(index, 0, done)
+    }
+
     fn release_retries(&mut self) {
         let now = Instant::now();
         let shared = &self.context.shared;
@@ -292,9 +341,23 @@ impl Transfer {
     fn announce(&mut self, job: &mut Job) {
         job.connections = self.active;
         let left = self.not_before.saturating_duration_since(Instant::now());
+        let offline = self.offline && !self.retries.is_empty();
+        let left = if offline {
+            let next = self.retries.iter().map(|r| r.0).min();
+            next.map_or(Duration::ZERO, |at| {
+                at.saturating_duration_since(Instant::now())
+            })
+        } else {
+            left
+        };
         if self.active == 0 && !left.is_zero() {
             let seconds = left.as_secs_f64().ceil() as u64;
-            job.set_state(ItemState::Waiting { seconds });
+            let attempt = if offline { self.attempt } else { 0 };
+            job.set_state(ItemState::Waiting {
+                seconds,
+                offline,
+                attempt,
+            });
         } else {
             job.set_state(ItemState::Running);
         }

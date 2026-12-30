@@ -1,7 +1,8 @@
 //! `Prepare`：只看不動。找出要做什麼、哪些同名、哪些不能做。
 //!
-//! 資料夾撞名跟本機一樣只能略過或保留兩者（不合併）；例外是上次做到一半、
-//! 由我們自己建的資料夾，再做一次會接著補。
+//! 上傳的資料夾遇到同名資料夾就併進去（跟 Windows 一樣）：沒有的傳上去，同名的
+//! 檔案照樣詢問，遠端多出來的不動。下載遇到同名資料夾只能略過或保留兩者；例外是
+//! 上次做到一半、由我們自己建的資料夾，再做一次會接著補。
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
@@ -17,7 +18,7 @@ use fm_core::net::{
 use crate::engine::Shared;
 use crate::local;
 use crate::pool::{Host, Lane, retry};
-use crate::resume::key;
+use crate::resume::{Record, copies_of, copy_key, key};
 use crate::run::numbered;
 use crate::session::{Fail, Result, Stat};
 
@@ -165,6 +166,8 @@ struct Look<'a> {
     warnings: Vec<String>,
     inside: Vec<Inside>,
     direct: HashSet<RemotePath>,
+    /// 正在排的這個頂層項目，「兩個都留」的紀錄開頭。
+    copies: String,
 }
 
 /// 資料夾裡的一項：路徑、種類、大小、修改時間。
@@ -329,7 +332,8 @@ impl Look<'_> {
         let Some(there) = existing else {
             return Ok(());
         };
-        if ours && node.folder && there.kind == RemoteKind::Folder {
+        // 認不出是不是捷徑的（`unsure`）不併進去：那可能指到別的地方。
+        if node.folder && there.kind == RemoteKind::Folder && unsure.is_none() {
             node.merge = true;
             let inside: HashMap<String, Stat> = self
                 .list(dest)
@@ -347,6 +351,10 @@ impl Look<'_> {
                 .collect();
             let folded: HashSet<String> = inside.keys().map(|n| n.to_lowercase()).collect();
             for child in &mut node.children {
+                if ours && self.sent_before(child, dest, &inside).await? {
+                    child.same = true;
+                    continue;
+                }
                 let Some(path) = dest.join(&child.name) else {
                     continue;
                 };
@@ -365,7 +373,7 @@ impl Look<'_> {
                     if found.kind == RemoteKind::File && found.modified.is_none() {
                         found.modified = self.modified(&path).await?;
                     }
-                    Box::pin(self.against_remote(child, &path, (Some(found), unsure), true))
+                    Box::pin(self.against_remote(child, &path, (Some(found), unsure), ours))
                         .await?;
                 }
             }
@@ -378,8 +386,14 @@ impl Look<'_> {
         {
             node.same = true;
         } else {
-            let cannot = if node.folder || there.kind == RemoteKind::Folder {
-                Some("資料夾不能取代。")
+            let cannot = if node.folder && there.kind == RemoteKind::Link {
+                Some("伺服器上同名的是捷徑連結，不跟進去；資料夾不能取代。")
+            } else if node.folder && there.kind != RemoteKind::Folder {
+                Some("一邊是資料夾、一邊是檔案；資料夾不能取代。")
+            } else if node.folder {
+                Some(unsure.as_deref().unwrap_or("資料夾不能取代。"))
+            } else if there.kind == RemoteKind::Folder {
+                Some("一邊是檔案、一邊是資料夾；資料夾不能取代。")
             } else if there.kind == RemoteKind::Other {
                 Some("那不是一般檔案，不能取代。")
             } else {
@@ -405,6 +419,71 @@ impl Look<'_> {
         Ok(())
     }
 
+    /// 上次併這個資料夾時選「兩個都留」、真的寫出來的名稱。只認紀錄，不看旁邊長得像的。
+    fn kept_as(&self, node: &Node, folder: &str) -> Option<Record> {
+        self.shared
+            .resume
+            .get(&copy_key(&self.copies, &node.from.shown(), folder))
+            .filter(|r| valid_name(&r.name))
+    }
+
+    /// 上次留下的另一份還在、內容對得上：這個檔傳好了。資料夾就接著併進那一個。
+    async fn sent_before(
+        &mut self,
+        node: &mut Node,
+        folder: &RemotePath,
+        inside: &HashMap<String, Stat>,
+    ) -> Result<bool> {
+        let Some(record) = self.kept_as(node, &folder.to_string()) else {
+            return Ok(false);
+        };
+        let Some(found) = inside.get(&record.name) else {
+            return Ok(false);
+        };
+        if node.folder {
+            if found.kind == RemoteKind::Folder {
+                node.name = record.name;
+            }
+            return Ok(false);
+        }
+        if found.kind != RemoteKind::File
+            || record.size != node.size
+            || found.size != Some(node.size)
+        {
+            return Ok(false);
+        }
+        let modified = match (found.modified, folder.join(&record.name)) {
+            (None, Some(path)) => self.modified(&path).await?,
+            (known, _) => known,
+        };
+        Ok(node.modified.is_some() && modified == node.modified)
+    }
+
+    /// 下載版的 [`Self::sent_before`]。
+    async fn received_before(&mut self, node: &mut Node, folder: &Path) -> Result<bool> {
+        let Some(record) = self
+            .kept_as(node, &folder.display().to_string())
+            .filter(|r| local::windows_name(&r.name) == r.name)
+        else {
+            return Ok(false);
+        };
+        let Ok(there) = tokio::fs::symlink_metadata(folder.join(&record.name)).await else {
+            return Ok(false);
+        };
+        if node.folder {
+            if there.is_dir() {
+                node.name = record.name;
+            }
+            return Ok(false);
+        }
+        if !there.is_file() || record.size != node.size || there.len() != node.size {
+            return Ok(false);
+        }
+        self.fill_time(node).await?;
+        Ok(node.modified.is_some()
+            && there.modified().ok().and_then(local::seconds) == node.modified)
+    }
+
     /// 下載：跟本機現有的比。
     async fn against_local(&mut self, node: &mut Node, dest: PathBuf, ours: bool) -> Result<()> {
         debug_assert!(!node.renamed);
@@ -425,6 +504,8 @@ impl Look<'_> {
             for child in &mut node.children {
                 if child.renamed {
                     Box::pin(self.settle_renamed(child, &dest, true, &mut taken)).await?;
+                } else if self.received_before(child, &dest).await? {
+                    child.same = true;
                 } else {
                     let path = dest.join(&child.name);
                     Box::pin(self.against_local(child, path, true)).await?;
@@ -565,6 +646,7 @@ impl Look<'_> {
                 continue;
             };
             let existing = self.existing(&dest).await?;
+            self.copies = copies_of(&self.site, "up", into.as_str(), &source);
             self.against_remote(&mut node, &dest, existing, resumed.is_some())
                 .await?;
             tops.push(Top::Ready(node));
@@ -745,6 +827,7 @@ impl Look<'_> {
                 continue;
             };
             let ours = resumed.contains(&at);
+            self.copies = copies_of(&self.site, "down", &into_text, &node.from.shown());
             if node.renamed {
                 self.settle_renamed(node, into, ours, &mut taken).await?;
             } else {
@@ -1071,6 +1154,7 @@ pub async fn prepare(shared: &Arc<Shared>, host: &Arc<Host>, work: Work) -> Resu
         warnings: Vec::new(),
         inside: Vec::new(),
         direct: HashSet::new(),
+        copies: String::new(),
     };
     // 先確定連得上。
     look.lane.session(host, shared).await?;

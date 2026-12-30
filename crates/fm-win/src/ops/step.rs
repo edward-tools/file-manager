@@ -49,6 +49,11 @@ pub(crate) enum Step {
         parent: Known,
         name: OsString,
     },
+    CreateFile {
+        parent: Known,
+        name: OsString,
+        template: fm_core::ops::NewTemplate,
+    },
     Rename {
         source: Known,
         name: OsString,
@@ -68,7 +73,9 @@ impl Step {
     /// 結果清單與紀錄上的來源與預定目的地。
     pub(crate) fn planned(&self) -> (PathBuf, Option<PathBuf>) {
         match self {
-            Step::CreateFolder { parent, name } => (parent.path.join(name), None),
+            Step::CreateFolder { parent, name } | Step::CreateFile { parent, name, .. } => {
+                (parent.path.join(name), None)
+            }
             Step::Rename { source, name } => {
                 (source.path.clone(), Some(source.path.with_file_name(name)))
             }

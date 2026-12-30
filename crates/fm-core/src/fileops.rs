@@ -72,6 +72,26 @@ pub fn free_folder_name(listing_names: &[OsString]) -> OsString {
     name.into()
 }
 
+/// 新檔案的名稱：`新增 文字文件.txt`，被用掉就加編號。
+pub fn free_file_name(listing_names: &[OsString], kind: &str, extension: &str) -> OsString {
+    let taken: Vec<String> = listing_names
+        .iter()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .collect();
+    // 登記的類型名稱可能有不能當檔名的字。
+    let kind: String = kind
+        .chars()
+        .filter(|c| !r#"\/:*?"<>|"#.contains(*c) && !c.is_control())
+        .collect();
+    let mut name = format!("新增 {kind}{extension}");
+    let mut number = 2;
+    while taken.contains(&name.to_lowercase()) {
+        name = format!("新增 {kind} ({number}){extension}");
+        number += 1;
+    }
+    name.into()
+}
+
 /// 改名時先選取的長度：主檔名，不含副檔名。資料夾選全部。
 pub fn stem_len(name: &str, folder: bool) -> usize {
     match name.rfind('.') {
@@ -106,6 +126,9 @@ pub fn describe(request: &Request) -> String {
     match request {
         Request::CreateFolder { name, .. } => {
             format!("新增資料夾「{}」", name.to_string_lossy())
+        }
+        Request::CreateFile { name, .. } => {
+            format!("新增「{}」", name.to_string_lossy())
         }
         Request::Rename { item, name } => format!(
             "把「{}」改名為「{}」",
@@ -151,6 +174,7 @@ fn done_text(request: &Request, count: usize) -> String {
         Request::CreateFolder { name, .. } => {
             format!("已新增資料夾「{}」", name.to_string_lossy())
         }
+        Request::CreateFile { name, .. } => format!("已新增「{}」", name.to_string_lossy()),
         Request::Rename { name, .. } => format!("已改名為「{}」", name.to_string_lossy()),
         Request::Copy { .. } => format!("已複製 {count} 個"),
         Request::Move { .. } => format!("已搬移 {count} 個"),
@@ -169,6 +193,7 @@ fn done_text(request: &Request, count: usize) -> String {
 fn verb(request: &Request) -> &'static str {
     match request {
         Request::CreateFolder { .. } => "新增資料夾",
+        Request::CreateFile { .. } => "新增檔案",
         Request::Rename { .. } | Request::RenameMany { .. } => "改名",
         Request::Copy { .. } => "複製",
         Request::Move { .. } => "搬移",

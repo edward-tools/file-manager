@@ -1,4 +1,4 @@
-# 檔案總管 FM（自製）1.3.0：給 IT 的說明
+# 檔案總管 FM（自製）1.4.0：給 IT 的說明
 
 給公司 IT／資安看的。只寫查證過的事；還不知道的列在最後。只有一個版本、一個安裝包。
 
@@ -22,7 +22,7 @@ Windows 11 的檔案總管替代品，Rust 寫的，用 MSI 安裝。四個執�
 | `--archive-worker` | 看壓縮檔內容、解壓縮、壓縮。壓縮檔是外來資料，所以跟畫面分開 | 每次操作啟動一個，做完就結束（紀錄上會看到短暫的起停）。主程式不在了或取消後沒停下來，最多再 20 秒強制結束 |
 | `--preview-worker` | 預覽 PDF、Office、網頁。檔案是外來資料，所以跟畫面分開 | 每次預覽啟動一個，畫完就結束；換檔、關掉預覽或超過 10 秒就連同它開的行程一起結束（紀錄上會看到很多短暫的起停） |
 | `--shell-menu-worker` | 右鍵「顯示其他選項」：載入**其他程式**公開的右鍵擴充 | 閒置 60 秒；執行過某一項時，至少再留 30 秒，對方開的視窗關掉才結束 |
-| `--new-window` | 使用者按「開新視窗」 | 使用者關視窗時 |
+| `--new-window` | 使用者按「開新視窗」或 `Ctrl+N` | 使用者關視窗時 |
 
 ### `--preview-worker` 要注意的地方
 
@@ -61,11 +61,11 @@ Windows 11 的檔案總管替代品，Rust 寫的，用 MSI 安裝。四個執�
 | 程式 | 連線 |
 |---|---|
 | `fm.exe`（含三個工作行程，與預覽用的 WebView2） | 自己不連網際網路，預覽不連網路。使用者輸入或釘選的 `\\伺服器\共用` 走 Windows 內建的 SMB |
-| `fm-dl.exe` | 只連使用者貼上的下載網址（http／https，含網站的轉址），用 Windows 的 WinHTTP |
+| `fm-dl.exe` | 只連使用者貼上的下載網址（http／https，含網站的轉址），用 Windows 的 WinHTTP，代理伺服器照 Windows 的設定。代理回 407、要求 Negotiate／NTLM 時，用目前登入的 Windows 身分回答**代理**（`WinHttpSetCredentials`，目標限定代理；網站回 401 不送任何身分）。要另外打帳號密碼的代理不支援 |
 | `fm-net.exe` | 只連使用者在「遠端連線」設定的主機。類型選「自動」且埠沒填時，會依序試該主機的 22、21、990；這一步不送帳號、密碼、金鑰。FTP／FTPS 是被動模式，另外連伺服器指定的資料埠。不在本機開任何埠等人連 |
-| `fm-ai.exe` | 不連網路，只透過本機具名管道跟 `fm.exe` 講話。它回給 AI 工具的檔名（比對檔案時還有差異內容），會由那個 AI 工具送到它背後的模型服務 |
+| `fm-ai.exe` | 不連網路，只透過本機具名管道跟 `fm.exe` 講話。它回給 AI 工具的檔名（比對檔案時還有差異內容）與遠端連線的設定（名稱、類型、主機、埠、帳號名稱、登入方式、起始資料夾、有沒有連上；不含密碼與金鑰），那個 AI 工具通常會再送到它背後的模型服務 |
 
-程式不自動更新、不回傳任何使用資料。驗證 FTPS 憑證用 Windows 的憑證機制（`crypt32`）。右鍵「其他程式的項目」會不會連網，看那個程式。
+程式不自動更新、不回傳任何使用資料。驗證 FTPS 憑證用 Windows 的憑證機制（`crypt32`）；Windows 不信任、但使用者看過指紋按「信任並連線」的憑證，之後改成比對那一張的指紋。右鍵「其他程式的項目」會不會連網，看那個程式。
 
 ## 4. 它會做的其他事
 
@@ -73,10 +73,13 @@ Windows 11 的檔案總管替代品，Rust 寫的，用 MSI 安裝。四個執�
 |---|---|
 | 讀資料夾、檔案、圖示、縮圖 | 使用者點到哪讀到哪，用使用者自己的權限。程式檔（exe）與捷徑顯示自己的圖示 |
 | 複製、搬移、改名、丟資源回收筒 | 只在使用者按下時做（或使用者開了「AI 連線」後，AI 做下面那幾類）。本機刪除一律進資源回收筒；遠端主機上的刪除救不回來，會先確認 |
-| 掃描本機磁碟的檔名 | **使用者第一次用「整台電腦」搜尋才開始**，讀所有固定磁碟的檔名、大小、日期（不讀內容），之後監看變動。這是最容易被偵測規則注意到的行為 |
+| 掃描本機磁碟的檔名 | **第一次用「整台電腦」搜尋，或 AI 工具第一次搜尋檔名（要使用者先開「AI 連線」）才開始**，讀所有固定磁碟的檔名、大小、日期（不讀內容），之後監看變動。這是最容易被偵測規則注意到的行為 |
 | 預覽檔案 | 使用者開著預覽窗格時，讀選到的那個檔案（圖片、文字、PDF、Office、網頁）。只在雲端的檔案不為了預覽下載 |
 | 直接用正式名稱上傳 | 伺服器不准改名或刪除時（SFTP 自動判斷、FTP 改名被拒後記住、或使用者勾選），不寫暫存檔、直接寫目的檔；取代時直接蓋掉原檔，事前在視窗寫明 |
 | 中斷網路磁碟 | 使用者在側欄按「中斷連線」時做（`WNetCancelConnection2`） |
+| 退出 USB 裝置與記憶卡 | 使用者按「退出」時做，不需要系統管理員。一般 USB 裝置請 Windows 移除那個裝置（`CM_Request_Device_EjectW`）；讀卡機裡的一張卡，開該磁碟區（`\\.\X:`）鎖住、卸下、退出媒體（`FSCTL_LOCK_VOLUME`、`FSCTL_DISMOUNT_VOLUME`、`IOCTL_STORAGE_EJECT_MEDIA`）。為了判斷能不能退出，會查磁碟代號背後是哪一顆裝置（`SetupDi…`、`IOCTL_STORAGE_QUERY_PROPERTY`、`IOCTL_STORAGE_GET_DEVICE_NUMBER`）。這條路徑沒有用實體裝置完整測過 |
+| 讀捷徑指向哪裡 | 使用者開啟 `.lnk` 時，用 Windows 的 `IShellLink` 讀目標；目標不在原位時請 Windows 找一下（`Resolve`，不顯示畫面、不改寫捷徑），最多等幾秒。指向 `\\伺服器` 的捷徑會連到那台 |
+| 「新增」選單的文件類型 | 第一次打開選單時，只讀登錄檔（`ShellNew`）得知這台電腦登記的類型；範本只讀本機路徑、64 MB 以內 |
 | 開啟檔案 | 交給 Windows 用預設程式開（`ShellExecuteEx`） |
 | 開終端機 | 使用者按「在終端機開啟」時啟動 Windows 終端機，沒有的話啟動 Windows PowerShell |
 | 以系統管理員身分執行 | 使用者按下時才做，由 Windows 跳 UAC 詢問；`.bat`、`.cmd` 經由 `cmd.exe`。程式本身平常不提高權限（`asInvoker`） |
@@ -90,7 +93,7 @@ Windows 11 的檔案總管替代品，Rust 寫的，用 MSI 安裝。四個執�
 | 下載的來源標記 | 下載完成的檔案加 `Zone.Identifier` 資料流（只記到主機名稱）。目的磁碟存不了資料流（FAT32、exFAT）時照樣完成下載、不帶標記，該筆下載的說明會寫。遠端連線下載的檔案不加標記 |
 | 讀 SSH 的檔案與 ssh-agent | `fm-net.exe` 唯讀 `%USERPROFILE%\.ssh\known_hosts`（只用來告訴使用者這把主機金鑰以前看過）；連線設定選金鑰檔時讀使用者指定的那個檔；選「ssh-agent」登入時連 Windows 的 `\\.\pipe\openssh-ssh-agent` |
 | 列舉行程 | `fm-ai.exe` 連不到檔案總管的管道時，才列一次行程清單，找同一個使用者的 `fm.exe`，用來回答「沒開」還是「AI 連線沒打開」。只讀行程名稱與擁有者 |
-| 讀登錄檔 | 只讀：Windows 版本、資源回收筒設定、WinRAR 裝在哪、套件式程式公開的右鍵項目 |
+| 讀登錄檔 | 只讀：Windows 版本、資源回收筒設定、WinRAR 裝在哪、套件式程式公開的右鍵項目、「新增」的文件類型 |
 | 前景視窗 | 介面程式庫在把自己的視窗帶到前面時，會用 `SendInput` 模擬一次 Alt 鍵的按下與放開；右鍵「其他程式的項目」會用 `AllowSetForegroundWindow`／`SetForegroundWindow` 讓對方的視窗出得來 |
 | AI 連線 | 預設關閉。開了以後，本機檔案：AI 工具在使用者允許的資料夾裡可以查看、解壓縮、壓縮、轉檔、分割合併、掛載 ISO；不能刪除、搬移、改名、執行。遠端伺服器：可以新增連線，用使用者存的遠端連線列出、下載、上傳新的檔案（直接做，工作列看得到、可取消）；改名、刪除、搬移、覆蓋每次跳視窗，使用者按確定才做。密碼不經過 AI，金鑰檔路徑與主機指紋不給 AI |
 
@@ -128,7 +131,7 @@ Windows 11 的檔案總管替代品，Rust 寫的，用 MSI 安裝。四個執�
 
 | 檔案或資料夾 | 內容 |
 |---|---|
-| `settings.json`、`sites.json`、`settings.lock`、`sites.lock` | 設定、遠端連線清單（存檔時有短暫的 `*.tmp`；讀不懂的舊檔另存成 `*.broken-….json`） |
+| `settings.json`、`sites.json`、`settings.lock`、`sites.lock` | 設定（含視窗位置）、遠端連線清單（存檔時有短暫的 `*.tmp`；讀不懂的舊檔另存成 `*.broken-….json`） |
 | `journal\` | 檔案操作紀錄（清理沒做完的暫存項目用） |
 | `net\journal\` | `fm-net.exe` 把舊檔丟回收筒時的操作紀錄 |
 | `net-resume.json`、`net-resume.lock`、`net-resume.<編號>.new` | 遠端傳輸的續傳紀錄 |
@@ -146,7 +149,7 @@ Windows 11 的檔案總管替代品，Rust 寫的，用 MSI 安裝。四個執�
 | `.fm-extract-…` 資料夾（裡面有 `.fm-part-…`） | 解壓縮 |
 | `.fm-compress-….tmp` | 壓縮 |
 | `.fm-….tmp` | 圖片、編碼、分割合併 |
-| `名稱.fmdl`、`名稱.fmdl.json` | 下載 |
+| `名稱.fmdl`、`名稱.fmdl.json` | 下載（下完就改名或刪掉） |
 | `名稱.<短碼>.fmpart`（本機與遠端主機上）、`名稱.fmold<N>`（遠端主機上取代舊檔時） | 遠端傳輸 |
 
 其他寫入都是使用者（或開了「AI 連線」的 AI 工具）要求的結果：複製、搬移、解壓縮、轉檔、下載、上傳、建立捷徑等。`fm-ai.exe` 自己不寫任何檔案。
@@ -172,13 +175,16 @@ Windows 11 的檔案總管替代品，Rust 寫的，用 MSI 安裝。四個執�
 | `GetNamedPipeServerProcessId`、`WaitNamedPipe`、`ConnectNamedPipe` | AI 連線的本機管道 |
 | `CreateMutex` | 上面的具名鎖；另有執行階段程式庫帶的 |
 | `RmStartSession`、`RmGetList`（`fm.exe`） | 「誰占用這個檔案」（Windows 重新啟動管理員，只查詢） |
-| `DeviceIoControl` | 退出 ISO 前鎖住並卸下光碟區，以及讀磁碟資訊 |
+| `DeviceIoControl` | 退出 ISO 前鎖住並卸下光碟區、退出記憶卡、讀磁碟資訊；`fm-dl.exe` 把多條連線下載的暫存檔設成稀疏檔（`FSCTL_SET_SPARSE`） |
+| `CM_Request_Device_EjectW`、`CM_Get_Parent`、`SetupDi…`（`fm.exe`） | 退出 USB 裝置，見上表 |
+| `GetFileInformationByHandleEx`（`fm-dl.exe`） | 看暫存檔實際占多少磁碟空間 |
 | `ReadDirectoryChangesW`、`SHChangeNotifyRegister` | 監看資料夾變動與磁碟插拔 |
 | `SetFileInformationByHandle` | 對已核對過身分的檔案改名、刪除自己的暫存檔 |
 | `SendInput`、`GetKeyState`、`GetKeyboardState`、`SetForegroundWindow`、`AllowSetForegroundWindow` | 鍵盤輸入與視窗切換，見上表「前景視窗」。沒有 `SetWindowsHookEx`、`GetAsyncKeyState` |
 | `GetClipboardData`、`SetClipboardData` | 複製、剪下、貼上 |
 | `LoadLibrary`、`GetProcAddress`、`IsDebuggerPresent` | 介面與執行階段程式庫帶的一般用法 |
-| `WinHttp…`（`fm-dl.exe`） | 下載 |
+| `WinHttp…`（`fm-dl.exe`） | 下載；含回答代理驗證的 `WinHttpQueryAuthSchemes`、`WinHttpSetCredentials` |
+| `MultiByteToWideChar`（`fm-dl.exe`） | 解伺服器給的非 UTF-8 檔名 |
 | `Cert…`（`fm-net.exe`） | 驗證 FTPS 憑證 |
 | `connect`、`bind`、`listen`、`accept`、`getaddrinfo`（`fm-net.exe`） | 網路程式庫帶的；這個程式只主動連出去 |
 | `CredRead`、`CredWrite`、`CredDelete` | `fm-net.exe` 存取記住的密碼；`fm.exe` 裡的是介面程式庫帶進來的 |
@@ -188,9 +194,13 @@ Windows 11 的檔案總管替代品，Rust 寫的，用 MSI 安裝。四個執�
 
 ## 5. 核對雜湊
 
-每次發佈附 `發佈清單.txt`：版本、檔案大小、SHA-256、原始碼版本，含安裝包、四個執行檔與五份說明（`docs\` 兩份、`agent\` 三份）。目前**沒有簽章**，Windows 可能顯示「不明的發行者」。收到檔案先核對：
+每次發佈附 `SHA256SUMS.txt`：安裝檔與免安裝版的 SHA-256。目前**沒有簽章**，Windows 可能顯示「不明的發行者」。收到檔案先核對：
 
-`Get-FileHash 檔案總管FM-<版本>-x64.msi -Algorithm SHA256`
+`Get-FileHash -LiteralPath .\file-manager-fm-1.4.0-x64.msi | Format-List`
+
+中文檔名的安裝檔改用 `Get-FileHash -LiteralPath .\檔案總管FM-1.4.0-x64.msi | Format-List`。
+
+比對的依據是 GitHub 發佈頁的 `SHA256SUMS.txt`（裡面的檔名是 `file-manager-fm-<版本>-x64.msi`）；中文檔名的 `檔案總管FM-<版本>-x64.msi` 只是名字不同，比對同一串。
 
 換版本雜湊就會變，要重新核對。清單放在 Releases 頁上那一版。
 

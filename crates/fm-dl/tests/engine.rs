@@ -291,10 +291,54 @@ fn a_long_retry_after_shows_waiting_and_can_pause() {
         FOUR,
     )));
     engine.until("waiting", |i| {
-        i.state == ItemState::Waiting { seconds: 300 }
+        i.state
+            == ItemState::Waiting {
+                offline: false,
+                seconds: 300,
+                attempt: 0,
+            }
     });
     engine.send(Command::Pause { id: "a".into() });
     assert_eq!(engine.settled().state, ItemState::Paused);
+}
+
+/// 別條正在收的時候多的連線被 403 擋或直接關掉：是限制連線數，少開幾條下完。
+#[test]
+fn extra_connections_refused_are_a_limit_not_a_failure() {
+    for fault in [Fault::Status(403, None), Fault::Drop] {
+        let data = payload(SIZE);
+        let mut site = Site::new(data.clone());
+        site.rate = Some(1 << 20);
+        let server = Server::start(site);
+        server.fault([Fault::None, fault.clone(), fault.clone(), fault.clone()]);
+        let folder = Folder::new();
+        let (_engine, item) = fetch(&server, &folder, FOUR);
+        assert_done(&item, &data);
+    }
+}
+
+/// 中途開始一律 403（網址過期）：收得到的收完就停，照原本的說法。
+#[test]
+fn a_link_that_expires_midway_still_fails() {
+    let mut site = Site::new(payload(SIZE));
+    site.rate = Some(2 << 20);
+    let server = Server::start(site);
+    let refusals = (0..200).map(|_| Fault::Status(403, None));
+    server.fault([Fault::None].into_iter().chain(refusals));
+    let folder = Folder::new();
+    let (_engine, item) = fetch(&server, &folder, FOUR);
+    assert_eq!(message(&item), "伺服器拒絕（403）。");
+    assert_no_final_file(&folder);
+}
+
+#[test]
+fn a_refusal_of_the_first_request_stops_at_once() {
+    let server = Server::start(Site::new(payload(SIZE)));
+    server.fault([Fault::Status(403, None)]);
+    let folder = Folder::new();
+    let (_engine, item) = fetch(&server, &folder, FOUR);
+    assert_eq!(message(&item), "伺服器拒絕（403）。");
+    assert_eq!(server.count(), 1);
 }
 
 #[test]

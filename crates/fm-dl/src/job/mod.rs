@@ -34,6 +34,10 @@ pub const SHUTDOWN: u8 = 3;
 
 const REPORT_EVERY: Duration = Duration::from_millis(250);
 const TICK: Duration = Duration::from_millis(50);
+/// 連不上時最多試幾次（之前連得上過的下載）。
+const OFFLINE_TRIES: u32 = 20;
+/// 重試的間隔最長是第一次的幾倍（平常 30 秒）。
+const LONGEST_BACKOFF: u32 = 30;
 const ONE_AT_A_TIME: &str = "這顆磁碟只能從頭一段一段寫，所以只用一條連線。";
 
 /// 可以在測試裡調快的數字。
@@ -63,6 +67,14 @@ pub struct Env {
     pub tuning: Tuning,
 }
 
+impl Tuning {
+    /// 第 `count` 次重試前等多久：加倍到上限為止。
+    fn backoff(&self, count: u32) -> Duration {
+        let times = 1u32 << count.clamp(1, 16).saturating_sub(1);
+        self.retry_base * times.min(LONGEST_BACKOFF)
+    }
+}
+
 /// 下載怎麼停下來的。
 #[derive(Debug)]
 pub enum Stop {
@@ -70,7 +82,11 @@ pub enum Stop {
     Paused(Option<String>),
     Cancelled,
     Changed,
+    /// 要的是檔案卻拿到網頁，等使用者決定。
+    WebPage,
     Failed(String),
+    /// 失敗，而且這次寫的暫存檔不留（解壓網頁解到一半）。
+    Discard(String),
 }
 
 fn failed(what: &str, error: &io::Error) -> Stop {
@@ -353,7 +369,20 @@ fn close(job: &mut Job, result: Result<(), Stop>) {
             ItemState::Paused
         }
         Err(Stop::Changed) => ItemState::Changed,
+        Err(Stop::WebPage) => {
+            if job.record.done > 0 {
+                job.record.note = Some("已下載的部分還留著。".into());
+            }
+            ItemState::WebPage
+        }
         Err(Stop::Failed(message)) => ItemState::Failed { message },
+        Err(Stop::Discard(message)) => {
+            if let Some(files) = job.record.files.take() {
+                files.discard(&job.real);
+            }
+            job.record.done = 0;
+            ItemState::Failed { message }
+        }
         Err(Stop::Cancelled) => {
             if let Some(files) = job.record.files.take() {
                 files.discard(&job.real);

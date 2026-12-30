@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fm_core::api::ErrorKind;
-use fm_core::ops::{Choice, FileOps, ItemResult, Request, Target};
+use fm_core::ops::{Choice, FileOps, ItemResult, NewTemplate, Request, Target};
 use ops_support::*;
 
 /// 名稱與型態都麻煩的一棵樹。
@@ -414,4 +414,53 @@ fn a_plan_works_only_once_and_nothing_happens_before_start() {
     let second = finish(sandbox.ops.start(again, Vec::new()));
     assert!(matches!(second.items[0].result, ItemResult::Failed(_)));
     assert_eq!(read(&file), "new");
+}
+
+#[test]
+fn a_new_file_is_made_from_its_template_and_never_over_another() {
+    let sandbox = Sandbox::new("new-file");
+    let model = sandbox.file("template.docx", "範本內容");
+    let ask = |name: &str, template: NewTemplate| Request::CreateFile {
+        parent: sandbox.dir.clone(),
+        name: name.into(),
+        template,
+    };
+    for (name, template, content) in [
+        ("新增 文字文件.txt", NewTemplate::Empty, ""),
+        ("新增 壓縮檔.zip", NewTemplate::Bytes(b"PK".to_vec()), "PK"),
+        ("新增 文件.docx", NewTemplate::File(model), "範本內容"),
+    ] {
+        all_done(&sandbox.run(ask(name, template), Vec::new()));
+        assert_eq!(read(&sandbox.dir.join(name)), content);
+    }
+    let exists = sandbox
+        .ops
+        .prepare(ask("新增 文件.docx", NewTemplate::Empty))
+        .recv_blocking()
+        .unwrap();
+    assert_eq!(exists.unwrap_err().kind, ErrorKind::Exists);
+    assert_eq!(read(&sandbox.dir.join("新增 文件.docx")), "範本內容");
+}
+
+#[test]
+fn a_template_that_grew_too_large_is_not_read_in() {
+    let sandbox = Sandbox::new("large-template");
+    let model = sandbox.file("template.bin", "");
+    fs::File::options()
+        .write(true)
+        .open(&model)
+        .unwrap()
+        .set_len((64 << 20) + 1)
+        .unwrap();
+    let request = Request::CreateFile {
+        parent: sandbox.dir.clone(),
+        name: "新增.bin".into(),
+        template: NewTemplate::File(model),
+    };
+    let done = sandbox.run(request, Vec::new());
+    let ItemResult::Failed(why) = &done.items[0].result else {
+        panic!("{:?}", done.items[0].result);
+    };
+    assert_eq!(why.message, "範本太大");
+    assert!(!sandbox.dir.join("新增.bin").exists());
 }

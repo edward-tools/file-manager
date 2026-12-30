@@ -277,7 +277,8 @@ fn note_why(out: &mut Transferred, clash: &Clash, moving: bool) {
     let Some(why) = &clash.cannot_replace else {
         return;
     };
-    let why = if clash.existing.folder {
+    // 只有資料夾撞資料夾才有「改傳裡面的項目」這條路。
+    let why = if clash.existing.folder && clash.incoming.folder {
         let verb = if moving { "搬到" } else { "上傳到" };
         format!("已經有同名資料夾，不能取代；可以改成把裡面的項目{verb}那個資料夾")
     } else {
@@ -421,6 +422,23 @@ fn skipping(clashes: &[Clash], source: &str, replace: bool) -> bool {
     clashes
         .iter()
         .any(|c| c.incoming.path == source && (!replace || c.cannot_replace.is_some()))
+}
+
+/// 這個上傳來源併進同名資料夾之後，裡面每個檔案都撞到不能取代的：沒有東西可傳。
+fn merged_with_nothing_new(clashes: &[Clash], inside: &[Inside], source: &str) -> bool {
+    let Some(found) = inside.iter().find(|i| i.path == source) else {
+        return false;
+    };
+    let stuck = clashes
+        .iter()
+        .filter(|c| {
+            !c.incoming.folder
+                && c.cannot_replace.is_some()
+                && c.incoming.path != source
+                && Path::new(&c.incoming.path).starts_with(source)
+        })
+        .count() as u64;
+    found.files > 0 && stuck == found.files
 }
 
 /// 確認視窗的內容。`direct`：這台伺服器不能改名，取代是直接蓋掉原檔。
@@ -915,13 +933,30 @@ impl Main {
             seen.refused.iter().any(|r| r.path == source)
                 || skipping(&seen.clashes, source, replace)
         };
+        // 併進去的資料夾裡沒有一個檔能傳：也沒有可以問的。
+        let mut merged = false;
         let nothing = match &work {
             Work::Move { items, .. } => items.iter().all(|i| none_to_do(i.path.as_str(), replace)),
-            Work::Upload { items, .. } if replace => items
-                .iter()
-                .all(|p| none_to_do(&p.to_string_lossy(), replace)),
+            Work::Upload { items, .. } if replace => items.iter().all(|p| {
+                let source = p.to_string_lossy();
+                if none_to_do(&source, replace) {
+                    return true;
+                }
+                let empty = merged_with_nothing_new(&seen.clashes, &seen.inside, &source);
+                // 裡面還有子資料夾：可能有遠端沒有的空資料夾要建。
+                merged |= empty
+                    && seen
+                        .inside
+                        .iter()
+                        .any(|i| i.path == source && i.folders > 1);
+                empty
+            }),
             _ => false,
         };
+        // 同名的全部略過，不蓋任何東西，不用問。
+        if nothing && merged {
+            return self.ai_start(at, seen, replace);
+        }
         if nothing {
             for clash in &seen.clashes {
                 job.out.skipped.push(clash.incoming.path.clone());
@@ -1528,5 +1563,52 @@ mod tests {
         assert!(lost_text(FailKind::Certificate).contains("憑證"));
         assert!(lost_text(FailKind::Encryption).contains("加密"));
         assert!(lost_text(FailKind::Unreachable).contains("可以再試一次"));
+    }
+
+    fn facts_of(path: &str, folder: bool) -> Facts {
+        Facts {
+            path: path.to_owned(),
+            folder,
+            size: (!folder).then_some(1),
+            modified: None,
+        }
+    }
+
+    fn clash(incoming: (&str, bool), folder_there: bool, why: Option<&str>) -> Clash {
+        Clash {
+            incoming: facts_of(incoming.0, incoming.1),
+            existing: facts_of("/remote", folder_there),
+            cannot_replace: why.map(str::to_owned),
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_merge_with_only_stuck_files_has_nothing_to_send() {
+        let inside = [Inside {
+            path: r"C:\a".into(),
+            files: 2,
+            folders: 1,
+            digest: 0,
+        }];
+        let stuck = |name: &str| clash((name, false), true, Some("不能"));
+        let both = [stuck(r"C:\a\x"), stuck(r"C:\a\y")];
+        assert!(merged_with_nothing_new(&both, &inside, r"C:\a"));
+        // 有一個檔是新的，或可以取代：照樣要問。
+        assert!(!merged_with_nothing_new(&both[..1], &inside, r"C:\a"));
+        let replaceable = [both[0].clone(), clash((r"C:\a\y", false), false, None)];
+        assert!(!merged_with_nothing_new(&replaceable, &inside, r"C:\a"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_file_hitting_a_folder_is_not_told_to_upload_what_is_inside() {
+        let mut out = Transferred::default();
+        note_why(
+            &mut out,
+            &clash((r"C:\a", false), true, Some("一邊是檔案")),
+            false,
+        );
+        assert_eq!(out.notes, ["一邊是檔案"]);
+        note_why(&mut out, &clash((r"C:\b", true), true, Some("不能")), false);
+        assert!(out.notes[1].contains("裡面的項目上傳"), "{:?}", out.notes);
     }
 }

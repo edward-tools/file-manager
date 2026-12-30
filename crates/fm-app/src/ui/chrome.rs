@@ -360,7 +360,22 @@ impl Main {
                 .when(!selected, |this| {
                     this.text_color(colors.muted).hover(|s| s.bg(colors.hover))
                 })
+                .child(crate::main_view::tabs::measure(&self.tab_bounds, index))
                 .on_click(cx.listener(move |m, _, w, cx| m.select_tab(index, w, cx)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |m, event: &MouseDownEvent, _, cx| {
+                        m.press_tab(index, event.position, cx);
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |m, event: &MouseDownEvent, w, cx| {
+                        cx.stop_propagation();
+                        let at = event.position;
+                        m.open_side_menu(at, Side::Tab(index), w, cx);
+                    }),
+                )
                 .on_mouse_down(
                     MouseButton::Middle,
                     cx.listener(move |m, _, w, cx| m.close_tab(index, w, cx)),
@@ -1100,7 +1115,7 @@ impl Main {
             for (index, place) in self.places.iter().enumerate() {
                 // 光碟機排在本機磁碟那一段。
                 let section = match place.kind {
-                    PlaceKind::Disc => PlaceKind::Drive,
+                    PlaceKind::Disc | PlaceKind::Removable => PlaceKind::Drive,
                     other => other,
                 };
                 if section != kind {
@@ -1189,11 +1204,12 @@ impl Main {
         let tight = card < TIGHT_STATUS;
         let job = self.job_summary(tight, colors, cx);
         // 放不下時先收起「可用空間」：同一排還要放的東西越多，越早收。
-        let room = 360.
+        let room = 404.
             + [
                 (git.is_some(), 180.),
                 (ai, 80.),
                 (thumbs, 100.),
+                (true, 64.),
                 (job.is_some(), 150.),
             ]
             .iter()
@@ -1270,10 +1286,20 @@ impl Main {
                 })))
             })
             .child(
+                segments(colors).child(
+                    segment("show-hidden", "隱藏檔", self.ws.show_hidden(), colors)
+                        .when(tight, |this| this.px(px(5.)))
+                        .tooltip(|window, cx| Tooltip::new("顯示隱藏檔 (Ctrl+H)").build(window, cx))
+                        .test_support()
+                        .on_click(cx.listener(|m, _, _, cx| m.toggle_hidden(cx))),
+                ),
+            )
+            .child(
                 segments(colors).children(
                     [
                         ("view-details", "詳細", ViewMode::Details),
                         ("view-compact", "精簡", ViewMode::Compact),
+                        ("view-list", "清單", ViewMode::List),
                         ("view-thumbs", "縮圖", ViewMode::Thumbnails),
                     ]
                     .map(|(id, label, view)| {

@@ -4,6 +4,7 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{self, AtomicU64};
 
 use serde::{Deserialize, Serialize};
 
@@ -56,7 +57,12 @@ pub struct Listing {
     touched: bool,
     /// 使用者每動一次選取就加一；換資料夾也不歸零。
     epoch: u64,
+    /// 顯示中的名稱每變一次換一個號碼（全程式不重複）。
+    names_version: u64,
 }
+
+/// 0 是空清單。
+static NEXT_NAMES: AtomicU64 = AtomicU64::new(1);
 
 /// 與 `entries` 一一對應的小寫顯示名稱，全部接在同一塊字串裡：
 /// 不必每一項各配一次記憶體，過濾時也是照順序讀。
@@ -171,8 +177,18 @@ impl Listing {
         self.epoch = epoch;
     }
 
+    /// 顯示中的名稱有沒有變：量寬度之類的結果照它快取。
+    pub fn names_version(&self) -> u64 {
+        self.names_version
+    }
+
+    fn renamed(&mut self) {
+        self.names_version = NEXT_NAMES.fetch_add(1, atomic::Ordering::Relaxed);
+    }
+
     /// 加一批項目；呼叫 `refresh` 之後才看得到。
     pub fn append(&mut self, mut batch: Vec<Entry>) {
+        self.renamed();
         let words = words(&self.filter);
         let start = self.entries.len();
         // 空清單直接接手這一批，不再逐筆搬一次。
@@ -245,6 +261,7 @@ impl Listing {
     }
 
     fn rebuild(&mut self) {
+        self.renamed();
         let words = words(&self.filter);
         self.rows = (0..self.entries.len() as u32)
             .filter(|&id| self.matches(id, &words))
@@ -275,6 +292,27 @@ impl Listing {
         self.rows
             .iter()
             .position(|&id| self.entries[id as usize].location == path)
+    }
+
+    /// 這些項目是不是全都看得到。貼上幾千個檔之後要問一次，不可以一個一個找。
+    pub fn has_all(&self, paths: &[PathBuf]) -> bool {
+        if paths.is_empty() {
+            return true;
+        }
+        let here: HashSet<&Path> = self
+            .rows
+            .iter()
+            .map(|&id| self.entries[id as usize].location.as_path())
+            .collect();
+        paths.iter().all(|path| here.contains(path.as_path()))
+    }
+
+    /// 從第 `from` 列往下找名稱開頭是 `prefix`（小寫）的，到底了從頭繼續。
+    pub fn find_prefix(&self, prefix: &str, from: usize) -> Option<usize> {
+        let count = self.rows.len();
+        (0..count)
+            .map(|step| (from + step) % count)
+            .find(|&row| self.lower.get(self.rows[row] as usize).starts_with(prefix))
     }
 
     pub fn cursor_row(&self) -> Option<usize> {
@@ -532,6 +570,30 @@ pub(crate) mod tests {
     use super::*;
     use crate::api::EntryFlags;
 
+    /// 大量貼上後自動選取的前後量測（1.4a）：舊做法逐個找，新做法建一次表。
+    /// `cargo test --release -p fm-core paste_reveal -- --ignored --nocapture`
+    #[test]
+    #[ignore = "量測用"]
+    fn measure_paste_reveal() {
+        for count in [1_000usize, 5_000, 20_000] {
+            let names: Vec<String> = (0..count).map(|i| format!("file_{i:06}.txt")).collect();
+            let mut listing = Listing::new(Sort::default(), false);
+            listing.append(names.iter().map(|n| entry(n, EntryKind::File, 1)).collect());
+            listing.refresh();
+            let paths: Vec<PathBuf> = names
+                .iter()
+                .map(|n| PathBuf::from(r"C:\t").join(n))
+                .collect();
+            let start = std::time::Instant::now();
+            assert!(paths.iter().all(|p| listing.row_of_path(p).is_some()));
+            let before = start.elapsed();
+            let start = std::time::Instant::now();
+            assert!(listing.has_all(&paths));
+            let after = start.elapsed();
+            println!("{count} 個：改前 {before:?}，改後 {after:?}");
+        }
+    }
+
     pub(crate) fn entry(name: &str, kind: EntryKind, size: u64) -> Entry {
         Entry {
             name: name.into(),
@@ -565,6 +627,18 @@ pub(crate) mod tests {
         (0..listing.len())
             .map(|row| listing.entry(row).unwrap().display.to_string())
             .collect()
+    }
+
+    #[test]
+    fn has_all_counts_only_the_rows_that_can_be_seen() {
+        let mut listing = sample();
+        let path = |name: &str| PathBuf::from(r"C:\t").join(name);
+        assert!(listing.has_all(&[]));
+        assert!(listing.has_all(&[path("b.txt"), path("zeta")]));
+        assert!(!listing.has_all(&[path("b.txt"), path("沒有.txt")]));
+        listing.set_filter("log");
+        assert!(!listing.has_all(&[path("b.txt")]));
+        assert!(listing.has_all(&[path("c.log")]));
     }
 
     #[test]

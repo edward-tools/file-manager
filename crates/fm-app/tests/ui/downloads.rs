@@ -359,3 +359,199 @@ fn a_download_that_cannot_be_retried_only_offers_removal(cx: &mut TestAppContext
     assert!(app.has("dl-remove-0"));
     assert!(!app.has("dl-resume-0") && !app.has("dl-restart-0"));
 }
+
+#[gpui_kit::test]
+fn a_web_page_is_asked_about_in_its_row(cx: &mut TestAppContext) {
+    let (mut app, engine) = open_downloads(cx);
+    let mut page = item(ItemState::WebPage);
+    page.done = 0;
+    engine.set(page);
+    app.settle();
+    assert!(app.has("dl-resume-0") && app.has("dl-cancel-0"));
+    app.click("dl-resume-0");
+    assert_eq!(
+        engine.commands().last(),
+        Some(&Command::Resume { id: "a".into() })
+    );
+}
+
+#[gpui_kit::test]
+fn pausing_what_cannot_resume_asks_first(cx: &mut TestAppContext) {
+    let (mut app, engine) = open_downloads(cx);
+    let mut single = item(ItemState::Running);
+    single.single = true;
+    engine.set(single);
+    app.settle();
+    app.click("dl-pause-0");
+    assert_eq!(engine.commands(), [Command::List], "還沒暫停");
+    assert!(!app.has("dl-pause-0"));
+    app.click("dl-no-0");
+    assert!(app.has("dl-pause-0"));
+    app.click("dl-pause-0");
+    app.click("dl-yes-0");
+    assert_eq!(
+        engine.commands().last(),
+        Some(&Command::Pause { id: "a".into() })
+    );
+}
+
+#[gpui_kit::test]
+fn cancelling_a_large_download_asks_first(cx: &mut TestAppContext) {
+    let (mut app, engine) = open_downloads(cx);
+    let mut large = item(ItemState::Paused);
+    large.done = downloads::ASK_BEFORE_CANCEL;
+    large.total = Some(large.done * 2);
+    engine.set(large);
+    app.settle();
+    app.click("dl-cancel-0");
+    assert_eq!(engine.commands(), [Command::List], "還沒取消");
+    app.click("dl-no-0");
+    app.click("dl-cancel-0");
+    app.click("dl-yes-0");
+    assert_eq!(
+        engine.commands().last(),
+        Some(&Command::Cancel { id: "a".into() })
+    );
+    assert!(app.read(|m| m.loads.items.is_empty()));
+}
+
+#[gpui_kit::test]
+fn a_download_that_starts_over_says_so_before_resuming(cx: &mut TestAppContext) {
+    let (mut app, engine) = open_downloads(cx);
+    let mut single = item(ItemState::Paused);
+    single.single = true;
+    engine.set(single);
+    app.settle();
+    app.click("dl-resume-0");
+    assert_eq!(engine.commands().len(), 1, "只有列清單，還沒繼續");
+    app.click("dl-no-0");
+    app.click("dl-resume-0");
+    app.click("dl-yes-0");
+    assert_eq!(
+        engine.commands().last(),
+        Some(&Command::Resume { id: "a".into() })
+    );
+}
+
+#[gpui_kit::test]
+fn removing_or_restarting_a_large_failed_download_asks_first(cx: &mut TestAppContext) {
+    let (mut app, engine) = open_downloads(cx);
+    let mut failed = item(ItemState::Failed {
+        message: "網路一直連不上".into(),
+    });
+    failed.done = downloads::ASK_BEFORE_CANCEL;
+    failed.total = Some(failed.done * 2);
+    engine.set(failed);
+    app.settle();
+    app.click("downloads-button");
+    for button in ["dl-remove-0", "dl-restart-0"] {
+        let before = engine.commands().len();
+        app.click(button);
+        assert_eq!(engine.commands().len(), before, "{button}：先問");
+        app.click("dl-no-0");
+        assert_eq!(engine.commands().len(), before);
+    }
+    // 按「是」才真的做。重新下載之後那一列會變，先做它再放回失敗的。
+    let failed = app.read(|m| m.loads.items[0].clone());
+    app.click("dl-restart-0");
+    app.click("dl-yes-0");
+    assert_eq!(
+        engine.commands().last(),
+        Some(&Command::Restart { id: "a".into() })
+    );
+    engine.set(failed);
+    app.settle();
+    app.click("dl-remove-0");
+    app.click("dl-yes-0");
+    assert_eq!(
+        engine.commands().last(),
+        Some(&Command::Remove { id: "a".into() })
+    );
+    assert!(app.read(|m| m.loads.items.is_empty()));
+}
+
+#[gpui_kit::test]
+fn restarting_a_large_changed_download_asks_first(cx: &mut TestAppContext) {
+    let (mut app, engine) = open_downloads(cx);
+    let mut changed = item(ItemState::Changed);
+    changed.done = downloads::ASK_BEFORE_CANCEL + 1;
+    changed.total = Some(changed.done * 2);
+    engine.set(changed);
+    app.settle();
+    app.click("dl-restart-0");
+    assert_eq!(engine.commands(), [Command::List], "還沒重新下載");
+    app.click("dl-yes-0");
+    assert_eq!(
+        engine.commands().last(),
+        Some(&Command::Restart { id: "a".into() })
+    );
+}
+
+#[gpui_kit::test]
+fn a_web_page_in_the_middle_offers_to_continue(cx: &mut TestAppContext) {
+    let (mut app, engine) = open_downloads(cx);
+    let mut page = item(ItemState::WebPage);
+    page.single = true;
+    engine.set(page);
+    app.settle();
+    let label = app.read(|m| fm_app::download_buttons(&m.loads.items[0]));
+    assert_eq!(label, ["繼續", "取消"]);
+    let (short, full) = app.read(|m| fm_app::web_page_help(&m.loads.items[0]));
+    assert!(short.contains("繼續") && full.contains("Wi-Fi") && full.contains("用不到瀏覽器"));
+    let mut fresh = item(ItemState::WebPage);
+    fresh.done = 0;
+    assert_eq!(fm_app::download_buttons(&fresh), ["照樣存", "取消"]);
+    // 這時沒有「繼續」鈕，說明不能叫人去按。
+    let (short, full) = fm_app::web_page_help(&fresh);
+    assert!(!short.contains("繼續") && !full.contains("繼續") && full.contains("照樣存"));
+    // 不能續傳的照樣先說會從頭下載。
+    app.click("dl-resume-0");
+    assert_eq!(engine.commands(), [Command::List], "還沒繼續");
+    app.click("dl-yes-0");
+    assert_eq!(
+        engine.commands().last(),
+        Some(&Command::Resume { id: "a".into() })
+    );
+}
+
+#[gpui_kit::test]
+fn closing_never_promises_to_resume_what_cannot(cx: &mut TestAppContext) {
+    let (mut app, engine) = open_downloads(cx);
+    let waiting = ItemState::Waiting {
+        seconds: 3,
+        offline: true,
+        attempt: 2,
+    };
+    for state in [
+        ItemState::Queued,
+        ItemState::Running,
+        waiting,
+        ItemState::Checking,
+    ] {
+        let mut single = item(state.clone());
+        single.single = true;
+        engine.set(single);
+        app.settle();
+        assert!(!app.cx.simulate_close());
+        app.settle();
+        let text = app.read(|m| m.closing_downloads_text());
+        assert!(text.contains("不能續傳"), "{state:?}：{text}");
+        assert!(!text.contains("接著下載"), "{state:?}：{text}");
+        app.click("downloads-stay");
+    }
+}
+
+#[gpui_kit::test]
+fn a_state_from_a_newer_version_only_marks_its_row(cx: &mut TestAppContext) {
+    let (mut app, engine) = open_downloads(cx);
+    let future: ItemState = serde_json::from_str(r#"{"mirroring":{"from":2}}"#).unwrap();
+    assert!(matches!(future, ItemState::Unknown(_)));
+    let mut other = item(ItemState::Paused);
+    other.id = "b".into();
+    engine.set(item(future));
+    engine.set(other);
+    app.settle();
+    assert!(app.has("downloads"));
+    assert!(!app.has("dl-resume-0") && !app.has("dl-cancel-0"));
+    assert!(app.has("dl-resume-1") && app.has("dl-cancel-1"));
+}

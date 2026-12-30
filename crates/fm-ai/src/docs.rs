@@ -190,8 +190,9 @@ pub const HELP: &str = r#"fm-ai：經「檔案總管 FM」查看與處理（解�
       輸出：transferred.outputs（實際路徑）、failed[].path、reason、complete、notes
 
   fm-ai remote-upload <連線> <本機路徑>… --into <遠端資料夾> [--replace]
-      上傳允許資料夾裡的檔案或資料夾；遠端資料夾要已經存在。同名的略過（列在 skipped）；
-      --replace 蓋掉同名檔案（檔案總管會問使用者，不必在對話裡再問一次）；同名資料夾不能取代。
+      上傳允許資料夾裡的檔案或資料夾；遠端資料夾要已經存在。同名資料夾併進去，
+      同名的檔案略過（列在 skipped）；--replace 蓋掉同名檔案（檔案總管會問使用者，
+      不必在對話裡再問一次）；一邊是檔案、一邊是資料夾的不取代。
       範例：fm-ai remote-upload 'NAS' 'D:\work\a.pdf' --into '/home/amy'
       輸出：transferred.outputs、skipped、failed、complete、notes
 

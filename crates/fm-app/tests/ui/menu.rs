@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering::SeqCst;
 
 use fm_app::demo::{DEMO_DIGEST, DemoShell, ShellCall};
 use fm_app::main_view::{Dialog, SubMenu};
+use fm_core::listing::SortColumn;
 use fm_core::ops::Request;
 use fm_core::shell::{HashEvent, Holder};
 use gpui_kit::MouseButton;
@@ -235,7 +236,9 @@ fn empty_space_offers_the_folder_itself(cx: &mut TestAppContext) {
     assert_eq!(
         app.menu(),
         [
-            "新增資料夾",
+            "排序方式 >",
+            "-",
+            "新增 >",
             "在終端機開啟",
             "-",
             "工具 >",
@@ -244,7 +247,7 @@ fn empty_space_offers_the_folder_itself(cx: &mut TestAppContext) {
         ]
     );
     // 空白處開的選單，鍵盤也要在選單上。
-    app.keys("down down");
+    app.keys("down down down");
     assert_eq!(app.cursor().0.as_deref(), Some("在終端機開啟"));
     assert_eq!(app.selected(), 0);
     app.keys("escape");
@@ -920,4 +923,69 @@ fn a_second_window_leaves_the_saved_tabs_alone(cx: &mut TestAppContext) {
         m.request_close(w, cx);
     });
     assert_eq!(store.load().unwrap().0.tabs, settings.tabs);
+}
+
+#[gpui_kit::test]
+fn the_built_in_keys_do_what_explorer_does(cx: &mut TestAppContext) {
+    let (mut app, shell) = open_shell(cx, ACTIONS);
+    let calls = || shell.calls.lock().unwrap().clone();
+    app.keys("ctrl-n");
+    assert_eq!(calls(), [ShellCall::Window(ACTIONS.into())]);
+    // 沒選東西是目前資料夾的內容。
+    app.keys("alt-enter");
+    assert_eq!(calls()[1], ShellCall::Properties(vec![ACTIONS.into()]));
+    let first = app.names()[0].clone();
+    app.keys("down alt-enter");
+    assert_eq!(
+        calls()[2],
+        ShellCall::Properties(vec![path(ACTIONS, &first)])
+    );
+    for key in ["menu", "shift-f10"] {
+        app.keys(key);
+        assert!(app.menu().contains(&"內容".to_owned()), "{key}");
+        app.keys("escape");
+    }
+    for key in ["alt-d", "f4"] {
+        app.keys(key);
+        assert!(app.read(|m| m.address_editing), "{key}");
+        app.keys("escape");
+    }
+    for key in ["f3", "ctrl-e"] {
+        app.keys(key);
+        app.type_text("a");
+        assert_eq!(app.filter_text(), "a", "{key}");
+        app.keys("escape");
+    }
+}
+
+#[gpui_kit::test]
+fn blank_space_sorts_and_makes_new_files(cx: &mut TestAppContext) {
+    let (mut app, _) = open_shell(cx, ACTIONS);
+    let blank = |app: &mut App| {
+        app.keys("escape");
+        app.keys("menu");
+    };
+    let before = app.names();
+    blank(&mut app);
+    app.click("sub-排序方式");
+    app.click("遞減");
+    assert_ne!(app.names(), before);
+    assert!(app.read(|m| m.ws.pane().listing.sort().descending));
+    blank(&mut app);
+    app.click("sub-排序方式");
+    app.click("大小");
+    assert!(app.read(|m| m.ws.pane().listing.sort().column == SortColumn::Size));
+
+    blank(&mut app);
+    app.click("sub-新增");
+    assert_eq!(
+        app.submenu(SubMenu::New)[..2],
+        ["資料夾".to_owned(), "文字文件".to_owned()]
+    );
+    app.click("文字文件");
+    assert!(app.names().contains(&"新增 文字文件.txt".to_owned()));
+    // 建好直接改名，打字只換主檔名。
+    app.type_text("筆記");
+    app.keys("enter");
+    assert!(app.names().contains(&"筆記.txt".to_owned()));
 }

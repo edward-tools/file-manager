@@ -474,24 +474,36 @@ impl Main {
             )
     }
 
-    pub(super) fn closing_downloads_card(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
+    /// 關視窗前要講的話。
+    pub fn closing_downloads_text(&self) -> String {
         let count = self.loads.unsaved();
-        card("還有檔案在下載", colors)
-            .child(format!(
-                "還有 {count} 個在下載。關閉後進度會保留，下次打開按「繼續」就能接著下載。"
-            ))
-            .child(
-                buttons()
-                    .child(
-                        button("downloads-stay", "不關了", false, colors)
-                            .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
-                            .test_support(),
-                    )
-                    .child(
-                        button("downloads-close", "關閉程式", true, colors)
-                            .on_click(cx.listener(|m, _, w, cx| m.close_downloading(w, cx)))
-                            .test_support(),
-                    ),
+        let single = self.not_resumable().min(count);
+        if single == 0 {
+            format!("還有 {count} 個在下載。關閉後進度會保留，下次打開按「繼續」就能接著下載。")
+        } else if single == count {
+            format!("還有 {count} 個在下載，不能續傳。下次打開按「繼續」會從頭下載。")
+        } else {
+            format!(
+                "還有 {count} 個在下載。下次打開按「繼續」就能接著下載；\
+                 其中 {single} 個不能續傳，會從頭下載。"
             )
+        }
+    }
+
+    pub(super) fn closing_downloads_card(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
+        let text = self.closing_downloads_text();
+        card("還有檔案在下載", colors).child(text).child(
+            buttons()
+                .child(
+                    button("downloads-stay", "不關了", false, colors)
+                        .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
+                        .test_support(),
+                )
+                .child(
+                    button("downloads-close", "關閉程式", true, colors)
+                        .on_click(cx.listener(|m, _, w, cx| m.close_downloading(w, cx)))
+                        .test_support(),
+                ),
+        )
     }
 }

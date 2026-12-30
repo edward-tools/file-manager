@@ -25,9 +25,12 @@ mod remote;
 mod rename;
 pub mod search;
 pub mod sizes;
+pub(crate) mod tabs;
 pub mod toolbox;
 pub mod tools;
+mod type_ahead;
 
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::{Future, poll_fn};
@@ -41,7 +44,7 @@ use std::time::Duration;
 
 use fm_core::api::{Backend, Place};
 use fm_core::archive::{Archives, Discs};
-use fm_core::settings::{Settings, Store, WindowSize};
+use fm_core::settings::{Settings, Store, WindowAt, WindowSize};
 use fm_core::shell::Shell;
 use fm_core::shell_menu::ShellMenu;
 use fm_core::tools::Tools;
@@ -80,6 +83,13 @@ pub struct PaneUi {
     pub(crate) probe: Option<Task<()>>,
     /// 列目錄途中又收到變更，列完再來一次。
     pub(crate) reload_again: bool,
+    /// 進行中的這一次是因為資料夾變動而重列的。
+    pub(crate) paced_load: bool,
+    /// 上一次這種重列列完的時間，與之後連續變了幾次。
+    pub(crate) watched_at: Option<std::time::Instant>,
+    pub(crate) streak: u8,
+    /// 資料夾一直在變時，排好的下一次重列。
+    pub(crate) later: Option<Task<()>>,
     /// 不在畫面上的時候資料夾變了，看得到了再重列。
     pub(crate) stale: bool,
     /// 監看中斷了，下次重列要重新監看。
@@ -92,6 +102,12 @@ pub struct PaneUi {
     pub(crate) area: Bounds<Pixels>,
     /// 縮圖檢視一列幾格。
     pub per_row: usize,
+    /// 「清單」檢視的欄寬；那時 `per_row` 是一欄幾個。
+    pub column: f32,
+    /// `column` 是照哪一份名稱、哪個縮放量的。
+    pub(crate) measured: Option<(u64, u32)>,
+    /// 量過幾次（測試用）。
+    pub measures: u32,
     /// 下一次程式自動選取時不要捲動（使用者已經捲到別的地方）。
     pub(crate) keep_scroll: bool,
 }
@@ -171,6 +187,10 @@ pub struct Main {
     pub filter: Entity<InputState>,
     /// 清單上原地改名用的框。
     pub rename_input: Entity<InputState>,
+    /// 這個畫面所在的視窗：背景結果回來要換資料夾時用。
+    window: AnyWindowHandle,
+    /// 清單直接打字找檔名。
+    pub(crate) type_ahead: type_ahead::TypeAhead,
     /// 檔案操作的狀態。
     pub files: Files,
     pub finder: search::Finder,
@@ -207,6 +227,13 @@ pub struct Main {
     /// 設定與紀錄的資料夾；`None` 是這次不存檔。
     pub(crate) config_dir: Option<PathBuf>,
     pub(crate) resizing: Option<Resizing>,
+    /// 按在分頁上還沒放開。
+    pub(crate) tab_drag: Option<tabs::TabDrag>,
+    pub(crate) tab_bounds: tabs::TabBounds,
+    pub(crate) new_types: Vec<fm_core::api::NewFileType>,
+    pub(crate) new_types_asked: bool,
+    /// 游標那一列畫在哪（鍵盤開右鍵選單用）。
+    pub(crate) cursor_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// 按住左鍵拖項目中（含還沒超過起拖距離）。
     pub drag: Option<drag::Drag>,
     pub(crate) drop_zones: drag::Zones,
@@ -328,6 +355,23 @@ impl Main {
             }
         }));
 
+        // 在清單上組字時，跟打字框一樣不讓 Enter、空白、方向鍵跑去做別的事。
+        let composer = cx.weak_entity();
+        subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
+            let keystroke = &event.keystroke;
+            if window.window_handle() != handle
+                || !(keys::blocked_while_composing(keystroke) || keystroke.key == "space")
+            {
+                return;
+            }
+            let composing = composer.update(cx, |main, _| {
+                !main.type_ahead.composing.is_empty() && main.list_focused(window)
+            });
+            if composing.unwrap_or(false) {
+                cx.stop_propagation();
+            }
+        }));
+
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             weak.update(cx, |main, cx| main.request_close(window, cx))
@@ -371,6 +415,8 @@ impl Main {
             address_width: 0.,
             filter,
             rename_input,
+            type_ahead: Default::default(),
+            window: window.window_handle(),
             files: Files::new(ops, cx),
             finder: search::Finder::new(search),
             sizes: sizes::Sizer::new(sizes),
@@ -393,6 +439,11 @@ impl Main {
             program_dir: help::program_dir(),
             config_dir: options_config_dir,
             resizing: None,
+            tab_drag: None,
+            tab_bounds: Rc::default(),
+            new_types: Vec::new(),
+            new_types_asked: false,
+            cursor_bounds: Rc::default(),
             drag: None,
             drop_zones: Rc::default(),
             save_task: None,
@@ -515,6 +566,7 @@ impl Main {
         self.focus_pane(window, cx);
         self.update_title(window);
         self.sync_preview(cx);
+        self.leave_hidden_rename(window, cx);
         cx.notify();
     }
 
@@ -526,12 +578,19 @@ impl Main {
             watch: None,
             probe: None,
             reload_again: false,
+            paced_load: false,
+            watched_at: None,
+            streak: 0,
+            later: None,
             stale: false,
             watch_lost: false,
             lost_pending: false,
             size: Size::default(),
             area: Bounds::default(),
             per_row: 1,
+            column: 0.,
+            measured: None,
+            measures: 0,
             keep_scroll: false,
         });
     }
@@ -649,14 +708,30 @@ impl Main {
     }
 
     /// 要求背景存檔。若上一次還沒完成，就在它之後存最新的設定。
-    pub(crate) fn save_now(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+    #[doc(hidden)]
+    pub fn save_now(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         if let Some(window) = window {
             let bounds = window.window_bounds();
-            let size = bounds.get_bounds().size;
+            let rect = bounds.get_bounds();
+            let screen = window.display(cx).and_then(|d| {
+                let area = d.visible_bounds();
+                Some((d.uuid().ok()?, area))
+            });
             self.settings.window = Some(WindowSize {
-                width: size.width.into(),
-                height: size.height.into(),
+                width: rect.size.width.into(),
+                height: rect.size.height.into(),
                 maximized: matches!(bounds, WindowBounds::Maximized(_)),
+                at: screen.map(|(screen, area)| WindowAt {
+                    x: rect.origin.x.into(),
+                    y: rect.origin.y.into(),
+                    screen: screen.as_u128() as u64,
+                    area: Some([
+                        area.origin.x.into(),
+                        area.origin.y.into(),
+                        area.size.width.into(),
+                        area.size.height.into(),
+                    ]),
+                }),
             });
         }
         self.save_pending = true;

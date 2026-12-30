@@ -10,8 +10,20 @@ const MOST_REDIRECTS: usize = 10;
 pub struct NetError {
     /// 重試也沒用（憑證、不允許的轉址）。
     pub fatal: bool,
+    /// 找不到伺服器或連不上：可能只是網路還沒好。
+    pub offline: bool,
+    /// 連上了但伺服器沒回應就斷掉（限制連線數的做法之一）。
+    pub dropped: bool,
     pub message: String,
 }
+
+impl std::fmt::Display for NetError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for NetError {}
 
 pub struct Response {
     pub status: u16,
@@ -34,9 +46,32 @@ pub trait Transport: Send + Sync {
     fn get(&self, url: &Url, headers: &[(&str, String)]) -> Result<Response, NetError>;
 }
 
+/// 標頭是一個位元組一個字：`Location` 直接放 UTF-8 時先認回原字，
+/// 不是 UTF-8（例如 Big5）就把高位元組各自編碼，送回去的才是同樣的位元組。
+fn readable(location: &str) -> String {
+    let Some(bytes) = location
+        .chars()
+        .map(|c| u8::try_from(c).ok())
+        .collect::<Option<Vec<u8>>>()
+    else {
+        return location.to_string();
+    };
+    String::from_utf8(bytes).unwrap_or_else(|_| {
+        location
+            .chars()
+            .map(|c| match c {
+                '\u{80}'..='\u{ff}' => format!("%{:02X}", u32::from(c)),
+                _ => c.to_string(),
+            })
+            .collect()
+    })
+}
+
 pub fn fatal(message: impl Into<String>) -> NetError {
     NetError {
         fatal: true,
+        offline: false,
+        dropped: false,
         message: message.into(),
     }
 }
@@ -56,7 +91,7 @@ pub fn fetch(
         let location = response
             .header("location")
             .ok_or_else(|| fatal("伺服器要求轉址，但沒有給新網址。"))?;
-        let next = url.join(location).map_err(fatal)?;
+        let next = url.join(&readable(location)).map_err(fatal)?;
         if url.secure && !next.secure {
             return Err(fatal("伺服器要把加密連線轉到未加密的網址，已停止。"));
         }

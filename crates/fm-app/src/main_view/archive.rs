@@ -1238,17 +1238,13 @@ impl Main {
         left
     }
 
-    /// 沒做成：使用者還沒切到別處的話，把 `leave_drive` 移走的分頁放回去。
+    /// 沒做成：把 `leave_drive` 移走的欄放回去；使用者自己又移動過的那一欄不動。
     pub(crate) fn return_panes(
         &mut self,
-        active: Option<u64>,
         left: Vec<(u64, Location, u64)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if active != Some(self.ws.pane().id) {
-            return;
-        }
         for (id, location, navigation) in left {
             let same = |pane: &fm_core::pane::Pane| pane.navigation() == navigation;
             if self.ws.pane_by_id(id).is_some_and(same) {
@@ -1283,6 +1279,9 @@ impl Main {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if ticket.is_none() && !self.disc_place(&target) {
+            return self.eject_drive(target, window, cx);
+        }
         let Some(discs) = self.discs.clone() else {
             return;
         };
@@ -1307,15 +1306,13 @@ impl Main {
         self.say("正在退出…", cx);
         cx.spawn_in(window, async move |this, cx| {
             let mut left = Vec::new();
-            let mut active = None;
             let mut drive = None;
             // 引擎沒有要求離開就結束時，這裡會收到錯誤，直接等結果。
             if let Ok((root, done)) = ask.recv().await {
-                if let Ok((pane, moved)) = this.update_in(cx, |main, window, cx| {
-                    (main.ws.pane().id, main.leave_drive(&root, window, cx))
-                }) {
+                if let Ok(moved) =
+                    this.update_in(cx, |main, window, cx| main.leave_drive(&root, window, cx))
+                {
                     left = moved;
-                    active = Some(pane);
                 }
                 drive = Some(root);
                 let _ = done.try_send(());
@@ -1338,7 +1335,7 @@ impl Main {
                         let told = why.clone().unwrap_or_else(|| "退出沒有回應。".to_owned());
                         main.ai_ejected(ticket, &target, drive.as_deref(), Some(told));
                         // 沒退成：回到原本的地方。
-                        main.return_panes(active, left, window, cx);
+                        main.return_panes(left, window, cx);
                         match why {
                             Some(why) => main.say(format!("沒有退出：{why}"), cx),
                             None => main.say("退出沒有回應。", cx),

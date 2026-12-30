@@ -11,6 +11,8 @@ use std::path::{Component, Path, PathBuf, Prefix};
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, HANDLE};
 use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::IO::DeviceIoControl;
+use windows::Win32::System::Ioctl::{FILE_SET_SPARSE_BUFFER, FSCTL_SET_SPARSE};
 use windows::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOVABLE};
 use windows::core::HSTRING;
 
@@ -104,6 +106,42 @@ impl Disk for RealDisk {
         }?;
         Ok(free)
     }
+}
+
+/// 稀疏檔：跳著寫不用先把中間補零（大檔多線下載在傳統硬碟上會停很久）。
+/// 全部寫完之後可以再關掉。
+pub fn set_sparse(file: &File, sparse: bool) -> io::Result<()> {
+    let info = FILE_SET_SPARSE_BUFFER { SetSparse: sparse };
+    let mut returned = 0u32;
+    // SAFETY: 控制代碼可寫；輸入結構大小正確，沒有輸出。
+    unsafe {
+        DeviceIoControl(
+            handle(file),
+            FSCTL_SET_SPARSE,
+            Some(std::ptr::from_ref(&info).cast()),
+            size_of::<FILE_SET_SPARSE_BUFFER>() as u32,
+            None,
+            0,
+            Some(&mut returned),
+            None,
+        )
+    }?;
+    Ok(())
+}
+
+/// 這個檔實際占了磁碟多少位元組。
+pub fn allocated(file: &File) -> io::Result<u64> {
+    let mut info = FILE_STANDARD_INFO::default();
+    // SAFETY: 控制代碼由 file 持有；輸出結構大小正確。
+    unsafe {
+        GetFileInformationByHandleEx(
+            handle(file),
+            FileStandardInfo,
+            std::ptr::from_mut(&mut info).cast(),
+            size_of::<FILE_STANDARD_INFO>() as u32,
+        )
+    }?;
+    Ok(u64::try_from(info.AllocationSize).unwrap_or(0))
 }
 
 /// 同一顆磁碟區上唯一辨識一個檔案。

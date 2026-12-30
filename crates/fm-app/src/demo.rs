@@ -15,6 +15,7 @@ mod world;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -43,6 +44,10 @@ pub struct DemoBackend {
     /// 測試要驗的呼叫紀錄。
     pub opened: Mutex<Vec<PathBuf>>,
     pub listed: Mutex<Vec<Location>>,
+    /// 插著一支隨身碟（`E:\`）；測試用。
+    pub usb: AtomicBool,
+    /// 下一次退出時，有程式開著隨身碟上的檔案。
+    pub usb_busy: AtomicBool,
 }
 
 impl DemoBackend {
@@ -60,6 +65,18 @@ impl DemoBackend {
     /// 模擬外面的程式改了這個資料夾。
     pub fn touch(&self, folder: &Path) {
         self.world.touch(folder);
+    }
+
+    /// 模擬外面的程式在這個資料夾多放了一個檔（拿裡面現有的檔當樣子；測試用）。
+    pub fn add_file(&self, folder: &Path, name: &str) {
+        let tree = self
+            .world
+            .entries(folder)
+            .and_then(|all| all.into_iter().find(|e| e.kind == EntryKind::File))
+            .and_then(|file| self.world.peek(&file.location));
+        if let Some(tree) = tree {
+            self.world.put(folder, tree, name);
+        }
     }
 
     /// 這個資料夾現在有幾個還活著的監看（測試用）。
@@ -290,7 +307,12 @@ fn folder(path: &str) -> Option<Vec<Entry>> {
         r"C:\" => f.dirs(&["Program Files", "Users", "Windows"]),
         r"C:\Users" => f.dirs(&["demo", "Public"]),
         r"C:\Users\demo" => f.dirs(&["Desktop", "Documents", "Downloads", "Pictures"]),
-        r"C:\Users\demo\Desktop" => f.files(&[("待辦.txt", 812), ("捷徑.lnk", 1_204)]),
+        r"C:\Users\demo\Desktop" => f.files(&[
+            ("待辦.txt", 812),
+            ("捷徑.lnk", 1_204),
+            ("專案捷徑.lnk", 1_204),
+            ("舊照片捷徑.lnk", 1_204),
+        ]),
         r"C:\Users\demo\Documents" => {
             f.dirs(&["報告", "會議紀錄"]);
             f.files(&[("預算 2027.xlsx", 48_213), ("履歷.docx", 91_002)]);
@@ -741,6 +763,18 @@ impl Backend for DemoBackend {
         self.reply(80, result)
     }
 
+    fn shortcut_target(&self, file: &Path) -> Reply<Option<(PathBuf, Option<bool>)>> {
+        let target = match file.file_name().and_then(|n| n.to_str()) {
+            Some("專案捷徑.lnk") => Some(PROJECT),
+            Some("舊照片捷徑.lnk") => Some(r"D:\已經搬走的照片"),
+            _ => None,
+        };
+        self.reply(
+            0,
+            Ok(target.map(|target| (PathBuf::from(target), Some(true)))),
+        )
+    }
+
     fn open(&self, file: &Path) -> Reply<()> {
         self.opened.lock().unwrap().push(file.to_owned());
         let result = if extension(file) == "zip" {
@@ -793,6 +827,9 @@ impl Backend for DemoBackend {
             place("slow-nas", r"\\slow-nas", PlaceKind::Network),
             place("offline", r"\\offline", PlaceKind::Network),
         ];
+        if self.usb.load(SeqCst) {
+            places.push(place("隨身碟 (E:)", r"E:\", PlaceKind::Removable));
+        }
         for root in self.world.disc_roots() {
             let letter = root.to_string_lossy().trim_end_matches('\\').to_owned();
             places.push(place(
@@ -806,6 +843,19 @@ impl Backend for DemoBackend {
             _ => true,
         });
         self.reply(0, Ok(places))
+    }
+
+    fn eject_drive(&self, root: &Path) -> Reply<()> {
+        if self.usb_busy.swap(false, SeqCst) {
+            let busy = FmError {
+                kind: ErrorKind::InUse,
+                message: "有程式正在使用這個裝置。".into(),
+                code: None,
+            };
+            return self.reply(0, Err(busy));
+        }
+        self.world.disconnect(root);
+        self.reply(0, Ok(()))
     }
 
     /// 示範：只是從清單上拿掉。

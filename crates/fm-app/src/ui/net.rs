@@ -66,7 +66,7 @@ fn fact(label: &'static str, value: impl Into<SharedString>, colors: Palette) ->
                 .text_color(colors.muted)
                 .child(label),
         )
-        .child(div().flex_1().min_w_0().child(value.into()))
+        .child(div().flex_1().min_w_0().child(broken(&value.into())))
 }
 
 fn option(id: &'static str, label: &'static str, picked: bool, colors: Palette) -> Stateful<Div> {
@@ -1114,5 +1114,36 @@ impl Main {
             );
         }
         parts
+    }
+}
+
+/// 指紋這種沒有空白的長字串自己斷行，不然會擠出視窗。優先斷在冒號後面。
+fn broken(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 8);
+    let mut run = 0;
+    let mut rest = value.chars().peekable();
+    while let Some(c) = rest.next() {
+        out.push(c);
+        run = if c.is_whitespace() { 0 } else { run + 1 };
+        if (run >= 32 || run >= 24 && c == ':') && rest.peek().is_some() {
+            out.push('\n');
+            run = 0;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod wrapping {
+    use super::broken;
+
+    #[test]
+    fn long_fingerprints_are_folded_and_short_text_is_left_alone() {
+        let certificate = ["AB"; 32].join(":");
+        let folded = broken(&certificate);
+        assert!(folded.lines().all(|l| l.len() <= 32), "{folded}");
+        assert_eq!(folded.replace('\n', ""), certificate);
+        assert!(folded.lines().next().unwrap().ends_with(':'));
+        assert_eq!(broken("nas.local（示範 主機）"), "nas.local（示範 主機）");
     }
 }

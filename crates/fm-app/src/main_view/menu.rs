@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use fm_core::api::{EntryKind, Location};
+use fm_core::listing::SortColumn;
 use fm_core::shell::SendTarget;
 use gpui_kit::*;
 
@@ -72,6 +73,10 @@ pub enum SubMenu {
     Tools,
     SendTo,
     CopyPath,
+    /// 「排序方式」。
+    Sort,
+    /// 「新增」。
+    New,
     /// 「顯示其他選項」。
     Others,
     /// 其他程式的某一項自己的子選單（清單裡的第幾個）。
@@ -86,6 +91,8 @@ impl SubMenu {
             Self::Tools => "工具",
             Self::SendTo => "傳送到",
             Self::CopyPath => "複製路徑",
+            Self::Sort => "排序方式",
+            Self::New => "新增",
             Self::Others => "顯示其他選項",
             Self::Nested(_) => "",
         }
@@ -340,7 +347,15 @@ impl Main {
             return self.side_groups(menu, side);
         }
         if menu.results || menu.remote.is_some() {
-            return self.plain_groups(menu);
+            let mut groups = self.plain_groups(menu);
+            let blank = match &menu.remote {
+                Some(remote) => remote.items.is_empty(),
+                None => menu.clicked.is_none(),
+            };
+            if blank {
+                groups.insert(0, vec![Self::opener(SubMenu::Sort)]);
+            }
+            return groups;
         }
         self.local_menu(menu).0
     }
@@ -357,6 +372,19 @@ impl Main {
                     (About, "關於", ""),
                 ],
             )];
+        }
+        if matches!(side, Side::Tab(_)) {
+            return drop_empty(vec![
+                self.usable(menu, &[(DuplicateTab, "複製分頁", "")]),
+                self.usable(
+                    menu,
+                    &[
+                        (CloseTab, "關閉分頁", "Ctrl+W"),
+                        (CloseOtherTabs, "關閉其他分頁", ""),
+                        (CloseTabsRight, "關閉右側的分頁", ""),
+                    ],
+                ),
+            ]);
         }
         let mut groups =
             vec![self.usable(menu, &[(Open, "開啟", ""), (NewTab, "在新分頁開啟", "")])];
@@ -430,9 +458,15 @@ impl Main {
         let new_folder = (NewFolder, "新增資料夾", "Ctrl+Shift+N");
 
         if menu.items.is_empty() {
+            let mut make = Vec::new();
+            if self.menu_enabled(menu, NewFolder) {
+                make.push(Self::opener(SubMenu::New));
+            }
+            make.extend(self.usable(menu, &[(Terminal, "在終端機開啟", "")]));
             let mut groups = vec![
+                vec![Self::opener(SubMenu::Sort)],
                 self.usable(menu, &[paste]),
-                self.usable(menu, &[new_folder, (Terminal, "在終端機開啟", "")]),
+                make,
             ];
             let mut last = Vec::new();
             if !self.tool_rows(menu, &folded).is_empty() {
@@ -604,6 +638,40 @@ impl Main {
         menu.shell && self.can_change_files() && !menu.targets.is_empty()
     }
 
+    /// 欄位與方向，目前的那個打點。
+    fn sort_rows(&self, menu: &Menu) -> Groups {
+        use MenuCommand::*;
+        let Some(pane) = self.ws.pane_by_id(menu.pane) else {
+            return Vec::new();
+        };
+        let now = pane.listing.sort();
+        let row = |command, label: &str, checked| {
+            let mut row = self.row(menu, command, label, "");
+            row.art = Some(Art {
+                icon: None,
+                checked,
+                radio: true,
+                drawn: None,
+            });
+            row
+        };
+        let columns = [
+            (SortColumn::Name, "名稱"),
+            (SortColumn::Modified, "修改日期"),
+            (SortColumn::Kind, "類型"),
+            (SortColumn::Size, "大小"),
+        ];
+        vec![
+            columns
+                .map(|(column, label)| row(SortBy(column), label, now.column == column))
+                .into(),
+            vec![
+                row(SortDirection(false), "遞增", !now.descending),
+                row(SortDirection(true), "遞減", now.descending),
+            ],
+        ]
+    }
+
     fn extract_rows(&self, menu: &Menu) -> Vec<MenuRow> {
         use ArchiveItem::*;
         let named = format!(
@@ -669,11 +737,31 @@ impl Main {
     /// 某個子選單的內容。
     pub fn submenu_groups(&self, menu: &Menu, sub: SubMenu) -> Groups {
         use MenuCommand::*;
+        if sub == SubMenu::Sort {
+            return self.sort_rows(menu);
+        }
         if menu.results || menu.remote.is_some() {
             return Vec::new();
         }
         let (_, folded) = self.local_menu(menu);
         match sub {
+            SubMenu::Sort => Vec::new(),
+            SubMenu::New => {
+                let mut rows = self.usable(
+                    menu,
+                    &[
+                        (NewFolder, "資料夾", "Ctrl+Shift+N"),
+                        (NewFile(0), "文字文件", ""),
+                    ],
+                );
+                for (at, kind) in self.new_types.iter().enumerate() {
+                    let mut row = self.row(menu, NewFile(at + 1), &kind.label, "");
+                    row.id = format!("new-{at}").into();
+                    row.label = crate::ui::fit_middle(&kind.label, 240.).into();
+                    rows.push(row);
+                }
+                drop_empty(vec![rows])
+            }
             SubMenu::Others => self.others_groups(menu, None),
             SubMenu::Nested(node) => self.others_groups(menu, Some(node)),
             SubMenu::Extract => drop_empty(vec![self.extract_rows(menu)]),
@@ -741,6 +829,7 @@ impl Main {
         }
         match sub {
             SubMenu::SendTo => self.load_send_to(cx),
+            SubMenu::New => self.load_new_types(cx),
             SubMenu::Others => self.load_others(cx),
             _ => {}
         }

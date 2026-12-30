@@ -15,7 +15,7 @@ pub const COMPACT_ROW_HEIGHT: f32 = 24.;
 /// 清單一列多高（縮圖檢視不用這個）。
 pub fn row_height(view: ViewMode) -> f32 {
     match view {
-        ViewMode::Compact => COMPACT_ROW_HEIGHT,
+        ViewMode::Compact | ViewMode::List => COMPACT_ROW_HEIGHT,
         ViewMode::Details | ViewMode::Thumbnails => ROW_HEIGHT,
     }
 }

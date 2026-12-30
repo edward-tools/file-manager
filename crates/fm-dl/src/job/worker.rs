@@ -1,18 +1,26 @@
 //! 一條連線做一段的一次嘗試，以及回應的判讀。
 
 use std::io::{self, Read};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use std::fs::File;
+use std::path::PathBuf;
+
+use flate2::read::MultiGzDecoder;
 
 use super::{Env, RUN, too_big};
+use crate::disk;
 use crate::headers::{self, ContentRange, Validator};
-use crate::net::{Response, fetch};
+use crate::name;
+use crate::net::{NetError, Response, fetch};
 use crate::plan::Plan;
 use crate::url::Url;
 
 const CHUNK: usize = 64 * 1024;
+/// 網頁解開後最多這麼大；正常的網頁不會超過。
+const MOST_PAGE: u64 = 200 << 20;
+const NO_ROOM: &str = "磁碟空間不夠，網頁沒有存下來。空出空間後按「繼續」。";
 
 /// 寫檔的唯一入口。`file` 拿走之後（暫停、完成），放棄的連線就寫不進去了。
 pub(super) struct Sink {
@@ -48,10 +56,24 @@ pub(super) enum Outcome {
         progressed: bool,
     },
     Fatal(String),
+    /// 網路不通（連不上、逾時、中斷）。
+    Offline {
+        message: String,
+        progressed: bool,
+    },
     /// 429／503，幾秒後再試。
     Throttled(u64),
+    /// 分段下載的某一條被 403 擋下，或沒回應就被關掉：可能是限制連線數。
+    Refused {
+        message: String,
+        dropped: bool,
+    },
     Changed,
+    /// 重試時拿到網頁，原本要的不是。
+    WebPage,
     Disk(io::Error),
+    /// 解壓網頁停下來了，寫出來的部分不留。
+    Discard(String),
     Stopped,
 }
 
@@ -122,6 +144,69 @@ fn partial(response: &Response) -> Option<Answer> {
         .then_some(Answer::Partial(range))
 }
 
+pub(super) fn is_page(response: &Response) -> bool {
+    let kind = name::media_type(response.header("content-type"));
+    matches!(kind.as_str(), "text/html" | "application/xhtml+xml")
+}
+
+/// 網址本身就是壓縮檔：gzip 的內容要原樣存。
+pub(super) fn packed(url: &Url) -> bool {
+    let file = url.last_segment().to_ascii_lowercase();
+    [".gz", ".tgz"].iter().any(|e| file.ends_with(e))
+}
+
+/// 要存的網頁被伺服器壓縮過：邊收邊解開，存下來才打得開。回傳有沒有解。
+pub(super) fn unpack(response: &mut Response, url: &Url) -> bool {
+    let gzip = response
+        .header("content-encoding")
+        .is_some_and(|v| v.eq_ignore_ascii_case("gzip"));
+    if !gzip || !is_page(response) || packed(url) {
+        return false;
+    }
+    let body = std::mem::replace(&mut response.body, Box::new(io::empty()));
+    response.body = Box::new(Gzip {
+        body: Some(body),
+        decoder: None,
+    });
+    response.status = 200;
+    response.headers.retain(|(name, _)| {
+        !matches!(
+            name.as_str(),
+            "content-encoding" | "content-length" | "content-range" | "transfer-encoding"
+        )
+    });
+    // gzip 自己有結尾，截斷了會報錯：跟分塊一樣能確認完整。
+    let chunked = ("transfer-encoding".into(), "chunked".into());
+    response.headers.push(chunked);
+    true
+}
+
+type Body = Box<dyn Read + Send>;
+
+/// 第一次讀才建解壓器：它一建立就讀 gzip 標頭，
+/// 那要在下載執行緒裡等，暫停、取消、關窗才立刻有效。
+struct Gzip {
+    body: Option<Body>,
+    decoder: Option<MultiGzDecoder<Body>>,
+}
+
+impl Read for Gzip {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let body = &mut self.body;
+        let decoder = self.decoder.get_or_insert_with(|| {
+            MultiGzDecoder::new(body.take().unwrap_or_else(|| Box::new(io::empty())))
+        });
+        decoder.read(buffer).map_err(|e| {
+            // 網路的錯誤照原樣（要分得出斷線）；其他是內容沒收完或壞了。
+            if e.get_ref().is_some_and(|inner| inner.is::<NetError>()) {
+                e
+            } else {
+                io::Error::new(e.kind(), "壓縮的網頁不完整或壞掉了。")
+            }
+        })
+    }
+}
+
 /// 整份回應的樣子。不能續傳的下載每次重抓都要跟第一次一樣，
 /// 不然沿用舊的長度會把截短的檔當成完成。
 #[derive(Debug, PartialEq, Eq)]
@@ -173,6 +258,14 @@ pub(super) struct Context {
     pub validator: Option<Validator>,
     /// 第一個回應的樣子。
     pub first: Whole,
+    /// 第一個回應就是網頁：要的本來就是，或使用者答應照樣存。
+    pub want_page: bool,
+    /// 正在邊收邊解壓網頁：大小事先不知道。
+    pub unpacked: bool,
+    /// 暫存檔所在的資料夾（查剩餘空間）。
+    pub folder: PathBuf,
+    /// 現在有幾條連線正在收內容。
+    pub receiving: AtomicUsize,
 }
 
 impl Context {
@@ -190,7 +283,10 @@ pub(super) fn run(context: &Context, index: usize, ready: Option<Response>) -> O
             Err(outcome) => return outcome,
         },
     };
-    pump(context, index, response)
+    context.receiving.fetch_add(1, Ordering::SeqCst);
+    let outcome = pump(context, index, response);
+    context.receiving.fetch_sub(1, Ordering::SeqCst);
+    outcome
 }
 
 fn request(context: &Context, index: usize) -> Result<Response, Outcome> {
@@ -203,21 +299,49 @@ fn request(context: &Context, index: usize) -> Result<Response, Outcome> {
     };
     let send = |t: &Target| {
         fetch(context.env.transport.as_ref(), &t.url, &t.headers()).map_err(|e| {
-            if e.fatal {
-                Outcome::Fatal(e.message)
+            if e.dropped && ranged {
+                Outcome::Refused {
+                    message: e.message,
+                    dropped: true,
+                }
             } else {
-                retry(e.message, false)
+                broken(e, false)
             }
         })
     };
-    let (mut response, _) = send(&target)?;
+    let (mut response, mut url) = send(&target)?;
     let expired = matches!(response.status, 400..=499) && response.status != 429;
     if expired && context.url != context.original {
         target.url = context.original.clone();
-        response = send(&target)?.0;
+        (response, url) = send(&target)?;
+    }
+    // 錯誤頁不解壓：先看狀態碼。
+    if context.want_page && response.status == 200 {
+        unpack(&mut response, &url);
     }
     check(context, &response, from, to)?;
+    if context.validator.is_none() {
+        // 不能續傳：確定拿到的是同一個檔，才清掉上次收到的部分從頭寫。
+        let mut sink = context.shared.lock();
+        sink.plan.rewind(index, 0);
+        if let Some(file) = &sink.file {
+            file.set_len(0).map_err(Outcome::Disk)?;
+        }
+    }
     Ok(response)
+}
+
+fn broken(error: NetError, progressed: bool) -> Outcome {
+    if error.fatal {
+        Outcome::Fatal(error.message)
+    } else if error.offline {
+        Outcome::Offline {
+            message: error.message,
+            progressed,
+        }
+    } else {
+        retry(error.message, progressed)
+    }
 }
 
 fn retry(message: String, progressed: bool) -> Outcome {
@@ -230,10 +354,18 @@ fn retry(message: String, progressed: bool) -> Outcome {
 /// 回應一定要是「同一個檔的這一段」，否則一個位元組都不寫。
 fn check(context: &Context, response: &Response, from: u64, to: u64) -> Result<(), Outcome> {
     let answer = classify(response).map_err(|p| match (p.fatal, p.wait) {
+        (true, _) if response.status == 403 && context.validator.is_some() => Outcome::Refused {
+            message: p.message,
+            dropped: false,
+        },
         (true, _) => Outcome::Fatal(p.message),
         (false, Some(seconds)) => Outcome::Throttled(seconds),
         (false, None) => retry(p.message, false),
     })?;
+    let body = matches!(answer, Answer::Full | Answer::Partial(_));
+    if body && !context.want_page && is_page(response) {
+        return Err(Outcome::WebPage);
+    }
     let Some(expected) = &context.validator else {
         return match answer {
             Answer::Full if Whole::of(response) == context.first => Ok(()),
@@ -270,7 +402,12 @@ fn pump(context: &Context, index: usize, response: Response) -> Outcome {
         }
         let read = match body.read(&mut buffer) {
             Ok(read) => read,
-            Err(e) => return retry(e.to_string(), progressed(got)),
+            Err(e) => {
+                return match e.downcast::<NetError>() {
+                    Ok(error) => broken(error, progressed(got)),
+                    Err(e) => retry(e.to_string(), progressed(got)),
+                };
+            }
         };
         if read == 0 {
             return ended(context, index, progressed(got));
@@ -305,9 +442,26 @@ fn write(context: &Context, index: usize, data: &[u8]) -> Result<bool, Outcome> 
         plan.rewind(index, at);
         return Err(Outcome::Fatal(too_big(None)));
     }
+    if context.unpacked {
+        if at + count as u64 > MOST_PAGE {
+            let message = "網頁解開後超過 200 MB，停止下載。";
+            return Err(Outcome::Discard(message.into()));
+        }
+        let free = context.env.disk.free_space(&context.folder);
+        if free.map_err(Outcome::Disk)? < count as u64 + (1 << 20) {
+            return Err(Outcome::Discard(NO_ROOM.into()));
+        }
+    }
     if let Err(error) = context.env.disk.write_at(file, at, &data[..count]) {
         plan.rewind(index, at);
-        return Err(Outcome::Disk(error));
+        let full = error
+            .raw_os_error()
+            .is_some_and(|c| disk::DISK_FULL.contains(&c));
+        return Err(if context.unpacked && full {
+            Outcome::Discard(NO_ROOM.into())
+        } else {
+            Outcome::Disk(error)
+        });
     }
     Ok(plan.finished(index))
 }

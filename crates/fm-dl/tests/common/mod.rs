@@ -16,6 +16,7 @@ use fm_core::download::{Command, Connections, Event, Item, ItemState, NewDownloa
 use fm_dl::disk::{Disk, RealDisk};
 use fm_dl::engine::{Engine, Message};
 use fm_dl::job::{Env, Tuning};
+use fm_dl::net::Transport;
 use fm_dl::winhttp::{Shared, WinHttp};
 
 pub const DATE: &str = "Sat, 26 Dec 2026 12:00:00 GMT";
@@ -32,6 +33,12 @@ pub enum Fault {
     WrongRange,
     /// 送這麼多位元組就斷線。
     Cut(usize),
+    /// 標頭與內容照舊，只把狀態碼換掉（有內容的錯誤頁）。
+    Code(u16),
+    /// 送完標頭就沒下文。
+    Stall,
+    /// 收到要求後不回應就關掉。
+    Drop,
     /// 照常回。
     None,
 }
@@ -51,7 +58,11 @@ pub struct Site {
     pub truncate_chunks: bool,
     pub disposition: Option<String>,
     pub extra: Vec<String>,
+    /// 原樣寫進回應的標頭行（放非 UTF-8 的位元組）。
+    pub raw: Vec<Vec<u8>>,
     pub redirect: Option<String>,
+    /// `/start` 轉到哪裡，原始位元組。
+    pub location: Option<Vec<u8>>,
     /// 收到要求後不回應。
     pub silent: bool,
     /// 回完下一個要求之後換成這一版（網站中途換檔）。
@@ -72,7 +83,9 @@ impl Site {
             truncate_chunks: false,
             disposition: None,
             extra: Vec::new(),
+            raw: Vec::new(),
             redirect: None,
+            location: None,
             silent: false,
             next: None,
         }
@@ -187,13 +200,17 @@ fn serve(
         thread::sleep(Duration::from_secs(60));
         return Ok(());
     }
-    if let Some(target) = &site.redirect
+    let target = site.redirect.clone().map(String::into_bytes);
+    if let Some(target) = target.or_else(|| site.location.clone())
         && request.starts_with("GET /start")
     {
-        let head = format!(
-            "HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-        );
-        return stream.write_all(head.as_bytes());
+        let head = [
+            b"HTTP/1.1 302 Found\r\nLocation: ".as_slice(),
+            &target,
+            b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        ]
+        .concat();
+        return stream.write_all(&head);
     }
     let fault = faults.lock().unwrap().pop_front().unwrap_or(Fault::None);
     respond(&mut stream, &request, &site, &fault, sent)
@@ -206,11 +223,14 @@ fn respond(
     fault: &Fault,
     sent: &AtomicU64,
 ) -> io::Result<()> {
+    if matches!(fault, Fault::Drop) {
+        return Ok(());
+    }
     let mut head = vec![format!("Date: {DATE}"), "Connection: close".into()];
     if let Fault::Status(code, retry) = fault {
         head.extend(retry.iter().map(|r| format!("Retry-After: {r}")));
         head.push("Content-Length: 0".into());
-        return write_head(stream, *code, &head);
+        return write_head(stream, *code, &head, &[]);
     }
     head.extend(site.etag.iter().map(|e| format!("ETag: {e}")));
     head.extend(site.modified.iter().map(|m| format!("Last-Modified: {m}")));
@@ -229,7 +249,7 @@ fn respond(
         Some((from, _)) if from >= total => {
             head.push(format!("Content-Range: bytes */{total}"));
             head.push("Content-Length: 0".into());
-            return write_head(stream, 416, &head);
+            return write_head(stream, 416, &head, &[]);
         }
         Some((from, to)) => {
             let shown = if matches!(fault, Fault::WrongRange) {
@@ -247,7 +267,15 @@ fn respond(
     } else if site.send_length {
         head.push(format!("Content-Length: {}", to - from));
     }
-    write_head(stream, status, &head)?;
+    let status = match fault {
+        Fault::Code(code) => *code,
+        _ => status,
+    };
+    write_head(stream, status, &head, &site.raw)?;
+    if matches!(fault, Fault::Stall) {
+        thread::sleep(Duration::from_secs(60));
+        return Ok(());
+    }
     let limit = match fault {
         Fault::Cut(n) => *n,
         _ => usize::MAX,
@@ -255,9 +283,19 @@ fn respond(
     send_body(stream, &site.data[from..to], site, limit, sent)
 }
 
-fn write_head(stream: &mut TcpStream, status: u16, head: &[String]) -> io::Result<()> {
-    let text = format!("HTTP/1.1 {status} X\r\n{}\r\n\r\n", head.join("\r\n"));
-    stream.write_all(text.as_bytes())
+fn write_head(
+    stream: &mut TcpStream,
+    status: u16,
+    head: &[String],
+    raw: &[Vec<u8>],
+) -> io::Result<()> {
+    let mut text = format!("HTTP/1.1 {status} X\r\n{}\r\n", head.join("\r\n")).into_bytes();
+    for line in raw {
+        text.extend_from_slice(line);
+        text.extend_from_slice(b"\r\n");
+    }
+    text.extend_from_slice(b"\r\n");
+    stream.write_all(&text)
 }
 
 fn send_body(
@@ -389,12 +427,23 @@ impl Harness {
     }
 
     pub fn with(state: PathBuf, disk: Arc<dyn Disk>, tuning: Tuning) -> Harness {
+        let http = Arc::new(Shared(Arc::new(WinHttp::new().unwrap())));
+        Harness::over(state, http, disk, tuning)
+    }
+
+    /// 換掉傳輸層（假代理、模擬斷網）。
+    pub fn over(
+        state: PathBuf,
+        transport: Arc<dyn Transport>,
+        disk: Arc<dyn Disk>,
+        tuning: Tuning,
+    ) -> Harness {
         let (sender, messages) = mpsc::channel();
         let (out, events) = mpsc::channel();
         let inner = sender.clone();
         let thread = thread::spawn(move || {
             let env = Env {
-                transport: Arc::new(Shared(Arc::new(WinHttp::new().unwrap()))),
+                transport,
                 disk,
                 limiter: Arc::default(),
                 tuning,
@@ -447,7 +496,11 @@ impl Harness {
         self.until("停下來", |i| {
             matches!(
                 i.state,
-                ItemState::Done | ItemState::Failed { .. } | ItemState::Changed | ItemState::Paused
+                ItemState::Done
+                    | ItemState::Failed { .. }
+                    | ItemState::Changed
+                    | ItemState::WebPage
+                    | ItemState::Paused
             )
         })
     }

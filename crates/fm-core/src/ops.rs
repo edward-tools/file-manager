@@ -21,11 +21,25 @@ pub struct Target {
     pub id: Option<FileId>,
 }
 
+/// 新檔案一開始的內容。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NewTemplate {
+    Empty,
+    Bytes(Vec<u8>),
+    /// 照抄這個範本檔。
+    File(PathBuf),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     CreateFolder {
         parent: PathBuf,
         name: OsString,
+    },
+    CreateFile {
+        parent: PathBuf,
+        name: OsString,
+        template: NewTemplate,
     },
     Rename {
         item: Target,

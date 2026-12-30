@@ -10,8 +10,11 @@ use std::time::SystemTime;
 use fm_core::api::{Entry, EntryKind, Location};
 use fm_core::fileops::{self, Report, UndoStack};
 use fm_core::format::error_text;
+use fm_core::listing::{Sort, SortColumn};
 use fm_core::net::{Answer, Command, RemoteTarget};
-use fm_core::ops::{Choice, Clip, FileOps, Plan, Request, Target, UndoToken, Unfinished};
+use fm_core::ops::{
+    Choice, Clip, FileOps, NewTemplate, Plan, Request, Target, UndoToken, Unfinished,
+};
 use fm_core::path;
 use fm_core::tools::ImageKind;
 use gpui_kit::*;
@@ -147,6 +150,8 @@ pub enum Side {
     Site(String),
     /// 工具列的「說明」按鈕。
     Help,
+    /// 分頁列的某一個分頁。
+    Tab(usize),
 }
 
 /// 「中斷連線」的確認視窗。
@@ -184,6 +189,16 @@ pub enum MenuCommand {
     Manual,
     WhatsNew,
     About,
+    /// 「排序方式」。
+    SortBy(SortColumn),
+    SortDirection(bool),
+    /// 「新增」裡的文件：0 是文字文件，之後是這台電腦登記的類型。
+    NewFile(usize),
+    /// 分頁右鍵選單。
+    DuplicateTab,
+    CloseTab,
+    CloseOtherTabs,
+    CloseTabsRight,
     Open,
     OpenContaining,
     CalcSize,
@@ -249,6 +264,8 @@ pub struct Files {
     pub(crate) typing_in: Option<TypingIn>,
     pub menu: Option<Menu>,
     pub rename: Option<Rename>,
+    /// 改名時按了 Tab：做完接著改這一個（欄、項目）。
+    pub(crate) rename_next: Option<(u64, fm_core::ops::Target)>,
     /// 改名框畫在哪裡（點在裡面不算「點別處」）。
     pub(crate) rename_box: Rc<Cell<Bounds<Pixels>>>,
     pub preparing: Vec<Preparing>,
@@ -286,6 +303,7 @@ impl Files {
             typing_in: None,
             menu: None,
             rename: None,
+            rename_next: None,
             rename_box: Rc::default(),
             preparing: Vec::new(),
             running: Vec::new(),
@@ -594,6 +612,56 @@ impl Main {
         self.submit(op, window, cx);
     }
 
+    /// 「新增 ▸」的文件：建好直接改名。
+    pub fn new_file(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refused_in_results(cx) {
+            return;
+        }
+        let pane = self.active_id();
+        let Some(parent) = self.folder_of(pane) else {
+            return;
+        };
+        let (kind, extension, template) = match index.checked_sub(1) {
+            None => ("文字文件".to_owned(), ".txt".to_owned(), NewTemplate::Empty),
+            Some(at) => match self.new_types.get(at) {
+                Some(t) => (t.label.clone(), t.extension.clone(), t.template.clone()),
+                None => return,
+            },
+        };
+        if self.ready(cx).is_none() {
+            return;
+        }
+        let mut names: Vec<_> = self.ws.pane().listing.all_names().cloned().collect();
+        names.extend(self.pending_folder_names(&parent));
+        let name = fileops::free_file_name(&names, &kind, &extension);
+        let request = Request::CreateFile {
+            parent,
+            name,
+            template,
+        };
+        let op = self.new_op(pane, request);
+        self.submit(op, window, cx);
+    }
+
+    /// 這台電腦登記的新文件類型，第一次打開「新增」時問一次。
+    pub(crate) fn load_new_types(&mut self, cx: &mut Context<Self>) {
+        if self.new_types_asked {
+            return;
+        }
+        self.new_types_asked = true;
+        let reply = self.backend.new_file_types();
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(found)) = reply.recv().await else {
+                return;
+            };
+            let _ = this.update(cx, |main, cx| {
+                main.new_types = found;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Ctrl+Z。
     pub fn undo_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((_, token)) = self.files.undo.top() else {
@@ -688,9 +756,8 @@ impl Main {
         };
         let optical = matches!(
             &chosen[..],
-            [drive] if drive.kind == EntryKind::Drive && &*drive.type_name == "光碟機"
-                // 只有退得掉的（掛載的 ISO）。
-                && self.ejectable(&drive.location)
+            // 只有退得掉的（掛載的 ISO、USB 裝置、記憶卡）。
+            [drive] if drive.kind == EntryKind::Drive && self.ejectable(&drive.location)
         );
         let items: Vec<_> = chosen
             .into_iter()
@@ -776,6 +843,12 @@ impl Main {
             .single()
             .filter(|(_, kind)| *kind == EntryKind::File)
             .map(|(path, _)| path);
+        if matches!(
+            command,
+            MenuCommand::SortBy(_) | MenuCommand::SortDirection(_)
+        ) {
+            return true;
+        }
         if let Some(remote) = &menu.remote {
             let some = remote.live && !remote.items.is_empty();
             let folder = remote.live && self.remote_folder(menu.pane).is_some();
@@ -796,6 +869,9 @@ impl Main {
         }
         match command {
             Download | Manual | WhatsNew | About => false,
+            DuplicateTab | CloseTab | CloseOtherTabs | CloseTabsRight => false,
+            SortBy(_) | SortDirection(_) => true,
+            NewFile(_) => change && menu.folder.is_some(),
             Open | OpenContaining => menu.clicked.is_some(),
             CopyPath => true,
             CalcSize => !menu.picked_folders.is_empty(),
@@ -900,7 +976,7 @@ impl Main {
             Mount => discs && iso && !menu.mounted,
             UnpackIso => engine && change && iso && menu.folder.is_some(),
             OpenDisc => discs && iso && menu.mounted,
-            Eject => discs && (iso && menu.mounted || menu.optical),
+            Eject => discs && iso && menu.mounted || menu.optical,
         }
     }
 
@@ -929,7 +1005,11 @@ impl Main {
         if let Some(side) = menu.side {
             return self.run_side_menu(command, side, window, cx);
         }
-        if let Some(remote) = menu.remote {
+        if !matches!(
+            command,
+            MenuCommand::SortBy(_) | MenuCommand::SortDirection(_)
+        ) && let Some(remote) = menu.remote
+        {
             return self.run_remote_menu(command, pane, remote, window, cx);
         }
         // 另一欄是遠端：上傳。
@@ -943,8 +1023,22 @@ impl Main {
         }
         match command {
             MenuCommand::Download | MenuCommand::RetryOthers => {}
+            MenuCommand::SortBy(column) => {
+                let descending = self.ws.pane().listing.sort().descending;
+                self.set_order(Sort { column, descending }, cx);
+            }
+            MenuCommand::SortDirection(descending) => {
+                let column = self.ws.pane().listing.sort().column;
+                self.set_order(Sort { column, descending }, cx);
+            }
+            MenuCommand::NewFile(index) => self.new_file(index, window, cx),
             // 只在「說明」選單上，走 `run_side_menu`。
             MenuCommand::Manual | MenuCommand::WhatsNew | MenuCommand::About => {}
+            // 只在分頁的選單上，同上。
+            MenuCommand::DuplicateTab
+            | MenuCommand::CloseTab
+            | MenuCommand::CloseOtherTabs
+            | MenuCommand::CloseTabsRight => {}
             MenuCommand::Disconnect => {
                 if let Some((path, _)) = menu.single() {
                     self.ask_disconnect(path.to_path_buf(), window, cx);

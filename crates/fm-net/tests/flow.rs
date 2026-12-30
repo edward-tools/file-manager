@@ -102,14 +102,15 @@ async fn uploads_and_downloads_a_tree_without_touching_existing_files() {
     assert!(done.all_done(), "{done:?}");
     assert_eq!(rig.server.data("/home/one.txt").unwrap(), b"new");
 
-    // 資料夾不能取代：選了取代等於略過。
+    // 同名資料夾併進去：裡面同名的檔照選的做，全部略過就什麼都沒動。
     let done = rig
         .work(
             upload(&[rig.temp.0.join("src/top")], "/home"),
-            Decision::Replace,
+            Decision::Skip,
         )
         .await;
-    assert_eq!(done.items[0].state, ItemState::Skipped);
+    assert_eq!(done.items[0].state, ItemState::Skipped, "{done:?}");
+    assert_eq!(rig.server.data("/home/top/big.bin").unwrap(), big);
 
     // 下載回來核對。
     let out = rig.temp.0.join("out");
@@ -917,4 +918,170 @@ async fn the_upload_check_notices_local_files_changing() {
     assert_eq!(digest(rig.prepare(work.clone()).await.1), first);
     temp.file("up/sub/a.txt", b"longer");
     assert_ne!(digest(rig.prepare(work).await.1).2, first.2);
+}
+
+#[tokio::test]
+async fn a_folder_of_the_same_name_is_merged_like_windows_does() {
+    let mut rig = Rig::new();
+    for name in ["new.txt", "same.txt", "sub/deep.txt", "kind", "linked/x"] {
+        rig.temp.file(&format!("top/{name}"), b"mine");
+    }
+    let server = &rig.server;
+    server.folder("/home/top");
+    server.folder("/home/top/sub");
+    server.file("/home/top/same.txt", b"theirs");
+    server.file("/home/top/extra.txt", b"extra");
+    server.folder("/home/top/kind");
+    server.folder("/home/elsewhere");
+    server.put("/home/top/linked", RemoteKind::Link, b"/home/elsewhere");
+
+    let items = [rig.temp.0.join("top")];
+    let (id, event) = rig.prepare(upload(&items, "/home")).await;
+    let Event::Prepared { clashes, .. } = event else {
+        panic!("{event:?}");
+    };
+    // 只有同名的檔要問；一邊檔一邊資料夾、捷徑連結的不能取代。
+    let ask = |name: &str| {
+        clashes
+            .iter()
+            .find(|c| c.existing.path.ends_with(name))
+            .unwrap_or_else(|| panic!("{name}: {clashes:?}"))
+    };
+    assert_eq!(clashes.len(), 3, "{clashes:?}");
+    assert!(ask("same.txt").cannot_replace.is_none());
+    assert!(ask("kind").cannot_replace.is_some());
+    assert!(ask("linked").cannot_replace.is_some());
+    rig.send(Command::Start {
+        id,
+        decisions: vec![Decision::Replace; 3],
+    });
+    rig.finish(id).await;
+
+    let server = &rig.server;
+    assert_eq!(server.data("/home/top/new.txt").unwrap(), b"mine");
+    assert_eq!(server.data("/home/top/sub/deep.txt").unwrap(), b"mine");
+    assert_eq!(server.data("/home/top/same.txt").unwrap(), b"mine");
+    assert_eq!(server.data("/home/top/extra.txt").unwrap(), b"extra");
+    assert!(!server.exists("/home/elsewhere/x"));
+    assert!(!server.exists("/home/top/linked/x"));
+}
+
+#[tokio::test]
+async fn continuing_with_replace_is_not_fooled_by_a_look_alike_copy() {
+    let mut rig = Rig::new();
+    let data = bytes(3 * MB, 9);
+    rig.temp.file("top/a.bin", &data);
+    rig.server.folder("/home/top");
+    rig.server.file("/home/top/a.bin", b"old");
+    let items = [rig.temp.0.join("top")];
+    // 以前做過一次「兩個都留」：旁邊有大小、時間都一樣的 (2)。
+    let done = rig.work(upload(&items, "/home"), Decision::KeepBoth).await;
+    assert!(done.all_done() && !done.resumable, "{done:?}");
+
+    rig.server.state().faults.capacity = Some(MB);
+    let done = rig.work(upload(&items, "/home"), Decision::Replace).await;
+    assert!(!done.all_done() && done.resumable, "{done:?}");
+    assert_eq!(rig.server.data("/home/top/a.bin").unwrap(), b"old");
+
+    rig.server.state().faults.capacity = None;
+    let done = rig.work(upload(&items, "/home"), Decision::Replace).await;
+    assert!(done.all_done(), "{done:?}");
+    assert_eq!(rig.server.data("/home/top/a.bin").unwrap(), data);
+}
+
+#[tokio::test]
+async fn continuing_an_upload_with_keep_both_makes_no_third_copy() {
+    let mut rig = Rig::new();
+    for name in ["one.txt", "kind", "sub/x"] {
+        rig.temp.file(&format!("top/{name}"), b"mine");
+    }
+    rig.temp.file("top/zz.bin", &bytes(3 * MB, 1));
+    rig.server.folder("/home/top");
+    rig.server.file("/home/top/one.txt", b"theirs");
+    rig.server.folder("/home/top/kind");
+    rig.server.file("/home/top/sub", b"a file");
+    let items = [rig.temp.0.join("top")];
+
+    rig.server.state().faults.capacity = Some(MB);
+    let done = rig.work(upload(&items, "/home"), Decision::KeepBoth).await;
+    assert!(!done.all_done() && done.resumable, "{done:?}");
+    assert_eq!(rig.server.data("/home/top/one (2).txt").unwrap(), b"mine");
+
+    rig.server.state().faults.capacity = None;
+    let (id, event) = rig.prepare(upload(&items, "/home")).await;
+    let Event::Prepared { clashes, .. } = event else {
+        panic!("{event:?}");
+    };
+    assert!(clashes.is_empty(), "{clashes:?}");
+    rig.send(Command::Start {
+        id,
+        decisions: Vec::new(),
+    });
+    let done = rig.finish(id).await;
+    assert!(done.all_done(), "{done:?}");
+    assert_eq!(rig.server.data("/home/top/kind (2)").unwrap(), b"mine");
+    assert_eq!(rig.server.data("/home/top/sub (2)/x").unwrap(), b"mine");
+    let third: Vec<String> = rig
+        .server
+        .state()
+        .items
+        .keys()
+        .filter(|k| k.contains("(3)"))
+        .cloned()
+        .collect();
+    assert!(third.is_empty(), "{third:?}");
+}
+
+#[tokio::test]
+async fn continuing_a_download_with_keep_both_makes_no_third_copy() {
+    let mut rig = Rig::new();
+    rig.server.folder("/home/top");
+    rig.server.file("/home/top/one.txt", b"server");
+    rig.server.file("/home/top/kind", b"server");
+    rig.server.folder("/home/top/sub");
+    rig.server.file("/home/top/sub/x", b"server");
+    rig.server.file("/home/top/zz", b"server");
+    let out = rig.temp.0.join("out");
+    std::fs::create_dir(&out).unwrap();
+    let work = Work::Download {
+        items: vec![rig.target("/home/top")],
+        into: out.clone(),
+    };
+    // 資料夾是這次下載建的，做到一半中斷。
+    rig.server
+        .state()
+        .faults
+        .denied
+        .insert("/home/top/zz".into());
+    let done = rig.work(work.clone(), Decision::Skip).await;
+    assert!(!done.all_done() && done.resumable, "{done:?}");
+
+    // 之後本機那幾項變了：接著做時會問，選「兩個都留」，又中斷一次。
+    let top = out.join("top");
+    std::fs::write(top.join("one.txt"), b"mine").unwrap();
+    std::fs::remove_file(top.join("kind")).unwrap();
+    std::fs::create_dir(top.join("kind")).unwrap();
+    std::fs::remove_dir_all(top.join("sub")).unwrap();
+    std::fs::write(top.join("sub"), b"mine").unwrap();
+    let done = rig.work(work.clone(), Decision::KeepBoth).await;
+    assert!(!done.all_done() && done.resumable, "{done:?}");
+    assert_eq!(read(top.join("one (2).txt")), b"server");
+
+    rig.server.state().faults.denied.clear();
+    let (id, event) = rig.prepare(work).await;
+    let Event::Prepared { clashes, .. } = event else {
+        panic!("{event:?}");
+    };
+    assert!(clashes.is_empty(), "{clashes:?}");
+    rig.send(Command::Start {
+        id,
+        decisions: Vec::new(),
+    });
+    let done = rig.finish(id).await;
+    assert!(done.all_done(), "{done:?}");
+    assert_eq!(read(out.join("top/kind (2)")), b"server");
+    assert_eq!(read(out.join("top/sub (2)/x")), b"server");
+    for name in ["one (3).txt", "kind (3)", "sub (3)"] {
+        assert!(!out.join("top").join(name).exists(), "{name}");
+    }
 }

@@ -312,7 +312,7 @@ fn expand(text: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
     out
 }
 
-fn expanded(text: &str) -> PathBuf {
+pub(crate) fn expanded(text: &str) -> PathBuf {
     PathBuf::from(expand(text, |name| std::env::var(name).ok()))
 }
 
