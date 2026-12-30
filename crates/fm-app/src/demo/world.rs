@@ -1,5 +1,6 @@
 //! 假資料夾的現況：沒改過的由劇本產生，改過的記在這裡。
 
+use super::words::{d, path as localized};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -108,7 +109,7 @@ fn samples() -> Vec<Binned> {
         .iter()
         .enumerate()
         .map(|(index, &(path, size, hours))| {
-            let original = PathBuf::from(path);
+            let original = PathBuf::from(localized(path));
             let name = original.file_name().unwrap_or_default().to_os_string();
             let display = name.to_string_lossy().into_owned();
             let entry = Entry {
@@ -119,7 +120,7 @@ fn samples() -> Vec<Binned> {
                 kind: EntryKind::File,
                 size: Some(size),
                 modified: Some(SystemTime::now()),
-                type_name: "檔案".into(),
+                type_name: d("檔案", "File").into(),
                 flags: EntryFlags::default(),
                 id: Some(demo_id(&original)),
                 remote: None,

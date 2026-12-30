@@ -19,15 +19,17 @@ pub(super) fn run(job: &mut Job, open: Open, ended: Ended) -> Result<(), Stop> {
     let length = open
         .temp
         .metadata()
-        .map_err(|e| failed("讀不到暫存檔", &e))?
+        .map_err(|e| failed(fm_core::download::Note::ReadTemp, &e))?
         .len();
     let expected = job.record.total.unwrap_or(job.record.done);
     if length != expected {
-        return Err(Stop::Failed("暫存檔大小不對，沒有改成正式檔名。".into()));
+        return Err(Stop::Failed(fm_core::download::Note::TempSizeWrong.code()));
     }
     job.record.done = length;
     verify(job, &open)?;
-    open.temp.sync_all().map_err(|e| failed("寫不進磁碟", &e))?;
+    open.temp
+        .sync_all()
+        .map_err(|e| failed(fm_core::download::Note::WriteDisk, &e))?;
     // 磁碟本來就存不了標記（FAT32、exFAT）：照樣完成，在說明裡講。
     if job.volume.streams {
         mark(job)?;
@@ -40,12 +42,12 @@ pub(super) fn run(job: &mut Job, open: Open, ended: Ended) -> Result<(), Stop> {
     job.record.sha256 = None;
     job.record.url = String::new();
     job.record.total = Some(length);
-    let mut notes = job.one_at_a_time().unwrap_or_default().to_string();
+    let mut notes = job.one_at_a_time().unwrap_or_default();
     if matches!(ended, Ended::Unverifiable) {
-        notes.push_str("伺服器沒說大小，無法確認完整。");
+        notes.push_str(&fm_core::download::Note::SizeUnknown.code());
     }
     if !job.volume.streams {
-        notes.push_str("這顆磁碟存不了「來自網際網路」的來源標記，打開前請自己確認來源。");
+        notes.push_str(&fm_core::download::Note::NoMarkStreams.code());
     }
     job.record.note = (!notes.is_empty()).then_some(notes);
     Ok(())
@@ -63,7 +65,7 @@ fn hash(job: &mut Job, file: &File) -> Result<String, Stop> {
         job.check_stop()?;
         let read = file
             .seek_read(&mut buffer, at)
-            .map_err(|e| failed("讀不回暫存檔", &e))?;
+            .map_err(|e| failed(fm_core::download::Note::ReadBack, &e))?;
         if read == 0 {
             return Ok(hex(&hasher.finalize()));
         }
@@ -82,10 +84,8 @@ fn verify(job: &mut Job, open: &Open) -> Result<(), Stop> {
         return Ok(());
     }
     // 內容是錯的：作廢進度，按「繼續」會從頭下載。
-    forget(job, open).map_err(|e| failed("寫不了進度檔", &e))?;
-    Err(Stop::Failed(
-        "SHA-256 不符，沒有改成正式檔名。按「繼續」重新下載。".into(),
-    ))
+    forget(job, open).map_err(|e| failed(fm_core::download::Note::WriteProgress, &e))?;
+    Err(Stop::Failed(fm_core::download::Note::ShaMismatch.code()))
 }
 
 fn forget(job: &Job, open: &Open) -> io::Result<()> {
@@ -104,7 +104,7 @@ fn forget(job: &Job, open: &Open) -> io::Result<()> {
 /// 改名之前就要標好；標不了就停在暫存檔名。
 fn mark(job: &Job) -> Result<(), Stop> {
     let Some(files) = &job.record.files else {
-        return Err(Stop::Failed("沒有暫存檔紀錄。".into()));
+        return Err(Stop::Failed(fm_core::download::Note::NoTempRecord.code()));
     };
     let scheme = if job.url.secure { "https" } else { "http" };
     let host = if job.url.host.contains(':') {
@@ -115,7 +115,7 @@ fn mark(job: &Job) -> Result<(), Stop> {
     job.env
         .disk
         .mark(&job.real.join(&files.temp), &format!("{scheme}://{host}/"))
-        .map_err(|_| Stop::Failed("沒辦法標記「來自網際網路」，沒有改成正式檔名。".into()))
+        .map_err(|_| Stop::Failed(fm_core::download::Note::MarkFailed.code()))
 }
 
 fn looks_like_html(file: &File) -> bool {
@@ -200,10 +200,10 @@ fn publish(job: &mut Job, temp: &File) -> Result<(), Stop> {
             Ok(false) => {}
             // 同名的是資料夾時 Windows 回「拒絕存取」。
             Err(_) if target.is_dir() => {}
-            Err(e) => return Err(failed("改不了檔名", &e)),
+            Err(e) => return Err(failed(fm_core::download::Note::Rename, &e)),
         }
     }
-    Err(Stop::Failed("找不到可以用的檔名。".into()))
+    Err(Stop::Failed(fm_core::download::Note::NoFreeName.code()))
 }
 
 #[cfg(test)]

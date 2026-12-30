@@ -5,7 +5,20 @@ use serde_json::Value;
 
 use super::*;
 
-const INSTALL: &str = include_str!("../../../../agent/安裝到AI工具.md");
+fn install() -> &'static str {
+    match i18n::lang() {
+        Lang::Zh => include_str!("../../../../agent/安裝到AI工具.md"),
+        Lang::En => include_str!("../../../../agent/install-for-ai-tools.md"),
+    }
+}
+
+/// 同一組檢查兩種語言各跑一次（只釘這條執行緒的語言）。
+fn both(check: fn()) {
+    for language in [Lang::Zh, Lang::En] {
+        let _pinned = i18n::pin(language);
+        check();
+    }
+}
 
 /// 每一種錯誤代號。多了一種而沒加在這裡，下面的 `match` 會編譯不過。
 fn codes() -> [(Refusal, &'static str); 6] {
@@ -31,24 +44,31 @@ fn codes() -> [(Refusal, &'static str); 6] {
 }
 
 #[test]
+fn every_document_matches_the_program_in_both_languages() {
+    both(every_error_code_is_documented_with_its_exit_code);
+    both(every_command_is_documented_and_no_other_is);
+    both(every_tool_and_parameter_is_written_everywhere);
+    both(the_output_examples_have_exactly_the_real_fields);
+    both(the_skill_header_follows_the_format);
+}
+
 fn every_error_code_is_documented_with_its_exit_code() {
     for (code, name) in codes() {
         assert_eq!(serde_json::to_value(code).unwrap(), name);
         let row = format!("| `{name}` | {} |", exit_code(code));
-        assert!(GUIDE.contains(&row), "AGENT-GUIDE.md 缺 {row}");
-        assert!(HELP.contains(name), "help 缺 {name}");
+        assert!(guide().contains(&row), "AGENT-GUIDE.md 缺 {row}");
+        assert!(help().contains(name), "help 缺 {name}");
     }
 }
 
-#[test]
 fn every_command_is_documented_and_no_other_is() {
     for command in COMMANDS {
         let written = format!("fm-ai {command}");
-        assert!(HELP.contains(&written), "help 缺 {written}");
-        assert!(GUIDE.contains(&written), "AGENT-GUIDE.md 缺 {written}");
-        assert!(USAGE.contains(command), "用法缺 {command}");
+        assert!(help().contains(&written), "help 缺 {written}");
+        assert!(guide().contains(&written), "AGENT-GUIDE.md 缺 {written}");
+        assert!(usage().contains(command), "用法缺 {command}");
     }
-    for text in [HELP, GUIDE, SKILL, INSTALL] {
+    for text in [help(), guide(), skill(), install()] {
         for after in text.split("fm-ai ").skip(1) {
             let word: String = after
                 .chars()
@@ -63,13 +83,12 @@ fn every_command_is_documented_and_no_other_is() {
     }
 }
 
-#[test]
 fn every_tool_and_parameter_is_written_everywhere() {
     for tool in crate::tools::TOOLS {
         let name = format!("`{}`", tool.name);
-        assert!(GUIDE.contains(&name), "AGENT-GUIDE.md 缺 {name}");
-        assert!(SKILL.contains(&name), "SKILL.md 缺 {name}");
-        assert!(SKILL.contains(&format!("fm-ai {}", tool.command)));
+        assert!(guide().contains(&name), "AGENT-GUIDE.md 缺 {name}");
+        assert!(skill().contains(&name), "SKILL.md 缺 {name}");
+        assert!(skill().contains(&format!("fm-ai {}", tool.command)));
         let properties = (tool.properties)();
         for parameter in properties.as_object().unwrap().keys() {
             // 命令列上是旗標或位置參數；旗標要寫在說明裡。
@@ -101,7 +120,7 @@ fn every_tool_and_parameter_is_written_everywhere() {
             ];
             if FLAGS.contains(&parameter.as_str()) {
                 let flag = format!("--{}", parameter.replace('_', "-"));
-                for (what, text) in [("help", HELP), ("GUIDE", GUIDE), ("USAGE", USAGE)] {
+                for (what, text) in [("help", help()), ("GUIDE", guide()), ("USAGE", usage())] {
                     assert!(text.contains(&flag), "{what} 缺 {flag}");
                 }
             }
@@ -119,8 +138,8 @@ fn every_tool_and_parameter_is_written_everywhere() {
     ] {
         let name = serde_json::to_value(status).unwrap();
         let name = name.as_str().unwrap();
-        assert!(GUIDE.contains(&format!("`{name}`")), "GUIDE 缺 {name}");
-        assert!(HELP.contains(name), "help 缺 {name}");
+        assert!(guide().contains(&format!("`{name}`")), "GUIDE 缺 {name}");
+        assert!(help().contains(name), "help 缺 {name}");
     }
 }
 
@@ -132,9 +151,8 @@ fn examples(text: &str) -> Vec<&str> {
         .collect()
 }
 
-#[test]
 fn the_output_examples_have_exactly_the_real_fields() {
-    let examples = examples(GUIDE);
+    let examples = examples(guide());
     assert_eq!(
         examples.len(),
         26,
@@ -147,9 +165,8 @@ fn the_output_examples_have_exactly_the_real_fields() {
     }
 }
 
-#[test]
 fn the_skill_header_follows_the_format() {
-    let mut parts = SKILL.splitn(3, "---");
+    let mut parts = skill().splitn(3, "---");
     assert_eq!(parts.next(), Some(""), "檔頭要在第一行");
     let header = parts.next().unwrap();
     let field = |name: &str| {
@@ -165,5 +182,8 @@ fn the_skill_header_follows_the_format() {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
     );
     assert!(field("description").chars().count() <= 1024);
-    assert!(INSTALL.contains(name), "安裝說明的資料夾名稱要跟 name 一樣");
+    assert!(
+        install().contains(name),
+        "安裝說明的資料夾名稱要跟 name 一樣"
+    );
 }

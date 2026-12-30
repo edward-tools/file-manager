@@ -20,9 +20,6 @@ use office_oxide::{DocumentFormat, OfficeError};
 use crate::ooxml::{Output, Rich, broken};
 use crate::protocol::{MOST_BLOCKS, MOST_COLUMNS};
 
-const PASSWORD: &str = "這個檔案有密碼";
-const UNKNOWN_TEXT: &str = "看不出這個檔案的文字編碼";
-
 type Compound<'a> = cfb::CompoundFile<Cursor<&'a [u8]>>;
 
 /// 打開舊版 Office 的複合文件。
@@ -30,7 +27,7 @@ fn open(data: &[u8]) -> Result<Compound<'_>, String> {
     let file = cfb::CompoundFile::open(Cursor::new(data)).map_err(|_| broken())?;
     // 有密碼的新版檔案改成舊版副檔名。
     if file.exists("/EncryptedPackage") {
-        return Err(PASSWORD.into());
+        return Err(fm_core::t!(preview::password).into());
     }
     Ok(file)
 }
@@ -93,20 +90,20 @@ fn texts(blocks: &[Block]) -> impl Iterator<Item = &str> {
 
 pub(crate) fn word(data: Vec<u8>, request: DocumentRequest) -> Result<Document, String> {
     if data.starts_with(b"{\\rtf") {
-        return Err("這其實是 RTF 格式，預覽看不了".into());
+        return Err(fm_core::t!(preview::rtf).into());
     }
     let main = stream(&mut open(&data)?, "/WordDocument").ok_or_else(broken)?;
     let (magic, flags) = (u16_at(&main, 0), u16_at(&main, 0x0A).ok_or_else(broken)?);
     if flags & 0x0100 != 0 {
-        return Err(PASSWORD.into());
+        return Err(fm_core::t!(preview::password).into());
     }
     let out = match magic {
         Some(0xA5EC) => word97(data, request)?,
         Some(0xA5DC) => word95(&main, flags, request)?,
-        _ => return Err("這個版本的 Word 檔看不了".into()),
+        _ => return Err(fm_core::t!(preview::old_word).into()),
     };
     if !readable(texts(&out.blocks)) {
-        return Err(UNKNOWN_TEXT.into());
+        return Err(fm_core::t!(preview::unknown_text).into());
     }
     Ok(document(out, 0, 1))
 }
@@ -115,7 +112,7 @@ fn word97(data: Vec<u8>, request: DocumentRequest) -> Result<Output, String> {
     let read = office_oxide::Document::from_reader(Cursor::new(data), DocumentFormat::Doc);
     let ir = read
         .map_err(|e| match e {
-            OfficeError::Doc(DocError::Encrypted) => PASSWORD.to_owned(),
+            OfficeError::Doc(DocError::Encrypted) => fm_core::t!(preview::password).to_owned(),
             _ => broken(),
         })?
         .to_ir();
@@ -363,19 +360,19 @@ pub(crate) fn slides(data: Vec<u8>, request: DocumentRequest) -> Result<Document
         && u32_at(&user, 12) == Some(0xE391_C05F)
         && u16_at(&user, 22) != Some(0x03F4)
     {
-        return Err("PowerPoint 95 以前的舊格式，預覽看不了".into());
+        return Err(fm_core::t!(preview::old_powerpoint).into());
     }
     let deck = PptDocument::from_reader(Cursor::new(data)).map_err(|e| match e {
-        PptError::Encrypted => PASSWORD.to_owned(),
+        PptError::Encrypted => fm_core::t!(preview::password).to_owned(),
         _ => broken(),
     })?;
     let count = deck.slides.len() as u32;
     if count == 0 {
-        return Err("這份簡報沒有投影片".into());
+        return Err(fm_core::t!(preview::no_slides).into());
     }
     let all = deck.slides.iter().flat_map(|s| &s.text_runs);
     if !readable(all.map(|r| r.text.as_str())) {
-        return Err(UNKNOWN_TEXT.into());
+        return Err(fm_core::t!(preview::unknown_text).into());
     }
     let index = request.page.min(count - 1);
     let mut out = Output::new(request.width);
@@ -456,8 +453,6 @@ fn slide(slide: &SlideText, out: &mut Output) {
     out.blocks.splice(0..0, titles);
     out.blocks.truncate(MOST_BLOCKS);
     if out.blocks.is_empty() {
-        out.push(Block::Quote(
-            "這張投影片沒有文字（舊格式只顯示文字）".into(),
-        ));
+        out.push(Block::Quote(fm_core::t!(preview::old_slide_no_text).into()));
     }
 }

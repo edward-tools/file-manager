@@ -18,9 +18,7 @@ use crate::keys::{
 };
 use crate::main_view::menu::Groups;
 use crate::main_view::recycle::PurgeAsk;
-use crate::main_view::{
-    Art, Dialog, Main, Menu, MenuCommand, MenuRow, SubMenu, UNAVAILABLE, local_time_text,
-};
+use crate::main_view::{Art, Dialog, Main, Menu, MenuCommand, MenuRow, SubMenu, local_time_text};
 use crate::theme::{self, Palette, SMALL};
 
 pub(super) const MENU_WIDTH: f32 = 248.;
@@ -123,6 +121,7 @@ fn row_icon(row: &MenuRow) -> IconName {
         Some(MenuCommand::Manual) => IconName::BookOpen,
         Some(MenuCommand::WhatsNew) => IconName::Sparkles,
         Some(MenuCommand::About) => IconName::Info,
+        Some(MenuCommand::Settings) => IconName::Globe,
         // 排序的兩種用勾選的圓點，不會走到這裡。
         Some(MenuCommand::SortBy(_) | MenuCommand::SortDirection(_)) => IconName::ArrowUpDown,
         Some(
@@ -169,7 +168,10 @@ fn row_icon(row: &MenuRow) -> IconName {
         Some(MenuCommand::Wallpaper) => IconName::Image,
         Some(MenuCommand::Hash) => IconName::Hash,
         Some(MenuCommand::Holders) => IconName::Lock,
-        Some(MenuCommand::Archive(_)) if row.label.starts_with("壓縮") => IconName::Archive,
+        Some(MenuCommand::Archive(
+            crate::main_view::ArchiveItem::CompressNamed
+            | crate::main_view::ArchiveItem::CompressAsk,
+        )) => IconName::Archive,
         Some(MenuCommand::Archive(_)) => IconName::PackageOpen,
         Some(MenuCommand::Tool(_)) => IconName::Wrench,
         Some(MenuCommand::RetryOthers) => IconName::RotateCw,
@@ -189,9 +191,17 @@ fn quick_button(
     let symbol = row_icon(&row);
     // 格子小，回收筒那一項用短的字，完整的字放提示。
     let full = row.label.clone();
-    let label: SharedString = match full.as_ref() {
-        "丟到資源回收筒" => "刪除".into(),
-        _ => full.clone(),
+    // 回收筒裡同一個指令是「永久刪除」，字照原樣。
+    let label: SharedString = if command == Some(MenuCommand::Recycle)
+        && full.as_ref() == fm_core::t!(app_menu::menu::recycle)
+    {
+        fm_core::t!(app_menu::menu::quick_delete).into()
+    } else if command == Some(MenuCommand::Recycle)
+        && full.as_ref() == fm_core::t!(app_menu::menu::delete_forever)
+    {
+        fm_core::t!(app_menu::menu::quick_delete_forever).into()
+    } else {
+        full.clone()
     };
     let tip: SharedString = match row.keys {
         "" => full,
@@ -479,12 +489,12 @@ fn scrolling(id: &'static str) -> Stateful<Div> {
 
 fn facts(side: &Side) -> String {
     let size = match (side.folder, side.size) {
-        (true, _) => "資料夾".to_owned(),
+        (true, _) => fm_core::t!(app_list::overlay::folder).to_owned(),
         (false, Some(size)) => size_text(size),
-        (false, None) => "大小不明".to_owned(),
+        (false, None) => fm_core::t!(app_list::overlay::size_unknown).to_owned(),
     };
     let time = side.modified.map(local_time_text).unwrap_or_default();
-    format!("{size}　{time}")
+    fm_core::t!(app_list::overlay::facts(&size, &time))
 }
 
 impl Main {
@@ -595,7 +605,7 @@ impl Main {
                     .pt(px(4.))
                     .text_size(px(SMALL))
                     .text_color(colors.warning)
-                    .child(UNAVAILABLE),
+                    .child(crate::main_view::unavailable()),
             );
         }
         let list = menu_box("context-menu", x, y, limit, colors)
@@ -787,6 +797,8 @@ impl Main {
             Dialog::RenameMany(batch) => self.batch_card(batch, window, colors, cx),
             Dialog::Ai => self.ai_card(colors, cx),
             Dialog::About => self.about_card(colors, cx),
+            Dialog::Settings => self.settings_card(colors, cx),
+            Dialog::AskLanguage => self.ask_language_card(colors, cx),
             Dialog::Download(form) => self.download_card(form, colors, cx),
             Dialog::ClosingDownloads => self.closing_downloads_card(colors, cx),
             Dialog::Site(form) => self.site_card(form, colors, cx),
@@ -833,6 +845,13 @@ impl Main {
                         }
                     }))
                 })
+                // AI 的確認視窗剛跳出來的那一下，點什麼都不算（按鍵在 `Main::new` 攔）。
+                .capture_any_mouse_down(cx.listener(|m, _, w, cx| {
+                    if m.ai_unarmed(cx) {
+                        w.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }))
                 // 打字框裡的 Esc 也是取消。
                 .on_action(cx.listener(|m, _: &input::Escape, w, cx| m.cancel_dialog(w, cx)))
                 .child(content.id("dialog").test_support())
@@ -856,22 +875,30 @@ impl Main {
     fn purge_card(&self, ask: &PurgeAsk, colors: Palette, cx: &mut Context<Self>) -> Div {
         let count = ask.items.len();
         let (title, ok) = match ask.all {
-            true => ("清空資源回收筒？", "清空"),
-            false => ("永久刪除？", "永久刪除"),
+            true => (
+                fm_core::t!(app_list::overlay::empty_bin_title),
+                fm_core::t!(app_list::overlay::empty_ok),
+            ),
+            false => (
+                fm_core::t!(app_list::overlay::purge_title),
+                fm_core::t!(app_list::overlay::purge_ok),
+            ),
         };
         let what = match &ask.only {
-            Some(name) => format!("「{name}」（{}）", size_text(ask.bytes)),
-            None => format!("{count} 個項目，共 {}", size_text(ask.bytes)),
+            Some(name) => fm_core::t!(app_list::overlay::purge_one(name, &size_text(ask.bytes))),
+            None => fm_core::t!(app_list::overlay::purge_many(count, &size_text(ask.bytes))),
         };
         card(title, colors)
             .child(div().id("purge-what").child(what).test_support())
-            .child("刪掉之後救不回來。")
+            .child(fm_core::t!(app_list::overlay::no_way_back))
             .when_some(ask.missing.clone(), |this, why| {
                 this.child(
                     div()
                         .id("purge-missing")
                         .text_color(colors.warning)
-                        .child(format!("{why}那裡的項目不包含在內。"))
+                        .child(fm_core::t!(app_list::overlay::missing_not_included(
+                            &why.to_string()
+                        )))
                         .test_support(),
                 )
             })
@@ -883,18 +910,23 @@ impl Main {
                             .test_support(),
                     )
                     .child(
-                        button("dialog-cancel", "取消", true, colors)
-                            .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
-                            .test_support(),
+                        button(
+                            "dialog-cancel",
+                            fm_core::t!(app_list::overlay::cancel),
+                            true,
+                            colors,
+                        )
+                        .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
+                        .test_support(),
                     ),
             )
     }
 
     fn confirm_card(&self, plan: &Plan, colors: Palette, cx: &mut Context<Self>) -> Div {
         let title = if plan.blocked.is_empty() {
-            "先看一下"
+            fm_core::t!(app_list::overlay::look_first)
         } else {
-            "有些項目不能處理"
+            fm_core::t!(app_list::overlay::some_blocked)
         };
         let mut body = scrolling("confirm-list");
         for blocked in &plan.blocked {
@@ -904,7 +936,7 @@ impl Main {
             let text = if name.is_empty() {
                 found.text
             } else {
-                format!("{name}：{}", found.text)
+                fm_core::t!(app_list::overlay::found(&name, &found.text))
             };
             body = body.child(div().flex_shrink_0().child(text));
         }
@@ -919,11 +951,11 @@ impl Main {
         // 解壓的 `ready` 是最上層的數目，說出來會讓人以為只解那幾個檔。
         let extract = matches!(plan.request, Request::Extract(_));
         let question = if plan.blocked.is_empty() {
-            "要繼續嗎？".to_owned()
+            fm_core::t!(app_list::overlay::continue_question).to_owned()
         } else if extract {
-            "其他的要繼續解嗎？".to_owned()
+            fm_core::t!(app_list::overlay::extract_rest_question).to_owned()
         } else {
-            format!("其他 {} 個要繼續嗎？", plan.ready)
+            fm_core::t!(app_list::overlay::rest_question(plan.ready))
         };
         card(title, colors)
             .child(body)
@@ -940,15 +972,25 @@ impl Main {
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        button("dialog-cancel", "取消", false, colors)
-            .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
-            .test_support()
+        button(
+            "dialog-cancel",
+            fm_core::t!(app_list::overlay::cancel),
+            false,
+            colors,
+        )
+        .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
+        .test_support()
     }
 
     fn continue_button(&self, colors: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        button("dialog-continue", "繼續", true, colors)
-            .on_click(cx.listener(|m, _, w, cx| m.confirm_dialog(w, cx)))
-            .test_support()
+        button(
+            "dialog-continue",
+            fm_core::t!(app_list::overlay::continue_button),
+            true,
+            colors,
+        )
+        .on_click(cx.listener(|m, _, w, cx| m.confirm_dialog(w, cx)))
+        .test_support()
     }
 
     fn conflict_card(
@@ -962,9 +1004,21 @@ impl Main {
     ) -> Div {
         let count = conflicts.len();
         let all = [
-            ("all-skip", "略過", Choice::Skip),
-            ("all-keep", "兩個都留", Choice::KeepBoth),
-            ("all-replace", "取代", Choice::Replace),
+            (
+                "all-skip",
+                fm_core::t!(app_list::overlay::skip),
+                Choice::Skip,
+            ),
+            (
+                "all-keep",
+                fm_core::t!(app_list::overlay::keep_both),
+                Choice::KeepBoth,
+            ),
+            (
+                "all-replace",
+                fm_core::t!(app_list::overlay::replace),
+                Choice::Replace,
+            ),
         ];
         let apply_all = div()
             .flex()
@@ -972,7 +1026,7 @@ impl Main {
             .items_center()
             .gap(px(6.))
             .text_size(px(SMALL))
-            .child("全部套用：")
+            .child(fm_core::t!(app_list::overlay::apply_all))
             .children(all.map(|(id, label, choice)| {
                 choice_button(id, label, false, true, colors)
                     .on_click(cx.listener(move |m, _, _, cx| m.choose_conflict(None, choice, cx)))
@@ -993,80 +1047,114 @@ impl Main {
             }));
         let list =
             Scrollbar::bind_scroll_parent(list, Rc::new(scroll.clone()), ScrollbarAxis::Vertical);
-        card(format!("有 {count} 個同名的項目"), colors)
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(SMALL))
-                    .text_color(colors.muted)
-                    .child(if extract {
-                        "取代：舊的檔案會進資源回收筒。資料夾只換掉同名的檔案，其他檔案不動。"
-                    } else {
-                        "取代：舊的會進資源回收筒。資料夾是整個換掉，不會合併。"
-                    }),
-            )
-            .child(apply_all)
-            .child(list)
-            .child(
-                buttons()
-                    .child(self.cancel_button(colors, cx))
-                    .child(self.continue_button(colors, cx)),
-            )
+        card(
+            fm_core::t!(app_list::overlay::conflicts_title(count)),
+            colors,
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_size(px(SMALL))
+                .text_color(colors.muted)
+                .child(if extract {
+                    fm_core::t!(app_list::overlay::replace_note_extract)
+                } else {
+                    fm_core::t!(app_list::overlay::replace_note)
+                }),
+        )
+        .child(apply_all)
+        .child(list)
+        .child(
+            buttons()
+                .child(self.cancel_button(colors, cx))
+                .child(self.continue_button(colors, cx)),
+        )
     }
 
     fn extension_card(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
-        card("改副檔名？", colors)
-            .child("改了副檔名，這個檔案可能會打不開。確定要改嗎？")
+        card(fm_core::t!(app_list::overlay::extension_title), colors)
+            .child(fm_core::t!(app_list::overlay::extension_warning))
             .child(
                 buttons()
                     .child(
-                        button("extension-no", "回去修改", false, colors)
-                            .on_click(cx.listener(|m, _, w, cx| m.answer_extension(false, w, cx)))
-                            .test_support(),
+                        button(
+                            "extension-no",
+                            fm_core::t!(app_list::overlay::extension_back),
+                            false,
+                            colors,
+                        )
+                        .on_click(cx.listener(|m, _, w, cx| m.answer_extension(false, w, cx)))
+                        .test_support(),
                     )
                     .child(
-                        button("extension-yes", "確定要改", true, colors)
-                            .on_click(cx.listener(|m, _, w, cx| m.answer_extension(true, w, cx)))
-                            .test_support(),
+                        button(
+                            "extension-yes",
+                            fm_core::t!(app_list::overlay::extension_confirm),
+                            true,
+                            colors,
+                        )
+                        .on_click(cx.listener(|m, _, w, cx| m.answer_extension(true, w, cx)))
+                        .test_support(),
                     ),
             )
     }
 
     fn closing_card(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
-        let count = self.files.running.len();
+        // 只剩等你回答的問題時，沒有正在跑的工作，也算一個。
+        let count = self.files.running.len().max(1);
         let stalled = self.has_stalled_job();
-        card("還有動作沒做完", colors)
-            .child(format!("還有 {count} 個動作在做，要怎麼關？"))
+        card(fm_core::t!(app_list::overlay::closing_title), colors)
+            .child(fm_core::t!(app_list::overlay::closing_count(count)))
             .when(stalled, |this| {
                 this.child(
-                    div().text_color(colors.warning).child(
-                        "有動作沒有回應。直接關閉的話，還不確定有沒有做完，下次打開會列出來。",
-                    ),
+                    div()
+                        .text_color(colors.warning)
+                        .child(fm_core::t!(app_list::overlay::stalled)),
                 )
             })
             .child(
                 buttons()
                     .when(stalled, |this| {
                         this.child(
-                            button("close-now", "直接關閉", false, colors)
-                                .on_click(cx.listener(|m, _, w, cx| m.close_now(w, cx)))
-                                .test_support(),
+                            button(
+                                "close-now",
+                                fm_core::t!(app_list::overlay::close_now),
+                                false,
+                                colors,
+                            )
+                            .on_click(cx.listener(|m, _, w, cx| m.close_now(w, cx)))
+                            .test_support(),
                         )
                     })
                     .child(
-                        button("close-cancel", "不關了", false, colors)
-                            .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
-                            .test_support(),
+                        button(
+                            "close-cancel",
+                            fm_core::t!(app_list::overlay::stay),
+                            false,
+                            colors,
+                        )
+                        .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
+                        .test_support(),
                     )
                     .child(
-                        button("close-stop", "停止後關閉", false, colors)
-                            .on_click(cx.listener(|m, _, w, cx| m.close_when_done(true, w, cx)))
-                            .test_support(),
+                        button(
+                            "close-stop",
+                            fm_core::t!(app_list::overlay::stop_close),
+                            false,
+                            colors,
+                        )
+                        .on_click(cx.listener(|m, _, w, cx| m.close_when_done(true, w, cx)))
+                        .test_support(),
                     )
                     .child(
-                        button("close-wait", "等它做完", true, colors)
-                            .on_click(cx.listener(|m, _, w, cx| m.close_when_done(false, w, cx)))
-                            .test_support(),
+                        button(
+                            "close-wait",
+                            fm_core::t!(app_list::overlay::wait_close),
+                            true,
+                            colors,
+                        )
+                        .on_click(cx.listener(|m, _, w, cx| m.close_when_done(false, w, cx)))
+                        .test_support(),
                     ),
             )
     }
@@ -1075,10 +1163,8 @@ impl Main {
         const SHOWN: usize = 5;
         let mut body = scrolling("unfinished-list");
         for item in list {
-            body = body.child(div().flex_shrink_0().child(format!(
-                "{}　{}",
-                local_time_text(item.started),
-                item.label
+            body = body.child(div().flex_shrink_0().child(fm_core::t!(
+                app_list::overlay::unfinished_line(&local_time_text(item.started), &item.label)
             )));
             for (source, target) in item.items.iter().take(SHOWN) {
                 let mut text = source.to_string_lossy().into_owned();
@@ -1095,7 +1181,7 @@ impl Main {
                 );
             }
             if item.items.len() > SHOWN {
-                let more = format!("…還有 {} 個", item.items.len() - SHOWN);
+                let more = fm_core::t!(app_list::overlay::more(item.items.len() - SHOWN));
                 body = body.child(div().flex_shrink_0().pl(px(12.)).child(more));
             }
             for note in &item.notes {
@@ -1109,14 +1195,19 @@ impl Main {
                 );
             }
         }
-        card("上次有動作沒做完", colors)
-            .child("這個程式不會自動重做。請自己看一下兩邊的檔案。")
+        card(fm_core::t!(app_list::overlay::unfinished_title), colors)
+            .child(fm_core::t!(app_list::overlay::unfinished_note))
             .child(body)
             .child(
                 buttons().child(
-                    button("unfinished-ok", "知道了", true, colors)
-                        .on_click(cx.listener(|m, _, w, cx| m.dismiss_unfinished(w, cx)))
-                        .test_support(),
+                    button(
+                        "unfinished-ok",
+                        fm_core::t!(app_list::overlay::got_it),
+                        true,
+                        colors,
+                    )
+                    .on_click(cx.listener(|m, _, w, cx| m.dismiss_unfinished(w, cx)))
+                    .test_support(),
                 ),
             )
     }
@@ -1130,7 +1221,10 @@ fn from_line(
     side: &Side,
     colors: Palette,
 ) -> impl IntoElement {
-    let text = format!("　{label}：{}", fileops::short_folder(&side.path));
+    let text = fm_core::t!(app_list::overlay::side_folder(
+        label,
+        &fileops::short_folder(&side.path)
+    ));
     line(text)
         .id(SharedString::from(format!("{name}-folder-{index}")))
         .text_size(px(SMALL))
@@ -1147,23 +1241,35 @@ pub(super) fn conflict_row(
     cx: &mut Context<Main>,
 ) -> AnyElement {
     let folder = if conflict.existing.folder {
-        "（資料夾）"
+        fm_core::t!(app_list::overlay::folder_mark)
     } else {
         ""
     };
     let options = [
-        ("skip", "略過", Choice::Skip),
-        ("keep", "兩個都留", Choice::KeepBoth),
-        ("replace", "取代", Choice::Replace),
+        ("skip", fm_core::t!(app_list::overlay::skip), Choice::Skip),
+        (
+            "keep",
+            fm_core::t!(app_list::overlay::keep_both),
+            Choice::KeepBoth,
+        ),
+        (
+            "replace",
+            fm_core::t!(app_list::overlay::replace),
+            Choice::Replace,
+        ),
     ];
     let note = match (&conflict.cannot_replace, picked) {
         (Some(why), _) => why.clone(),
-        (None, Choice::Replace) if at == ConflictAt::Upload => "舊的遠端檔案會消失".into(),
-        (None, Choice::Replace) if conflict.existing.folder && at == ConflictAt::Extract => {
-            "同名的檔案會被取代，其他檔案不動".into()
+        (None, Choice::Replace) if at == ConflictAt::Upload => {
+            fm_core::t!(app_list::overlay::remote_old_gone).into()
         }
-        (None, Choice::Replace) if conflict.existing.folder => "整個換掉，舊的進回收筒".into(),
-        (None, Choice::Replace) => "舊的會進資源回收筒".into(),
+        (None, Choice::Replace) if conflict.existing.folder && at == ConflictAt::Extract => {
+            fm_core::t!(app_list::overlay::same_names_replaced).into()
+        }
+        (None, Choice::Replace) if conflict.existing.folder => {
+            fm_core::t!(app_list::overlay::folder_swapped).into()
+        }
+        (None, Choice::Replace) => fm_core::t!(app_list::overlay::old_to_bin).into(),
         _ => String::new(),
     };
     let small = |text: String| line(text).text_size(px(SMALL)).text_color(colors.muted);
@@ -1178,10 +1284,26 @@ pub(super) fn conflict_row(
             "{}{folder}",
             fileops::file_name(&conflict.existing.path)
         )))
-        .child(small(format!("要放進去的：{}", facts(&conflict.incoming))))
-        .child(from_line("from", index, "來自", &conflict.incoming, colors))
-        .child(small(format!("已經有的：{}", facts(&conflict.existing))))
-        .child(from_line("at", index, "位置", &conflict.existing, colors))
+        .child(small(fm_core::t!(app_list::overlay::incoming(&facts(
+            &conflict.incoming
+        )))))
+        .child(from_line(
+            "from",
+            index,
+            fm_core::t!(app_list::overlay::from),
+            &conflict.incoming,
+            colors,
+        ))
+        .child(small(fm_core::t!(app_list::overlay::existing(&facts(
+            &conflict.existing
+        )))))
+        .child(from_line(
+            "at",
+            index,
+            fm_core::t!(app_list::overlay::at),
+            &conflict.existing,
+            colors,
+        ))
         .child(
             div()
                 .pt(px(3.))

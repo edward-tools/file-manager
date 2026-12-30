@@ -48,7 +48,7 @@ impl Fail {
     }
 
     pub fn cancelled() -> Self {
-        Self::new(FailKind::Cancelled, "已取消。")
+        Self::new(FailKind::Cancelled, fm_core::t!(net::was_cancelled_short))
     }
 }
 
@@ -86,6 +86,12 @@ pub trait Session: Send {
     /// 刪除、取代、往下走之前用的 `stat`：一定要能分辨捷徑，分辨不了就回錯。
     async fn stat_sure(&mut self, path: &RemotePath) -> Result<Option<Stat>> {
         self.stat(path).await
+    }
+
+    /// 傳完之後核對大小用的便宜問法：伺服器直接答得出大小才回 `Some`（不分辨捷徑，
+    /// 只能用在已經確認過不是捷徑的檔）。`None`＝照 `stat` 問。
+    async fn confirm(&mut self, _path: &RemotePath) -> Result<Option<Stat>> {
+        Ok(None)
     }
 
     /// 只改大小寫的改名：目的地算不算已經有東西。`None` 表示照平常的方式問。

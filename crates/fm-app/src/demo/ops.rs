@@ -3,6 +3,7 @@
 //! 來源檔名開頭決定狀況：「慢速」慢慢做、「沒有回應」先停住、「使用中」做不成、
 //! 「不確定」做完沒有不知道。大於 500 MB 的進不了回收筒，大於 100 MB 的會先警告。
 
+use super::words::{d, zh};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -32,7 +33,13 @@ fn error(kind: ErrorKind, message: &str) -> FmError {
 }
 
 fn changed() -> FmError {
-    error(ErrorKind::Changed, "已經不是畫面上看到的那一個，沒有動它。")
+    error(
+        ErrorKind::Changed,
+        d(
+            "已經不是畫面上看到的那一個，沒有動它。",
+            "This is no longer the item shown on screen, so it wasn't changed.",
+        ),
+    )
 }
 
 #[derive(Clone)]
@@ -150,15 +157,24 @@ fn invalid(name: &str) -> Option<FmError> {
     const RESERVED: [&str; 8] = ["con", "prn", "aux", "nul", "com1", "com2", "lpt1", "lpt2"];
     let stem = name.split('.').next().unwrap_or_default().to_lowercase();
     let why = if name.trim().is_empty() {
-        "名稱不可以是空白。"
+        d("名稱不可以是空白。", "A name can't be blank.")
     } else if name.contains(|c: char| c.is_control() || r#"\/:*?"<>|"#.contains(c)) {
-        r#"名稱不可以有這些字元：\ / : * ? " < > |"#
+        d(
+            r#"名稱不可以有這些字元：\ / : * ? " < > |"#,
+            r#"A file name can't contain any of these characters: \ / : * ? " < > |"#,
+        )
     } else if name.ends_with(' ') || name.ends_with('.') {
-        "名稱結尾不可以是空白或點。"
+        d(
+            "名稱結尾不可以是空白或點。",
+            "A name can't end with a space or a period.",
+        )
     } else if RESERVED.contains(&stem.as_str()) {
-        "這是系統保留的名稱。"
+        d(
+            "這是系統保留的名稱。",
+            "This name is reserved by the system.",
+        )
     } else if name.chars().count() > 255 {
-        "名稱太長。"
+        d("名稱太長。", "The name is too long.")
     } else {
         return None;
     };
@@ -297,7 +313,13 @@ impl Shared {
             Request::CreateFile { parent, name, .. } => {
                 let name = name.to_string_lossy().into_owned();
                 if self.names_in(parent).contains(&name.to_lowercase()) {
-                    return Err(error(ErrorKind::Exists, "已經有同名的項目。"));
+                    return Err(error(
+                        ErrorKind::Exists,
+                        d(
+                            "已經有同名的項目。",
+                            "An item with this name already exists.",
+                        ),
+                    ));
                 }
                 let step = Step::NewFile {
                     parent: parent.clone(),
@@ -323,7 +345,10 @@ impl Shared {
     fn draft_extract(&self, draft: &mut Draft, extract: &Extract) -> Result<(), FmError> {
         let pack = open_pack(&extract.archive, extract.encoding)?;
         if self.world.entries(&extract.into).is_none() {
-            return Err(error(ErrorKind::NotFound, "找不到目的資料夾。"));
+            return Err(error(
+                ErrorKind::NotFound,
+                d("找不到目的資料夾。", "Can't find the destination folder."),
+            ));
         }
         let right = extract
             .passwords
@@ -418,7 +443,10 @@ impl Shared {
 
     fn draft_pack(&self, draft: &mut Draft, compress: &Compress) -> Result<(), FmError> {
         if self.world.entries(&compress.into).is_none() {
-            return Err(error(ErrorKind::NotFound, "找不到目的資料夾。"));
+            return Err(error(
+                ErrorKind::NotFound,
+                d("找不到目的資料夾。", "Can't find the destination folder."),
+            ));
         }
         let name = compress.name.to_string_lossy().into_owned();
         if let Some(why) = invalid(&name) {
@@ -498,7 +526,13 @@ impl Shared {
             return Err(why);
         }
         if self.names_in(parent).contains(&name.to_lowercase()) {
-            return Err(error(ErrorKind::Exists, "已經有同名的項目。"));
+            return Err(error(
+                ErrorKind::Exists,
+                d(
+                    "已經有同名的項目。",
+                    "An item with this name already exists.",
+                ),
+            ));
         }
         let step = Step::NewFolder {
             parent: parent.to_path_buf(),
@@ -520,7 +554,16 @@ impl Shared {
         let parent = item.path.parent().unwrap_or(&item.path).to_path_buf();
         let case_only = entry.name.to_string_lossy().to_lowercase() == name.to_lowercase();
         if !case_only && self.names_in(&parent).contains(&name.to_lowercase()) {
-            draft.block(&item.path, error(ErrorKind::Exists, "已經有同名的項目。"));
+            draft.block(
+                &item.path,
+                error(
+                    ErrorKind::Exists,
+                    d(
+                        "已經有同名的項目。",
+                        "An item with this name already exists.",
+                    ),
+                ),
+            );
             return Ok(());
         }
         let step = Step::Put {
@@ -541,7 +584,10 @@ impl Shared {
         names: &[OsString],
     ) -> Result<(), FmError> {
         if items.len() != names.len() || items.is_empty() {
-            return Err(error(ErrorKind::InvalidName, "名稱與項目對不起來。"));
+            return Err(error(
+                ErrorKind::InvalidName,
+                d("名稱與項目對不起來。", "The names don't match the items."),
+            ));
         }
         let parent = items[0].path.parent().unwrap_or(&items[0].path);
         let lower = |path: &Path| file_name(path).to_lowercase();
@@ -561,7 +607,13 @@ impl Shared {
             } else if let Some(bad) = invalid(&name) {
                 why = Some(bad);
             } else if others.contains(&new) || used.contains(&new) {
-                why = Some(error(ErrorKind::Exists, "已經有同名的項目。"));
+                why = Some(error(
+                    ErrorKind::Exists,
+                    d(
+                        "已經有同名的項目。",
+                        "An item with this name already exists.",
+                    ),
+                ));
             }
             used.push(new);
         }
@@ -575,7 +627,12 @@ impl Shared {
             });
             match free {
                 Some(at) => order.push(pending.remove(at)),
-                None => why = Some(error(ErrorKind::Unsupported, "名稱互相交換，做不到。")),
+                None => {
+                    why = Some(error(
+                        ErrorKind::Unsupported,
+                        d("名稱互相交換，做不到。", "Swapping names isn't possible."),
+                    ))
+                }
             }
         }
         if let Some(why) = why {
@@ -604,7 +661,10 @@ impl Shared {
         copy: bool,
     ) -> Result<(), FmError> {
         if self.world.entries(into).is_none() {
-            return Err(error(ErrorKind::NotFound, "找不到目的資料夾。"));
+            return Err(error(
+                ErrorKind::NotFound,
+                d("找不到目的資料夾。", "Can't find the destination folder."),
+            ));
         }
         // 這次會放進去的名稱，來源彼此同名也算衝突。
         let mut incoming: Vec<(String, Side)> = Vec::new();
@@ -614,13 +674,19 @@ impl Shared {
                 continue;
             };
             if is_under(into, &item.path) {
-                let why = "不能放到自己或自己底下的資料夾。";
+                let why = d(
+                    "不能放到自己或自己底下的資料夾。",
+                    "Can't put a folder into itself or one of its subfolders.",
+                );
                 draft.block(&item.path, error(ErrorKind::Unsupported, why));
                 continue;
             }
             let same_folder = item.path.parent() == Some(into);
             if same_folder && !copy {
-                let why = "本來就在這個資料夾，沒有動。";
+                let why = d(
+                    "本來就在這個資料夾，沒有動。",
+                    "Already in this folder, so nothing was changed.",
+                );
                 draft.block(&item.path, error(ErrorKind::Unsupported, why));
                 continue;
             }
@@ -643,7 +709,7 @@ impl Shared {
         let lower = name.to_lowercase();
         let taken = self.names_in(into);
         if copy && item.path.parent() == Some(into) {
-            name = spare_name(&name, folder, Some(" - 複製"), &taken);
+            name = spare_name(&name, folder, Some(d(" - 複製", " - Copy")), &taken);
         }
         let existing = incoming
             .iter()
@@ -660,7 +726,13 @@ impl Shared {
         };
         draft.add(&item.path, step);
         if let Some(existing) = existing {
-            let cannot_replace = network(into).then(|| "網路位置不能取代。".to_owned());
+            let cannot_replace = network(into).then(|| {
+                d(
+                    "網路位置不能取代。",
+                    "Items in network locations can't be replaced.",
+                )
+                .to_owned()
+            });
             draft.actions.last_mut().expect("剛加的").conflict = Some(draft.conflicts.len());
             draft.conflicts.push(Conflict {
                 incoming: side(entry),
@@ -678,12 +750,21 @@ impl Shared {
             };
             let size = entry.size.unwrap_or(0);
             let why = if network(&item.path) {
-                "網路位置沒有資源回收筒，所以不刪。"
+                d(
+                    "網路位置沒有資源回收筒，所以不刪。",
+                    "Network locations have no Recycle Bin, so it wasn't deleted.",
+                )
             } else if size > TOO_BIG {
-                "比資源回收筒的上限大，所以不刪。"
+                d(
+                    "比資源回收筒的上限大，所以不刪。",
+                    "Larger than the Recycle Bin limit, so it wasn't deleted.",
+                )
             } else {
                 if size > BIG {
-                    let text = "放進這些之後會超過資源回收筒的上限，Windows 會清掉較舊的項目。";
+                    let text = d(
+                        "放進這些之後會超過資源回收筒的上限，Windows 會清掉較舊的項目。",
+                        "Adding these will exceed the Recycle Bin limit, and Windows will remove older items.",
+                    );
                     draft.warnings.push(text.into());
                 }
                 draft.add(&item.path, Step::Recycle(item.clone()));
@@ -710,7 +791,7 @@ impl Shared {
                 let existing = here.as_ref().map_or_else(|| incoming.clone(), side);
                 let cannot_replace = here
                     .is_none()
-                    .then(|| "同名的另一個也是這次要處理的，不能互相取代。".to_string());
+                    .then(|| d("同名的另一個也是這次要處理的，不能互相取代。", "The other item with this name is also in this operation, so they can't replace each other.").to_string());
                 draft.conflicts.push(Conflict {
                     incoming,
                     existing,
@@ -739,7 +820,12 @@ impl Shared {
         key: u64,
         choice: Option<Choice>,
     ) -> Result<(Option<PathBuf>, Vec<Revert>), FmError> {
-        let gone = || error(ErrorKind::NotFound, "已經不在資源回收筒。");
+        let gone = || {
+            error(
+                ErrorKind::NotFound,
+                d("已經不在資源回收筒。", "No longer in the Recycle Bin."),
+            )
+        };
         let found = self.world.bin_take(key).ok_or_else(gone)?;
         let parent = found.original.parent().ok_or_else(gone)?.to_path_buf();
         let mut name = file_name(&found.original);
@@ -750,9 +836,15 @@ impl Shared {
             match choice {
                 Some(Choice::Replace) => {
                     let old = self.target(&found.original);
-                    let key = self
-                        .discard(&old)
-                        .ok_or_else(|| error(ErrorKind::Other, "舊的進不了資源回收筒。"))?;
+                    let key = self.discard(&old).ok_or_else(|| {
+                        error(
+                            ErrorKind::Other,
+                            d(
+                                "舊的進不了資源回收筒。",
+                                "The old item couldn't be moved to the Recycle Bin.",
+                            ),
+                        )
+                    })?;
                     reverts.push(Revert::Restore { key, to: old.path });
                 }
                 _ => name = spare_name(&name, folder, None, &taken),
@@ -769,7 +861,13 @@ impl Shared {
     fn draft_undo(&self, draft: &mut Draft, token: u64) -> Result<(), FmError> {
         let reverts = self.state.lock().unwrap().undo.get(&token).cloned();
         let Some(reverts) = reverts else {
-            return Err(error(ErrorKind::NotFound, "這個動作已經不能復原了。"));
+            return Err(error(
+                ErrorKind::NotFound,
+                d(
+                    "這個動作已經不能復原了。",
+                    "This action can't be undone anymore.",
+                ),
+            ));
         };
         // 後做的先復原。取代會有兩步（新的拿走、舊的放回），任一步不符就整項不動。
         for revert in reverts.iter().rev() {
@@ -789,8 +887,15 @@ impl Shared {
             let freed = all
                 .iter()
                 .any(|r| !matches!(r, Revert::Restore { .. }) && r.path() == to);
-            (self.world.find(to).is_some() && !freed)
-                .then(|| error(ErrorKind::Exists, "原位置已經有別的東西，沒有動。"))
+            (self.world.find(to).is_some() && !freed).then(|| {
+                error(
+                    ErrorKind::Exists,
+                    d(
+                        "原位置已經有別的東西，沒有動。",
+                        "Something else is at the original location, so it wasn't moved.",
+                    ),
+                )
+            })
         };
         match revert {
             Revert::Discard { path, empty } => {
@@ -798,9 +903,13 @@ impl Shared {
                 let inside = self.world.entries(&path.path).unwrap_or_default();
                 match entry {
                     None => Some(changed()),
-                    Some(_) if *empty && !inside.is_empty() => {
-                        Some(error(ErrorKind::Changed, "資料夾裡已經有東西了，沒有動。"))
-                    }
+                    Some(_) if *empty && !inside.is_empty() => Some(error(
+                        ErrorKind::Changed,
+                        d(
+                            "資料夾裡已經有東西了，沒有動。",
+                            "The folder isn't empty anymore, so it wasn't changed.",
+                        ),
+                    )),
                     Some(_) => None,
                 }
             }
@@ -810,7 +919,10 @@ impl Shared {
             },
             Revert::Restore { key, to } => {
                 if !self.world.bin_has(*key) {
-                    return Some(error(ErrorKind::NotFound, "已經不在資源回收筒。"));
+                    return Some(error(
+                        ErrorKind::NotFound,
+                        d("已經不在資源回收筒。", "No longer in the Recycle Bin."),
+                    ));
                 }
                 occupied(to)
             }
@@ -870,16 +982,30 @@ impl Shared {
         step: &Step,
         choice: Option<Choice>,
     ) -> Result<(Option<PathBuf>, Vec<Revert>), FmError> {
-        let gone = || error(ErrorKind::NotFound, "找不到這個項目。");
+        let gone = || {
+            error(
+                ErrorKind::NotFound,
+                d("找不到這個項目。", "Can't find this item."),
+            )
+        };
         match step {
             Step::Restore { key } => self.unbin(*key, choice),
             Step::Purge { key } => match self.world.bin_take(*key) {
                 Some(_) => Ok((None, Vec::new())),
-                None => Err(error(ErrorKind::NotFound, "已經不在資源回收筒。")),
+                None => Err(error(
+                    ErrorKind::NotFound,
+                    d("已經不在資源回收筒。", "No longer in the Recycle Bin."),
+                )),
             },
             Step::NewFolder { parent, name } => {
                 if self.names_in(parent).contains(&name.to_lowercase()) {
-                    return Err(error(ErrorKind::Exists, "已經有同名的項目。"));
+                    return Err(error(
+                        ErrorKind::Exists,
+                        d(
+                            "已經有同名的項目。",
+                            "An item with this name already exists.",
+                        ),
+                    ));
                 }
                 let entry = new_folder(parent, name, self.world.next_id());
                 let children = Vec::new();
@@ -895,7 +1021,7 @@ impl Shared {
                 let mut entry = new_folder(parent, name, self.world.next_id());
                 entry.kind = EntryKind::File;
                 entry.size = Some(0);
-                entry.type_name = "文字文件".into();
+                entry.type_name = d("文字文件", "Text Document").into();
                 let children = Vec::new();
                 let path = self.world.put(parent, Tree { entry, children }, name);
                 let target = self.target(&path);
@@ -933,7 +1059,7 @@ impl Shared {
                     let mut file = Node::default().tree(&name);
                     file.entry.kind = EntryKind::File;
                     file.entry.size = Some(*size);
-                    file.entry.type_name = "檔案".into();
+                    file.entry.type_name = d("檔案", "File").into();
                     file.children.clear();
                     file.renumber(self.world.next_id());
                     let path = self.world.put(into, file, &name);
@@ -989,9 +1115,15 @@ impl Shared {
                 }
                 Some(Choice::Replace) => {
                     let old = self.target(&into.join(&name));
-                    let key = self
-                        .discard(&old)
-                        .ok_or_else(|| error(ErrorKind::Other, "舊的進不了資源回收筒。"))?;
+                    let key = self.discard(&old).ok_or_else(|| {
+                        error(
+                            ErrorKind::Other,
+                            d(
+                                "舊的進不了資源回收筒。",
+                                "The old item couldn't be moved to the Recycle Bin.",
+                            ),
+                        )
+                    })?;
                     reverts.push(Revert::Restore { key, to: old.path });
                 }
                 _ => name = spare_name(&name, tree.entry.kind == EntryKind::Folder, None, &taken),
@@ -1025,9 +1157,15 @@ impl Shared {
             match choice {
                 Some(Choice::Replace) => {
                     let old = self.target(&into.join(&name));
-                    let key = self
-                        .discard(&old)
-                        .ok_or_else(|| error(ErrorKind::Other, "舊的進不了資源回收筒。"))?;
+                    let key = self.discard(&old).ok_or_else(|| {
+                        error(
+                            ErrorKind::Other,
+                            d(
+                                "舊的進不了資源回收筒。",
+                                "The old item couldn't be moved to the Recycle Bin.",
+                            ),
+                        )
+                    })?;
                     reverts.push(Revert::Restore { key, to: old.path });
                 }
                 // 檢查之後才冒出同名的也一樣改名，絕不覆蓋。
@@ -1094,7 +1232,7 @@ fn new_folder(parent: &Path, name: &str, next: &std::sync::atomic::AtomicU64) ->
         kind: EntryKind::Folder,
         size: None,
         modified: Some(std::time::SystemTime::now()),
-        type_name: "檔案資料夾".into(),
+        type_name: d("檔案資料夾", "File folder").into(),
         flags: Default::default(),
         sort_key: super::sort_key(name).into(),
         id: Some(id),
@@ -1139,6 +1277,7 @@ impl Run {
 
     /// 依檔名演出慢、沒有回應；回傳 `None` 代表做到一半被取消。
     fn act_out(&mut self, name: &str, size: u64) -> Option<()> {
+        let name = zh(name);
         if name.starts_with("慢速") {
             let before = self.progress.bytes_done;
             for step in 1..=20 {
@@ -1172,6 +1311,7 @@ impl Run {
             Step::Make { like, .. } => like.clone(),
             _ => file_name(&action.source),
         };
+        let script = zh(&name);
         let size = self.shared.world.find(&action.source).and_then(|e| e.size);
         self.progress.current = action.source.clone();
         self.send(OpEvent::Progress(self.progress.clone()));
@@ -1179,12 +1319,15 @@ impl Run {
             return ItemResult::Skipped;
         }
         if let Step::Make { .. } = action.step {
-            if name.contains("截斷") && self.files > 0 {
-                let why = "壓縮檔在中間壞掉了。";
+            if script.contains("截斷") && self.files > 0 {
+                let why = d(
+                    "壓縮檔在中間壞掉了。",
+                    "The archive is damaged partway through.",
+                );
                 self.stopped = Some(why.into());
                 return ItemResult::Failed(error(ErrorKind::Other, why));
             }
-            if name.contains("邊解邊問") && !self.asked_to_go_on() {
+            if script.contains("邊解邊問") && !self.asked_to_go_on() {
                 return ItemResult::Skipped;
             }
         }
@@ -1194,20 +1337,32 @@ impl Run {
             size,
         } = &action.step
         {
-            if name.starts_with("使用中") {
-                let why = "沒有壓進去：別的程式正在使用。";
+            if script.starts_with("使用中") {
+                let why = d(
+                    "沒有壓進去：別的程式正在使用。",
+                    "Not added: another program is using it.",
+                );
                 return ItemResult::Failed(error(ErrorKind::InUse, why));
             }
             let path = self.pack_into(into, output, *size, undo);
             self.files += 1;
             return ItemResult::Done { now: Some(path) };
         }
-        if name.starts_with("使用中") {
-            let why = "別的程式正在使用，沒有動。";
+        if script.starts_with("使用中") {
+            let why = d(
+                "別的程式正在使用，沒有動。",
+                "Another program is using it, so it wasn't changed.",
+            );
             return ItemResult::Failed(error(ErrorKind::InUse, why));
         }
-        if name.starts_with("不確定") {
-            return ItemResult::Uncertain("裝置中途沒有回報，請看一下兩邊。".into());
+        if script.starts_with("不確定") {
+            return ItemResult::Uncertain(
+                d(
+                    "裝置中途沒有回報，請看一下兩邊。",
+                    "The device stopped responding partway. Check both locations.",
+                )
+                .into(),
+            );
         }
         match self.shared.perform(&action.step, choice) {
             Ok((now, mut reverts)) => {
@@ -1232,7 +1387,13 @@ impl Run {
         }));
         let go = self.answers.recv_blocking().unwrap_or(false);
         if !go {
-            self.stopped = Some("超過上限，停下來了。".into());
+            self.stopped = Some(
+                d(
+                    "超過上限，停下來了。",
+                    "Stopped because the limit was exceeded.",
+                )
+                .into(),
+            );
         }
         go
     }
@@ -1251,7 +1412,7 @@ impl Run {
         let mut file = Node::default().tree(&name);
         file.entry.kind = EntryKind::File;
         file.entry.size = Some(size * 3 / 5);
-        file.entry.type_name = "壓縮檔".into();
+        file.entry.type_name = d("壓縮檔", "Compressed folder").into();
         file.children.clear();
         file.renumber(self.shared.world.next_id());
         let path = self.shared.world.put(into, file, &name);
@@ -1311,9 +1472,14 @@ impl Run {
         }
         let mut notes = Vec::new();
         if actions.iter().any(|a| matches!(a.step, Step::Make { .. })) {
-            notes.push(format!("解開了 {} 個檔案", self.files));
+            let count = self.files;
+            notes.push(match fm_core::i18n::lang() {
+                fm_core::i18n::Lang::Zh => format!("解開了 {count} 個檔案"),
+                fm_core::i18n::Lang::En if count == 1 => "Extracted 1 file".to_owned(),
+                fm_core::i18n::Lang::En => format!("Extracted {count} files"),
+            });
             if let Some(why) = &self.stopped {
-                notes.push(format!("停下來的原因：{why}"));
+                notes.push(format!("{}{why}", d("停下來的原因：", "Stopped because: ")));
             }
         }
         if actions.iter().any(|a| matches!(a.step, Step::Pack { .. })) {
@@ -1328,10 +1494,17 @@ impl Run {
                 }
             } else if let Some(path) = &self.packed {
                 let name = file_name(path);
-                notes.push(format!("壓好了「{name}」（{} 個檔案）", self.files));
+                let count = self.files;
+                notes.push(match fm_core::i18n::lang() {
+                    fm_core::i18n::Lang::Zh => format!("壓好了「{name}」（{count} 個檔案）"),
+                    fm_core::i18n::Lang::En => format!("Compressed \"{name}\" (files: {count})"),
+                });
                 let missing = items.len() - self.files;
                 if missing > 0 {
-                    notes.push(format!("有 {missing} 個項目沒壓進去"));
+                    notes.push(match fm_core::i18n::lang() {
+                        fm_core::i18n::Lang::Zh => format!("有 {missing} 個項目沒壓進去"),
+                        fm_core::i18n::Lang::En => format!("{missing} items weren't added"),
+                    });
                 }
             }
         }
@@ -1355,21 +1528,29 @@ impl Run {
 }
 
 fn undo_label(request: &Request) -> String {
-    let count = |n: usize| format!(" {n} 個項目");
+    let count = |n: usize| format!(" {n} {}", d("個項目", "items"));
     match request {
-        Request::CreateFolder { .. } => "新增資料夾".into(),
-        Request::CreateFile { .. } => "新增檔案".into(),
-        Request::Rename { .. } => "改名".into(),
-        Request::RenameMany { items, .. } => format!("批次改名{}", count(items.len())),
-        Request::Copy { items, .. } => format!("複製{}", count(items.len())),
-        Request::Move { items, .. } => format!("搬移{}", count(items.len())),
-        Request::Recycle { items } => format!("丟到資源回收筒{}", count(items.len())),
-        Request::Restore { items } => format!("還原{}", count(items.len())),
-        Request::Purge { items } => format!("永久刪除{}", count(items.len())),
-        Request::Extract(_) => "解壓縮".into(),
-        Request::Compress(_) => "壓縮".into(),
+        Request::CreateFolder { .. } => d("新增資料夾", "New folder").into(),
+        Request::CreateFile { .. } => d("新增檔案", "New file").into(),
+        Request::Rename { .. } => d("改名", "Rename").into(),
+        Request::RenameMany { items, .. } => {
+            format!("{}{}", d("批次改名", "Rename"), count(items.len()))
+        }
+        Request::Copy { items, .. } => format!("{}{}", d("複製", "Copy"), count(items.len())),
+        Request::Move { items, .. } => format!("{}{}", d("搬移", "Move"), count(items.len())),
+        Request::Recycle { items } => {
+            format!("{}{}", d("丟到資源回收筒", "Recycle"), count(items.len()))
+        }
+        Request::Restore { items } => format!("{}{}", d("還原", "Restore"), count(items.len())),
+        Request::Purge { items } => format!(
+            "{}{}",
+            d("永久刪除", "Permanently delete"),
+            count(items.len())
+        ),
+        Request::Extract(_) => d("解壓縮", "Extract").into(),
+        Request::Compress(_) => d("壓縮", "Compress").into(),
         Request::Make(make) => make.verb().into(),
-        Request::Undo(_) => "復原".into(),
+        Request::Undo(_) => d("復原", "Undo").into(),
     }
 }
 

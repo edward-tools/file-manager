@@ -16,7 +16,7 @@ use super::overlay::{button, buttons, card, disabled};
 use super::{line, text_button};
 use crate::main_view::toolbox::{
     CompareForm, DiffForm, DupForm, DupRow, EncodeForm, ImageForm, JoinForm, Load, ResizeMode,
-    SPLIT_SIZES, SplitForm, ToolDialog, kind_index, pair_title,
+    SPLIT_SIZES, SplitForm, ToolDialog, kind_index, pair_title, split_label,
 };
 use crate::main_view::{Dialog, Main, local_time_text};
 use crate::theme::{self, MONO_FONT, Palette, SMALL};
@@ -46,21 +46,25 @@ fn warning(text: impl Into<SharedString>, colors: Palette) -> Div {
 
 fn progress_block(progress: &ToolProgress, colors: Palette) -> Stateful<Div> {
     let mut text = if progress.phase.is_empty() {
-        "準備中…".to_owned()
+        fm_core::t!(app_tools::progress::preparing).to_owned()
     } else {
         progress.phase.to_owned()
     };
     if progress.total > 0 {
-        text = format!("{text}　{}／{}", progress.done, progress.total);
+        text = fm_core::t!(app_tools::progress::of(
+            &text,
+            &progress.done,
+            &progress.total
+        ));
     } else if progress.done > 0 {
-        text = format!("{text}　{}", progress.done);
+        text = fm_core::t!(app_tools::progress::done(&text, &progress.done));
     }
     if progress.bytes_total > 0 {
-        text = format!(
-            "{text}（{}／{}）",
-            size_text(progress.bytes_done),
-            size_text(progress.bytes_total)
-        );
+        text = fm_core::t!(app_tools::progress::bytes(
+            &text,
+            &size_text(progress.bytes_done),
+            &size_text(progress.bytes_total)
+        ));
     }
     div()
         .id("tool-progress")
@@ -155,40 +159,48 @@ impl Main {
     ) -> Div {
         let place = match form.roots.as_slice() {
             [one] => one.display().to_string(),
-            many => format!("選取的 {} 個項目", many.len()),
+            many => fm_core::t!(app_tools::dup::selected(many.len())),
         };
-        let mut body = card("找重複檔案", colors).w(px(720.)).child(line(place));
+        let mut body = card(fm_core::t!(app_tools::dup::title), colors)
+            .w(px(720.))
+            .child(line(place));
         let view = match &form.state {
             Load::Working(progress) => {
                 return body
                     .child(progress_block(progress, colors).test_support())
-                    .child(buttons().child(self.close_button("取消", false, colors, cx)));
+                    .child(buttons().child(self.close_button(
+                        fm_core::t!(app_tools::cancel),
+                        false,
+                        colors,
+                        cx,
+                    )));
             }
             Load::Failed(why) => {
-                return body
-                    .child(warning(why.clone(), colors))
-                    .child(buttons().child(self.close_button("關閉", true, colors, cx)));
+                return body.child(warning(why.clone(), colors)).child(
+                    buttons().child(self.close_button(
+                        fm_core::t!(app_tools::close),
+                        true,
+                        colors,
+                        cx,
+                    )),
+                );
             }
             Load::Ready(view) => view,
         };
         let report = &view.report;
         let summary = if report.groups.is_empty() {
-            format!("看了 {} 個檔案，沒有內容重複的。", report.scanned)
+            fm_core::t!(app_tools::dup::none(report.scanned))
         } else {
-            format!(
-                "看了 {} 個檔案，{} 組重複，多佔 {}。預設都不勾。",
+            fm_core::t!(app_tools::dup::found(
                 report.scanned,
                 report.groups.len(),
-                size_text(report.wasted())
-            )
+                &size_text(report.wasted())
+            ))
         };
         body = body.child(div().id("dup-summary").child(summary).test_support());
         if report.hard_links > 0 {
             body = body.child(note(
-                format!(
-                    "另有 {} 個硬連結（同一個檔案的其他名字），不算重複。",
-                    report.hard_links
-                ),
+                fm_core::t!(app_tools::dup::hard_links(report.hard_links)),
                 colors,
             ));
         }
@@ -197,18 +209,18 @@ impl Main {
                 .skipped
                 .iter()
                 .take(3)
-                .map(|s| format!("{}（{}）", file_name(&s.path), s.why))
+                .map(|s| fm_core::t!(app_tools::name_why(&file_name(&s.path), &s.why)))
                 .collect();
             let more = if report.skipped.len() > 3 { "…" } else { "" };
             body = body.child(
                 div()
                     .id("dup-skipped")
                     .child(warning(
-                        format!(
-                            "有 {} 個項目沒有比到：{}{more}",
+                        fm_core::t!(app_tools::dup::skipped(
                             report.skipped.len(),
-                            first.join("、")
-                        ),
+                            &first.join(fm_core::t!(core_tools::list_sep)),
+                            &more
+                        )),
                         colors,
                     ))
                     .test_support(),
@@ -231,40 +243,55 @@ impl Main {
                 div()
                     .id("dup-empties")
                     .child(warning(
-                        format!(
-                            "有 {} 組全部勾了：那些內容一份都不會留下。",
-                            view.emptied_groups()
-                        ),
+                        fm_core::t!(app_tools::dup::emptied(view.emptied_groups())),
                         colors,
                     ))
                     .test_support(),
             );
         }
         let chosen = if picked > 0 {
-            format!("勾了 {picked} 個（{}）", size_text(view.picked_bytes()))
+            fm_core::t!(app_tools::dup::chosen(
+                picked,
+                &size_text(view.picked_bytes())
+            ))
         } else {
-            "還沒有勾任何檔案".to_owned()
+            fm_core::t!(app_tools::dup::nothing).to_owned()
         };
         body = body.child(note(chosen, colors));
         body.child(
             buttons()
                 .child(
-                    button("dup-newer", "勾選每組較新的", false, colors)
-                        .on_click(cx.listener(|m, _, _, cx| m.check_duplicates(true, cx)))
-                        .test_support(),
+                    button(
+                        "dup-newer",
+                        fm_core::t!(app_tools::dup::check_newer),
+                        false,
+                        colors,
+                    )
+                    .on_click(cx.listener(|m, _, _, cx| m.check_duplicates(true, cx)))
+                    .test_support(),
                 )
                 .child(
-                    button("dup-none", "全部不勾", false, colors)
-                        .on_click(cx.listener(|m, _, _, cx| m.check_duplicates(false, cx)))
-                        .test_support(),
+                    button(
+                        "dup-none",
+                        fm_core::t!(app_tools::dup::check_none),
+                        false,
+                        colors,
+                    )
+                    .on_click(cx.listener(|m, _, _, cx| m.check_duplicates(false, cx)))
+                    .test_support(),
                 )
                 .child(div().flex_1())
-                .child(self.close_button("關閉", false, colors, cx))
+                .child(self.close_button(fm_core::t!(app_tools::close), false, colors, cx))
                 .child(
-                    button("dup-recycle", "丟到資源回收筒", true, colors)
-                        .when(picked == 0 || form.checking, |this| disabled(this, colors))
-                        .on_click(cx.listener(|m, _, w, cx| m.recycle_duplicates(w, cx)))
-                        .test_support(),
+                    button(
+                        "dup-recycle",
+                        fm_core::t!(app_tools::dup::recycle),
+                        true,
+                        colors,
+                    )
+                    .when(picked == 0 || form.checking, |this| disabled(this, colors))
+                    .on_click(cx.listener(|m, _, w, cx| m.recycle_duplicates(w, cx)))
+                    .test_support(),
                 ),
         )
     }
@@ -294,12 +321,11 @@ impl Main {
                         .items_center()
                         .bg(colors.chrome_strong)
                         .text_size(px(SMALL))
-                        .child(format!(
-                            "第 {} 組：{} 個相同的檔案，各 {}",
+                        .child(fm_core::t!(app_tools::dup::group(
                             g + 1,
                             group.files.len(),
-                            size_text(group.size)
-                        ))
+                            &size_text(group.size)
+                        )))
                         .into_any_element()
                 }
                 DupRow::File(g, i) => {
@@ -339,16 +365,20 @@ impl Main {
         cx: &mut Context<Self>,
     ) -> Div {
         let side = |label: &str, path: &std::path::Path| {
-            line(format!("{label}：{}", path.display())).flex_shrink_0()
+            line(fm_core::t!(app_tools::compare::side(
+                &label,
+                &path.display()
+            )))
+            .flex_shrink_0()
         };
-        let mut body = card("比較兩邊資料夾", colors)
+        let mut body = card(fm_core::t!(app_tools::compare::title), colors)
             .w(px(WIDE))
-            .child(side("左", &form.left))
-            .child(side("右", &form.right))
+            .child(side(fm_core::t!(app_tools::compare::left), &form.left))
+            .child(side(fm_core::t!(app_tools::compare::right), &form.right))
             .child(
                 check(
                     "compare-content",
-                    "比對內容（不打勾只比大小與修改時間）",
+                    fm_core::t!(app_tools::compare::contents),
                     form.by_content,
                     colors,
                 )
@@ -359,22 +389,48 @@ impl Main {
             Load::Working(progress) => {
                 return body
                     .child(progress_block(progress, colors).test_support())
-                    .child(buttons().child(self.close_button("取消", false, colors, cx)));
+                    .child(buttons().child(self.close_button(
+                        fm_core::t!(app_tools::cancel),
+                        false,
+                        colors,
+                        cx,
+                    )));
             }
             Load::Failed(why) => {
-                return body
-                    .child(warning(why.clone(), colors))
-                    .child(buttons().child(self.close_button("關閉", true, colors, cx)));
+                return body.child(warning(why.clone(), colors)).child(
+                    buttons().child(self.close_button(
+                        fm_core::t!(app_tools::close),
+                        true,
+                        colors,
+                        cx,
+                    )),
+                );
             }
             Load::Ready(view) => view,
         };
         let report = &view.report;
         let mut filters = segments();
         for (kind, id, label) in [
-            (CompareKind::LeftOnly, "compare-left-only", "只在左"),
-            (CompareKind::RightOnly, "compare-right-only", "只在右"),
-            (CompareKind::Different, "compare-different", "內容不同"),
-            (CompareKind::Same, "compare-same", "相同"),
+            (
+                CompareKind::LeftOnly,
+                "compare-left-only",
+                fm_core::t!(app_tools::compare::left_only),
+            ),
+            (
+                CompareKind::RightOnly,
+                "compare-right-only",
+                fm_core::t!(app_tools::compare::right_only),
+            ),
+            (
+                CompareKind::Different,
+                "compare-different",
+                fm_core::t!(app_tools::compare::different),
+            ),
+            (
+                CompareKind::Same,
+                "compare-same",
+                fm_core::t!(app_tools::compare::same),
+            ),
         ] {
             filters = filters.child(
                 text_button(
@@ -394,17 +450,16 @@ impl Main {
                 .skipped
                 .iter()
                 .take(3)
-                .map(|s| format!("{}（{}）", file_name(&s.path), s.why))
+                .map(|s| fm_core::t!(app_tools::name_why(&file_name(&s.path), &s.why)))
                 .collect();
             body = body.child(
                 div()
                     .id("compare-skipped")
                     .child(warning(
-                        format!(
-                            "有 {} 個項目沒有比到：{}",
+                        fm_core::t!(app_tools::compare::skipped(
                             report.skipped.len(),
-                            first.join("、")
-                        ),
+                            &first.join(fm_core::t!(core_tools::list_sep))
+                        )),
                         colors,
                     ))
                     .test_support(),
@@ -412,9 +467,9 @@ impl Main {
         }
         if view.visible.is_empty() {
             let text = if report.rows.is_empty() {
-                "兩邊都沒有可以比的項目。"
+                fm_core::t!(app_tools::compare::nothing)
             } else {
-                "勾選的分類裡沒有項目。"
+                fm_core::t!(app_tools::compare::filtered_out)
             };
             body = body.child(div().id("compare-empty").child(text).test_support());
         } else {
@@ -435,26 +490,47 @@ impl Main {
                 .on_click(cx.listener(move |m, _, w, cx| m.copy_compared(to_right, w, cx)))
                 .test_support()
         };
-        let to_left = action("compare-to-left", "← 複製到左邊", false);
-        let to_right = action("compare-to-right", "複製到右邊 →", true);
-        body.child(note(format!("勾了 {} 個", view.checked.len()), colors))
-            .child(
-                buttons()
-                    .child(
-                        button("compare-all", "全選", false, colors)
-                            .on_click(cx.listener(|m, _, _, cx| m.check_compare_rows(true, cx)))
-                            .test_support(),
+        let to_left = action(
+            "compare-to-left",
+            fm_core::t!(app_tools::compare::to_left),
+            false,
+        );
+        let to_right = action(
+            "compare-to-right",
+            fm_core::t!(app_tools::compare::to_right),
+            true,
+        );
+        body.child(note(
+            fm_core::t!(app_tools::compare::checked(view.checked.len())),
+            colors,
+        ))
+        .child(
+            buttons()
+                .child(
+                    button(
+                        "compare-all",
+                        fm_core::t!(app_tools::compare::all),
+                        false,
+                        colors,
                     )
-                    .child(
-                        button("compare-none", "全不選", false, colors)
-                            .on_click(cx.listener(|m, _, _, cx| m.check_compare_rows(false, cx)))
-                            .test_support(),
+                    .on_click(cx.listener(|m, _, _, cx| m.check_compare_rows(true, cx)))
+                    .test_support(),
+                )
+                .child(
+                    button(
+                        "compare-none",
+                        fm_core::t!(app_tools::compare::none),
+                        false,
+                        colors,
                     )
-                    .child(div().flex_1())
-                    .child(to_left)
-                    .child(to_right)
-                    .child(self.close_button("關閉", true, colors, cx)),
-            )
+                    .on_click(cx.listener(|m, _, _, cx| m.check_compare_rows(false, cx)))
+                    .test_support(),
+                )
+                .child(div().flex_1())
+                .child(to_left)
+                .child(to_right)
+                .child(self.close_button(fm_core::t!(app_tools::close), true, colors, cx)),
+        )
     }
 
     fn compare_rows(
@@ -474,12 +550,12 @@ impl Main {
                 || "—".to_owned(),
                 |m| {
                     let size = if m.is_dir {
-                        "資料夾".to_owned()
+                        fm_core::t!(app_tools::compare::folder).to_owned()
                     } else {
                         size_text(m.size)
                     };
                     let time = m.modified.map(local_time_text).unwrap_or_default();
-                    format!("{size}　{time}")
+                    fm_core::t!(app_tools::compare::size_time(&size, &time))
                 },
             );
             line(text)
@@ -493,17 +569,27 @@ impl Main {
             .map(|index| {
                 let row = &view.report.rows[index];
                 let (label, color) = match row.kind {
-                    CompareKind::LeftOnly => ("只在左", colors.accent),
-                    CompareKind::RightOnly => ("只在右", colors.accent),
-                    CompareKind::Different => ("不同", colors.warning),
-                    CompareKind::Same => ("相同", colors.muted),
+                    CompareKind::LeftOnly => {
+                        (fm_core::t!(app_tools::compare::left_only), colors.accent)
+                    }
+                    CompareKind::RightOnly => {
+                        (fm_core::t!(app_tools::compare::right_only), colors.accent)
+                    }
+                    CompareKind::Different => {
+                        (fm_core::t!(app_tools::compare::differs), colors.warning)
+                    }
+                    CompareKind::Same => (fm_core::t!(app_tools::compare::same), colors.muted),
                 };
                 let on = view.checked.contains(&index);
                 check_row(SharedString::from(format!("compare-{index}")), on, colors)
                     .on_click(cx.listener(move |m, _, _, cx| m.toggle_compare_row(index, cx)))
                     .child(
                         div()
-                            .w(px(52.))
+                            // 英文字比較寬（Right only）；中文版面不變。
+                            .w(px(match fm_core::i18n::lang() {
+                                fm_core::i18n::Lang::Zh => 52.,
+                                fm_core::i18n::Lang::En => 64.,
+                            }))
                             .flex_shrink_0()
                             .text_color(color)
                             .child(label),
@@ -527,7 +613,7 @@ impl Main {
         cx: &mut Context<Self>,
     ) -> Div {
         let mut body = card(
-            format!("比對檔案：{}", pair_title(&form.left, &form.right)),
+            fm_core::t!(app_tools::diff::title(&pair_title(&form.left, &form.right))),
             colors,
         )
         .w(px(1100.));
@@ -535,36 +621,45 @@ impl Main {
             Load::Working(progress) => {
                 return body
                     .child(progress_block(progress, colors).test_support())
-                    .child(buttons().child(self.close_button("取消", false, colors, cx)));
+                    .child(buttons().child(self.close_button(
+                        fm_core::t!(app_tools::cancel),
+                        false,
+                        colors,
+                        cx,
+                    )));
             }
             Load::Failed(why) => {
-                return body
-                    .child(warning(why.clone(), colors))
-                    .child(buttons().child(self.close_button("關閉", true, colors, cx)));
+                return body.child(warning(why.clone(), colors)).child(
+                    buttons().child(self.close_button(
+                        fm_core::t!(app_tools::close),
+                        true,
+                        colors,
+                        cx,
+                    )),
+                );
             }
             Load::Ready(diff) => diff,
         };
         let same_text = |same: bool| {
             if same {
-                "兩個檔案完全相同。"
+                fm_core::t!(app_tools::diff::identical)
             } else {
-                "兩個檔案內容不同。"
+                fm_core::t!(app_tools::diff::not_identical)
             }
         };
         let result = |text: String| div().id("diff-result").child(text).test_support();
         let mut row = buttons();
         match diff.as_ref() {
             Diff::Binary { same } => {
-                body = body.child(result(format!(
-                    "{}（不是文字檔，不顯示內容）",
-                    same_text(*same)
-                )));
+                body = body.child(result(fm_core::t!(app_tools::diff::binary(&same_text(
+                    *same
+                )))));
             }
             Diff::TooLarge { same, limit } => {
-                body = body.child(result(format!(
-                    "{}（{limit}，太大不逐行顯示）",
-                    same_text(*same)
-                )));
+                body = body.child(result(fm_core::t!(app_tools::diff::too_large(
+                    &same_text(*same),
+                    &limit
+                ))));
             }
             Diff::Text {
                 rows,
@@ -574,20 +669,19 @@ impl Main {
                 right,
             } => {
                 let summary = if *same_bytes {
-                    "兩個檔案完全相同。".to_owned()
+                    fm_core::t!(app_tools::diff::identical).to_owned()
                 } else if blocks.is_empty() {
-                    "文字相同，但編碼、換行或結尾不同。".to_owned()
+                    fm_core::t!(app_tools::diff::same_text).to_owned()
                 } else {
-                    format!("有 {} 處不同，目前第 {} 處。", blocks.len(), form.at + 1)
+                    fm_core::t!(app_tools::diff::differences(blocks.len(), form.at + 1))
                 };
                 body = body.child(result(summary));
                 let head = |path: &std::path::Path, info: (TextEncoding, &str)| {
-                    line(format!(
-                        "{}　{}　{}",
-                        file_name(path),
-                        info.0.label(),
-                        info.1
-                    ))
+                    line(fm_core::t!(app_tools::diff::head(
+                        &file_name(path),
+                        &info.0.label(),
+                        &info.1
+                    )))
                     .flex_1()
                     .flex_basis(px(0.))
                     .px(px(8.))
@@ -619,8 +713,12 @@ impl Main {
                         .on_click(cx.listener(move |m, _, _, cx| m.jump_difference(forward, cx)))
                         .test_support()
                 };
-                let previous = step("diff-previous", "↑ 上一處", false);
-                let next = step("diff-next", "↓ 下一處", true);
+                let previous = step(
+                    "diff-previous",
+                    fm_core::t!(app_tools::diff::previous),
+                    false,
+                );
+                let next = step("diff-next", fm_core::t!(app_tools::diff::next), true);
                 let pan = |id: &'static str, label: &'static str, to_right: bool| {
                     button(id, label, false, colors)
                         .on_click(cx.listener(move |m, _, _, cx| m.pan_difference(to_right, cx)))
@@ -634,7 +732,7 @@ impl Main {
                     .child(div().flex_1());
             }
         }
-        body.child(row.child(self.close_button("關閉", true, colors, cx)))
+        body.child(row.child(self.close_button(fm_core::t!(app_tools::close), true, colors, cx)))
     }
 
     fn diff_rows(&mut self, range: Range<usize>, colors: Palette) -> Vec<AnyElement> {
@@ -722,10 +820,14 @@ impl Main {
 
     fn image_card(&self, form: &ImageForm, colors: Palette, cx: &mut Context<Self>) -> Div {
         let title = match form.items.as_slice() {
-            [one] => format!("圖片：{}", file_name(one)),
-            many => format!("圖片：{} 張一起處理", many.len()),
+            [one] => fm_core::t!(app_tools::image::title_one(&file_name(one))),
+            many => fm_core::t!(app_tools::image::title_many(many.len())),
         };
-        let formats = std::iter::once((None, SharedString::from("跟原本一樣"))).chain(
+        let formats = std::iter::once((
+            None,
+            SharedString::from(fm_core::t!(app_tools::image::same_format)),
+        ))
+        .chain(
             ImageKind::ALL
                 .into_iter()
                 .map(|k| (Some(k), SharedString::from(k.label()))),
@@ -739,19 +841,19 @@ impl Main {
             |m, v, cx| m.edit_images(|f| f.format = v, cx),
         );
         let modes = [
-            (ResizeMode::Keep, "原大小"),
-            (ResizeMode::Percent, "百分比"),
-            (ResizeMode::Fit, "指定長寬（維持比例）"),
+            (ResizeMode::Keep, fm_core::t!(app_tools::image::keep_size)),
+            (ResizeMode::Percent, fm_core::t!(app_tools::image::percent)),
+            (ResizeMode::Fit, fm_core::t!(app_tools::image::fit)),
         ]
         .map(|(v, l)| (v, SharedString::from(l)));
         let modes = choices("image-size", modes, form.mode, colors, cx, |m, v, cx| {
             m.edit_images(|f| f.mode = v, cx)
         });
         let turns = [
-            (Turn::None, "不轉"),
-            (Turn::Right, "右轉 90°"),
+            (Turn::None, fm_core::t!(app_tools::image::no_turn)),
+            (Turn::Right, fm_core::t!(app_tools::image::turn_right)),
             (Turn::Half, "180°"),
-            (Turn::Left, "左轉 90°"),
+            (Turn::Left, fm_core::t!(app_tools::image::turn_left)),
         ]
         .map(|(v, l)| (v, SharedString::from(l)));
         let turns = choices("image-turn", turns, form.turn, colors, cx, |m, v, cx| {
@@ -761,44 +863,53 @@ impl Main {
             .flex()
             .gap(px(16.))
             .child(
-                check("image-flip-h", "左右翻轉", form.flip_horizontal, colors)
-                    .on_click(cx.listener(|m, _, _, cx| {
-                        m.edit_images(|f| f.flip_horizontal = !f.flip_horizontal, cx)
-                    }))
-                    .test_support(),
+                check(
+                    "image-flip-h",
+                    fm_core::t!(app_tools::image::flip_horizontal),
+                    form.flip_horizontal,
+                    colors,
+                )
+                .on_click(cx.listener(|m, _, _, cx| {
+                    m.edit_images(|f| f.flip_horizontal = !f.flip_horizontal, cx)
+                }))
+                .test_support(),
             )
             .child(
-                check("image-flip-v", "上下翻轉", form.flip_vertical, colors)
-                    .on_click(cx.listener(|m, _, _, cx| {
-                        m.edit_images(|f| f.flip_vertical = !f.flip_vertical, cx)
-                    }))
-                    .test_support(),
+                check(
+                    "image-flip-v",
+                    fm_core::t!(app_tools::image::flip_vertical),
+                    form.flip_vertical,
+                    colors,
+                )
+                .on_click(cx.listener(|m, _, _, cx| {
+                    m.edit_images(|f| f.flip_vertical = !f.flip_vertical, cx)
+                }))
+                .test_support(),
             );
         let mut body = card(title, colors)
             .w(px(640.))
-            .child(labeled("存成", formats));
+            .child(labeled(fm_core::t!(app_tools::image::save_as), formats));
         if form.writes_jpeg() {
-            body = body.child(field("JPG 品質", &form.quality));
+            body = body.child(field(fm_core::t!(app_tools::image::quality), &form.quality));
         }
-        body = body.child(labeled("大小", modes));
+        body = body.child(labeled(fm_core::t!(app_tools::image::size), modes));
         match form.mode {
             ResizeMode::Keep => {}
-            ResizeMode::Percent => body = body.child(field("百分比", &form.percent)),
+            ResizeMode::Percent => {
+                body = body.child(field(fm_core::t!(app_tools::image::percent), &form.percent))
+            }
             ResizeMode::Fit => {
                 body = body
-                    .child(field("寬（像素）", &form.width))
-                    .child(field("高（像素）", &form.height));
+                    .child(field(fm_core::t!(app_tools::image::width), &form.width))
+                    .child(field(fm_core::t!(app_tools::image::height), &form.height));
             }
         }
         body = body
-            .child(labeled("旋轉", turns))
-            .child(labeled("翻轉", flips))
-            .child(note(
-                "另存新檔在原檔旁邊，原檔不變；同名時加編號。手機照片會照拍攝方向擺正。",
-                colors,
-            ));
+            .child(labeled(fm_core::t!(app_tools::image::rotate), turns))
+            .child(labeled(fm_core::t!(app_tools::image::flip), flips))
+            .child(note(fm_core::t!(app_tools::image::note), colors));
         if form.format == Some(ImageKind::Webp) {
-            body = body.child(note("WebP 只能存成無損，檔案可能比 JPG 大。", colors));
+            body = body.child(note(fm_core::t!(app_tools::image::webp_note), colors));
         }
         if let Some(why) = form.error {
             body = body.child(
@@ -810,11 +921,16 @@ impl Main {
         }
         body.child(
             buttons()
-                .child(self.close_button("取消", false, colors, cx))
+                .child(self.close_button(fm_core::t!(app_tools::cancel), false, colors, cx))
                 .child(
-                    button("image-ok", "開始", true, colors)
-                        .on_click(cx.listener(|m, _, w, cx| m.confirm_images(w, cx)))
-                        .test_support(),
+                    button(
+                        "image-ok",
+                        fm_core::t!(app_tools::image::start),
+                        true,
+                        colors,
+                    )
+                    .on_click(cx.listener(|m, _, w, cx| m.confirm_images(w, cx)))
+                    .test_support(),
                 ),
         )
     }
@@ -829,7 +945,10 @@ impl Main {
         cx: &mut Context<Self>,
     ) -> Div {
         let detected = form.state.ready().map(|p| p.detected);
-        let auto = detected.map_or_else(|| "自動".to_owned(), |d| format!("自動（{}）", d.label()));
+        let auto = detected.map_or_else(
+            || fm_core::t!(app_tools::encode::auto).to_owned(),
+            |d| fm_core::t!(app_tools::encode::auto_detected(&d.label())),
+        );
         let from = std::iter::once((None, SharedString::from(auto))).chain(
             TextEncoding::ALL
                 .into_iter()
@@ -852,12 +971,15 @@ impl Main {
             cx,
             |m, v, cx| m.set_text_options(|_, _, newline| *newline = v, cx),
         );
-        let mut body = card(format!("文字編碼轉換：{}", file_name(&form.item)), colors)
-            .w(px(760.))
-            .child(labeled("原本是", from))
-            .child(labeled("轉成", to))
-            .child(labeled("換行", newlines));
-        let mut save = "另存新檔";
+        let mut body = card(
+            fm_core::t!(app_tools::encode::title(&file_name(&form.item))),
+            colors,
+        )
+        .w(px(760.))
+        .child(labeled(fm_core::t!(app_tools::encode::from), from))
+        .child(labeled(fm_core::t!(app_tools::encode::to), to))
+        .child(labeled(fm_core::t!(app_tools::encode::newlines), newlines));
+        let mut save = fm_core::t!(app_tools::encode::save);
         let mut ready = false;
         match &form.state {
             Load::Working(progress) => {
@@ -867,48 +989,46 @@ impl Main {
             Load::Ready(preview) => {
                 ready = true;
                 body = body.child(note(
-                    format!(
-                        "共 {} 行，原本的換行：{}",
-                        preview.lines,
-                        preview.newlines.label()
-                    ),
+                    fm_core::t!(app_tools::encode::lines(
+                        &preview.lines,
+                        &preview.newlines.label()
+                    )),
                     colors,
                 ));
                 if preview.unreadable > 0 {
-                    save = "仍然另存";
+                    save = fm_core::t!(app_tools::encode::save_anyway);
                     body = body.child(
                         div()
                             .id("encode-unreadable")
                             .child(warning(
-                                format!(
-                                    "用 {} 讀，有 {} 處讀不出來（顯示成 �）。請確認原本的編碼。",
-                                    preview.from.label(),
+                                fm_core::t!(app_tools::encode::unreadable(
+                                    &preview.from.label(),
                                     preview.unreadable
-                                ),
+                                )),
                                 colors,
                             ))
                             .test_support(),
                     );
                 }
                 if preview.unmappable > 0 {
-                    save = "仍然另存";
+                    save = fm_core::t!(app_tools::encode::save_anyway);
                     let places: Vec<String> = preview
                         .places
                         .iter()
                         .take(5)
-                        .map(|p| format!("第 {} 行第 {} 字「{}」", p.line, p.column, p.ch))
+                        .map(|p| fm_core::t!(app_tools::encode::place(&p.line, &p.column, &p.ch)))
                         .collect();
                     let more = if preview.unmappable > 5 { "…" } else { "" };
                     body = body.child(
                         div()
                             .id("encode-unmappable")
                             .child(warning(
-                                format!(
-                                    "{} 沒有其中 {} 個字，存檔後會變成「?」：{}{more}",
-                                    preview.to.label(),
+                                fm_core::t!(app_tools::encode::unmappable(
+                                    &preview.to.label(),
                                     preview.unmappable,
-                                    places.join("、")
-                                ),
+                                    &places.join(fm_core::t!(core_tools::list_sep)),
+                                    &more
+                                )),
                                 colors,
                             ))
                             .test_support(),
@@ -921,7 +1041,7 @@ impl Main {
                     .collect::<Vec<_>>()
                     .join("\n");
                 if !preview.whole || preview.text.lines().count() > 200 {
-                    shown.push_str("\n…（只預覽開頭）");
+                    shown.push_str(fm_core::t!(app_tools::encode::preview_cut));
                 }
                 let room = f32::from(window.viewport_size().height) - 460.;
                 body = body.child(
@@ -939,10 +1059,10 @@ impl Main {
                 );
             }
         }
-        body.child(note("另存新檔在原檔旁邊，原檔不變。", colors))
+        body.child(note(fm_core::t!(app_tools::encode::note), colors))
             .child(
                 buttons()
-                    .child(self.close_button("取消", false, colors, cx))
+                    .child(self.close_button(fm_core::t!(app_tools::cancel), false, colors, cx))
                     .child(
                         button("encode-ok", save, true, colors)
                             .when(!ready, |this| disabled(this, colors))
@@ -958,35 +1078,43 @@ impl Main {
         let sizes = SPLIT_SIZES
             .iter()
             .enumerate()
-            .map(|(i, (label, _))| (Some(i), SharedString::from(*label)))
-            .chain(std::iter::once((None, SharedString::from("自訂"))));
+            .map(|(i, (label, _))| (Some(i), SharedString::from(split_label(label))))
+            .chain(std::iter::once((
+                None,
+                SharedString::from(fm_core::t!(app_tools::split::custom)),
+            )));
         let sizes = choices("split-size", sizes, form.preset, colors, cx, |m, v, cx| {
             m.set_split_size(v, cx)
         });
-        let mut body = card(format!("分割：{}", file_name(&form.item)), colors)
-            .child(note(format!("檔案大小 {}", size_text(form.size)), colors))
-            .child(labeled("每片", sizes));
+        let mut body = card(
+            fm_core::t!(app_tools::split::title(&file_name(&form.item))),
+            colors,
+        )
+        .child(note(
+            fm_core::t!(app_tools::split::file_size(&size_text(form.size))),
+            colors,
+        ))
+        .child(labeled(fm_core::t!(app_tools::split::each), sizes));
         if form.preset.is_none() {
-            body = body.child(field("大小（MB）", &form.custom));
+            body = body.child(field(fm_core::t!(app_tools::split::size_mb), &form.custom));
         }
         let typed = form.custom.read(cx).value();
         let (text, ready) = match form.part_size(&typed) {
-            None => ("請填 1 以上的整數（MB）。".to_owned(), false),
-            Some(part) if part >= form.size => ("檔案不比一片大，不需要分割。".to_owned(), false),
+            None => (fm_core::t!(app_tools::split::need_number).to_owned(), false),
+            Some(part) if part >= form.size => {
+                (fm_core::t!(app_tools::split::not_needed).to_owned(), false)
+            }
             Some(part) => (
-                format!(
-                    "會分成 {} 片（.001、.002…），另存一個 .sha256 供合併時核對。原檔不變。",
-                    form.size.div_ceil(part)
-                ),
+                fm_core::t!(app_tools::split::parts(form.size.div_ceil(part))),
                 true,
             ),
         };
         body = body.child(div().id("split-summary").child(text).test_support());
         body.child(
             buttons()
-                .child(self.close_button("取消", false, colors, cx))
+                .child(self.close_button(fm_core::t!(app_tools::cancel), false, colors, cx))
                 .child(
-                    button("split-ok", "分割", true, colors)
+                    button("split-ok", fm_core::t!(app_tools::split::ok), true, colors)
                         .when(!ready, |this| disabled(this, colors))
                         .on_click(cx.listener(|m, _, w, cx| m.confirm_split(w, cx)))
                         .test_support(),
@@ -995,7 +1123,10 @@ impl Main {
     }
 
     fn join_card(&self, form: &JoinForm, colors: Palette, cx: &mut Context<Self>) -> Div {
-        let mut body = card(format!("合併：{}", file_name(&form.first)), colors);
+        let mut body = card(
+            fm_core::t!(app_tools::join::title(&file_name(&form.first))),
+            colors,
+        );
         let mut ready = false;
         match &form.state {
             Load::Working(progress) => {
@@ -1006,21 +1137,20 @@ impl Main {
                 body = body.child(
                     div()
                         .id("join-summary")
-                        .child(format!(
-                            "合併成「{}」：{} 片，共 {}",
-                            plan.name,
+                        .child(fm_core::t!(app_tools::join::summary(
+                            &plan.name,
                             plan.parts,
-                            size_text(plan.bytes)
-                        ))
+                            &size_text(plan.bytes)
+                        )))
                         .test_support(),
                 );
                 if plan.missing.is_empty() {
                     ready = true;
                     body = body.child(note(
                         if plan.sha256.is_some() {
-                            "有 .sha256，合併後會核對；不符就不留下檔案。"
+                            fm_core::t!(app_tools::join::will_verify)
                         } else {
-                            "沒有核對：旁邊沒有 .sha256，尾端的分割片有沒有少、內容對不對都無法確認。"
+                            fm_core::t!(app_tools::join::cannot_verify)
                         },
                         colors,
                     ));
@@ -1032,24 +1162,24 @@ impl Main {
                         div()
                             .id("join-missing")
                             .child(warning(
-                                format!(
-                                    "缺 {} 片，不能合併：{}{more}",
+                                fm_core::t!(app_tools::join::missing(
                                     plan.missing_total,
-                                    first.join("、")
-                                ),
+                                    &first.join(fm_core::t!(core_tools::list_sep)),
+                                    &more
+                                )),
                                 colors,
                             ))
                             .test_support(),
                     );
                 }
-                body = body.child(note("同名的檔案不會被蓋掉，會加編號。", colors));
+                body = body.child(note(fm_core::t!(app_tools::join::no_overwrite), colors));
             }
         }
         body.child(
             buttons()
-                .child(self.close_button("取消", false, colors, cx))
+                .child(self.close_button(fm_core::t!(app_tools::cancel), false, colors, cx))
                 .child(
-                    button("join-ok", "合併", true, colors)
+                    button("join-ok", fm_core::t!(app_tools::join::ok), true, colors)
                         .when(!ready, |this| disabled(this, colors))
                         .on_click(cx.listener(|m, _, w, cx| m.confirm_join(w, cx)))
                         .test_support(),

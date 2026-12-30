@@ -1,7 +1,7 @@
 //! 整機搜尋的畫面。
 
 use fm_app::demo::{DemoBackend, DemoSearch};
-use fm_app::main_view::search::{NO_CHANGES_HERE, SearchScope};
+use fm_app::main_view::search::{SearchScope, no_changes_here};
 use fm_core::ops::Request;
 use fm_core::search::{Found, IndexStatus, Query, Search};
 
@@ -253,7 +253,7 @@ fn results_can_only_open_and_copy(cx: &mut TestAppContext) {
     app.pick("Cargo.toml");
     for keys in ["delete", "ctrl-x", "ctrl-v", "f2", "ctrl-shift-n"] {
         app.keys(keys);
-        assert_eq!(app.notice(), NO_CHANGES_HERE, "{keys}");
+        assert_eq!(app.notice(), no_changes_here(), "{keys}");
     }
     assert!(app.ops.prepared().is_empty());
     app.keys("ctrl-c");

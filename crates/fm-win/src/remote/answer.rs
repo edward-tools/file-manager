@@ -1,5 +1,6 @@
 //! 每個指令（第二批工具在 `tools`）。每個都先過白名單，回覆裡不出現範圍外的任何東西。
 
+use fm_core::t;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,15 +17,19 @@ use super::extra::ImageAsk;
 use super::guard::{self, Allowed};
 use super::server::Shared;
 use super::sites::AddAsk;
+use crate::keep_out::KeepOut;
 
 /// 一次最多回幾筆。
 const MOST: usize = 500;
-const INDEXING: &str = "搜尋清單還在建立，結果可能不完整；過一下再查一次，先不要說找不到。NAS、USB、光碟不在清單裡，改用 list。";
+fn indexing() -> &'static str {
+    t!(win_ai::indexing)
+}
 const LONGEST_SEARCH: usize = 1000;
 const POLL: Duration = Duration::from_millis(2);
 
-pub(super) const NOT_ALLOWED: &str = "不在允許的資料夾。";
-pub(super) const NO_APP: &str = "檔案總管沒有在回應。";
+pub(super) fn no_app() -> &'static str {
+    t!(win_ai::no_app)
+}
 
 /// 一次要求。
 pub(super) struct Request<'a> {
@@ -47,99 +52,97 @@ pub(super) fn refuse(code: Refusal, message: impl Into<String>) -> Answer {
 }
 
 pub(super) fn not_allowed() -> Answer {
-    refuse(Refusal::NotAllowed, NOT_ALLOWED)
+    refuse(Refusal::NotAllowed, t!(win_ai::not_allowed))
+}
+
+/// 這些位置都可以讓 AI 寫嗎（見 [`crate::keep_out`]）。
+#[allow(clippy::result_large_err)] // 錯誤就是要回給 AI 的那一則
+pub(super) fn writable<'a>(targets: impl IntoIterator<Item = &'a Path>) -> Result<(), Answer> {
+    let keep = KeepOut::new();
+    match targets.into_iter().any(|target| keep.blocks(target)) {
+        true => Err(refuse(Refusal::NotAllowed, t!(win_ai::keep_out))),
+        false => Ok(()),
+    }
 }
 
 fn timed_out() -> Answer {
-    refuse(Refusal::Busy, "超過時間沒有完成。")
+    refuse(Refusal::Busy, t!(win_ai::timed_out))
 }
 
 /// 紀錄上寫的那一行。
 pub(super) fn describe(ask: &Ask) -> String {
     match ask {
-        Ask::State => "查看狀態".to_string(),
-        Ask::List { folder } => format!("列出：{folder}"),
-        Ask::Search { text, under: None } => format!("搜尋：{text}"),
+        Ask::State => t!(win_ai::log_state).to_string(),
+        Ask::List { folder } => t!(win_ai::log_list(folder)),
+        Ask::Search { text, under: None } => t!(win_ai::log_search(text)),
         Ask::Search {
             text,
             under: Some(under),
-        } => format!("搜尋：{text}（{under}）"),
-        Ask::Open { path } => format!("開啟：{path}"),
-        Ask::ArchiveList { archive, .. } => format!("看壓縮檔：{archive}"),
-        Ask::Hash { path } => format!("雜湊：{path}"),
-        Ask::Compare { first, second, .. } => format!("比對：{first}、{second}"),
-        Ask::Duplicates { folder, .. } => format!("找重複檔案：{folder}"),
-        Ask::GitStatus { folder, .. } => format!("Git 狀態：{folder}"),
-        Ask::WhoLocks { file } => format!("誰占用：{file}"),
-        Ask::Image { sources, .. } => format!("轉換圖片：{}", sources.join("、")),
-        Ask::Encode { file, to, .. } => format!("轉換編碼：{file}（{to}）"),
-        Ask::Split { file, .. } => format!("分割：{file}"),
-        Ask::Join { file } => format!("合併：{file}"),
+        } => t!(win_ai::log_search_under(text, under)),
+        Ask::Open { path } => t!(win_ai::log_open(path)),
+        Ask::ArchiveList { archive, .. } => t!(win_ai::log_archive_list(archive)),
+        Ask::Hash { path } => t!(win_ai::log_hash(path)),
+        Ask::Compare { first, second, .. } => t!(win_ai::log_compare(first, second)),
+        Ask::Duplicates { folder, .. } => t!(win_ai::log_duplicates(folder)),
+        Ask::GitStatus { folder, .. } => t!(win_ai::log_git_status(folder)),
+        Ask::WhoLocks { file } => t!(win_ai::log_who_locks(file)),
+        Ask::Image { sources, .. } => t!(win_ai::log_image(sources)),
+        Ask::Encode { file, to, .. } => t!(win_ai::log_encode(file, to)),
+        Ask::Split { file, .. } => t!(win_ai::log_split(file)),
+        Ask::Join { file } => t!(win_ai::log_join(file)),
         Ask::Extract {
             archive,
             into: None,
             ..
-        } => format!("解壓縮：{archive}"),
+        } => t!(win_ai::log_extract(archive)),
         Ask::Extract {
             archive,
             into: Some(into),
             ..
-        } => format!("解壓縮：{archive}（到 {into}）"),
-        Ask::Compress { output, .. } => format!("壓縮：{output}"),
-        Ask::Mount { iso } => format!("掛載：{iso}"),
-        Ask::Unmount { iso } => format!("退出光碟：{iso}"),
-        Ask::Job { id, cancel: false } => format!("查工作 {id}"),
-        Ask::Job { id, cancel: true } => format!("取消工作 {id}"),
-        Ask::RemoteSites => "查看遠端連線".to_string(),
+        } => t!(win_ai::log_extract_into(archive, into)),
+        Ask::Compress { output, .. } => t!(win_ai::log_compress(output)),
+        Ask::Mount { iso } => t!(win_ai::log_mount(iso)),
+        Ask::Unmount { iso } => t!(win_ai::log_unmount(iso)),
+        Ask::Job { id, cancel: false } => t!(win_ai::log_job(*id)),
+        Ask::Job { id, cancel: true } => t!(win_ai::log_cancel_job(*id)),
+        Ask::RemoteSites => t!(win_ai::log_remote_sites).to_string(),
         Ask::RemoteAdd {
             name,
             host,
             user,
             direct,
             ..
-        } => format!(
-            "新增遠端連線：{name}（{user}@{host}）{}",
-            if *direct {
-                "，直接用正式名稱上傳"
-            } else {
-                ""
-            }
-        ),
+        } => t!(win_ai::log_remote_add(name, user, host, *direct)),
         Ask::RemoteList {
             connection, folder, ..
-        } => format!(
-            "列出遠端：{connection} {}",
-            folder.as_deref().unwrap_or("起始資料夾")
-        ),
+        } => t!(win_ai::log_remote_list(connection, folder.as_deref())),
         Ask::RemoteDownload {
             connection,
             paths,
             into,
-        } => format!("從遠端下載：{connection} {}（到 {into}）", paths.join("、")),
+        } => t!(win_ai::log_remote_download(connection, paths, into)),
         Ask::RemoteUpload {
             connection,
             sources,
             into,
             replace,
-        } => format!(
-            "上傳到遠端{}：{}（到 {connection} {into}）",
-            if *replace { "並覆蓋" } else { "" },
-            sources.join("、")
-        ),
+        } => t!(win_ai::log_remote_upload(
+            connection, sources, into, *replace
+        )),
         Ask::RemoteRename {
             connection,
             path,
             name,
-        } => format!("遠端改名：{connection} {path}（改成 {name}）"),
+        } => t!(win_ai::log_remote_rename(connection, path, name)),
         Ask::RemoteDelete { connection, paths } => {
-            format!("遠端刪除：{connection} {}", paths.join("、"))
+            t!(win_ai::log_remote_delete(connection, paths))
         }
         Ask::RemoteMove {
             connection,
             paths,
             into,
             ..
-        } => format!("遠端搬移：{connection} {}（到 {into}）", paths.join("、")),
+        } => t!(win_ai::log_remote_move(connection, paths, into)),
     }
 }
 
@@ -276,10 +279,10 @@ impl Request<'_> {
     fn state(&self, allowed: &Allowed) -> Answer {
         let (reply, raw) = async_channel::bounded(1);
         if self.shared.calls.try_send(AppCall::State(reply)).is_err() {
-            return refuse(Refusal::Failed, NO_APP);
+            return refuse(Refusal::Failed, no_app());
         }
         let Some(mut state): Option<State> = self.receive(&raw) else {
-            return refuse(Refusal::Failed, NO_APP);
+            return refuse(Refusal::Failed, no_app());
         };
         // 選取的項目整份回覆合計也只給 `MOST` 筆。
         let mut room = MOST;
@@ -344,7 +347,7 @@ impl Request<'_> {
 
     fn search(&self, allowed: &Allowed, text: &str, under: Option<&str>) -> Answer {
         if text.trim().is_empty() || text.chars().count() > LONGEST_SEARCH {
-            return refuse(Refusal::BadRequest, "要找的文字是空的或太長。");
+            return refuse(Refusal::BadRequest, t!(win_ai::bad_search));
         }
         let scope = match under {
             Some(under) => allowed.folder(under).into_iter().collect(),
@@ -371,7 +374,7 @@ impl Request<'_> {
             partial: found.partial || total > items.len(),
             items,
             total,
-            note: found.partial.then(|| INDEXING.to_owned()),
+            note: found.partial.then(|| indexing().to_owned()),
         })
     }
 
@@ -397,14 +400,14 @@ impl Request<'_> {
             done,
         };
         if self.shared.calls.try_send(call).is_err() {
-            return refuse(Refusal::Failed, NO_APP);
+            return refuse(Refusal::Failed, no_app());
         }
         match self.receive(&result) {
             Some(Ok(())) => Answer::Opened {
                 folder: folder.to_string_lossy().into_owned(),
             },
             Some(Err(reason)) => refuse(Refusal::Failed, reason),
-            None => refuse(Refusal::Failed, "檔案總管沒有回應，不確定有沒有切過去。"),
+            None => refuse(Refusal::Failed, t!(win_ai::open_unsure)),
         }
     }
 }

@@ -4,6 +4,7 @@
 //! `hadris-udf` 只拿來列目錄：它的 `read_file` 會把整個檔放進記憶體，讀內容自己寫
 //! （照 ECMA-167 的 File Entry 與配置描述子）。
 
+use fm_core::t;
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
@@ -20,7 +21,9 @@ const SECTOR: u64 = 2048;
 const DEEPEST: usize = 64;
 /// 目錄項目上限：惡意映像不讓它無限長下去。
 const MOST: usize = 1 << 20;
-const USE_MOUNT: &str = "這種光碟（UDF 2.50 之類）沒辦法直接解開，請改用「掛載」。";
+fn use_mount() -> &'static str {
+    t!(archive::use_mount)
+}
 
 /// 一個檔的內容在哪裡。
 enum Data {
@@ -119,7 +122,7 @@ impl Image {
     fn run(&self, sector: u64, length: u64) -> Result<(Option<u64>, u64), Fault> {
         let offset = sector * SECTOR;
         if offset.saturating_add(length) > self.length {
-            return Err(damaged("指到映像外面"));
+            return Err(damaged(t!(archive::iso_outside)));
         }
         Ok((Some(offset), length))
     }
@@ -131,7 +134,7 @@ impl Image {
         let (base, attributes, descriptors, time) = match le16(&sector, 0) {
             261 => (176, le32(&sector, 168), le32(&sector, 172), 84),
             266 => (216, le32(&sector, 208), le32(&sector, 212), 92),
-            tag => return Err(damaged(format!("不認得的 File Entry {tag}"))),
+            tag => return Err(damaged(t!(archive::iso_file_entry(tag)))),
         };
         let size = le64(&sector, 56);
         // ICB 標籤（16 起）的 FileType（+11）：12 是符號連結。
@@ -141,7 +144,7 @@ impl Image {
         let list = start
             .checked_add(descriptors as usize)
             .and_then(|end| sector.get(start..end))
-            .ok_or_else(|| damaged("配置描述子超出範圍"))?
+            .ok_or_else(|| damaged(t!(archive::iso_descriptor_range)))?
             .to_vec();
         let step = match le16(&sector, 34) & 7 {
             0 => 8,
@@ -150,7 +153,7 @@ impl Image {
                 let embedded = usize::try_from(size)
                     .ok()
                     .and_then(|n| list.get(..n))
-                    .ok_or_else(|| damaged("內嵌資料比宣告的短"))?;
+                    .ok_or_else(|| damaged(t!(archive::iso_embedded_short)))?;
                 return Ok(Entry {
                     link,
                     size,
@@ -158,7 +161,7 @@ impl Image {
                     data: Data::Embedded(embedded.to_vec()),
                 });
             }
-            kind => return Err(Fault::Unsupported(format!("不支援的配置方式 {kind}"))),
+            kind => return Err(Fault::Unsupported(t!(archive::iso_allocation(kind)))),
         };
         Ok(Entry {
             link,
@@ -188,17 +191,17 @@ impl Image {
                 // Allocation Extent Descriptor：描述子接在別的地方。
                 hops += 1;
                 if hops > 10_000 {
-                    return Err(damaged("描述子繞圈"));
+                    return Err(damaged(t!(archive::iso_descriptor_loop)));
                 }
                 let mut sector = [0u8; SECTOR as usize];
                 self.read_at((self.partition + block) * SECTOR, &mut sector)?;
                 if le16(&sector, 0) != 258 {
-                    return Err(damaged("描述子接續錯誤"));
+                    return Err(damaged(t!(archive::iso_descriptor_next)));
                 }
                 list = 24usize
                     .checked_add(le32(&sector, 20) as usize)
                     .and_then(|end| sector.get(24..end))
-                    .ok_or_else(|| damaged("描述子接續超出範圍"))?
+                    .ok_or_else(|| damaged(t!(archive::iso_descriptor_next_range)))?
                     .to_vec();
                 at = 0;
                 continue;
@@ -211,12 +214,12 @@ impl Image {
                 (None, length)
             });
             if runs.len() > MOST {
-                return Err(damaged("區段太多"));
+                return Err(damaged(t!(archive::iso_too_many_runs)));
             }
             left -= length;
         }
         if left > 0 {
-            return Err(damaged("檔案內容不完整"));
+            return Err(damaged(t!(archive::iso_incomplete)));
         }
         Ok(runs)
     }
@@ -230,7 +233,7 @@ impl Image {
         modified: Option<std::time::SystemTime>,
     ) -> Result<(), Fault> {
         if self.found.len() >= MOST {
-            return Err(damaged("項目太多"));
+            return Err(damaged(t!(archive::iso_too_many_items)));
         }
         self.found.push(Found {
             item: Item {
@@ -264,7 +267,7 @@ fn walk_udf(
 ) -> Result<(), Fault> {
     let root = volume
         .root_dir()
-        .map_err(|_| Fault::Unsupported(USE_MOUNT.into()))?;
+        .map_err(|_| Fault::Unsupported(use_mount().into()))?;
     let mut seen = HashSet::new();
     let mut pending = vec![(String::new(), root, 0)];
     while let Some((parent, folder, depth)) = pending.pop() {
@@ -279,7 +282,7 @@ fn walk_udf(
                 let modified = image.udf_entry(block)?.modified;
                 image.push(path.clone(), true, Place::Folder, 0, modified)?;
                 if depth >= DEEPEST || !seen.insert(block) {
-                    return Err(damaged("資料夾層數太深或繞圈"));
+                    return Err(damaged(t!(archive::iso_too_deep)));
                 }
                 let inner = volume.read_directory(&entry.icb).map_err(damaged)?;
                 pending.push((path, inner, depth + 1));
@@ -313,7 +316,7 @@ fn walk_iso(source: &Source, image: &mut Image) -> Result<(), Fault> {
     let root = iso
         .root_dirs()
         .try_best_choice()
-        .ok_or_else(|| damaged("找不到目錄"))?;
+        .ok_or_else(|| damaged(t!(archive::iso_no_directory)))?;
     let joliet = matches!(root.entry_type(), EntryType::Joliet { .. });
     let mut seen = HashSet::new();
     let mut pending = vec![(String::new(), root.dir_ref(), 0)];
@@ -359,7 +362,7 @@ fn walk_iso(source: &Source, image: &mut Image) -> Result<(), Fault> {
                 image.push(path.clone(), true, Place::Folder, 0, modified)?;
                 let inner = entry.as_dir_ref(&iso).map_err(damaged)?;
                 if depth >= DEEPEST || !seen.insert(inner.extent.0) {
-                    return Err(damaged("資料夾層數太深或繞圈"));
+                    return Err(damaged(t!(archive::iso_too_deep)));
                 }
                 pending.push((path, inner, depth + 1));
             } else {
@@ -391,7 +394,7 @@ fn open(source: &Source) -> Result<Image, Fault> {
         let reader = File::open(source.file()).map_err(damaged)?;
         // 是 UDF 但開不了：不可以退回 ISO 9660。
         let volume = UdfVolume::open(BufReader::new(reader))
-            .map_err(|_| Fault::Unsupported(USE_MOUNT.into()))?;
+            .map_err(|_| Fault::Unsupported(use_mount().into()))?;
         image.partition = u64::from(volume.info().partition_start);
         walk_udf(source, &mut image, &volume)?;
     } else {

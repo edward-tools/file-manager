@@ -43,7 +43,7 @@ pub fn parse(
     let extension = extension(path);
     let old = matches!(extension.as_str(), "doc" | "dot" | "ppt" | "pps" | "pot")
         && !data.starts_with(b"PK");
-    let open_instead = |reason: String| format!("{reason}，按 Enter 用原本的程式開");
+    let open_instead = |reason: String| fm_core::t!(preview::open_instead(&reason));
     match kind {
         RichKind::Pdf => pdf::render(data, request),
         RichKind::Word if old => old::word(data, request).map_err(open_instead),
@@ -55,6 +55,6 @@ pub fn parse(
             sheet::parse(zipped_excel(&data), data, request)
         }
         RichKind::Excel => sheet::parse(&extension, data, request),
-        RichKind::Html => Err("這種檔案沒有預覽。".into()),
+        RichKind::Html => Err(fm_core::t!(preview::no_preview).into()),
     }
 }

@@ -29,6 +29,7 @@ pub(super) fn site(id: &str, host: &str, login: Login) -> Site {
         plain_accepted: false,
         direct: false,
         detected: false,
+        ai_added: false,
         ai: Default::default(),
     }
 }
@@ -714,12 +715,12 @@ fn closing_stays_open_when_an_old_file_was_left_renamed(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn closing_stays_open_when_an_incomplete_file_was_left(cx: &mut TestAppContext) {
-    closing_stays_open(cx, &format!("連線中斷。{LEFT_PARTIAL}/home/demo/a"));
+    closing_stays_open(cx, &format!("連線中斷。{}/home/demo/a", left_partial()));
 }
 
 #[gpui_kit::test]
 fn closing_stays_open_when_the_server_needs_a_look(cx: &mut TestAppContext) {
-    closing_stays_open(cx, &format!("連線中斷。{CHECK_SERVER}/home/demo/a"));
+    closing_stays_open(cx, &format!("連線中斷。{}/home/demo/a", check_server()));
 }
 
 fn closing_stays_open(cx: &mut TestAppContext, message: &str) {
@@ -1301,8 +1302,8 @@ fn what_was_left_on_the_server_is_not_called_uncertain(cx: &mut TestAppContext) 
     net.servers.emit(Event::Finished {
         id,
         items: vec![
-            failed(format!("{UPLOADED_BUT}但暫存檔刪不掉。")),
-            failed(format!("連線中斷。{LEFT_PARTIAL}/home/demo/x.dat")),
+            failed(format!("{}但暫存檔刪不掉。", uploaded_but())),
+            failed(format!("連線中斷。{}/home/demo/x.dat", left_partial())),
         ],
         cancelled: false,
         resumable: false,
@@ -1345,7 +1346,7 @@ fn closing_stays_open_when_a_temporary_file_was_left(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn closing_stays_open_when_the_original_is_gone(cx: &mut TestAppContext) {
-    closing_stays_open(cx, &format!("連線中斷。{ORIGINAL_GONE}/home/demo/a"));
+    closing_stays_open(cx, &format!("連線中斷。{}/home/demo/a", original_gone()));
 }
 
 #[gpui_kit::test]
@@ -1416,11 +1417,11 @@ fn closing_before_the_first_progress_does_not_promise_to_continue(cx: &mut TestA
 fn an_old_file_backup_left_behind_has_its_own_title(cx: &mut TestAppContext) {
     for (message, title) in [
         (
-            format!("{UPLOADED_BUT}但舊檔的備份刪不掉：/a.fmold1"),
+            format!("{}但舊檔的備份刪不掉：/a.fmold1", uploaded_but()),
             "傳好了，但舊檔的備份刪不掉",
         ),
         (
-            format!("{MOVED_BUT}但舊檔的備份刪不掉：/a.fmold1"),
+            format!("{}但舊檔的備份刪不掉：/a.fmold1", moved_but()),
             "搬好了，但舊檔的備份刪不掉",
         ),
     ] {

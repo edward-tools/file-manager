@@ -92,7 +92,7 @@ fn query(extension: Option<&str>) -> Arc<str> {
         )
     };
     if found == 0 {
-        return Arc::from("檔案");
+        return Arc::from(fm_core::t!(win::type_file));
     }
     // SHFILEINFOW 是 packed，先複製出來再借用。
     let type_name = info.szTypeName;

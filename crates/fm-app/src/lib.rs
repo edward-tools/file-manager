@@ -28,6 +28,7 @@ pub mod theme;
 mod ui;
 
 pub use main_view::Main;
+pub use main_view::language::LanguageContext;
 pub use theme::ThemeChoice;
 pub use ui::{download_buttons, job_status, transfer_status, web_page_help};
 
@@ -71,13 +72,14 @@ pub fn init(cx: &mut App) {
 }
 
 /// `beside`：另開視窗時，原本那個視窗的左上角。
-pub fn run(options: Options, beside: Option<(f32, f32)>) {
+pub fn run(options: Options, language: LanguageContext, beside: Option<(f32, f32)>) {
     let backend = options.backend.clone();
     gpui_kit::application()
         // 完整圖示集：預設那一包缺很多檔案類型的圖示，缺了只會畫空白。
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             init(cx);
+            cx.set_global(language);
             let watcher = follow_system_look(cx);
             let size = options.config_dir.as_deref().and_then(saved_window_size);
             let (window_bounds, display_id) = match options.secondary {

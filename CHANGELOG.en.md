@@ -1,0 +1,134 @@
+# Changelog
+
+[繁體中文](CHANGELOG.md)
+
+## 1.4.3 (2026-12-31)
+
+The security fixes in this version come from an external security review. **Reported by Edward.dw.Hsieh**. Thank you.
+
+**New**
+
+- **English interface**: choose English or Traditional Chinese during setup and change it any time under Help > Language; the portable version asks on first start. The user guide, the notes and replies for AI tools are also in English. Silent installs can add `FMLANG=en` or `FMLANG=zh`.
+
+**Improved**
+
+- **Copying many small files is much faster** (in our test, 5,000 files of 4 KB went from 48 s to 5.4 s, and 500 files of 1 MB from 5.5 s to 0.6 s).
+- **Automatic downloads are faster on poor networks** (test setup with 200 ms delay and 2% packet loss: 8 MB from 21.7 s to 8.5 s, 64 MB from 55 s to 38 s).
+- FTP servers without `MLST` are asked to list folders less often.
+
+**Security fixes**
+
+- A remote connection added by an AI tool now asks you before its first use (before connecting), showing host, port, user and type.
+- AI tools can't write into the Windows Startup folders, File Manager's settings folder, `%LOCALAPPDATA%\Programs\` or the program's own folder.
+- Clicks and keys in the first 0.8 seconds after an AI prompt appears don't count, so you can't approve by accident.
+- System components that the programs need at startup are loaded only from the Windows system folder.
+
+**Upgrading**
+
+- You're asked for the language once; all other settings stay as they are.
+- Keep the portable version in a folder of its own. If it sits directly in Downloads, AI tools can't save anything under Downloads.
+
+## 1.4.2 (2026-12-30)
+
+**New**
+
+- **Folder tree in the navigation pane**: disks, pins and network locations have an arrow to expand; right-click "Expand to current folder". From the keyboard, `Shift+Tab` or `F6` moves to the pane, `→` expands, `←` collapses, `Enter` opens.
+- **Recycle Bin**: at the bottom of "Local disks". See original location and date deleted, restore (undo with `Ctrl+Z`), delete permanently, empty; permanent deletion and emptying ask first. Dragging files onto it deletes them, and that can be undone.
+- **Separate AI permissions**: view local files, create local files, download from remote, upload and change remote; each remote connection has "AI can use it" and "AI can only use this folder". Nothing to reset after upgrading (all on, no limits).
+
+**Fixed**
+
+- With short-name paths (such as `PROGRA~1`), a replace or a move across disks couldn't be undone.
+
+**How releases are built**
+
+- The installer and portable version are now built by GitHub's machines with a provenance attestation (see the README); every push runs the tests.
+
+**Good to know**
+
+- On this PC, only the Recycle Bin page and "Empty Recycle Bin" in the navigation pane delete permanently. On that page `Delete` and `Shift+Delete` both delete permanently (after asking); in other local folders `Delete` sends to the Recycle Bin and `Shift+Delete` still does nothing.
+- After other programs delete or empty, press `F5` to update the Recycle Bin page.
+- SFTP and FTP connections can't be expanded in this version; expansion isn't remembered after restarting.
+
+## 1.4.1 (2026-12-30)
+
+**New**
+
+- **Box selection** in all four views; hold `Ctrl` to add, the list scrolls at its edges, `Esc` cancels.
+- **Grouping**: right-click the empty area, "Group by" name, date modified, type or size, with collapsing.
+- **Folders remember how you set them up** (view, sorting, grouping); unchanged ones follow the default. "Apply view to all folders" applies one setup everywhere. New tabs, new windows and the second pane follow the destination folder's view ("Duplicate tab" copies the current one).
+- **Drag and drop with other programs**: dragging out normally copies, `Shift` moves (done by the other program; search results and Recent only copy); dragging in asks about duplicates and can be undone; mail attachments can be dragged in or pasted. Remote files can't be dragged out. Dragging in with `Shift` from a temporary folder recycles the originals once copied; if only some can be recycled it can't be undone, and the message lists which are where. Large attachments take a while and can be canceled.
+- **Search subfolders**: results appear as found, can be stopped and filtered by type, date and size.
+- **Path autocomplete**, and address bar arrows to jump to neighboring folders.
+- **Recent**: files opened and folders visited. Stored only on this PC, encrypted; can be cleared (asks first) or turned off.
+- **Map network drive**: the `+` beside "Network locations", using Windows' own dialog.
+- The new buttons are reached with `Tab` and pressed with `Enter`. `Ctrl+Shift+F` still searches the whole PC.
+
+**Improved**
+
+- When the toolbar is narrow, the search scope folds into a drop-down, leaving more room for the address bar.
+
+**Good to know**
+
+- Clearing Recent doesn't clear the remembered folder views, which include folder paths (unencrypted).
+- Size groups follow Windows (Empty to Gigantic); the first day of the week follows regional settings.
+- If the network drops while copying to or from a network location, half a file may be left.
+- Remote folders don't support subfolder search or path autocomplete, and files can't be dragged out.
+
+**Not yet tried in a real environment**
+
+- Mouse dragging to and from mail programs and browsers.
+- "Map network drive" end to end with a real server.
+
+Please open an issue if you run into problems.
+
+## 1.4.0 (2026-12-30)
+
+**New**
+
+- **Type to jump**: click the list and type the start of a name. Characters composed with Chinese input methods show at the bottom left.
+- **Tabs**: drag to reorder; right-click to duplicate, close, close others or those to the right.
+- **"Sort by" and "New"** in the empty-area menu; "New" lists the document types registered on the PC.
+- **List view and a "Hidden" switch** at the bottom right.
+- **Eject** USB drives, external disks and memory cards from the navigation pane. It won't eject while a program is using the drive and tells you. Not offered for multi-bay enclosures.
+- **Shortcuts**: `Ctrl+N` new window, `Ctrl+1` to `9` tabs, `Alt+Enter` properties; `Tab` while renaming moves to the next; double-click a column edge to fit.
+- The window position is remembered. Folder shortcuts open inside File Manager.
+
+**Improved**
+
+- **Uploading a folder with the same name merges it**, asking about duplicate files inside.
+- **Downloads**: company proxies work with your Windows account; you're told when a site returns a web page instead of a file; fixes for Chinese file names and redirects; downloads that can't resume are marked, and you're asked before pausing or canceling would throw away a lot.
+- Long FTPS certificate fingerprints wrap so you can see all of them.
+- Folders that keep changing no longer redraw constantly; WSL folders aren't wrongly reported as gone; selection after pasting many files is faster.
+
+**Not yet tried in a real environment**
+
+- Eject has been tested with simulations, not end to end with real drives and cards.
+- Type to jump hasn't been tried with a real Chinese input method.
+
+Please open an issue if you run into problems.
+
+## 1.3.0 (2026-12-30)
+
+First public version.
+
+**New**
+
+- **More previews**: PDF, Word, Excel, PowerPoint (including old .doc, .xls, .ppt), web pages, Markdown, CSV and text, without Office.
+- **AI can use remote connections**: add, list, download, upload; rename, delete, move and overwrite show a prompt and happen only when you agree.
+- **Uploading to servers that block renaming or deleting**: such servers upload straight to the final name; interrupted uploads can't resume, and an interrupted overwrite may leave an incomplete file.
+- **Disconnect network locations** from the navigation pane menu.
+- **Resizable navigation and preview panes**; double-click the edge for the original width.
+- **Help button**: user guide, what's new, about. `F1` opens the guide.
+
+**Improved**
+
+- You can install a new version while the program is open; close and reopen to use it.
+
+## Earlier versions (not published)
+
+- **1.2.1**: the AI access window explains why the current folder can't be added; search says when the list isn't ready.
+- **1.2.0**: compress and extract, ISO mounting, new right-click menu and "Show more options", file tools, new look with light and dark.
+- **1.1.1**: "Automatic" remote connection type.
+- **1.1.0**: remote connections (SFTP, FTPS, FTP, resumable), drag and drop inside the window.
+- **1.0.0**: first version. Tabs, dual pane, preview, file operations and undo, PC search, downloads, AI access.

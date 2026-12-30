@@ -1,6 +1,5 @@
 //! 下方的下載清單。
 
-use fm_core::STALE;
 use fm_core::download::{Command, Item, ItemState};
 use fm_core::format::size_text;
 use gpui_kit::assets::IconName;
@@ -21,28 +20,28 @@ fn starts_over(item: &Item) -> bool {
 
 fn state_text(item: &Item) -> String {
     match &item.state {
-        ItemState::Queued => "排隊中".into(),
-        ItemState::Running => "下載中".into(),
+        ItemState::Queued => fm_core::t!(app_downloads::queued).into(),
+        ItemState::Running => fm_core::t!(app_downloads::running).into(),
         ItemState::Waiting {
             seconds,
             offline: false,
             ..
-        } => format!("網站要求慢一點，{seconds} 秒後再試"),
+        } => fm_core::t!(app_downloads::slow_down(&seconds)),
         ItemState::Waiting { attempt, .. } => {
             let next = if item.single {
-                "重新下載"
+                fm_core::t!(app_downloads::restart_over)
             } else {
-                "自己接著下載"
+                fm_core::t!(app_downloads::resume_by_itself)
             };
-            format!("連不上這台伺服器，正在重試（第 {attempt} 次）；連上後會{next}")
+            fm_core::t!(app_downloads::offline_retry(&attempt, &next))
         }
-        ItemState::Paused => "已暫停".into(),
-        ItemState::Checking => "核對中".into(),
-        ItemState::Done => "完成".into(),
-        ItemState::Changed => "網站上的檔案換過了，要重新下載嗎？".into(),
+        ItemState::Paused => fm_core::t!(app_downloads::paused).into(),
+        ItemState::Checking => fm_core::t!(app_downloads::checking).into(),
+        ItemState::Done => fm_core::t!(app_downloads::done).into(),
+        ItemState::Changed => fm_core::t!(app_downloads::changed).into(),
         ItemState::WebPage => web_page_help(item).0.into(),
-        ItemState::Failed { message } => format!("失敗：{message}"),
-        ItemState::Unknown(_) => STALE.into(),
+        ItemState::Failed { message } => fm_core::t!(app_downloads::failed(&message)),
+        ItemState::Unknown(_) => fm_core::stale().into(),
     }
 }
 
@@ -51,16 +50,13 @@ fn state_text(item: &Item) -> String {
 pub fn web_page_help(item: &Item) -> (&'static str, &'static str) {
     if item.done > 0 {
         (
-            "拿到網頁：Wi-Fi 登入後按「繼續」，網站登入請用瀏覽器",
-            "如果是 Wi-Fi 要先登入，登入後按「繼續」。\n\
-             如果是這個網站要登入，FM 用不到瀏覽器的登入，請改用瀏覽器下載。",
+            fm_core::t!(app_downloads::web_after_short),
+            fm_core::t!(app_downloads::web_after_full),
         )
     } else {
         (
-            "伺服器給的是網頁，可能要先登入",
-            "如果是 Wi-Fi 要先登入，登入後按「取消」，再新增下載一次。\n\
-             如果是這個網站要登入，FM 用不到瀏覽器的登入，請改用瀏覽器下載。\n\
-             要把這個網頁存下來，就按「照樣存」。",
+            fm_core::t!(app_downloads::web_first_short),
+            fm_core::t!(app_downloads::web_first_full),
         )
     }
 }
@@ -70,48 +66,96 @@ fn remaining(item: &Item) -> Option<String> {
     let left = item.total?.checked_sub(item.done)?;
     let seconds = left.checked_div(item.bytes_per_second)?;
     Some(match seconds {
-        0..60 => format!("剩 {} 秒", seconds.max(1)),
-        60..3600 => format!("剩 {} 分 {} 秒", seconds / 60, seconds % 60),
-        _ => format!("剩 {} 小時 {} 分", seconds / 3600, seconds % 3600 / 60),
+        0..60 => fm_core::t!(app_downloads::left_secs(seconds.max(1))),
+        60..3600 => fm_core::t!(app_downloads::left_mins(seconds / 60, seconds % 60)),
+        _ => fm_core::t!(app_downloads::left_hours(
+            seconds / 3600,
+            seconds % 3600 / 60
+        )),
     })
 }
 
 fn details(item: &Item) -> String {
     let done = size_text(item.done);
     let mut parts = vec![match item.total {
-        Some(total) if item.state != ItemState::Done => format!("{done}／{}", size_text(total)),
+        Some(total) if item.state != ItemState::Done => {
+            fm_core::t!(app_downloads::done_of_total(&done, size_text(total)))
+        }
         _ => done,
     }];
     if item.state == ItemState::Running {
-        parts.push(format!("{}/秒", size_text(item.bytes_per_second)));
+        parts.push(fm_core::t!(app_downloads::per_second(size_text(
+            item.bytes_per_second
+        ))));
         parts.extend(remaining(item));
-        parts.push(format!("{} 條連線", item.connections));
+        parts.push(fm_core::t!(app_downloads::connections(item.connections)));
     }
     parts.push(item.host.clone());
-    parts.join("　")
+    parts.join(fm_core::t!(app_downloads::part_gap))
 }
 
 /// 這個狀況下能按的鈕。
 fn actions(item: &Item) -> Vec<(&'static str, &'static str, Command)> {
     let id = item.id.clone();
-    let cancel = ("cancel", "取消", Command::Cancel { id: id.clone() });
-    let remove = ("remove", "從清單移除", Command::Remove { id: id.clone() });
+    let cancel = (
+        "cancel",
+        fm_core::t!(app_downloads::cancel),
+        Command::Cancel { id: id.clone() },
+    );
+    let remove = (
+        "remove",
+        fm_core::t!(app_downloads::remove),
+        Command::Remove { id: id.clone() },
+    );
     match item.state {
         ItemState::Queued | ItemState::Running | ItemState::Waiting { .. } => {
-            vec![("pause", "暫停", Command::Pause { id }), cancel]
+            vec![
+                (
+                    "pause",
+                    fm_core::t!(app_downloads::pause),
+                    Command::Pause { id },
+                ),
+                cancel,
+            ]
         }
         ItemState::Checking => vec![cancel],
-        ItemState::Paused => vec![("resume", "繼續", Command::Resume { id }), cancel],
-        ItemState::Changed => vec![("restart", "重新下載", Command::Restart { id }), cancel],
+        ItemState::Paused => vec![
+            (
+                "resume",
+                fm_core::t!(app_downloads::resume),
+                Command::Resume { id },
+            ),
+            cancel,
+        ],
+        ItemState::Changed => vec![
+            (
+                "restart",
+                fm_core::t!(app_downloads::restart),
+                Command::Restart { id },
+            ),
+            cancel,
+        ],
         // 下載到一半的不能拿網頁接上去，只能再要一次原本的檔案。
         ItemState::WebPage => {
-            let label = if item.done > 0 { "繼續" } else { "照樣存" };
+            let label = if item.done > 0 {
+                fm_core::t!(app_downloads::resume)
+            } else {
+                fm_core::t!(app_downloads::save_anyway)
+            };
             vec![("resume", label, Command::Resume { id }), cancel]
         }
         ItemState::Failed { .. } if !item.retryable => vec![remove],
         ItemState::Failed { .. } => vec![
-            ("resume", "繼續", Command::Resume { id: id.clone() }),
-            ("restart", "重新下載", Command::Restart { id }),
+            (
+                "resume",
+                fm_core::t!(app_downloads::resume),
+                Command::Resume { id: id.clone() },
+            ),
+            (
+                "restart",
+                fm_core::t!(app_downloads::restart),
+                Command::Restart { id },
+            ),
             remove,
         ],
         ItemState::Done => vec![remove],
@@ -134,32 +178,29 @@ fn question(asking: &Command, item: &Item) -> Option<(String, &'static str, &'st
     }
     Some(match asking {
         Command::Resume { .. } if starts_over(item) => (
-            "這個下載不能續傳，繼續會從頭下載。".into(),
-            "從頭下載",
-            "先不要",
+            fm_core::t!(app_downloads::restart_from_scratch_body).into(),
+            fm_core::t!(app_downloads::start_over),
+            fm_core::t!(app_downloads::not_now),
         ),
         Command::Remove { .. } => (
-            format!("已經下載了 {}，移除會刪掉這些部分。", size_text(item.done)),
-            "刪掉並移除",
-            "不移除",
+            fm_core::t!(app_downloads::remove_partial(size_text(item.done))),
+            fm_core::t!(app_downloads::delete_remove),
+            fm_core::t!(app_downloads::keep_in_list),
         ),
         Command::Restart { .. } => (
-            format!(
-                "已經下載了 {}，重新下載會刪掉這些部分。",
-                size_text(item.done)
-            ),
-            "刪掉重新下載",
-            "先不要",
+            fm_core::t!(app_downloads::restart_partial(size_text(item.done))),
+            fm_core::t!(app_downloads::delete_restart),
+            fm_core::t!(app_downloads::not_now),
         ),
         Command::Pause { .. } => (
-            "這個下載不能續傳，暫停後要從頭下載。".into(),
-            "仍要暫停",
-            "繼續下載",
+            fm_core::t!(app_downloads::pause_body).into(),
+            fm_core::t!(app_downloads::pause_anyway),
+            fm_core::t!(app_downloads::keep_downloading),
         ),
         _ => (
-            format!("已經下載了 {}，取消會刪掉這些部分。", size_text(item.done)),
-            "刪掉並取消",
-            "不取消",
+            fm_core::t!(app_downloads::cancel_partial(size_text(item.done))),
+            fm_core::t!(app_downloads::delete_cancel),
+            fm_core::t!(app_downloads::keep_download),
         ),
     })
 }
@@ -193,14 +234,19 @@ impl Main {
             .px(px(16.))
             .py(px(6.))
             .child(icon(IconName::Download, 14., colors.accent))
-            .child(div().flex_1().child("下載"))
+            .child(div().flex_1().child(fm_core::t!(app_downloads::title)))
             .child(
-                text_button("dl-new", "新增下載", false, colors)
-                    .on_click(cx.listener(|m, _, w, cx| m.new_download(w, cx)))
-                    .test_support(),
+                text_button(
+                    "dl-new",
+                    fm_core::t!(app_downloads::new_download),
+                    false,
+                    colors,
+                )
+                .on_click(cx.listener(|m, _, w, cx| m.new_download(w, cx)))
+                .test_support(),
             )
             .child(
-                text_button("dl-hide", "收起", false, colors)
+                text_button("dl-hide", fm_core::t!(app_downloads::hide), false, colors)
                     .on_click(cx.listener(|m, _, _, cx| {
                         m.loads.open = false;
                         cx.notify();
@@ -248,9 +294,11 @@ impl Main {
             .items_center()
             .gap(px(8.))
             .child(line(item.name.clone()).max_w(px(360.)))
-            .when(item.plain, |this| this.child(tag("未加密", colors)))
+            .when(item.plain, |this| {
+                this.child(tag(fm_core::t!(app_downloads::not_encrypted), colors))
+            })
             .when(item.single && item.state != ItemState::Done, |this| {
-                this.child(tag("不能續傳", colors))
+                this.child(tag(fm_core::t!(app_downloads::no_resume), colors))
             })
             .child(
                 line(state_text(item))
@@ -277,11 +325,16 @@ impl Main {
         if item.state == ItemState::Done {
             let (folder, file) = (item.folder.clone(), item.file.clone());
             top = top.child(
-                text_button(("dl-show", index), "開啟所在資料夾", false, colors)
-                    .on_click(cx.listener(move |m, _, w, cx| {
-                        m.show_download(folder.clone(), file.clone(), w, cx);
-                    }))
-                    .test_support(),
+                text_button(
+                    ("dl-show", index),
+                    fm_core::t!(app_downloads::show_in_folder),
+                    false,
+                    colors,
+                )
+                .on_click(cx.listener(move |m, _, w, cx| {
+                    m.show_download(folder.clone(), file.clone(), w, cx);
+                }))
+                .test_support(),
             );
         }
         let asking = self

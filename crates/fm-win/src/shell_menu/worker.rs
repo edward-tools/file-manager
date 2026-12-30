@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PeekMessageW, QS_ALLINPUT, SW_SHOWNORMAL, SetForegroundWindow, TranslateMessage,
     WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
 };
-use windows::core::{BOOL, PCSTR, PCWSTR, w};
+use windows::core::{BOOL, HSTRING, PCSTR, PCWSTR, w};
 
 use super::classic::{self, Classic};
 use super::modern::Modern;
@@ -317,7 +317,8 @@ fn proxy_window(center: (i32, i32)) -> HWND {
         let window = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             w!("STATIC"),
-            w!("檔案總管"),
+            // i18n-ok: 下一步手改
+            &HSTRING::from(fm_core::t!(win::menu::proxy_title)),
             WS_POPUP | WS_VISIBLE,
             center.0,
             center.1,
@@ -412,7 +413,7 @@ fn invoke_classic(
         Ok(()) => Ok(()),
         // 使用者按了取消。
         Err(e) if e.code().0 as u32 == 0x8007_04C7 => Ok(()),
-        Err(e) => Err(format!("那個程式回報錯誤（{}）", e.message())),
+        Err(e) => Err(fm_core::t!(win::menu::program_error(e.message()))),
     }
 }
 

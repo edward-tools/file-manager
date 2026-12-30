@@ -5,11 +5,20 @@ use std::path::{Path, PathBuf};
 use crate::api::Location;
 use crate::site;
 
-pub const THIS_PC: &str = "本機";
+/// 「本機」。
+pub fn this_pc() -> &'static str {
+    crate::t!(core::path::this_pc)
+}
+
 /// 側欄的「最近」。
-pub const RECENT: &str = "最近";
+pub fn recent() -> &'static str {
+    crate::t!(core::path::recent)
+}
+
 /// 側欄的「資源回收筒」。
-pub const RECYCLE_BIN: &str = "資源回收筒";
+pub fn recycle_bin() -> &'static str {
+    crate::t!(core::path::recycle_bin)
+}
 
 /// 解析網址列打的文字。`env` 查 `%名稱%`。
 pub fn parse(input: &str, env: impl Fn(&str) -> Option<String>) -> Result<Location, String> {
@@ -19,15 +28,16 @@ pub fn parse(input: &str, env: impl Fn(&str) -> Option<String>) -> Result<Locati
     }
     let text = expand(text.trim_matches('"'), env).replace('/', "\\");
     if text.is_empty() {
-        return Err("請輸入路徑".into());
+        return Err(crate::t!(core::path::enter_path).into());
     }
-    if text == RECYCLE_BIN {
+    // 打哪一種語言的名稱都認。
+    if crate::either!(core::path::recycle_bin).contains(&text.as_str()) {
         return Ok(Location::RecycleBin);
     }
-    if text == RECENT {
+    if crate::either!(core::path::recent).contains(&text.as_str()) {
         return Ok(Location::Recent);
     }
-    if text == THIS_PC {
+    if crate::either!(core::path::this_pc).contains(&text.as_str()) {
         return Ok(Location::ThisPc);
     }
     // 長路徑前置字串照原樣交給後端。
@@ -37,7 +47,7 @@ pub fn parse(input: &str, env: impl Fn(&str) -> Option<String>) -> Result<Locati
     if let Some(rest) = text.strip_prefix(r"\\") {
         let parts: Vec<&str> = rest.split('\\').filter(|p| !p.is_empty()).collect();
         return match parts.as_slice() {
-            [] => Err("請輸入伺服器名稱".into()),
+            [] => Err(crate::t!(core::path::enter_server).into()),
             [server] => Ok(Location::Server((*server).to_owned())),
             _ => Ok(Location::Folder(format!(r"\\{}", parts.join("\\")).into())),
         };
@@ -47,14 +57,14 @@ pub fn parse(input: &str, env: impl Fn(&str) -> Option<String>) -> Result<Locati
         let drive = (bytes[0] as char).to_ascii_uppercase();
         let rest = &text[2..];
         if !rest.is_empty() && !rest.starts_with('\\') {
-            return Err(format!("「{text}」不是完整路徑，{drive}: 後面要接 \\"));
+            return Err(crate::t!(core::path::missing_backslash(&text, drive)));
         }
         let parts: Vec<&str> = rest.split('\\').filter(|p| !p.is_empty()).collect();
         return Ok(Location::Folder(
             format!(r"{drive}:\{}", parts.join("\\")).into(),
         ));
     }
-    Err(format!("「{text}」不是完整路徑"))
+    Err(crate::t!(core::path::not_full(&text)))
 }
 
 /// 展開 `%名稱%`；查不到的保留原樣。
@@ -85,9 +95,9 @@ fn expand(text: &str, env: impl Fn(&str) -> Option<String>) -> String {
 /// 顯示在網址列輸入框與複製路徑用的文字。
 pub fn text_of(location: &Location) -> String {
     match location {
-        Location::ThisPc => THIS_PC.into(),
-        Location::Recent => RECENT.into(),
-        Location::RecycleBin => RECYCLE_BIN.into(),
+        Location::ThisPc => this_pc().into(),
+        Location::Recent => recent().into(),
+        Location::RecycleBin => recycle_bin().into(),
         Location::Server(server) => format!(r"\\{server}"),
         Location::Folder(path) => path.to_string_lossy().into_owned(),
         // 遠端路徑；起始位置還不知道時是空的。
@@ -99,20 +109,22 @@ pub fn text_of(location: &Location) -> String {
 pub fn title(location: &Location) -> String {
     match breadcrumbs(location).pop() {
         Some((label, _)) => label,
-        None => THIS_PC.into(),
+        None => this_pc().into(),
     }
 }
 
 /// 網址列的麵包屑，從最上層到目前位置。
 pub fn breadcrumbs(location: &Location) -> Vec<(String, Location)> {
-    let root = (THIS_PC.to_owned(), Location::ThisPc);
+    let root = (this_pc().to_owned(), Location::ThisPc);
     match location {
         Location::ThisPc => vec![root],
-        Location::Recent => vec![(RECENT.to_owned(), Location::Recent)],
-        Location::RecycleBin => vec![(RECYCLE_BIN.to_owned(), Location::RecycleBin)],
+        Location::Recent => vec![(recent().to_owned(), Location::Recent)],
+        Location::RecycleBin => vec![(recycle_bin().to_owned(), Location::RecycleBin)],
         Location::Server(server) => vec![root, (format!(r"\\{server}"), location.clone())],
         // 連線名稱只有畫面知道，它會換掉第一層。
-        Location::Site { id, path } => site::breadcrumbs("遠端", id, path.as_ref()),
+        Location::Site { id, path } => {
+            site::breadcrumbs(crate::t!(core::path::remote), id, path.as_ref())
+        }
         Location::Folder(path) => {
             let text = path.to_string_lossy();
             let mut crumbs = vec![root];

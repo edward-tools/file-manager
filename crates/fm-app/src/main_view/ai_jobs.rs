@@ -3,16 +3,17 @@
 //!
 //! 密碼只在這個視窗裡輸入，不進任何回覆與紀錄。
 
+use fm_core::t;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fm_core::ai_job::{AiJob, AiTicket, JobProgress, JobStatus};
-use fm_core::archive::{Compress, DISC_STOPPED, Extract, Level, Secret};
+use fm_core::archive::{Compress, Extract, Level, Secret};
 use fm_core::format::error_text;
 use fm_core::ops::{Choice, ItemResult, Outcome, Plan, Request, Target};
 use fm_core::remote::{AiWork, Answer, Compressed, Disc, Extracted, Made, Problem, Refusal};
-use fm_core::tools::{JOIN_VERIFIED, Make};
+use fm_core::tools::{Make, join_verified};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
@@ -28,7 +29,9 @@ const SHOW_AFTER: Duration = Duration::from_secs(1);
 pub(crate) const MOST: usize = 100;
 pub(crate) const MOST_NOTES: usize = 10;
 
-pub const PREFIX: &str = "AI 要求：";
+pub fn prefix() -> &'static str {
+    fm_core::t!(shared::ai_prefix)
+}
 
 /// 一個由 AI 開的解壓或壓縮。丟掉（使用者在對話框按取消……）就是取消。
 pub(crate) struct AiOp {
@@ -91,7 +94,7 @@ impl Main {
             return;
         }
         if self.files.stopping || self.closing_started() {
-            return ticket.fail("檔案總管正在關閉，沒有做任何事。");
+            return ticket.fail(t!(app_ai::closing));
         }
         self.ai_watch_ticks(window, cx);
         match work {
@@ -133,7 +136,7 @@ impl Main {
             | AiWork::RemoteUpload { .. }
             | AiWork::RemoteRename { .. }
             | AiWork::RemoteDelete { .. }
-            | AiWork::RemoteMove { .. }) => self.ai_remote(ticket, work, cx),
+            | AiWork::RemoteMove { .. }) => self.ai_remote(ticket, work, window, cx),
         }
     }
 
@@ -146,7 +149,7 @@ impl Main {
         cx: &mut Context<Self>,
     ) {
         if self.files.ops.is_none() {
-            return ticket.fail("這個檔案總管不能做檔案動作。");
+            return ticket.fail(t!(app_ai::no_file_ops));
         }
         let pane = self.active_id();
         let mut op = self.new_op(pane, request);
@@ -188,10 +191,10 @@ impl Main {
         cx: &mut Context<Self>,
     ) {
         let Some(discs) = self.discs.clone() else {
-            return ticket.fail("這個檔案總管不能掛載 ISO。");
+            return ticket.fail(t!(app_ai::no_mount));
         };
         if !in_place(&iso) {
-            return ticket.fail(MOVED);
+            return ticket.fail(moved());
         }
         self.ai.rows.push(AiRow {
             job: ticket.0.clone(),
@@ -210,11 +213,11 @@ impl Main {
                         main.ai.discs.retain(|(old, _)| *old != iso);
                         main.ai.discs.push((iso.clone(), root.clone()));
                         main.drives_changed(0, cx);
-                        let what = format!(
-                            "{PREFIX}已掛載「{}」到 {}",
-                            fm_core::fileops::file_name(&iso),
+                        let what = t!(app_ai::mounted(
+                            prefix(),
+                            &fm_core::fileops::file_name(&iso),
                             text(&root).trim_end_matches('\\')
-                        );
+                        ));
                         main.say(what, cx);
                         ticket.finish(Answer::Mounted(Disc {
                             iso: text(&iso),
@@ -222,11 +225,14 @@ impl Main {
                         }));
                     }
                     // 還沒掛就取消了。
-                    Ok(Err(error)) if error.message == DISC_STOPPED => {
+                    Ok(Err(error))
+                        if fm_core::either!(archive::disc_stopped)
+                            .contains(&error.message.as_str()) =>
+                    {
                         ticket.finish_cancelled(None);
                     }
-                    Ok(Err(error)) => ticket.fail(format!("沒有掛載：{}", error_text(&error))),
-                    Err(_) => ticket.fail("掛載中斷了。"),
+                    Ok(Err(error)) => ticket.fail(t!(app_ai::not_mounted(&error_text(&error)))),
+                    Err(_) => ticket.fail(t!(app_ai::mount_interrupted)),
                 }
                 main.disc_pending -= 1;
                 main.close_if_done(window, cx);
@@ -244,7 +250,7 @@ impl Main {
         cx: &mut Context<Self>,
     ) {
         if self.discs.is_none() {
-            return ticket.fail("這個檔案總管不能退出光碟。");
+            return ticket.fail(t!(app_ai::no_eject));
         }
         self.ai.rows.push(AiRow {
             job: ticket.0.clone(),
@@ -271,10 +277,15 @@ impl Main {
         };
         match error {
             // 還沒退就取消了。
-            Some(why) if ticket.cancelled() && why.contains(DISC_STOPPED) => {
+            Some(why)
+                if ticket.cancelled()
+                    && fm_core::either!(archive::disc_stopped)
+                        .iter()
+                        .any(|s| why.contains(s)) =>
+            {
                 ticket.finish_cancelled(None);
             }
-            Some(why) => ticket.fail(format!("沒有退出：{why}")),
+            Some(why) => ticket.fail(t!(app_ai::not_ejected(&why))),
             None => ticket.finish(Answer::Unmounted(Disc {
                 iso: text(target),
                 drive: drive.map(text).unwrap_or_default(),
@@ -291,7 +302,7 @@ impl Main {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let input = self.secret_input("密碼", window, cx);
+        let input = self.secret_input(t!(app_ai::password), window, cx);
         let typed = cx.subscribe_in(&input, window, |m, _, event, w, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 m.confirm_ai_password(w, cx);
@@ -330,7 +341,7 @@ impl Main {
         ai.warnings = plan.warnings.clone();
         // 排隊、等密碼的期間，核對過的位置被換成連結了。
         if !paths(&op.request).iter().all(|path| in_place(path)) {
-            ai.ticket.fail(MOVED);
+            ai.ticket.fail(moved());
             return AiNext::Stop;
         }
         // 要取代、而且會讓回收筒永久清掉舊東西：這個還是要使用者決定。
@@ -368,17 +379,16 @@ impl Main {
                 .iter()
                 .take(MOST_NOTES)
                 .map(|b| {
-                    format!(
-                        "{}：{}",
-                        fm_core::fileops::file_name(&b.path),
-                        error_text(&b.error)
-                    )
+                    t!(app_ai::named_reason(
+                        &fm_core::fileops::file_name(&b.path),
+                        &error_text(&b.error)
+                    ))
                 })
                 .collect();
             ai.ticket.fail(if why.is_empty() {
-                "沒有可以做的項目。".to_owned()
+                t!(app_ai::nothing_to_do).to_owned()
             } else {
-                format!("沒有做任何事。{}", why.join("；"))
+                t!(app_ai::did_nothing(&why))
             });
         }
     }
@@ -511,7 +521,9 @@ pub(crate) enum AiNext {
     Stop,
 }
 
-pub(crate) const MOVED: &str = "要處理的位置在開始前被換掉了，沒有做任何事。";
+pub(crate) fn moved() -> &'static str {
+    t!(app_ai::moved_before_start)
+}
 
 /// 這個工作會讀寫的位置。
 fn paths(request: &Request) -> Vec<PathBuf> {
@@ -586,7 +598,7 @@ fn answer(request: &Request, outcome: &Outcome, warnings: &[String]) -> Answer {
             }
             ItemResult::Done { now: None } => continue,
             ItemResult::Failed(failure) => failure.message.clone(),
-            ItemResult::Skipped => "沒有做".to_owned(),
+            ItemResult::Skipped => t!(app_ai::not_done).to_owned(),
             ItemResult::Uncertain(why) => why.clone(),
         };
         failed_total += 1;
@@ -606,11 +618,11 @@ fn answer(request: &Request, outcome: &Outcome, warnings: &[String]) -> Answer {
         let why: Vec<String> = failed
             .iter()
             .take(MOST_NOTES)
-            .map(|p| format!("{}：{}", p.name, p.reason))
+            .map(|p| t!(app_ai::named_reason(&p.name, &p.reason)))
             .collect();
         return Answer::error(
             Refusal::Failed,
-            format!("沒有做成（{failed_total} 個項目）。{}", why.join("；")),
+            t!(app_ai::all_failed(failed_total as usize, &why)),
         );
     }
     let notes: Vec<String> = warnings
@@ -652,7 +664,7 @@ fn answer(request: &Request, outcome: &Outcome, warnings: &[String]) -> Answer {
             let outputs_total = outputs.len() as u64;
             outputs.truncate(MOST);
             let verified = (matches!(make, Make::Join { .. }) && outputs_total > 0)
-                .then(|| outcome.notes.iter().any(|note| note == JOIN_VERIFIED));
+                .then(|| outcome.notes.iter().any(|note| note == join_verified()));
             Answer::Made(Made {
                 verified,
                 outputs,
@@ -663,6 +675,31 @@ fn answer(request: &Request, outcome: &Outcome, warnings: &[String]) -> Answer {
                 notes,
             })
         }
-        _ => Answer::error(Refusal::Failed, "不認得的工作。"),
+        _ => Answer::error(Refusal::Failed, t!(app_ai::unknown_job)),
+    }
+}
+
+impl Main {
+    /// 換語言時重取 AI這一區快取住的字。
+    pub(crate) fn relabel_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let hints = match &self.files.dialog {
+            Some(Dialog::AiPassword(form)) => vec![(&form.input, t!(app_ai::password))],
+            Some(Dialog::Password(form)) => vec![(&form.input, t!(app_archive::password))],
+            Some(Dialog::Where(form)) => vec![(&form.place, t!(app_archive::where_hint))],
+            Some(Dialog::Pack(form)) => vec![
+                (&form.name, t!(app_archive::file_name)),
+                (&form.place, t!(app_archive::put_hint)),
+                (&form.password, t!(app_archive::no_password_hint)),
+                (&form.confirm, t!(app_archive::again_hint)),
+            ],
+            Some(Dialog::Browse(form)) => vec![
+                (&form.filter, t!(app_archive::filter)),
+                (&form.secret, t!(app_archive::password)),
+            ],
+            _ => Vec::new(),
+        };
+        for (input, hint) in hints {
+            input.update(cx, |input, cx| input.set_placeholder(hint, window, cx));
+        }
     }
 }

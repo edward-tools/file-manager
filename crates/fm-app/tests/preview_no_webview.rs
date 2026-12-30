@@ -5,7 +5,7 @@ mod preview_samples;
 
 use std::path::{Path, PathBuf};
 
-use fm_core::api::{Backend, DocumentRequest, NO_WEB_VIEW};
+use fm_core::api::{Backend, DocumentRequest, no_web_view};
 use fm_win::WindowsBackend;
 use preview_samples as samples;
 
@@ -30,5 +30,5 @@ fn without_web_view_the_reason_is_said() {
     };
     let reply = backend.document(&folder.join("網頁.html"), request);
     let failure = reply.recv_blocking().unwrap().unwrap_err();
-    assert_eq!(failure.message, NO_WEB_VIEW);
+    assert_eq!(failure.message, no_web_view());
 }

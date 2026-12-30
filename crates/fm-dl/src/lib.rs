@@ -55,7 +55,7 @@ fn read_commands(sender: &Sender<Message>) {
             }
             Err(_) if line.trim_ascii().is_empty() => {}
             Err(_) => write_event(&Event::Trouble {
-                message: "看不懂的指令。".into(),
+                message: fm_core::t!(dl::unknown_command).into(),
             }),
         }
     }
@@ -70,7 +70,7 @@ pub fn serve(state_dir: PathBuf) -> i32 {
     };
     let http = match winhttp::WinHttp::new() {
         Ok(http) => Arc::new(http),
-        Err(error) => return trouble(error.message),
+        Err(error) => return trouble(fm_core::download::render(&error.message)),
     };
     let env = Env {
         transport: Arc::new(winhttp::Shared(http)),

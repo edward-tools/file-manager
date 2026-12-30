@@ -12,6 +12,7 @@ mod pane;
 mod popup;
 mod preview;
 mod search_bar;
+mod settings;
 mod toolbox;
 mod tools;
 
@@ -220,12 +221,17 @@ fn warning_bar(text: SharedString, colors: Palette, cx: &mut Context<Main>) -> D
         .child(icon(IconName::TriangleAlert, 14., colors.warning))
         .child(div().flex_1().min_w_0().child(text))
         .child(
-            text_button("warning-ok", "知道了", false, colors)
-                .test_support()
-                .on_click(cx.listener(|m, _, _, cx| {
-                    m.warning = None;
-                    cx.notify();
-                })),
+            text_button(
+                "warning-ok",
+                fm_core::t!(app_list::common::got_it),
+                false,
+                colors,
+            )
+            .test_support()
+            .on_click(cx.listener(|m, _, _, cx| {
+                m.warning = None;
+                cx.notify();
+            })),
         )
 }
 

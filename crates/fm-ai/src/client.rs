@@ -1,5 +1,6 @@
 //! 管道用戶端。連上後先確認對方行程是同一個使用者，才送要求。
 
+use fm_core::t;
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -24,23 +25,21 @@ const JOB_ANSWER_WAIT: Duration = Duration::from_secs(33);
 /// 服務管道的視窗剛關、另一個還沒接手的空檔：檔案總管開著時再找這麼久。
 const HANDOVER_WAIT: Duration = Duration::from_secs(2);
 const HANDOVER_POLL: Duration = Duration::from_millis(100);
-const NO_ANSWER: &str =
-    "檔案總管沒有回覆，不確定這件事有沒有做。請先看目的地的內容，再決定要不要重做。";
+fn no_answer() -> &'static str {
+    t!(ai::no_answer)
+}
 /// 四個連線都滿時最多再等幾次。
 const BUSY_TRIES: u32 = 3;
 const BUSY_WAIT_MS: u32 = 1000;
 
 // 訊息是給使用者的事實說明（原因＋使用者可以做什麼），不寫成對 AI 的命令。
-const NOT_RUNNING: &str =
-    "檔案總管沒有開。使用者打開檔案總管、確認「AI 連線」是開啟的之後才能查詢。";
-const AI_OFF: &str = "檔案總管開著，但「AI 連線」沒有打開。使用者按工具列的「AI 連線」按鈕、選「開啟」並加入允許的資料夾之後才能查詢。";
-const UNTRUSTED_PROGRAM: &str = "管道另一端不是跟 fm-ai 放在一起的 fm.exe，沒有送出任何要求。";
-const UPDATED: &str = "檔案總管已經更新，請使用者把檔案總管關掉再打開。沒有送出任何要求。";
-/// 下面這幾句接在原因後面。
-const NEXT_NOT_ALLOWED: &str = "（不存在的路徑也是這個回覆。）使用者可以在檔案總管切到那個資料夾，按工具列的「AI 連線」按鈕，再按「加入目前資料夾」。";
-const NEXT_BUSY: &str = "使用者可以稍等幾秒後讓它再試一次。";
-const NEXT_BAD_REQUEST: &str = "使用者可以換一個說法，讓要找的內容更明確。";
-const NEXT_FAILED: &str = "使用者可以看一下檔案總管（例如有沒有開著對話框或正在輸入）後再試。";
+fn untrusted_program() -> &'static str {
+    t!(ai::untrusted_program)
+}
+
+fn updated() -> &'static str {
+    t!(ai::updated)
+}
 
 /// 一條用完可以接著用的連線；斷了下次自動重連。
 pub struct Client {
@@ -62,8 +61,8 @@ impl Client {
     pub fn new(name: Option<String>) -> Result<Self, String> {
         let name = match name {
             Some(name) if wire::is_pipe_name(&name) => name,
-            Some(name) => return Err(format!("不是本機管道名稱：{name}")),
-            None => wire::pipe_name().map_err(|e| format!("查不到目前使用者：{e:?}"))?,
+            Some(name) => return Err(t!(ai::not_local_pipe(&name))),
+            None => wire::pipe_name().map_err(|e| t!(ai::no_user(&format!("{e:?}"))))?,
         };
         Ok(Self {
             name,
@@ -80,12 +79,12 @@ impl Client {
 
     pub fn ask(&mut self, ask: &Ask) -> Answer {
         let Ok(request) = serde_json::to_vec(ask) else {
-            return failed("要求無法編碼。");
+            return failed(t!(ai::cannot_encode));
         };
         if request.len() >= wire::REQUEST_LIMIT {
             return explain(Answer::Error {
                 code: Refusal::BadRequest,
-                message: "要求太大（超過 64 KB）。".into(),
+                message: t!(ai::request_too_big).into(),
             });
         }
         let answer = self.send(&request, ask);
@@ -126,9 +125,9 @@ impl Client {
                 self.channel = Some(channel);
                 answer
             }
-            Err(_) if !repeatable => failed(NO_ANSWER),
-            Err(Failure::TimedOut) => failed("檔案總管超過時間沒有回應。"),
-            Err(_) => failed("跟檔案總管的連線中斷了（功能可能剛關掉）。"),
+            Err(_) if !repeatable => failed(no_answer()),
+            Err(Failure::TimedOut) => failed(t!(ai::timed_out)),
+            Err(_) => failed(t!(ai::disconnected)),
         }
     }
 }
@@ -143,35 +142,31 @@ fn explain(answer: Answer) -> Answer {
     let Answer::Error { code, message } = answer else {
         return answer;
     };
-    // 系統給的原因不一定有句號。
-    let stop = if message.ends_with(['。', '）']) {
-        ""
-    } else {
-        "。"
-    };
+    // 拒絕的句子可能是切換語言前組好的：兩種都認。
+    let no_retry = fm_core::either!(core_ai::no_retry);
     let next = match code {
         // 這一則已經寫了使用者要做什麼。
-        _ if message == UPDATED => "",
+        _ if message == updated() => "",
         // 開關或連線限制的拒絕本身就寫了要改哪裡；接上「加入資料夾」會指錯方向。
-        Refusal::NotAllowed if message.ends_with("不要重試。") => "",
-        Refusal::NotAllowed => NEXT_NOT_ALLOWED,
-        Refusal::Busy => NEXT_BUSY,
-        Refusal::BadRequest => NEXT_BAD_REQUEST,
-        Refusal::Failed => NEXT_FAILED,
+        Refusal::NotAllowed if no_retry.iter().any(|end| message.ends_with(end)) => "",
+        Refusal::NotAllowed => t!(ai::next_not_allowed),
+        Refusal::Busy => t!(ai::next_busy),
+        Refusal::BadRequest => t!(ai::next_bad_request),
+        Refusal::Failed => t!(ai::next_failed),
         Refusal::NotRunning | Refusal::AiOff => "",
     };
     Answer::Error {
         code,
-        message: format!("{message}{stop}{next}"),
+        message: t!(ai::joined(&message, next)),
     }
 }
 
 /// 管道不存在的兩種原因。
 fn absent(explorer_running: bool) -> Answer {
     let (code, message) = if explorer_running {
-        (Refusal::AiOff, AI_OFF)
+        (Refusal::AiOff, t!(ai::ai_off))
     } else {
-        (Refusal::NotRunning, NOT_RUNNING)
+        (Refusal::NotRunning, t!(ai::not_running))
     };
     Answer::Error {
         code,
@@ -182,7 +177,7 @@ fn absent(explorer_running: bool) -> Answer {
 fn exchange(channel: &mut Channel, request: &[u8], wait: Duration) -> Result<Answer, Failure> {
     channel.write_line(request, wire::TIMEOUT)?;
     let line = channel.read_line(wire::ANSWER_LIMIT, wait)?;
-    Ok(serde_json::from_slice(&line).unwrap_or_else(|_| failed("看不懂檔案總管的回覆。")))
+    Ok(serde_json::from_slice(&line).unwrap_or_else(|_| failed(t!(ai::unreadable_answer))))
 }
 
 #[allow(clippy::result_large_err)] // 錯誤就是要回給 AI 的那一則
@@ -222,9 +217,9 @@ fn connect(name: &str, running: fn() -> bool) -> Result<Channel<'static>, Answer
     };
     // 正式版還要核對對方的程式。測試的伺服器開在測試行程裡。
     let me = (!cfg!(debug_assertions)).then(std::env::current_exe);
-    let me = me.transpose().map_err(|_| failed(UNTRUSTED_PROGRAM))?;
+    let me = me.transpose().map_err(|_| failed(untrusted_program()))?;
     verify_server(&pipe, me.as_deref())?;
-    Channel::new(pipe, None).map_err(|_| failed("無法建立連線。"))
+    Channel::new(pipe, None).map_err(|_| failed(t!(ai::cannot_connect)))
 }
 
 fn refused(error: &windows::core::Error, running: fn() -> bool) -> Answer {
@@ -234,12 +229,12 @@ fn refused(error: &windows::core::Error, running: fn() -> bool) -> Answer {
     } else if code == ERROR_PIPE_BUSY.to_hresult() {
         Answer::Error {
             code: Refusal::Busy,
-            message: "同時連線已達上限，請稍後再試。".into(),
+            message: t!(ai::too_many_connections).into(),
         }
     } else if code == ERROR_ACCESS_DENIED.to_hresult() {
-        failed("沒有權限連到這個管道。")
+        failed(t!(ai::no_permission))
     } else {
-        failed(format!("連不上檔案總管（0x{:08X}）。", code.0))
+        failed(t!(ai::cannot_reach(code.0 as u32)))
     }
 }
 
@@ -247,7 +242,7 @@ fn refused(error: &windows::core::Error, running: fn() -> bool) -> Answer {
 /// `me` 有給時，對方要是跟它放在一起的 `fm.exe`。
 #[allow(clippy::result_large_err)]
 fn verify_server(pipe: &Handle, me: Option<&Path>) -> Result<(), Answer> {
-    let untrusted = || failed("管道另一端不是目前使用者的程式，沒有送出任何要求。");
+    let untrusted = || failed(t!(ai::not_your_program));
     let mut server = 0;
     // SAFETY: pipe 有效；server 可寫。
     unsafe { GetNamedPipeServerProcessId(pipe.0, &mut server) }.map_err(|_| untrusted())?;
@@ -260,9 +255,9 @@ fn verify_server(pipe: &Handle, me: Option<&Path>) -> Result<(), Answer> {
         let program = wire::process_path(server).map_err(|_| untrusted())?;
         if !same_file(&program, &me.with_file_name("fm.exe")) {
             return Err(failed(if moved_by_update(server, &program) {
-                UPDATED
+                updated()
             } else {
-                UNTRUSTED_PROGRAM
+                untrusted_program()
             }));
         }
     }
@@ -405,8 +400,8 @@ mod tests {
 
         std::fs::remove_dir_all(base).unwrap();
         assert_eq!(running, None);
-        assert_eq!(moved.as_deref(), Some(UPDATED));
-        assert_eq!(other.as_deref(), Some(UNTRUSTED_PROGRAM));
+        assert_eq!(moved.as_deref(), Some(updated()));
+        assert_eq!(other.as_deref(), Some(untrusted_program()));
     }
 
     #[test]

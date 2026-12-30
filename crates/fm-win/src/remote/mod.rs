@@ -9,7 +9,7 @@
 
 mod answer;
 mod extra;
-mod guard;
+pub(crate) mod guard;
 mod jobs;
 mod server;
 mod sites;
@@ -78,6 +78,8 @@ impl WindowsRemote {
     /// 回每個要求之前都看一次這個資料夾裡的設定檔：好幾個視窗共用它，
     /// 別的視窗關掉「AI 連線」或移除資料夾要立刻算數。只會收緊，不會放寬。
     pub fn follow(&self, config_dir: PathBuf) {
+        // 設定資料夾也不給 AI 寫。
+        crate::keep_out::protect(&config_dir);
         let _ = self.shared.follow.set(config_dir);
     }
 
@@ -177,7 +179,7 @@ impl Drop for WindowsRemote {
 }
 
 fn unavailable() -> FmError {
-    error::new(ErrorKind::Other, "AI 連線沒辦法啟動。")
+    error::new(ErrorKind::Other, fm_core::t!(win_ai::cannot_start))
 }
 
 /// 設定裡的資料夾。

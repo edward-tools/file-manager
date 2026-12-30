@@ -74,9 +74,9 @@ pub(crate) fn numbered(name: &OsStr, folder: bool, n: u32) -> OsString {
 /// 「名稱 - 複製.副檔名」，`n` 從 1 起，2 起加編號。
 pub(crate) fn duplicate(name: &OsStr, folder: bool, n: u32) -> OsString {
     let tail = if n == 1 {
-        " - 複製".to_string()
+        fm_core::t!(win::ops::copy_suffix).to_string()
     } else {
-        format!(" - 複製 ({n})")
+        fm_core::t!(win::ops::copy_suffix_numbered(&n))
     };
     joined(name, folder, &tail)
 }

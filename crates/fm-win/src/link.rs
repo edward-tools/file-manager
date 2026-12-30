@@ -55,7 +55,10 @@ fn open_itself(path: &Path) -> Result<(File, bool), FmError> {
     .map_err(|e| error::from_windows(&e))?;
     let reparse = info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0;
     if reparse && info.ReparseTag & NAME_SURROGATE != 0 {
-        return Err(error::new(ErrorKind::Unsupported, "這是連結，不提供預覽。"));
+        return Err(error::new(
+            ErrorKind::Unsupported,
+            fm_core::t!(win::preview::link),
+        ));
     }
     Ok((file, reparse))
 }

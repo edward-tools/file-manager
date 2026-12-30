@@ -12,6 +12,7 @@ fn state_dir() -> Option<PathBuf> {
 }
 
 fn main() {
+    fm_core::i18n::set_from_args();
     let code = match state_dir() {
         Some(folder) => fm_dl::serve(folder),
         None => 2,

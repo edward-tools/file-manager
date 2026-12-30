@@ -13,7 +13,9 @@ use super::Main;
 use super::files::Dialog;
 
 /// 開不了時說的話。
-pub(crate) const NOT_IN_BIN: &str = "資源回收筒裡的項目要先還原才能用。";
+pub(crate) fn not_in_bin() -> &'static str {
+    fm_core::t!(app_list::recycle::not_in_bin)
+}
 
 /// 問「要永久刪除嗎」時記下的事。
 pub struct PurgeAsk {
@@ -137,11 +139,13 @@ impl Main {
                 match receiver.recv().await {
                     Ok(ListEvent::Batch(batch)) => entries.extend(batch),
                     Ok(ListEvent::Slow) => {
-                        let _ = this.update(cx, |main, cx| main.say("正在讀資源回收筒…", cx));
+                        let _ = this.update(cx, |main, cx| {
+                            main.say(fm_core::t!(app_list::recycle::reading), cx)
+                        });
                     }
                     Ok(ListEvent::Done) => break None,
                     Ok(ListEvent::Failed(error)) => break Some(error_text(&error)),
-                    Err(_) => break Some("資源回收筒沒有讀完。".into()),
+                    Err(_) => break Some(fm_core::t!(app_list::recycle::unfinished).into()),
                 }
             };
             let _ = this.update_in(cx, |main, window, cx| {
@@ -163,7 +167,8 @@ impl Main {
                     main.reload(id, cx);
                 }
                 if entries.is_empty() {
-                    let why = missing.unwrap_or_else(|| "資源回收筒是空的。".into());
+                    let why =
+                        missing.unwrap_or_else(|| fm_core::t!(app_list::recycle::empty).into());
                     return main.say(why, cx);
                 }
                 // 等的時候開了別的視窗就不插隊。

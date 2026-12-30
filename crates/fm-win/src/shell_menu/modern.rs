@@ -382,11 +382,17 @@ impl Modern {
     }
 
     pub(crate) fn invoke(&self, index: u32) -> Result<(), String> {
-        let command = self.commands.get(index as usize).ok_or("沒有這個項目")?;
-        let selection = self.selection.as_ref().ok_or("沒有選取")?;
+        let command = self
+            .commands
+            .get(index as usize)
+            .ok_or(fm_core::t!(win::menu::no_such_item))?;
+        let selection = self
+            .selection
+            .as_ref()
+            .ok_or(fm_core::t!(win::menu::no_selection))?;
         // SAFETY: 同一批物件。
         unsafe { command.Invoke(selection, None) }
-            .map_err(|e| format!("那個程式回報錯誤（{}）", e.message()))
+            .map_err(|e| fm_core::t!(win::menu::program_error(&e.message())))
     }
 }
 

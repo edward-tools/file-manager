@@ -84,7 +84,7 @@ pub fn files(left: &Path, right: &Path, tick: &mut Tick) -> Result<Diff, ToolErr
             .map_err(|e| util::failed(p, &e))
     };
     let (a, b) = (size(left)?, size(right)?);
-    meter.phase("比對中", 0, a.max(b))?;
+    meter.phase(fm_core::t!(tools::diffing), 0, a.max(b))?;
     let too_large = |same, limit: String| Ok(Diff::TooLarge { same, limit });
     if a.max(b) > MAX_BYTES {
         // 大檔只看是不是文字檔與是否相同。
@@ -96,7 +96,10 @@ pub fn files(left: &Path, right: &Path, tick: &mut Tick) -> Result<Diff, ToolErr
         return if text::detect(&head).is_none() {
             Ok(Diff::Binary { same })
         } else {
-            too_large(same, format!("超過 {} MB", MAX_BYTES / 1024 / 1024))
+            too_large(
+                same,
+                fm_core::t!(tools::over_mb(&(MAX_BYTES / 1024 / 1024))),
+            )
         };
     }
     let (first, second) = (load(left)?, load(right)?);
@@ -110,7 +113,7 @@ pub fn files(left: &Path, right: &Path, tick: &mut Tick) -> Result<Diff, ToolErr
     let (old, old_counts) = split_lines(&first.text);
     let (new, new_counts) = split_lines(&second.text);
     if old.len().max(new.len()) > MAX_LINES {
-        return too_large(same_bytes, format!("超過 {MAX_LINES} 行"));
+        return too_large(same_bytes, fm_core::t!(tools::over_lines(&MAX_LINES)));
     }
     let ops = capture_diff_slices_deadline(
         Algorithm::Myers,

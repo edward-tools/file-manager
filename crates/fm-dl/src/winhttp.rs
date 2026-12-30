@@ -41,14 +41,17 @@ fn wrap(raw: *mut c_void) -> Result<Handle, NetError> {
 fn failure(error: &windows::core::Error) -> NetError {
     let code = (error.code().0 as u32) & 0xFFFF;
     let (fatal, message) = match code {
-        ERROR_WINHTTP_SECURE_FAILURE => (true, "伺服器的憑證有問題，已停止。".to_string()),
-        12002 => (false, "連線逾時。".to_string()),
-        12007 => (false, "找不到這台伺服器。".to_string()),
-        12029 => (false, "連不上伺服器。".to_string()),
-        12030 => (false, "連線中斷。".to_string()),
-        12044 => (true, "伺服器要求用戶端憑證，不支援。".to_string()),
-        12167 | 12178 | 12180 => (false, format!("找不到網路代理的設定（{code}）。")),
-        _ => (false, format!("網路錯誤（{code}）。")),
+        ERROR_WINHTTP_SECURE_FAILURE => (true, fm_core::download::Note::Certificate.code()),
+        12002 => (false, fm_core::download::Note::TimedOut.code()),
+        12007 => (false, fm_core::download::Note::HostNotFound.code()),
+        12029 => (false, fm_core::download::Note::CantConnect.code()),
+        12030 => (false, fm_core::download::Note::Dropped.code()),
+        12044 => (true, fm_core::download::Note::ClientCert.code()),
+        12167 | 12178 | 12180 => (
+            false,
+            fm_core::download::Note::NoProxySettings { code }.code(),
+        ),
+        _ => (false, fm_core::download::Note::Network { code }.code()),
     };
     // 睡醒或斷線會遇到的：逾時、找不到主機、連不上、連線中斷、代理偵測失敗。
     let offline = matches!(code, 12002 | 12007 | 12029 | 12030 | 12167 | 12178 | 12180);
@@ -171,7 +174,7 @@ fn harden(request: &Handle, proxy_sign_in: bool) -> Result<(), NetError> {
     };
     set_number(request, WINHTTP_OPTION_AUTOLOGON_POLICY, policy).map_err(|e| {
         if proxy_sign_in {
-            crate::net::fatal(PROXY_OLD_WINDOWS)
+            crate::net::fatal(PROXY_OLD_WINDOWS.code())
         } else {
             e
         }
@@ -182,7 +185,7 @@ fn send(request: &Handle, headers: &[(&str, String)]) -> Result<(), NetError> {
     let mut block = String::from("Accept-Encoding: identity\r\n");
     for (name, value) in headers {
         if value.contains(['\r', '\n']) {
-            return Err(crate::net::fatal("伺服器給了不合法的標頭。"));
+            return Err(crate::net::fatal(fm_core::download::Note::BadHeader.code()));
         }
         block.push_str(&format!("{name}: {value}\r\n"));
     }
@@ -220,7 +223,7 @@ fn query_headers_ex() -> Option<QueryHeadersEx> {
     })
 }
 
-const BAD_HEADERS: &str = "伺服器的回應標頭不對。";
+const BAD_HEADERS: fm_core::download::Note = fm_core::download::Note::BadHeaders;
 const MOST_HEADER_BYTES: u32 = 256 * 1024;
 
 /// 伺服器送來的原始位元組，一個位元組當一個字，之後才能判斷是哪種編碼。
@@ -252,12 +255,12 @@ fn wire_headers(request: &Handle, ex: QueryHeadersEx) -> Result<Vec<(String, Str
     // 不給緩衝區只問大小，失敗是預期的。
     query(std::ptr::null_mut(), &mut bytes);
     if bytes == 0 || bytes > MOST_HEADER_BYTES {
-        return Err(crate::net::fatal(BAD_HEADERS));
+        return Err(crate::net::fatal(BAD_HEADERS.code()));
     }
     // 緩衝區前面放的是指標陣列，用 u64 配置確保對齊。
     let mut buffer = vec![0u64; (bytes as usize).div_ceil(8)];
     if query(buffer.as_mut_ptr().cast(), &mut bytes) != 0 || list.is_null() {
-        return Err(crate::net::fatal(BAD_HEADERS));
+        return Err(crate::net::fatal(BAD_HEADERS.code()));
     }
     // SAFETY: 成功時 list 指向 buffer 裡的 count 個項目，buffer 這時還活著。
     let list = unsafe { std::slice::from_raw_parts(list, count as usize) };
@@ -297,7 +300,7 @@ fn converted_headers(request: &Handle) -> Result<String, NetError> {
         )
     };
     if bytes == 0 || bytes > MOST_HEADER_BYTES {
-        return Err(crate::net::fatal(BAD_HEADERS));
+        return Err(crate::net::fatal(BAD_HEADERS.code()));
     }
     let mut buffer = vec![0u16; bytes as usize / 2 + 1];
     // SAFETY: 緩衝區至少有 bytes 位元組。
@@ -338,7 +341,8 @@ fn status_code(request: &Handle) -> Result<u16, NetError> {
         )
     }
     .map_err(|e| failure(&e))?;
-    u16::try_from(status).map_err(|_| crate::net::fatal("伺服器的回應看不懂。"))
+    u16::try_from(status)
+        .map_err(|_| crate::net::fatal(fm_core::download::Note::BadResponse.code()))
 }
 
 /// 只去掉空白與定位字元：`trim()` 會把中文結尾的 `A0`、`85` 位元組也吃掉。
@@ -357,14 +361,10 @@ fn parse_headers(raw: &str) -> Option<(u16, Vec<(String, String)>)> {
     Some((status, headers))
 }
 
-const PROXY_WANTS_PASSWORD: &str = "網路代理伺服器要另外輸入帳號密碼（407），這裡還不支援。\
-                                    請找管理網路的人開放下載，或改用別的網路。";
-const PROXY_OLD_WINDOWS: &str = "網路代理伺服器要求登入（407）。這台電腦的 Windows 比較舊，\
-                                 沒辦法只把身分交給代理，所以沒有送出。請更新 Windows 或改用別的網路。";
-const SITE_WANTS_PROXY_SIGN_IN: &str =
-    "網站回了代理伺服器才會有的登入要求（407），沒有送出身分，已停止。";
-const PROXY_REFUSED: &str = "網路代理伺服器不接受目前 Windows 登入的身分（407）。\
-                             它可能要另外的帳號密碼（這裡還不支援），請找管理網路的人。";
+const PROXY_WANTS_PASSWORD: fm_core::download::Note = fm_core::download::Note::ProxyWantsPassword;
+const PROXY_OLD_WINDOWS: fm_core::download::Note = fm_core::download::Note::ProxyOldWindows;
+const SITE_WANTS_PROXY_SIGN_IN: fm_core::download::Note = fm_core::download::Note::SiteWantsProxy;
+const PROXY_REFUSED: fm_core::download::Note = fm_core::download::Note::ProxyRefused;
 /// NTLM 一來一回要兩次；再多就是不收了。
 const PROXY_TRIES: u32 = 3;
 
@@ -372,7 +372,7 @@ fn status_of(request: &Handle) -> Result<(u16, Vec<(String, String)>), NetError>
     match query_headers_ex() {
         Some(ex) => Ok((status_code(request)?, wire_headers(request, ex)?)),
         None => parse_headers(&converted_headers(request)?)
-            .ok_or_else(|| crate::net::fatal("伺服器的回應看不懂。")),
+            .ok_or_else(|| crate::net::fatal(fm_core::download::Note::BadResponse.code())),
     }
 }
 
@@ -385,15 +385,15 @@ fn sign_in_to_proxy(
     let (mut supported, mut first, mut target) = (0u32, 0u32, 0u32);
     // SAFETY: 有效的要求控制代碼；三個輸出變數在呼叫期間有效。
     unsafe { WinHttpQueryAuthSchemes(request.0, &mut supported, &mut first, &mut target) }
-        .map_err(|_| crate::net::fatal(PROXY_WANTS_PASSWORD))?;
+        .map_err(|_| crate::net::fatal(PROXY_WANTS_PASSWORD.code()))?;
     // 只回答代理；要驗證的是網站就不送。
     if target != WINHTTP_AUTH_TARGET_PROXY {
-        return Err(crate::net::fatal(SITE_WANTS_PROXY_SIGN_IN));
+        return Err(crate::net::fatal(SITE_WANTS_PROXY_SIGN_IN.code()));
     }
     let scheme = [WINHTTP_AUTH_SCHEME_NEGOTIATE, WINHTTP_AUTH_SCHEME_NTLM]
         .into_iter()
         .find(|s| supported & s.0 != 0)
-        .ok_or_else(|| crate::net::fatal(PROXY_WANTS_PASSWORD))?;
+        .ok_or_else(|| crate::net::fatal(PROXY_WANTS_PASSWORD.code()))?;
     let (name, password) = match account {
         Some((name, password)) => (PCWSTR(name.as_ptr()), PCWSTR(password.as_ptr())),
         None => (PCWSTR::null(), PCWSTR::null()),
@@ -486,9 +486,9 @@ impl Transport for Shared {
         }
         if status == 407 {
             let message = if from_site(&request, url) {
-                SITE_WANTS_PROXY_SIGN_IN
+                SITE_WANTS_PROXY_SIGN_IN.code()
             } else {
-                PROXY_REFUSED
+                PROXY_REFUSED.code()
             };
             return Err(crate::net::fatal(message));
         }

@@ -9,8 +9,8 @@ use gpui_kit::*;
 
 use crate::main_view::Main;
 
-const TEN_THOUSAND: &str = r"D:\一萬個檔案";
-const HUGE: &str = r"D:\大量資料";
+const TEN_THOUSAND: &str = r"D:\一萬個檔案"; // i18n-ok: 量測用的示範資料夾
+const HUGE: &str = r"D:\大量資料"; // i18n-ok: 量測用的示範資料夾
 /// 每一格固定往下捲這麼多列，卡住也不會一次跳更遠。
 const SCROLL_STEP: usize = 333;
 const SCROLL_FRAMES: usize = 300;
@@ -18,11 +18,11 @@ const FILTERS: &[&str] = &[
     "a",
     "re",
     "report",
-    "報告",
-    "會議紀錄",
+    "報告",     // i18n-ok: 量測用的示範搜尋字
+    "會議紀錄", // i18n-ok: 量測用的示範搜尋字
     ".jpg",
     "_0999",
-    "找不到的字串",
+    "找不到的字串", // i18n-ok: 量測用的示範搜尋字
     "",
 ];
 const WARMUP_FRAMES: u32 = 30;

@@ -21,10 +21,11 @@ pub struct Made {
 pub fn make(what: &Make, made: &mut Made, tick: &mut Tick) -> Result<(), ToolError> {
     let mut meter = Meter::new(tick);
     let parent = |p: &Path| p.parent().unwrap_or(p).to_path_buf();
-    let write = |e: std::io::Error| ToolError::Failed(format!("寫不進去：{}", util::why(&e)));
+    let write =
+        |e: std::io::Error| ToolError::Failed(fm_core::t!(tools::cant_write(&util::why(&e))));
     match what {
         Make::Images { items, edit } => {
-            meter.phase("轉換中", items.len() as u64, 0)?;
+            meter.phase(fm_core::t!(tools::converting), items.len() as u64, 0)?;
             for item in items {
                 meter.on(item)?;
                 let result = Output::new(&parent(item))
@@ -57,17 +58,18 @@ pub fn make(what: &Make, made: &mut Made, tick: &mut Tick) -> Result<(), ToolErr
             let size = util::metadata(item)
                 .map_err(|e| util::failed(item, &e))?
                 .len();
-            meter.phase("轉換中", 1, size)?;
+            meter.phase(fm_core::t!(tools::converting), 1, size)?;
             meter.on(item)?;
             let mut output = Output::new(&parent(item)).map_err(write)?;
             let (unreadable, unmappable) =
                 crate::text::convert(item, *from, *to, *newline, &mut meter, &mut output)?;
             if unreadable > 0 {
-                made.notes.push(format!("原檔有 {unreadable} 處讀不出來。"));
+                made.notes
+                    .push(fm_core::t!(tools::unreadable_in_source(unreadable)));
             }
             if unmappable > 0 {
                 made.notes
-                    .push(format!("{unmappable} 個字寫不出來，換成了「?」。"));
+                    .push(fm_core::t!(tools::unmappable_replaced(unmappable)));
             }
             made.created
                 .push(output.keep(&util::name_of(item)).map_err(write)?);

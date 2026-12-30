@@ -2,7 +2,7 @@
 
 use fm_core::download::{Connections, MAX_CONNECTIONS};
 
-pub const AUTO_START: u8 = 4;
+pub const AUTO_START: u8 = 8;
 pub const AUTO_MAX: u8 = 16;
 const STEP: u8 = 4;
 
@@ -60,11 +60,11 @@ mod tests {
     #[test]
     fn grows_only_while_it_helps() {
         let mut scale = Scale::new(Connections::Auto);
-        assert_eq!(scale.target(), 4);
+        assert_eq!(scale.target(), 8);
         scale.measured(100);
-        assert_eq!(scale.target(), 8);
+        assert_eq!(scale.target(), 12);
         scale.measured(105);
-        assert_eq!(scale.target(), 8);
+        assert_eq!(scale.target(), 12);
         scale.measured(200);
         scale.measured(400);
         scale.measured(800);

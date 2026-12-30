@@ -80,9 +80,9 @@ pub fn kind_of(format: ImageFormat) -> Option<ImageKind> {
 fn explain(error: ImageError) -> String {
     match error {
         ImageError::IoError(e) => util::why(&e),
-        ImageError::Limits(_) => "圖片太大，記憶體放不下。".into(),
-        ImageError::Unsupported(_) => "不支援這種圖片。".into(),
-        ImageError::Decoding(_) => "圖片內容壞掉或不完整。".into(),
+        ImageError::Limits(_) => fm_core::t!(tools::image_too_big).into(),
+        ImageError::Unsupported(_) => fm_core::t!(tools::image_unsupported).into(),
+        ImageError::Decoding(_) => fm_core::t!(tools::image_damaged).into(),
         other => other.to_string(),
     }
 }
@@ -106,7 +106,7 @@ fn load(path: &Path) -> Result<Source, String> {
     let format = reader
         .format()
         .and_then(kind_of)
-        .ok_or_else(|| "不支援這種圖片。".to_owned())?;
+        .ok_or_else(|| fm_core::t!(tools::image_unsupported).to_owned())?;
     let mut decoder = reader.into_decoder().map_err(explain)?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut exif = decoder.exif_metadata().ok().flatten();
@@ -160,14 +160,16 @@ pub(crate) fn convert(
     if let Some(limit) = side_limit(kind)
         && (width > limit || height > limit)
     {
-        return Err(fail(format!(
-            "{} 最大 {limit}×{limit}，這張是 {width}×{height}，請同時指定縮小。",
-            kind.label()
-        )));
+        return Err(fail(fm_core::t!(tools::side_limit(
+            &kind.label(),
+            &limit,
+            &width,
+            &height
+        ))));
     }
     if (width, height) != (pixels.width(), pixels.height()) {
         if !fits_in_memory(pixels.width(), width, height) {
-            return Err(fail(format!("縮放後是 {width}×{height}，記憶體不夠。")));
+            return Err(fail(fm_core::t!(tools::resize_memory(&width, &height))));
         }
         pixels = pixels.resize_exact(width, height, FilterType::Lanczos3);
     }
@@ -183,7 +185,7 @@ pub(crate) fn convert(
     encode(pixels, kind, edit.quality, source.exif, source.icc, output)?;
     let note = source
         .animated
-        .then(|| format!("「{}」是動畫，只轉了第一格。", util::name_of(path)));
+        .then(|| fm_core::t!(tools::animation_first_frame(&util::name_of(path))));
     Ok((name, note))
 }
 
@@ -294,5 +296,5 @@ fn encode(
     };
     result
         .and_then(|()| writer.flush().map_err(ImageError::IoError))
-        .map_err(|e| ToolError::Failed(format!("寫不出去：{}", explain(e))))
+        .map_err(|e| ToolError::Failed(fm_core::t!(tools::cant_write_out(&explain(e)))))
 }

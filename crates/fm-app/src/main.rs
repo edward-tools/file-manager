@@ -1,4 +1,5 @@
-//! `fm.exe [路徑] [--demo] [--config-dir 資料夾] [--dark|--light] [--bench] [--new-window]`
+//! `fm.exe [路徑] [--demo] [--config-dir 資料夾] [--dark|--light] [--lang zh|en] [--bench]
+//! [--new-window]`
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -6,15 +7,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use fm_app::demo::{DemoBackend, DemoDownloads, DemoRemote, DemoServers, DemoShell, DemoShellMenu};
-use fm_app::{Options, ThemeChoice};
+use fm_app::{LanguageContext, Options, ThemeChoice};
 use fm_core::api::Backend;
 use fm_core::archive::{Archives, Discs};
 use fm_core::download::Downloads;
+use fm_core::i18n::{self, Lang};
 use fm_core::net::Servers;
 use fm_core::ops::FileOps;
 use fm_core::path;
 use fm_core::remote::Remote;
 use fm_core::search::{Search, Sizes};
+use fm_core::settings::Store;
 use fm_core::tools::Tools;
 use fm_win::{
     WindowsArchives, WindowsBackend, WindowsDiscs, WindowsDownloads, WindowsFileOps, WindowsRemote,
@@ -28,6 +31,7 @@ struct Args {
     config_dir: Option<PathBuf>,
     path: Option<String>,
     new_window: bool,
+    lang: Option<Lang>,
     /// 開出這個視窗的那個視窗的左上角。
     beside: Option<(f32, f32)>,
 }
@@ -40,6 +44,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Args {
         config_dir: None,
         path: None,
         new_window: false,
+        lang: None,
         beside: None,
     };
     while let Some(arg) = args.next() {
@@ -56,6 +61,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Args {
             "--dark" => parsed.theme = ThemeChoice::Dark,
             "--light" => parsed.theme = ThemeChoice::Light,
             "--config-dir" => parsed.config_dir = args.next().map(PathBuf::from),
+            "--lang" => parsed.lang = args.next().and_then(|code| Lang::from_code(&code)),
             _ => parsed.path = Some(arg),
         }
     }
@@ -173,6 +179,9 @@ fn window_args(args: &Args) -> Vec<std::ffi::OsString> {
         ThemeChoice::Light => out.push("--light".into()),
         ThemeChoice::System => {}
     }
+    if let Some(lang) = args.lang {
+        out.extend(["--lang".into(), lang.code().into()]);
+    }
     out
 }
 
@@ -191,7 +200,30 @@ fn config_dir(args: &Args) -> Option<PathBuf> {
         })
 }
 
+/// 決定這次的畫面語言。裝好的版本跟安裝時選的；免安裝版第一次開啟問一次。
+fn language(args: &Args) -> LanguageContext {
+    let installed = fm_win::installed();
+    let chosen = config_dir(args).and_then(|dir| Store::new(dir).language());
+    let installer = installed.then(fm_win::installer_language).flatten();
+    let ask = !installed
+        && !args.demo
+        && !args.bench
+        && !args.new_window
+        && args.lang.is_none()
+        && chosen.is_none();
+    let context = LanguageContext {
+        installer,
+        windows: fm_win::windows_language(),
+        forced: args.lang,
+        ask,
+    };
+    i18n::set(context.effective(chosen));
+    context
+}
+
 fn main() {
+    // 工作行程用啟動它的那一方的語言。
+    i18n::set_from_args();
     // 解壓、壓縮的工作行程：最先判斷，不初始化畫面。
     if std::env::args_os()
         .nth(1)
@@ -219,5 +251,7 @@ fn main() {
             .map(|a| a.to_string_lossy().into_owned()),
     );
     let beside = args.beside;
-    fm_app::run(make_options(args), beside);
+    // 畫面的任何字組出來之前就要定好。
+    let language = language(&args);
+    fm_app::run(make_options(args), language, beside);
 }

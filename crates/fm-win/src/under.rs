@@ -57,7 +57,7 @@ fn read(
     mut each: impl FnMut(Entry) -> bool,
 ) -> Result<(), FmError> {
     let absolute = path::absolute(folder)
-        .ok_or_else(|| error::new(ErrorKind::Unsupported, "不支援這種路徑。"))?;
+        .ok_or_else(|| error::new(ErrorKind::Unsupported, fm_core::t!(win::unsupported_path)))?;
     let base = absolute.plain();
     let pattern = wide(absolute.verbatim().join("*"));
     let mut data = WIN32_FIND_DATAW::default();

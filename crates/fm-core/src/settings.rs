@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::Location;
 use crate::group::GroupBy;
+use crate::i18n::Language;
 use crate::listing::Sort;
 use crate::net::{RemotePath, Site};
 use crate::pane::{ThumbSize, ViewMode};
@@ -20,6 +21,8 @@ const RECENT_SAVED: &str = "::recent";
 /// 存檔時代表「資源回收筒」分頁。
 const RECYCLE_SAVED: &str = "::recycle";
 const FILE_NAME: &str = "settings.json";
+/// 畫面語言自己一個檔：還開著的舊版視窗存 `settings.json` 時會丟掉不認得的欄位。
+const LANGUAGE_NAME: &str = "language.json";
 const SITES_NAME: &str = "sites.json";
 const SITES_LOCK: &str = "sites.lock";
 const SETTINGS_LOCK: &str = "settings.lock";
@@ -266,6 +269,10 @@ pub struct Settings {
     pub default_view: Option<ViewPrefs>,
     /// 不記錄最近開過的檔案與去過的資料夾。
     pub recent_off: bool,
+    /// 畫面語言；`None` 是沒選過（跟安裝時選的或 Windows）。
+    /// 存在 `language.json`，不寫進 `settings.json`。
+    #[serde(skip)]
+    pub language: Option<Language>,
 }
 
 impl Settings {
@@ -408,6 +415,7 @@ impl Settings {
             folders: merged_folders(base, mine, theirs),
             default_view: merged_default(base, mine, theirs),
             recent_off: pick(&base.recent_off, &mine.recent_off, &theirs.recent_off),
+            language: pick(&base.language, &mine.language, &theirs.language),
         }
     }
 
@@ -471,22 +479,52 @@ impl Store {
         serde_json::from_slice::<Settings>(&bytes).ok()?.window
     }
 
+    /// 只看選的語言（任何訊息出現之前就要知道）。讀不到就當沒選過。
+    pub fn language(&self) -> Option<Language> {
+        let bytes = fs::read(self.folder.join(LANGUAGE_NAME)).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    /// 沒選過不寫也不刪。
+    fn write_language(&self, chosen: Option<Language>) -> io::Result<()> {
+        let Some(chosen) = chosen else {
+            return Ok(());
+        };
+        if self.language() == Some(chosen) {
+            return Ok(());
+        }
+        let temp = self
+            .folder
+            .join(format!("{LANGUAGE_NAME}.{}.tmp", std::process::id()));
+        fs::write(
+            &temp,
+            serde_json::to_vec(&chosen).map_err(io::Error::other)?,
+        )?;
+        fs::rename(&temp, self.folder.join(LANGUAGE_NAME))
+    }
+
+    fn with_language(&self, mut settings: Settings) -> Settings {
+        settings.language = self.language();
+        settings
+    }
+
     /// 讀設定。沒有檔案用預設值；內容壞掉就改名保留、用預設值。
     /// 第二個值是要告訴使用者的話。讀不出來（例如沒權限）時回錯誤，呼叫端不可以覆寫它。
     pub fn load(&self) -> io::Result<(Settings, Option<String>)> {
         let bytes = match fs::read(self.file()) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok((Settings::default(), None));
+                return Ok((self.with_language(Settings::default()), None));
             }
             Err(error) => return Err(error),
         };
         match serde_json::from_slice(&bytes) {
-            Ok(settings) => Ok((settings, None)),
+            Ok(settings) => Ok((self.with_language(settings), None)),
             Err(_) => {
                 let kept = self.keep_broken()?;
-                let message = format!("設定檔讀不懂，已改用預設值；原檔保留在 {}", kept.display());
-                Ok((Settings::default(), Some(message)))
+                let message =
+                    crate::t!(core::misc::settings_unreadable(&kept.display().to_string()));
+                Ok((self.with_language(Settings::default()), Some(message)))
             }
         }
     }
@@ -529,7 +567,7 @@ impl Store {
                     if left.is_zero() {
                         return Err(io::Error::new(
                             io::ErrorKind::TimedOut,
-                            "等候設定檔鎖定逾時",
+                            crate::t!(core::misc::lock_timeout),
                         ));
                     }
                     std::thread::sleep(left.min(LOCK_RETRY));
@@ -575,7 +613,7 @@ impl Store {
             }
             Err(error) if error.kind() == io::ErrorKind::InvalidData => {
                 let kept = self.set_aside(&self.sites_file(), "sites")?;
-                let message = format!("連線清單讀不懂，原檔保留在 {}", kept.display());
+                let message = crate::t!(core::misc::sites_unreadable(&kept.display().to_string()));
                 Ok((Vec::new(), Some(message)))
             }
             Err(error) => Err(error),
@@ -614,14 +652,15 @@ impl Store {
         settings.folders.retain(|f| f.prefs != default);
         let json = serde_json::to_vec_pretty(&settings).map_err(io::Error::other)?;
         fs::write(&temp, json)?;
-        fs::rename(&temp, self.file())
+        fs::rename(&temp, self.file())?;
+        self.write_language(settings.language)
     }
 
     /// 磁碟上現在的設定。沒有檔案是 `None`；內容讀不懂是 `InvalidData`，檔案原封不動。
     pub fn read(&self) -> io::Result<Option<Settings>> {
         match fs::read(self.file()) {
             Ok(bytes) => serde_json::from_slice(&bytes)
-                .map(Some)
+                .map(|settings| Some(self.with_language(settings)))
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
@@ -683,7 +722,8 @@ impl Store {
             }
         } else if after != before {
             let plain = serde_json::to_vec(&after).map_err(io::Error::other)?;
-            let sealed = seal(&plain).ok_or_else(|| io::Error::other("加密失敗"))?;
+            let sealed = seal(&plain)
+                .ok_or_else(|| io::Error::other(crate::t!(core::misc::encrypt_failed)))?;
             let temp =
                 self.folder()
                     .join(format!("{}.{}.tmp", recent::FILE_NAME, std::process::id()));
@@ -705,6 +745,25 @@ mod tests {
             .join(format!("{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         folder
+    }
+
+    /// 還開著的舊版視窗用沒有語言欄位的格式整個蓋掉 `settings.json`。
+    #[test]
+    fn an_older_window_rewriting_the_settings_keeps_the_language() {
+        let store = Store::new(scratch("language"));
+        let mine = Settings {
+            language: Some(Language::En),
+            ..Settings::default()
+        };
+        store.update(&Settings::default(), &mine).unwrap();
+        assert_eq!(store.language(), Some(Language::En));
+
+        fs::write(store.file(), r#"{"show_hidden":true}"#).unwrap();
+        assert_eq!(store.language(), Some(Language::En));
+        assert_eq!(store.load().unwrap().0.language, Some(Language::En));
+        let merged = store.update(&mine, &mine).unwrap();
+        assert_eq!(merged.language, Some(Language::En));
+        assert!(merged.show_hidden);
     }
 
     #[test]

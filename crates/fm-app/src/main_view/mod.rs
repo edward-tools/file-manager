@@ -1,6 +1,7 @@
 //! 主畫面的狀態。指令在 `actions`，向後端要資料在 `loading` 與 `preview`，畫法在 `ui`。
 
 mod actions;
+mod ai_guard;
 pub mod ai_jobs;
 pub mod ai_net;
 pub mod archive;
@@ -15,6 +16,7 @@ mod git;
 pub(crate) mod groups;
 pub mod help;
 mod jobs;
+pub mod language;
 mod loading;
 pub(crate) mod marquee;
 pub mod menu;
@@ -66,7 +68,7 @@ use crate::keys;
 use crate::theme::{self, ThemeChoice};
 
 pub use ai_jobs::{AiPasswordForm, AiRow};
-pub use files::{Dialog, DisconnectAsk, Files, Menu, MenuCommand, Side, Toast, UNAVAILABLE};
+pub use files::{Dialog, DisconnectAsk, Files, Menu, MenuCommand, Side, Toast, unavailable};
 pub use jobs::{JobState, Preparing, Running};
 pub use menu::{ArchiveItem, ArchiveRequest, MenuRow, SubMenu};
 pub use others::{Art, Others};
@@ -304,8 +306,10 @@ impl Main {
                 }
                 Err(error) => {
                     // 讀不出來就不要覆寫它。
-                    warning =
-                        Some(format!("讀不到設定檔（{error}），這次不會儲存任何設定。").into());
+                    warning = Some(
+                        fm_core::t!(app_list::window::settings_unreadable(&error.to_string()))
+                            .into(),
+                    );
                     store = None;
                 }
             }
@@ -319,8 +323,9 @@ impl Main {
                     warning = warning.or(message.map(SharedString::from));
                 }
                 Err(error) => {
-                    warning =
-                        Some(format!("讀不到連線清單（{error}），這次不會儲存任何設定。").into());
+                    warning = Some(
+                        fm_core::t!(app_list::window::sites_unreadable(&error.to_string())).into(),
+                    );
                     store = None;
                 }
             }
@@ -346,8 +351,13 @@ impl Main {
             }
         }
 
-        let address = cx.new(|cx| InputState::new(window, cx).placeholder("輸入路徑後按 Enter"));
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("過濾（Ctrl+F）"));
+        language::follow_components();
+        let address = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(fm_core::t!(app_list::window::address_hint))
+        });
+        let filter = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(fm_core::t!(app_list::window::filter_hint))
+        });
         let rename_input = cx.new(|cx| InputState::new(window, cx));
         let inputs: Rc<RefCell<Vec<WeakEntity<InputState>>>> = Rc::new(RefCell::new(vec![
             address.downgrade(),
@@ -357,6 +367,8 @@ impl Main {
         let mut subscriptions =
             Self::subscribe(&inputs, &address, &filter, &rename_input, window, cx);
         subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
+            // 切到別的視窗再回來，AI 視窗的防誤按重新起算。
+            this.restart_arming(window, cx);
             if window.is_window_active() {
                 this.check_cut(cx);
                 this.reload_sites(cx);
@@ -369,8 +381,19 @@ impl Main {
                 this.end_marquee(cx);
             }
         }));
-        // 拖曳中按 Esc 只取消拖曳，不讓清單收到。
+        // AI 確認視窗還沒解鎖時按鍵一律吃掉（Tab 也不能把焦點移到按鈕上）。
         let handle = window.window_handle();
+        let armed = cx.weak_entity();
+        subscriptions.push(cx.intercept_keystrokes(move |_, window, cx| {
+            if window.window_handle() == handle
+                && armed
+                    .upgrade()
+                    .is_some_and(|main| main.read(cx).ai_unarmed(cx))
+            {
+                cx.stop_propagation();
+            }
+        }));
+        // 拖曳中按 Esc 只取消拖曳，不讓清單收到。
         let dragged = cx.weak_entity();
         subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
             if window.window_handle() != handle || event.keystroke.key != "escape" {
@@ -513,6 +536,10 @@ impl Main {
         main.start_servers(window, cx);
         main.watch_settings(cx);
         main.accept_drops(window, cx);
+        // 免安裝版第一次開啟問語言；設定讀不到時存不了，不問。
+        if language::context(cx).ask && main.store.is_some() && !main.secondary {
+            main.show_dialog(files::Dialog::AskLanguage, window, cx);
+        }
         main
     }
 
@@ -699,9 +726,9 @@ impl Main {
             None => self.ws.pane().listing.filter().to_owned(),
         };
         let hint = match self.search_scope(id) {
-            SearchScope::Computer => "搜尋整台電腦",
-            SearchScope::Under => "搜尋含子資料夾",
-            SearchScope::Folder => "過濾（Ctrl+F）",
+            SearchScope::Computer => fm_core::t!(app_list::window::search_computer_hint),
+            SearchScope::Under => fm_core::t!(app_list::window::search_under_hint),
+            SearchScope::Folder => fm_core::t!(app_list::window::filter_hint),
         };
         self.filter.update(cx, |input, cx| {
             input.set_placeholder(hint, window, cx);
@@ -739,11 +766,49 @@ impl Main {
             .any(|input| input.focus_handle(cx).is_focused(window))
     }
 
+    /// 換語言時重取清單這一區快取住的字。
+    pub(crate) fn relabel_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let hint = fm_core::t!(app_list::window::address_hint);
+        self.address
+            .update(cx, |input, cx| input.set_placeholder(hint, window, cx));
+        self.popup = None;
+        // 分組標題是分組時組好存著的。
+        let panes: Vec<u64> = self
+            .ws
+            .tabs()
+            .iter()
+            .flat_map(|tab| tab.panes.iter().map(|pane| pane.id))
+            .collect();
+        for id in panes {
+            if let Some(pane) = self.ws.pane_by_id_mut(id) {
+                pane.listing.relabel_groups();
+            }
+        }
+        self.finder.relabel();
+        // 常用位置的名稱、清單裡的類型名稱與「最近」的說明是讀進來時組好的。
+        self.load_places(cx);
+        let visible: Vec<u64> = self
+            .ws
+            .tab()
+            .visible()
+            .iter()
+            .map(|pane| pane.id)
+            .filter(|&id| self.remote_pane(id).is_none() && !self.finder.results.contains_key(&id))
+            .collect();
+        for id in visible {
+            self.reload(id, cx);
+        }
+        // 預覽面板的欄位與說明也是載入時組好的。
+        if self.preview.is_some() {
+            self.drop_preview(cx);
+            self.sync_preview(cx);
+        }
+    }
+
     pub(crate) fn update_title(&self, window: &mut Window) {
-        window.set_window_title(&format!(
-            "{} - 檔案總管",
-            self.title_of(&self.ws.pane().location)
-        ));
+        window.set_window_title(&fm_core::t!(app_list::window::title(
+            &self.title_of(&self.ws.pane().location)
+        )));
     }
 
     /// 稍後寫設定；連續變動只寫一次。
@@ -959,7 +1024,8 @@ impl Main {
             }
             Err(error) => {
                 if !self.unsaved {
-                    self.notice = Some(format!("設定存不進去：{error}").into());
+                    self.notice =
+                        Some(fm_core::t!(app_list::window::save_failed(&error.to_string())).into());
                     cx.notify();
                 }
                 self.unsaved = true;
@@ -998,6 +1064,7 @@ impl Main {
             changed = true;
         }
         self.settings.show_hidden = merged.show_hidden;
+        self.follow_language(merged.language, cx);
         changed |= self.settings.recent_off != merged.recent_off;
         self.settings.recent_off = merged.recent_off;
         self.sync_recording();

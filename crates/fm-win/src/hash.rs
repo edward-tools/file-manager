@@ -67,7 +67,7 @@ fn run(file: &std::path::Path, events: &Sender<HashEvent>) -> io::Result<()> {
     if after.len() != total || after.modified()? != modified {
         let _ = events.try_send(HashEvent::Failed(error::new(
             ErrorKind::Other,
-            "檔案在計算途中有變動",
+            fm_core::t!(win::changed_while_hashing),
         )));
         return Ok(());
     }

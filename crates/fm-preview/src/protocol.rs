@@ -73,7 +73,7 @@ pub fn write_answer(out: &mut impl Write, result: &Result<Document, String>) -> 
 }
 
 fn bad() -> io::Error {
-    io::Error::other("預覽的結果超過上限")
+    io::Error::other(fm_core::t!(preview::too_big))
 }
 
 pub fn read_answer(input: &mut impl BufRead) -> io::Result<Result<Document, String>> {
@@ -86,7 +86,7 @@ pub fn read_answer(input: &mut impl BufRead) -> io::Result<Result<Document, Stri
         Ok(answer) => answer,
         // 看得懂是一行完整的資料、卻不是認得的狀態：工作行程比這個視窗新。
         Err(_) if serde_json::from_slice::<serde::de::IgnoredAny>(&head).is_ok() => {
-            return Ok(Err(fm_core::STALE.to_owned()));
+            return Ok(Err(fm_core::stale().to_owned()));
         }
         Err(e) => return Err(e.into()),
     };
@@ -213,7 +213,7 @@ mod tests {
         for text in newer {
             assert_eq!(
                 answer(&text).unwrap().unwrap_err(),
-                fm_core::STALE,
+                fm_core::stale(),
                 "{text}"
             );
         }

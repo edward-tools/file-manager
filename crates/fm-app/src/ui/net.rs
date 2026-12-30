@@ -16,7 +16,7 @@ use super::chrome::side_label;
 use super::dialogs::{check, field, note, segments};
 use super::overlay::{ConflictAt, button, buttons, card, conflict_row};
 use super::{icon, icon_button, line, progress_bar, side_header, side_row, text_button};
-use crate::main_view::ai_jobs::PREFIX;
+use crate::main_view::ai_jobs::prefix;
 use crate::main_view::ai_net::{AiConfirm, AiTransfer};
 use crate::main_view::drag::zone;
 use crate::main_view::net::remote_site;
@@ -94,9 +94,9 @@ fn remaining(progress: &WorkProgress) -> Option<String> {
     let left = progress.bytes_total.checked_sub(progress.bytes_done)?;
     let seconds = left.checked_div(progress.bytes_per_second)?;
     (progress.bytes_total > 0).then(|| match seconds {
-        0..60 => format!("剩 {} 秒", seconds.max(1)),
-        60..3600 => format!("剩 {} 分 {} 秒", seconds / 60, seconds % 60),
-        _ => format!("剩 {} 小時 {} 分", seconds / 3600, seconds % 3600 / 60),
+        0..60 => fm_core::t!(app_remote::left_secs(seconds.max(1))),
+        60..3600 => fm_core::t!(app_remote::left_mins(seconds / 60, seconds % 60)),
+        _ => fm_core::t!(app_remote::left_hours(seconds / 3600, seconds % 3600 / 60)),
     })
 }
 
@@ -107,35 +107,39 @@ pub fn transfer_status(job: &Transfer) -> String {
 
 fn status_text(cancelling: bool, running: bool, p: &WorkProgress) -> String {
     if cancelling {
-        return "正在停止…".into();
+        return fm_core::t!(app_remote::stopping).into();
     }
     if !running {
-        return "正在檢查".into();
+        return fm_core::t!(app_remote::checking).into();
     }
     if let Some(note) = &p.note {
         return note.clone();
     }
     let mut parts = Vec::new();
     if p.bytes_total > 0 {
-        parts.push(format!(
-            "{}／{}",
+        parts.push(fm_core::t!(app_remote::done_of_total(
             size_text(p.bytes_done),
             size_text(p.bytes_total)
-        ));
+        )));
     } else if p.bytes_done > 0 {
         parts.push(size_text(p.bytes_done));
     }
     if p.items_total > 1 {
-        parts.push(format!("第 {}／{} 個", p.items_done, p.items_total));
+        parts.push(fm_core::t!(app_remote::item_of(
+            &p.items_done,
+            &p.items_total
+        )));
     }
     if p.bytes_per_second > 0 {
-        parts.push(format!("{}/秒", size_text(p.bytes_per_second)));
+        parts.push(fm_core::t!(app_remote::per_second(size_text(
+            p.bytes_per_second
+        ))));
     }
     parts.extend(remaining(p));
     if parts.is_empty() {
-        "進行中".into()
+        fm_core::t!(app_remote::in_progress).into()
     } else {
-        parts.join("　")
+        parts.join(fm_core::t!(app_remote::part_gap))
     }
 }
 
@@ -153,7 +157,7 @@ impl Main {
         }
         let current = remote_site(&self.ws.pane().location).map(str::to_owned);
         let header = div().id("sites-header").flex_shrink_0();
-        let header = header.child(side_header("遠端連線", colors));
+        let header = header.child(side_header(fm_core::t!(app_remote::remote_heading), colors));
         let mut rows = vec![(None, header)];
         for (index, found) in self.settings.sites.iter().enumerate() {
             let id = found.id.clone();
@@ -177,37 +181,43 @@ impl Main {
                 .group_hover(group.clone(), |s| s.visible())
                 .when(live, |this| {
                     this.child(
-                        tool("site-disconnect", IconName::Unplug, "中斷連線").on_click(
-                            cx.listener(move |m, _, _, cx| {
-                                cx.stop_propagation();
-                                m.disconnect(&stop, cx);
-                            }),
-                        ),
+                        tool(
+                            "site-disconnect",
+                            IconName::Unplug,
+                            fm_core::t!(app_remote::disconnect),
+                        )
+                        .on_click(cx.listener(move |m, _, _, cx| {
+                            cx.stop_propagation();
+                            m.disconnect(&stop, cx);
+                        })),
                     )
                 })
                 .child(
-                    tool("site-edit", IconName::Pencil, "編輯").on_click(cx.listener(
-                        move |m, _, w, cx| {
+                    tool("site-edit", IconName::Pencil, fm_core::t!(app_remote::edit)).on_click(
+                        cx.listener(move |m, _, w, cx| {
                             cx.stop_propagation();
                             m.edit_site(&edit, w, cx);
-                        },
-                    )),
+                        }),
+                    ),
                 )
                 .child(
-                    tool("site-copy", IconName::Copy, "複製").on_click(cx.listener(
-                        move |m, _, w, cx| {
+                    tool("site-copy", IconName::Copy, fm_core::t!(app_remote::copy)).on_click(
+                        cx.listener(move |m, _, w, cx| {
                             cx.stop_propagation();
                             m.copy_site(&copy, w, cx);
-                        },
-                    )),
+                        }),
+                    ),
                 )
                 .child(
-                    tool("site-delete", IconName::Trash, "刪除").on_click(cx.listener(
-                        move |m, _, w, cx| {
-                            cx.stop_propagation();
-                            m.ask_remove_site(&delete, w, cx);
-                        },
-                    )),
+                    tool(
+                        "site-delete",
+                        IconName::Trash,
+                        fm_core::t!(app_remote::verb_delete),
+                    )
+                    .on_click(cx.listener(move |m, _, w, cx| {
+                        cx.stop_propagation();
+                        m.ask_remove_site(&delete, w, cx);
+                    })),
                 );
             let drop = self
                 .dragging()
@@ -248,7 +258,7 @@ impl Main {
                 .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
                 .on_click(cx.listener(|m, _, w, cx| m.add_site(w, cx)))
                 .child(icon(IconName::Plus, 16., colors.text))
-                .child(line("新增連線")),
+                .child(line(fm_core::t!(app_remote::new_connection))),
         ));
         rows
     }
@@ -260,12 +270,16 @@ impl Main {
         cx: &mut Context<Self>,
     ) -> Div {
         let site = &form.base;
-        let protocols = labelled("類型").children(
+        let protocols = labelled(fm_core::t!(app_remote::type_label)).children(
             [
-                (Protocol::Auto, "type-auto", "自動"),
+                (Protocol::Auto, "type-auto", fm_core::t!(app_remote::auto)),
                 (Protocol::Sftp, "type-sftp", "SFTP"),
                 (Protocol::FtpsExplicit, "type-ftps", "FTPS"),
-                (Protocol::FtpsImplicit, "type-ftps-implicit", "FTPS（990）"),
+                (
+                    Protocol::FtpsImplicit,
+                    "type-ftps-implicit",
+                    fm_core::t!(app_remote::ftps_implicit),
+                ),
                 (Protocol::Ftp, "type-ftp", "FTP"),
             ]
             .map(|(value, id, label)| {
@@ -275,11 +289,23 @@ impl Main {
             }),
         );
         let mut body = scrolling("site-body")
-            .child(field("名稱", &form.inputs[net_forms::NAME]))
+            .child(field(
+                fm_core::t!(app_remote::name_label),
+                &form.inputs[net_forms::NAME],
+            ))
             .child(protocols)
-            .child(field("主機", &form.inputs[net_forms::HOST]))
-            .child(field("埠", &form.inputs[net_forms::PORT]))
-            .child(field("帳號", &form.inputs[net_forms::USER]));
+            .child(field(
+                fm_core::t!(app_remote::host),
+                &form.inputs[net_forms::HOST],
+            ))
+            .child(field(
+                fm_core::t!(app_remote::port),
+                &form.inputs[net_forms::PORT],
+            ))
+            .child(field(
+                fm_core::t!(app_remote::user_name),
+                &form.inputs[net_forms::USER],
+            ));
         if matches!(site.protocol, Protocol::Sftp | Protocol::Auto) {
             let kind = match site.login {
                 Login::Password => 0,
@@ -287,11 +313,26 @@ impl Main {
                 Login::Agent => 2,
             };
             body = body.child(
-                labelled("登入方式").children(
+                labelled(fm_core::t!(app_remote::login_method)).children(
                     [
-                        (0, "login-password", "密碼", Login::Password),
-                        (1, "login-key", "金鑰檔", Login::Key(Default::default())),
-                        (2, "login-agent", "Windows 的 SSH 代理程式", Login::Agent),
+                        (
+                            0,
+                            "login-password",
+                            fm_core::t!(app_remote::password),
+                            Login::Password,
+                        ),
+                        (
+                            1,
+                            "login-key",
+                            fm_core::t!(app_remote::key_file),
+                            Login::Key(Default::default()),
+                        ),
+                        (
+                            2,
+                            "login-agent",
+                            fm_core::t!(app_remote::ssh_agent),
+                            Login::Agent,
+                        ),
                     ]
                     .map(|(index, id, label, login)| {
                         option(id, label, kind == index, colors)
@@ -303,22 +344,33 @@ impl Main {
                 ),
             );
             if kind == 1 {
-                body = body.child(field("金鑰檔", &form.inputs[net_forms::KEY]));
+                body = body.child(field(
+                    fm_core::t!(app_remote::key_file),
+                    &form.inputs[net_forms::KEY],
+                ));
             }
         }
-        body = body.child(field("開啟位置", &form.inputs[net_forms::START]));
+        body = body.child(field(
+            fm_core::t!(app_remote::start_at),
+            &form.inputs[net_forms::START],
+        ));
         if self.can_connect_ai() {
             body = body.child(
-                check("site-ai", "AI 可以用", site.ai.allowed, colors)
-                    .on_click(cx.listener(|m, _, _, cx| m.toggle_site_ai(cx)))
-                    .test_support(),
+                check(
+                    "site-ai",
+                    fm_core::t!(app_remote::ai_allowed),
+                    site.ai.allowed,
+                    colors,
+                )
+                .on_click(cx.listener(|m, _, _, cx| m.toggle_site_ai(cx)))
+                .test_support(),
             );
             if site.ai.allowed {
                 body = body
                     .child(
                         div()
                             .flex_shrink_0()
-                            .child("AI 只能用這個資料夾底下（留空＝不限）"),
+                            .child(fm_core::t!(app_remote::ai_root_label)),
                     )
                     .child(
                         div()
@@ -330,10 +382,15 @@ impl Main {
         if site.remember && !form.adding {
             body = body.child(
                 div().flex().flex_shrink_0().child(
-                    text_button("password-clear", "清除記住的密碼", false, colors)
-                        .h(px(24.))
-                        .on_click(cx.listener(|m, _, _, cx| m.forget_password(cx)))
-                        .test_support(),
+                    text_button(
+                        "password-clear",
+                        fm_core::t!(app_remote::clear_password),
+                        false,
+                        colors,
+                    )
+                    .h(px(24.))
+                    .on_click(cx.listener(|m, _, _, cx| m.forget_password(cx)))
+                    .test_support(),
                 ),
             );
         }
@@ -348,14 +405,16 @@ impl Main {
                     .rounded(px(theme::ITEM_RADIUS))
                     .border_1()
                     .border_color(colors.warning)
+                    .child(fm_core::t!(app_remote::ftp_warning))
                     .child(
-                        "FTP 沒有加密：密碼和檔案內容在路上都看得到。\
-                         能用 SFTP 或 FTPS 就不要用它。",
-                    )
-                    .child(
-                        check("plain-ok", "我知道，還是要用", site.plain_accepted, colors)
-                            .on_click(cx.listener(|m, _, _, cx| m.toggle_plain(cx)))
-                            .test_support(),
+                        check(
+                            "plain-ok",
+                            fm_core::t!(app_remote::use_anyway_confirm),
+                            site.plain_accepted,
+                            colors,
+                        )
+                        .on_click(cx.listener(|m, _, _, cx| m.toggle_plain(cx)))
+                        .test_support(),
                     ),
             );
         }
@@ -378,11 +437,11 @@ impl Main {
                     14.,
                     colors.muted,
                 ))
-                .child("進階"),
+                .child(fm_core::t!(app_remote::advanced)),
         );
         if form.advanced {
             body = body.child(
-                labelled("檔名編碼").children(
+                labelled(fm_core::t!(app_remote::name_encoding)).children(
                     [
                         (NameEncoding::Utf8, "enc-utf8", "UTF-8"),
                         (NameEncoding::Big5, "enc-big5", "Big5"),
@@ -400,10 +459,14 @@ impl Main {
                 Protocol::FtpsExplicit | Protocol::FtpsImplicit
             ) {
                 body = body.child(
-                    labelled("TLS 版本").children(
+                    labelled(fm_core::t!(app_remote::tls_version)).children(
                         [
-                            (TlsVersion::Auto, "tls-auto", "自動"),
-                            (TlsVersion::Only12, "tls-12", "只用 1.2"),
+                            (TlsVersion::Auto, "tls-auto", fm_core::t!(app_remote::auto)),
+                            (
+                                TlsVersion::Only12,
+                                "tls-12",
+                                fm_core::t!(app_remote::tls12_only),
+                            ),
                         ]
                         .map(|(value, id, label)| {
                             option(id, label, site.tls == value, colors)
@@ -416,10 +479,7 @@ impl Main {
                     body = body.child(
                         div()
                             .id("tls-note")
-                            .child(note(
-                                "連線時伺服器需要 1.2 會自動改成這樣；選「自動」可以改回。",
-                                colors,
-                            ))
+                            .child(note(fm_core::t!(app_remote::tls_note), colors))
                             .test_support(),
                     );
                 }
@@ -427,7 +487,7 @@ impl Main {
             body = body.child(
                 check(
                     "site-direct",
-                    "直接用正式名稱上傳（伺服器不准改名或刪除時用）",
+                    fm_core::t!(app_remote::direct_upload),
                     site.direct,
                     colors,
                 )
@@ -441,27 +501,36 @@ impl Main {
                         .flex_col()
                         .flex_shrink_0()
                         .gap(px(4.))
-                        .child(fact("主機身分", fingerprint.clone(), colors))
+                        .child(fact(
+                            fm_core::t!(app_remote::identity),
+                            fingerprint.clone(),
+                            colors,
+                        ))
                         .child(
                             div().flex().child(
-                                text_button("identity-clear", "清除記住的主機身分", false, colors)
-                                    .h(px(24.))
-                                    .on_click(cx.listener(|m, _, _, cx| m.forget_identity(cx)))
-                                    .test_support(),
+                                text_button(
+                                    "identity-clear",
+                                    fm_core::t!(app_remote::clear_identity),
+                                    false,
+                                    colors,
+                                )
+                                .h(px(24.))
+                                .on_click(cx.listener(|m, _, _, cx| m.forget_identity(cx)))
+                                .test_support(),
                             ),
                         ),
-                    None => note("沒有記住的主機身分，下次連線時會再確認。", colors),
+                    None => note(fm_core::t!(app_remote::no_identity), colors),
                 });
             }
         }
         let title = if form.adding {
-            "新增連線"
+            fm_core::t!(app_remote::new_connection)
         } else {
-            "連線設定"
+            fm_core::t!(app_remote::connection_settings)
         };
         card(title, colors)
             .child(body)
-            .child(note("密碼不在這裡填，連線時才會問。", colors))
+            .child(note(fm_core::t!(app_remote::password_later), colors))
             .when_some(form.error.clone(), |this, error| {
                 this.child(
                     div()
@@ -474,7 +543,7 @@ impl Main {
             })
             .child(
                 buttons().child(self.cancel_button(colors, cx)).child(
-                    button("site-save", "儲存", true, colors)
+                    button("site-save", fm_core::t!(app_remote::save), true, colors)
                         .on_click(cx.listener(|m, _, w, cx| m.save_site(w, cx)))
                         .test_support(),
                 ),
@@ -487,14 +556,19 @@ impl Main {
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        card("刪除這個連線？", colors)
-            .child(text(format!("「{}」", self.site_name(id))))
-            .child(text("存的密碼會一起刪掉。遠端主機上的檔案不會動。"))
+        card(fm_core::t!(app_remote::remove_title), colors)
+            .child(text(fm_core::t!(app_remote::quoted(self.site_name(id)))))
+            .child(text(fm_core::t!(app_remote::remove_body)))
             .child(
                 buttons().child(self.cancel_button(colors, cx)).child(
-                    button("site-remove-ok", "刪除", true, colors)
-                        .on_click(cx.listener(|m, _, w, cx| m.confirm_remove_site(w, cx)))
-                        .test_support(),
+                    button(
+                        "site-remove-ok",
+                        fm_core::t!(app_remote::verb_delete),
+                        true,
+                        colors,
+                    )
+                    .on_click(cx.listener(|m, _, w, cx| m.confirm_remove_site(w, cx)))
+                    .test_support(),
                 ),
             )
     }
@@ -506,11 +580,16 @@ impl Main {
         cx: &mut Context<Self>,
     ) -> Div {
         let (id, label) = match ask.open_files {
-            true => ("disconnect-force", "強制中斷"),
-            false => ("disconnect-ok", "中斷"),
+            true => (
+                "disconnect-force",
+                fm_core::t!(app_remote::force_disconnect),
+            ),
+            false => ("disconnect-ok", fm_core::t!(app_remote::disconnect_ok)),
         };
-        card("中斷連線", colors)
-            .child(text(format!("「{}」", self.place_name(&ask.root))))
+        card(fm_core::t!(app_remote::disconnect), colors)
+            .child(text(fm_core::t!(app_remote::quoted(
+                self.place_name(&ask.root)
+            ))))
             .children(ask.warnings().into_iter().map(text))
             .child(
                 buttons().child(self.cancel_button(colors, cx)).child(
@@ -533,7 +612,7 @@ impl Main {
                     div()
                         .id("ask-ai")
                         .flex_shrink_0()
-                        .child("AI 要求連線")
+                        .child(fm_core::t!(app_remote::ai_wants_connect))
                         .test_support(),
                 )
             })
@@ -545,8 +624,8 @@ impl Main {
                 can_remember,
             } => {
                 let mut body = ask_body()
-                    .child(fact("主機", host, colors))
-                    .child(fact("帳號", account, colors));
+                    .child(fact(fm_core::t!(app_remote::host), host, colors))
+                    .child(fact(fm_core::t!(app_remote::user_name), account, colors));
                 if let Some(reason) = reason {
                     body = body.child(
                         div()
@@ -569,10 +648,13 @@ impl Main {
                     );
                 }
                 if *can_remember {
-                    let label = if prompts.iter().any(|p| p.text.contains("通行碼")) {
-                        "記住通行碼"
+                    let label = if prompts
+                        .iter()
+                        .any(|p| p.text.contains(fm_core::t!(app_remote::passphrase_word)))
+                    {
+                        fm_core::t!(app_remote::remember_passphrase)
                     } else {
-                        "記住密碼"
+                        fm_core::t!(app_remote::remember_password)
                     };
                     body = body.child(
                         check("ask-remember", label, form.remember, colors)
@@ -580,13 +662,13 @@ impl Main {
                             .test_support(),
                     );
                 }
-                card(format!("連到「{name}」"), colors)
+                card(fm_core::t!(app_remote::connect_to(&name)), colors)
                     // 點空白處不要把打字框的焦點搶走。
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     .child(body)
                     .child(
                         buttons().child(self.cancel_button(colors, cx)).child(
-                            button("ask-ok", "連線", true, colors)
+                            button("ask-ok", fm_core::t!(app_remote::connect), true, colors)
                                 .on_click(cx.listener(|m, _, w, cx| m.answer_secrets(w, cx)))
                                 .test_support(),
                         ),
@@ -596,22 +678,27 @@ impl Main {
                 let host = found.map_or_else(String::new, |s| format!("{}:{port}", s.host));
                 // 有填埠就只試過那一個，別的埠有沒有加密不知道。
                 let (title, why) = if found.is_some_and(|s| s.protocol == Protocol::Ftp) {
-                    ("這個連線用沒有加密的 FTP", "密碼和檔案內容在路上都看得到。")
+                    (
+                        fm_core::t!(app_remote::plain_site_title),
+                        fm_core::t!(app_remote::plain_body),
+                    )
                 } else if found.is_some_and(|s| s.port != 0) {
                     (
-                        "這個埠只有沒有加密的 FTP",
-                        "只試了你填的埠；把埠清空會連其他埠一起找。用一般 FTP，密碼和檔案內容在路上都看得到。",
+                        fm_core::t!(app_remote::plain_port_title),
+                        fm_core::t!(app_remote::plain_port_body),
                     )
                 } else {
                     (
-                        "這台只有沒有加密的 FTP",
-                        "這台沒有 SFTP 或 FTPS。用一般 FTP，密碼和檔案內容在路上都看得到。",
+                        fm_core::t!(app_remote::plain_host_title),
+                        fm_core::t!(app_remote::plain_host_body),
                     )
                 };
-                let body = ask_body()
-                    .child(text(why))
-                    .child(fact("主機", host, colors));
-                self.trust_card(title, "還是要用", body, colors, cx)
+                let body = ask_body().child(text(why)).child(fact(
+                    fm_core::t!(app_remote::host),
+                    host,
+                    colors,
+                ));
+                self.trust_card(title, fm_core::t!(app_remote::use_anyway), body, colors, cx)
             }
             Question::HostKey {
                 algorithm,
@@ -619,16 +706,28 @@ impl Main {
                 known,
             } => {
                 let body = ask_body()
-                    .child(text(
-                        "這是第一次連到這台主機。下面的指紋和管理者給你的一樣，才按「信任並連線」。",
+                    .child(text(fm_core::t!(app_remote::first_time)))
+                    .child(fact(fm_core::t!(app_remote::host), host, colors))
+                    .child(fact(
+                        fm_core::t!(app_remote::key_type),
+                        algorithm.clone(),
+                        colors,
                     ))
-                    .child(fact("主機", host, colors))
-                    .child(fact("金鑰類型", algorithm.clone(), colors))
-                    .child(fact("指紋", fingerprint.clone(), colors))
+                    .child(fact(
+                        fm_core::t!(app_remote::fingerprint),
+                        fingerprint.clone(),
+                        colors,
+                    ))
                     .when(*known, |this| {
-                        this.child(text("你的 known_hosts 裡已經有同一把金鑰。"))
+                        this.child(text(fm_core::t!(app_remote::known_hosts)))
                     });
-                self.trust_card("要信任這台主機嗎？", "信任並連線", body, colors, cx)
+                self.trust_card(
+                    fm_core::t!(app_remote::trust_host_title),
+                    fm_core::t!(app_remote::trust_connect),
+                    body,
+                    colors,
+                    cx,
+                )
             }
             Question::Certificate {
                 fingerprint,
@@ -639,20 +738,36 @@ impl Main {
                 reason,
             } => {
                 let body = ask_body()
-                    .child(text(format!("Windows 不信任這張憑證：{reason}")))
-                    .child(text(
-                        "自己架的 NAS 常是這樣。指紋和主機上看到的一樣，才按「信任並連線」。",
-                    ))
-                    .child(fact("主機", host, colors))
-                    .child(fact("發給", subject.clone(), colors))
-                    .child(fact("發行者", issuer.clone(), colors))
+                    .child(text(fm_core::t!(app_remote::untrusted_cert(&reason))))
+                    .child(text(fm_core::t!(app_remote::self_signed_note)))
+                    .child(fact(fm_core::t!(app_remote::host), host, colors))
                     .child(fact(
-                        "有效期間",
-                        format!("{} 到 {}", date(*not_before), date(*not_after)),
+                        fm_core::t!(app_remote::issued_to),
+                        subject.clone(),
                         colors,
                     ))
-                    .child(fact("指紋", fingerprint.clone(), colors));
-                self.trust_card("要信任這張憑證嗎？", "信任並連線", body, colors, cx)
+                    .child(fact(
+                        fm_core::t!(app_remote::issued_by),
+                        issuer.clone(),
+                        colors,
+                    ))
+                    .child(fact(
+                        fm_core::t!(app_remote::valid_period),
+                        fm_core::t!(app_remote::date_range(date(*not_before), date(*not_after))),
+                        colors,
+                    ))
+                    .child(fact(
+                        fm_core::t!(app_remote::fingerprint),
+                        fingerprint.clone(),
+                        colors,
+                    ));
+                self.trust_card(
+                    fm_core::t!(app_remote::trust_cert_title),
+                    fm_core::t!(app_remote::trust_connect),
+                    body,
+                    colors,
+                    cx,
+                )
             }
         }
     }
@@ -674,9 +789,14 @@ impl Main {
                 )
                 // 預設是取消。
                 .child(
-                    button("dialog-cancel", "取消", true, colors)
-                        .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
-                        .test_support(),
+                    button(
+                        "dialog-cancel",
+                        fm_core::t!(app_remote::cancel),
+                        true,
+                        colors,
+                    )
+                    .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
+                    .test_support(),
                 ),
         )
     }
@@ -688,46 +808,67 @@ impl Main {
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        card("主機的身分變了，已經停下來", colors)
-            .child(text(format!(
-                "「{}」的身分和上次記下的不一樣。可能是主機重裝過，也可能有人冒充它。",
+        card(fm_core::t!(app_remote::identity_changed_title), colors)
+            .child(text(fm_core::t!(app_remote::identity_changed_body(
                 self.site_name(id)
-            )))
+            ))))
             .when_some(fingerprint_in(message), |this, found| {
-                this.child(fact("新的指紋", found, colors))
+                this.child(fact(
+                    fm_core::t!(app_remote::new_fingerprint),
+                    found,
+                    colors,
+                ))
             })
-            .child(text(
-                "先向管理者確認。確定沒問題，到「連線設定 → 進階」清除記住的主機身分，再連一次。",
-            ))
+            .child(text(fm_core::t!(app_remote::identity_advice)))
             .child(
                 buttons()
                     .child(
-                        button("identity-settings", "開啟連線設定", false, colors)
-                            .on_click(cx.listener(|m, _, w, cx| m.open_identity_settings(w, cx)))
-                            .test_support(),
+                        button(
+                            "identity-settings",
+                            fm_core::t!(app_remote::open_settings),
+                            false,
+                            colors,
+                        )
+                        .on_click(cx.listener(|m, _, w, cx| m.open_identity_settings(w, cx)))
+                        .test_support(),
                     )
                     .child(
-                        button("dialog-cancel", "關閉", true, colors)
-                            .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
-                            .test_support(),
+                        button(
+                            "dialog-cancel",
+                            fm_core::t!(app_remote::close),
+                            true,
+                            colors,
+                        )
+                        .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
+                        .test_support(),
                     ),
             )
     }
 
     pub(super) fn closing_remote_card(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
-        card("還有傳輸沒做完", colors)
+        card(fm_core::t!(app_remote::unfinished_title), colors)
             .child(text(self.closing_remote_text()))
             .child(
                 buttons()
                     .child(
-                        button("dialog-cancel", "不關了", true, colors)
-                            .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
-                            .test_support(),
+                        button(
+                            "dialog-cancel",
+                            fm_core::t!(app_remote::keep_open),
+                            true,
+                            colors,
+                        )
+                        .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
+                        .test_support(),
                     )
                     .child(
-                        button("close-transfers", "停止並關閉", false, colors)
-                            .on_click(cx.listener(|m, _, w, cx| m.close_stopping_transfers(w, cx)))
-                            .test_support(),
+                        button(
+                            "close-transfers",
+                            fm_core::t!(app_remote::stop_close),
+                            false,
+                            colors,
+                        )
+                        .on_click(cx.listener(|m, _, w, cx| m.close_stopping_transfers(w, cx)))
+                        .test_support(),
                     ),
             )
     }
@@ -758,9 +899,14 @@ impl Main {
             .child(
                 buttons()
                     .child(
-                        button("dialog-cancel", "取消", true, colors)
-                            .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
-                            .test_support(),
+                        button(
+                            "dialog-cancel",
+                            fm_core::t!(app_remote::cancel),
+                            true,
+                            colors,
+                        )
+                        .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
+                        .test_support(),
                     )
                     .child(
                         button("ai-confirm-ok", form.button, false, colors)
@@ -792,7 +938,10 @@ impl Main {
         let refused_list = |refused: &[fm_core::net::Refused], warnings: &[String]| {
             let mut body = scrolling("net-list");
             for item in refused {
-                body = body.child(text(format!("{}：{}", item.path, item.message)));
+                body = body.child(text(fm_core::t!(app_remote::path_message(
+                    &item.path,
+                    &item.message
+                ))));
             }
             for warning in warnings {
                 body = body.child(text(warning.clone()).text_color(colors.warning));
@@ -810,12 +959,12 @@ impl Main {
                 let count = names.len();
                 let mut listed: Vec<String> = names.iter().take(SHOWN).cloned().collect();
                 if count > SHOWN {
-                    listed.push(format!("…還有 {} 個", count - SHOWN));
+                    listed.push(fm_core::t!(app_remote::and_more(count - SHOWN)));
                 }
                 // 標題已經有總數；只有含資料夾時才需要多說一句。
                 let summary = (*folders > 0)
-                    .then(|| text(format!("其中 {folders} 個是資料夾，裡面的東西也會一起刪。")));
-                card(format!("永久刪除 {count} 個項目？"), colors)
+                    .then(|| text(fm_core::t!(app_remote::includes_folders(*folders))));
+                card(fm_core::t!(app_remote::delete_title(count)), colors)
                     .children(summary)
                     .child(
                         div()
@@ -831,13 +980,17 @@ impl Main {
                     // 上面的警告已經說了「不能復原」。
                     .child(
                         text(if warnings.is_empty() {
-                            "遠端沒有資源回收筒，刪掉就不能復原。"
+                            fm_core::t!(app_remote::no_recycle_gone)
                         } else {
-                            "遠端沒有資源回收筒。"
+                            fm_core::t!(app_remote::no_recycle)
                         })
                         .text_color(colors.danger),
                     )
-                    .child(self.net_confirm_buttons("永久刪除", colors, cx))
+                    .child(self.net_confirm_buttons(
+                        fm_core::t!(app_remote::delete_forever),
+                        colors,
+                        cx,
+                    ))
             }
             NetDialog::Confirm {
                 ready,
@@ -845,14 +998,18 @@ impl Main {
                 warnings,
                 clashes,
                 ..
-            } => card("先看一下", colors)
+            } => card(fm_core::t!(app_remote::check_first), colors)
                 .child(refused_list(refused, warnings))
                 .child(text(if refused.is_empty() {
-                    "要繼續嗎？".to_owned()
+                    fm_core::t!(app_remote::ask_continue).to_owned()
                 } else {
-                    format!("其他 {} 個要繼續嗎？", (*ready).max(clashes.len()))
+                    fm_core::t!(app_remote::others_continue((*ready).max(clashes.len())))
                 }))
-                .child(self.net_confirm_buttons("繼續", colors, cx)),
+                .child(self.net_confirm_buttons(
+                    fm_core::t!(app_remote::continue_button),
+                    colors,
+                    cx,
+                )),
             NetDialog::Conflicts {
                 upload, conflicts, ..
             } => {
@@ -863,13 +1020,25 @@ impl Main {
                     ConflictAt::Download
                 };
                 let all = [
-                    ("all-skip", "略過", fm_core::ops::Choice::Skip),
-                    ("all-keep", "兩個都留", fm_core::ops::Choice::KeepBoth),
-                    ("all-replace", "取代", fm_core::ops::Choice::Replace),
+                    (
+                        "all-skip",
+                        fm_core::t!(app_remote::skip),
+                        fm_core::ops::Choice::Skip,
+                    ),
+                    (
+                        "all-keep",
+                        fm_core::t!(app_remote::keep_both),
+                        fm_core::ops::Choice::KeepBoth,
+                    ),
+                    (
+                        "all-replace",
+                        fm_core::t!(app_remote::replace),
+                        fm_core::ops::Choice::Replace,
+                    ),
                 ];
                 let apply_all = segments()
                     .text_size(px(SMALL))
-                    .child("全部套用：")
+                    .child(fm_core::t!(app_remote::apply_all))
                     .children(all.map(|(id, label, choice)| {
                         text_button(id, label, false, colors)
                             .h(px(22.))
@@ -888,15 +1057,19 @@ impl Main {
                 .h(px(super::overlay::CONFLICT_ROW * count.min(3) as f32))
                 .min_h_0();
                 let warning = if *upload {
-                    "取代：遠端原本的檔案會消失，不能復原。"
+                    fm_core::t!(app_remote::replace_upload)
                 } else {
-                    "取代：電腦裡原本的檔案會進資源回收筒。"
+                    fm_core::t!(app_remote::replace_download)
                 };
-                card(format!("有 {count} 個同名的項目"), colors)
+                card(fm_core::t!(app_remote::same_names(count)), colors)
                     .child(note(warning, colors))
                     .child(apply_all)
                     .child(list)
-                    .child(self.net_confirm_buttons("繼續", colors, cx))
+                    .child(self.net_confirm_buttons(
+                        fm_core::t!(app_remote::continue_button),
+                        colors,
+                        cx,
+                    ))
             }
         }
     }
@@ -933,9 +1106,9 @@ impl Main {
         cx: &mut Context<Self>,
     ) -> Div {
         let title = if form.is_rename() {
-            "改名"
+            fm_core::t!(app_remote::verb_rename)
         } else {
-            "新增資料夾"
+            fm_core::t!(app_remote::verb_create)
         };
         card(title, colors)
             // Enter 只在這裡接：整個主檔名選著的時候，打字框不一定送得出 `PressEnter`。
@@ -945,13 +1118,13 @@ impl Main {
                     m.confirm_name(w, cx);
                 }
             }))
-            .child(field("名稱", &form.input))
+            .child(field(fm_core::t!(app_remote::name_label), &form.input))
             .when_some(form.error.clone(), |this, error| {
                 this.child(text(error).text_color(colors.danger))
             })
             .child(
                 buttons().child(self.cancel_button(colors, cx)).child(
-                    button("name-ok", "確定", true, colors)
+                    button("name-ok", fm_core::t!(app_remote::ok), true, colors)
                         .on_click(cx.listener(|m, _, w, cx| m.confirm_name(w, cx)))
                         .test_support(),
                 ),
@@ -960,23 +1133,31 @@ impl Main {
 
     pub(super) fn fetch_card(&self, fetch: &Fetch, colors: Palette, cx: &mut Context<Self>) -> Div {
         let what = match &fetch.items[..] {
-            [one] => format!(
-                "「{}」{}",
+            [one] => fm_core::t!(app_remote::quoted_size(
                 one.path.name().unwrap_or("/"),
                 one.size
-                    .map_or_else(String::new, |s| format!("（{}）", size_text(s)))
-            ),
-            items => format!("{} 個項目", items.len()),
+                    .map_or_else(String::new, |s| fm_core::t!(app_remote::in_parentheses(
+                        size_text(s)
+                    )))
+            )),
+            items => fm_core::t!(app_remote::items_count(items.len())),
         };
-        card("要下載嗎？", colors)
+        card(fm_core::t!(app_remote::ask_download), colors)
             .child(text(what))
-            .child(text(format!("下載到 {}", fetch.into.to_string_lossy())))
-            .child(note("下載好不會自動開啟。", colors))
+            .child(text(fm_core::t!(app_remote::download_to_folder(
+                fetch.into.to_string_lossy()
+            ))))
+            .child(note(fm_core::t!(app_remote::no_auto_open), colors))
             .child(
                 buttons().child(self.cancel_button(colors, cx)).child(
-                    button("fetch-ok", "下載", true, colors)
-                        .on_click(cx.listener(|m, _, w, cx| m.confirm_fetch(w, cx)))
-                        .test_support(),
+                    button(
+                        "fetch-ok",
+                        fm_core::t!(app_remote::verb_download),
+                        true,
+                        colors,
+                    )
+                    .on_click(cx.listener(|m, _, w, cx| m.confirm_fetch(w, cx)))
+                    .test_support(),
                 ),
             )
     }
@@ -1016,7 +1197,7 @@ impl Main {
                                 .child(
                                     text_button(
                                         ("cancel-transfer", id as usize),
-                                        "取消",
+                                        fm_core::t!(app_remote::cancel),
                                         false,
                                         colors,
                                     )
@@ -1042,7 +1223,7 @@ impl Main {
                     .then(|| p.bytes_done.min(p.bytes_total) as f32 / p.bytes_total as f32);
                 let current = p.current.rsplit(['/', '\\']).next().unwrap_or_default();
                 let status = if job.ticket.status() == JobStatus::WaitingUser {
-                    "等你回答".to_owned()
+                    fm_core::t!(app_remote::waiting_you).to_owned()
                 } else {
                     status_text(job.ticket.cancelled(), job.running(), p)
                 };
@@ -1053,14 +1234,14 @@ impl Main {
                         .flex_shrink_0()
                         .child(
                             row()
-                                .child(line(format!("{PREFIX}{}", job.title)).flex_1())
+                                .child(line(format!("{}{}", prefix(), job.title)).flex_1())
                                 .when_some(fraction, |this, fraction| {
                                     this.child(progress_bar(90., Some(fraction), colors))
                                 })
                                 .child(
                                     text_button(
                                         ("cancel-ai-transfer", id as usize),
-                                        "取消",
+                                        fm_core::t!(app_remote::cancel),
                                         false,
                                         colors,
                                     )
@@ -1094,7 +1275,7 @@ impl Main {
                 let content = if name.is_empty() {
                     item.text.clone()
                 } else {
-                    format!("{name}：{}", item.text)
+                    fm_core::t!(app_remote::name_text(&name, &item.text))
                 };
                 lines = lines.child(
                     div()
@@ -1114,21 +1295,29 @@ impl Main {
                             .child(div().flex_1().min_w_0().child(found.report.title.clone()))
                             .when(found.again.is_some(), |this| {
                                 this.child(
-                                    text_button(("resume", index), "繼續", false, colors)
-                                        .on_click(cx.listener(move |m, _, _, cx| {
-                                            m.resume_report(index, cx)
-                                        }))
-                                        .test_support(),
+                                    text_button(
+                                        ("resume", index),
+                                        fm_core::t!(app_remote::continue_button),
+                                        false,
+                                        colors,
+                                    )
+                                    .on_click(
+                                        cx.listener(move |m, _, _, cx| m.resume_report(index, cx)),
+                                    )
+                                    .test_support(),
                                 )
                             })
                             .child(
-                                text_button(("net-report-close", index), "關閉", false, colors)
-                                    .on_click(
-                                        cx.listener(move |m, _, _, cx| {
-                                            m.close_net_report(index, cx)
-                                        }),
-                                    )
-                                    .test_support(),
+                                text_button(
+                                    ("net-report-close", index),
+                                    fm_core::t!(app_remote::close),
+                                    false,
+                                    colors,
+                                )
+                                .on_click(
+                                    cx.listener(move |m, _, _, cx| m.close_net_report(index, cx)),
+                                )
+                                .test_support(),
                             ),
                     )
                     .child(lines)

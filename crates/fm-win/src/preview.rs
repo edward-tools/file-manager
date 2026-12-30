@@ -43,7 +43,7 @@ pub(crate) fn load(file: &Path, max_pixels: u32) -> Result<Preview, FmError> {
     if stat.cloud_only {
         return Err(error::new(
             ErrorKind::CloudOnly,
-            "檔案只在雲端，不為了預覽下載。",
+            fm_core::t!(win::preview::cloud_only),
         ));
     }
     let extension = file.file_name().map(meta::extension).unwrap_or_default();
@@ -70,7 +70,10 @@ pub(crate) fn load(file: &Path, max_pixels: u32) -> Result<Preview, FmError> {
 }
 
 fn unsupported() -> FmError {
-    error::new(ErrorKind::Unsupported, "這種檔案沒有預覽。")
+    error::new(
+        ErrorKind::Unsupported,
+        fm_core::t!(win::preview::unsupported),
+    )
 }
 
 fn text(file: File) -> Result<Preview, FmError> {
@@ -135,7 +138,7 @@ fn image(file: &File, max_pixels: u32) -> Result<Preview, FmError> {
         Failure::Fm(e) => e,
         Failure::Windows(e) => FmError {
             kind: ErrorKind::Unsupported,
-            message: format!("這張圖片無法解讀（0x{:08X}）。", e.code().0),
+            message: fm_core::t!(win::preview::bad_image(e.code().0)),
             code: Some(e.code().0 as u32),
         },
     })
@@ -169,7 +172,7 @@ fn decode_image(file: &File, max_side: u32) -> Result<Preview, Failure> {
         if u64::from(width) * u64::from(height) > PIXEL_LIMIT {
             return Err(Failure::Fm(error::new(
                 ErrorKind::TooLarge,
-                "圖片超過 2 億像素，不預覽。",
+                fm_core::t!(win::preview::too_many_pixels),
             )));
         }
         if width == 0 || height == 0 {

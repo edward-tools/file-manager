@@ -71,8 +71,9 @@ struct Transfer {
 }
 
 fn new_plan(total: Option<u64>, validator: bool, done: &[Range], min: u64) -> Plan {
-    // 不能分段時整份是一段，永遠不對半切。
-    let min = if validator { min } else { u64::MAX };
+    // 不能分段時整份是一段，永遠不對半切。能切的話，切到四分之一（256 KB）：大段切完之後，
+    // 剩下的小段也要有人分擔，不然最後只剩一條慢的。
+    let min = if validator { min / 4 } else { u64::MAX };
     Plan::new(total.unwrap_or(u64::MAX), done, min)
 }
 
@@ -131,8 +132,8 @@ pub(super) fn run(job: &mut Job, open: Open, stream: Stream) -> Result<(Open, En
     let file = shared.lock().file.take();
     let saved = transfer.save(file.as_ref());
     result?;
-    saved.map_err(|e| failed("寫不了進度檔", &e))?;
-    let temp = file.ok_or_else(|| Stop::Failed("暫存檔已關閉。".into()))?;
+    saved.map_err(|e| failed(fm_core::download::Note::WriteProgress, &e))?;
+    let temp = file.ok_or_else(|| Stop::Failed(fm_core::download::Note::TempClosed.code()))?;
     let ended = if stream.clean_end {
         Ended::Complete
     } else {
@@ -220,16 +221,26 @@ impl Transfer {
                 progressed,
             } => self.failed(index, message, progressed)?,
             Outcome::Fatal(message) => return Err(Stop::Failed(message)),
-            Outcome::Throttled(seconds) => self.throttled(index, seconds, job.record.done)?,
+            Outcome::Throttled(seconds) => {
+                let done = self.done_now();
+                self.throttled(index, seconds, done)?;
+            }
             Outcome::Refused { message, dropped } => {
-                self.refused(index, message, dropped, job.record.done)?;
+                let done = self.done_now();
+                self.refused(index, message, dropped, done)?;
             }
             Outcome::Changed => return Err(Stop::Changed),
-            Outcome::Disk(error) => return Err(failed("寫不進磁碟", &error)),
+            Outcome::Disk(error) => return Err(failed(fm_core::download::Note::WriteDisk, &error)),
             Outcome::Discard(message) => return Err(Stop::Discard(message)),
             Outcome::Stopped => job.check_stop()?,
         }
         Ok(())
+    }
+
+    /// 到現在收了多少。`job.record.done` 一輪才更新一次：同一輪裡剛好有別段收完時會是舊的，
+    /// 會把「伺服器限制連線數」看成「整個拒絕」。
+    fn done_now(&self) -> u64 {
+        self.context.shared.lock().plan.done_bytes()
     }
 
     fn failed(&mut self, index: usize, message: String, progressed: bool) -> Result<(), Stop> {
@@ -238,7 +249,13 @@ impl Transfer {
         let progressed = progressed && self.context.validator.is_some();
         let count = self.context.shared.lock().plan.failed(index, progressed);
         if count > TRIES {
-            return Err(Stop::Failed(format!("重試 {TRIES} 次仍然失敗：{message}")));
+            return Err(Stop::Failed(
+                fm_core::download::Note::Retried {
+                    times: TRIES,
+                    message,
+                }
+                .code(),
+            ));
         }
         self.retry_later(index, count);
         Ok(())
@@ -255,9 +272,13 @@ impl Transfer {
         let progressed = progressed && self.context.validator.is_some();
         let count = self.context.shared.lock().plan.offline(index, progressed);
         if count > OFFLINE_TRIES {
-            return Err(Stop::Failed(format!(
-                "重試 {OFFLINE_TRIES} 次仍然失敗：{message}"
-            )));
+            return Err(Stop::Failed(
+                fm_core::download::Note::Retried {
+                    times: OFFLINE_TRIES,
+                    message,
+                }
+                .code(),
+            ));
         }
         self.offline = true;
         self.attempt = count;
@@ -268,9 +289,9 @@ impl Transfer {
     fn throttled(&mut self, index: usize, seconds: u64, done: u64) -> Result<(), Stop> {
         self.context.shared.lock().plan.release(index);
         if seconds > LONGEST_WAIT {
-            return Err(Stop::Failed(format!(
-                "伺服器要求 {seconds} 秒後再試，請晚點按「繼續」。"
-            )));
+            return Err(Stop::Failed(
+                fm_core::download::Note::RetryLater { seconds }.code(),
+            ));
         }
         let now = Instant::now();
         // 中間有實質進展就重新計次。
@@ -284,7 +305,7 @@ impl Transfer {
             self.throttles += 1;
         }
         if self.throttles > MOST_THROTTLES {
-            return Err(Stop::Failed("伺服器一直要求放慢，先停下來。".into()));
+            return Err(Stop::Failed(fm_core::download::Note::KeptSlowing.code()));
         }
         let base = self.context.env.tuning.retry_base;
         let wait = Duration::from_secs(seconds).max(base);
@@ -374,9 +395,11 @@ impl Transfer {
             let file = sink.file.as_ref().map(std::fs::File::try_clone);
             (sink.plan.done(), file)
         };
-        let file = file.transpose().map_err(|e| failed("開不了暫存檔", &e))?;
+        let file = file
+            .transpose()
+            .map_err(|e| failed(fm_core::download::Note::OpenTemp, &e))?;
         self.store(file.as_ref(), done)
-            .map_err(|e| failed("寫不了進度檔", &e))
+            .map_err(|e| failed(fm_core::download::Note::WriteProgress, &e))
     }
 
     fn save(&mut self, file: Option<&std::fs::File>) -> io::Result<()> {

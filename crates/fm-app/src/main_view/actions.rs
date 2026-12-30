@@ -19,7 +19,9 @@ const SHORTCUT_SLOW: Duration = Duration::from_millis(500);
 /// 最久等多久。
 const SHORTCUT_LIMIT: Duration = Duration::from_secs(10);
 
-const NO_REPLY: &str = "超過時間沒有回應";
+fn no_reply() -> &'static str {
+    fm_core::t!(app_list::actions::no_reply)
+}
 
 /// 狀態列放不下時截名稱或路徑的中間，後面的原因才看得到。
 pub(crate) fn short(text: &str) -> String {
@@ -36,7 +38,11 @@ pub(crate) fn short(text: &str) -> String {
 
 fn cannot_open(link: &Path, reason: &str) -> SharedString {
     let name = link.file_name().unwrap_or(link.as_os_str());
-    format!("開不了「{}」：{reason}", short(&name.to_string_lossy())).into()
+    fm_core::t!(app_list::actions::cannot_open(
+        &short(&name.to_string_lossy()),
+        reason
+    ))
+    .into()
 }
 
 /// 捷徑指到哪一種東西。
@@ -61,7 +67,7 @@ async fn shortcut_reply<T>(
     if let Ok(answer) = receiver.recv().with_timeout(SHORTCUT_SLOW, &executor).await {
         return answer.ok();
     }
-    let waiting = SharedString::from(format!("等待回應：{}", short(place)));
+    let waiting = SharedString::from(fm_core::t!(app_list::actions::waiting(&short(place))));
     // 切走了、或狀態列上已經有別的話，就不蓋掉。
     let _ = this.update(cx, |main, cx| {
         if main.here() == here && main.notice.is_none() {
@@ -378,9 +384,9 @@ impl Main {
     /// Ctrl+N：在目前的資料夾開新視窗。
     pub fn new_window_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let folder = match &self.ws.pane().location {
-            Location::ThisPc => PathBuf::from("本機"),
+            Location::ThisPc => PathBuf::from(path::this_pc()),
             Location::Folder(path) if !site::is_key(path) => path.clone(),
-            _ => return self.say("遠端連線的資料夾不能開在新視窗。", cx),
+            _ => return self.say(fm_core::t!(app_list::actions::no_remote_window), cx),
         };
         let at = window.bounds().origin;
         self.open_window(&folder, (at.x.into(), at.y.into()), cx);
@@ -390,10 +396,10 @@ impl Main {
     pub fn properties_here(&mut self, cx: &mut Context<Self>) {
         let id = self.active_id();
         if self.remote_pane(id).is_some() {
-            return self.say("遠端的項目沒有「內容」。", cx);
+            return self.say(fm_core::t!(app_list::actions::no_remote_properties), cx);
         }
         if self.in_bin(id) {
-            return self.say(super::recycle::NOT_IN_BIN, cx);
+            return self.say(super::recycle::not_in_bin(), cx);
         }
         let mut items = self.ws.pane().listing.selected_paths();
         items.retain(|p| !site::is_key(p));
@@ -726,7 +732,7 @@ impl Main {
             return;
         };
         if self.active_in_bin() {
-            return self.say(super::recycle::NOT_IN_BIN, cx);
+            return self.say(super::recycle::not_in_bin(), cx);
         }
         if let Some(location) = self.recent_remote(&entry.location) {
             return self.go(location, window, cx);
@@ -789,12 +795,12 @@ impl Main {
                         Some(Ok(Some((found, true)))) => Shortcut::Folder(found, None),
                         Some(Ok(_)) => Shortcut::Other,
                         Some(Err(error)) => Shortcut::Unanswered(error_text(&error)),
-                        None => Shortcut::Unanswered(NO_REPLY.into()),
+                        None => Shortcut::Unanswered(no_reply().into()),
                     }
                 }
                 Some(Ok(_)) => Shortcut::Other,
                 Some(Err(error)) => Shortcut::Unanswered(error_text(&error)),
-                None => Shortcut::Unanswered(NO_REPLY.into()),
+                None => Shortcut::Unanswered(no_reply().into()),
             };
             let _ = cx.update_window(window, |_, window, cx| {
                 this.update(cx, |main, cx| match found {
@@ -866,7 +872,7 @@ impl Main {
                         other => {
                             let reason = match other {
                                 Some(Err(error)) => error_text(&error),
-                                _ => NO_REPLY.into(),
+                                _ => no_reply().into(),
                             };
                             main.notice = Some(cannot_open(&link, &reason));
                             cx.notify();
@@ -895,7 +901,8 @@ impl Main {
                     main.drop_result(&file, cx);
                     return;
                 }
-                main.notice = Some(format!("開啟失敗：{}", error_text(&error)).into());
+                main.notice =
+                    Some(fm_core::t!(app_list::actions::open_failed(&error_text(&error))).into());
                 cx.notify();
             });
         })
@@ -993,7 +1000,7 @@ impl Main {
         // 剪貼簿換成文字了，剪下的東西不會再貼得出來。
         self.files.cut = None;
         self.net.clip = None;
-        self.notice = Some(format!("已複製 {} 個路徑", paths.len()).into());
+        self.notice = Some(fm_core::t!(app_list::actions::copied_paths(paths.len())).into());
         cx.write_to_clipboard(ClipboardItem::new_string(paths.join("\r\n")));
         cx.notify();
     }

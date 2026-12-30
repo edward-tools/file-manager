@@ -29,7 +29,7 @@ pub fn find(roots: &[PathBuf], tick: &mut Tick) -> Result<DupReport, ToolError> 
 
     // 同大小裡的硬連結只留一個。
     let total: u64 = by_size.values().map(|g| g.len() as u64).sum();
-    meter.phase("比對開頭與結尾", total, 0)?;
+    meter.phase(fm_core::t!(tools::matching_ends), total, 0)?;
     let mut by_edge: HashMap<(u64, Hash), Vec<DupFile>> = HashMap::new();
     for (size, mut group) in by_size {
         group.sort_by(|a, b| a.path.cmp(&b.path));
@@ -57,7 +57,7 @@ pub fn find(roots: &[PathBuf], tick: &mut Tick) -> Result<DupReport, ToolError> 
     let (count, bytes) = by_edge.iter().fold((0, 0), |(n, b), ((size, _), g)| {
         (n + g.len() as u64, b + size * g.len() as u64)
     });
-    meter.phase("比對完整內容", count, bytes)?;
+    meter.phase(fm_core::t!(tools::matching_full), count, bytes)?;
     let mut by_content: HashMap<(u64, Hash), Vec<DupFile>> = HashMap::new();
     for ((size, edge), group) in by_edge {
         for file in group {
@@ -103,7 +103,7 @@ fn collect(
     report: &mut DupReport,
     meter: &mut Meter,
 ) -> Result<Vec<DupFile>, ToolError> {
-    meter.phase("尋找檔案", 0, 0)?;
+    meter.phase(fm_core::t!(tools::finding), 0, 0)?;
     let mut files = Vec::new();
     // 選了資料夾又選了它裡面的東西時不重複算。
     let mut seen: HashSet<String> = HashSet::new();
@@ -127,7 +127,7 @@ fn collect(
             why: why.into(),
         };
         if util::is_link(&meta) {
-            report.skipped.push(skip("是捷徑連結，沒有跟進去"));
+            report.skipped.push(skip(fm_core::t!(tools::link_skipped)));
         } else if meta.is_dir() {
             match util::entries(&path) {
                 Ok(entries) => {
@@ -145,7 +145,7 @@ fn collect(
                 Err(e) => report.skipped.push(skip(&util::why(&e))),
             }
         } else if util::cloud_only(&meta) {
-            report.skipped.push(skip("只在雲端，沒有下載來比"));
+            report.skipped.push(skip(fm_core::t!(tools::cloud_only)));
         } else {
             meter.progress.done += 1;
             files.push(DupFile {

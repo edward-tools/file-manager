@@ -1,0 +1,259 @@
+# File Manager FM 1.4.3: notes for IT
+
+For your IT and security team. Only verified facts are stated; what is still open is listed at the end. There is one edition, offered as an installer and as a portable ZIP.
+
+## 1. What it is
+
+A replacement for Windows File Explorer for Windows 10 and 11 (x64), written in Rust, as an installer (MSI) or portable version. The interface comes in Traditional Chinese and English. In Windows' list of installed apps it appears as `檔案總管 FM` in both languages. Four executables:
+
+| File | What it does | When it runs |
+|---|---|---|
+| `fm.exe` | Window and local file operations | While the user has the program open |
+| `fm-dl.exe` | Download engine | Started by `fm.exe` when downloads are used |
+| `fm-net.exe` | Remote connection engine (SFTP, FTPS, FTP) | Started by `fm.exe` when remote connections are used |
+| `fm-ai.exe` | Lets the user's own AI tools view and process files (command line and MCP) | Started by the AI tool; "AI access" must first be switched on in the program (off by default) |
+
+Also included: documents for the user (`docs\`: `使用說明.html` in Chinese, `user-guide.html` in English, `THIRD-PARTY-LICENSES.html`) and notes for AI tools (`agent\`, English versions in `agent\en\`). This note is on the release page as `IT-notes-en.md` (also in `docs\` of the portable version).
+
+`fm.exe` sometimes starts another copy of itself for work that is prone to crashing or hanging, so Task Manager may show more than one `fm.exe`:
+
+| Argument | What it does | When it ends |
+|---|---|---|
+| `--archive-worker` | Lists, extracts and creates archives. Archives are untrusted data, so this is separate from the window | One per operation, ends when done (short-lived processes in logs). If the main program is gone or a cancel doesn't stop it, it is killed after at most 20 more seconds |
+| `--preview-worker` | Previews PDF, Office and web files, kept separate for the same reason | One per preview, ends after drawing; ended with its children on switching files, closing the preview or after 10 seconds (many short-lived processes in logs) |
+| `--shell-menu-worker` | Right-click "Show more options": loads **other programs'** published context menu extensions | After 60 seconds idle; after running an item it stays at least 30 more seconds and until that program's window closes |
+| `--new-window` | The user chose "open in new window" or pressed `Ctrl+N` | When the user closes the window |
+
+### About `--preview-worker`
+
+- PDF and Office files are parsed by Rust libraries in the program. Office isn't started, macros aren't run, and Office need not be installed.
+- Web pages (html) are drawn to an image by the built-in Windows WebView2 in a hidden window, so `msedgewebview2.exe` will be started. Scripts are disabled; resources are limited to pictures, styles and fonts in the same folder and below (no parent folders, no links, no online-only files); browser arguments point the proxy at a dead local address and make host names fail to resolve, so there is no network access. Without WebView2 the source is shown.
+- It runs in a Job Object with a memory limit for the whole job.
+
+### About `--shell-menu-worker`
+
+- Started only when the user points at "Show more options", not on an ordinary right-click.
+- Items come from the public Windows Shell interfaces (`IContextMenu`, `IExplorerCommand`), the same ones Windows File Explorer uses.
+- DLLs of installed programs (archivers, cloud drives, antivirus and so on) are loaded into this process, so endpoint protection may see unfamiliar module loads.
+- The program itself injects into no process, writes no registry and makes no network connection. What the loaded extensions and the programs they start do is up to that software.
+- It runs in a Job Object and ends with the main program.
+
+## 2. Where it installs, installing and removing
+
+- Installs for the current user, **no administrator rights**: `%LOCALAPPDATA%\Programs\FileManagerFm\`. One Start menu and one desktop shortcut.
+- No custom actions, no services, no auto-start. The package writes only three install markers (`Installed`, `AgentInstalled`, `DocsInstalled`) and the interface language `Language` (`zh` or `en`) under `HKCU\Software\FileManagerFm`, removed on uninstall, apart from Windows Installer's own records.
+- Because it lives in the user's folder, the user can change these files. Deployment tools must run the installation **as the user**.
+
+| Task | Command (in the user's own session) |
+|---|---|
+| Silent install or upgrade | `msiexec /i file-manager-fm-<version>-x64.msi /qn` |
+| Silent removal | `msiexec /x file-manager-fm-<version>-x64.msi /qn` |
+| Extract to look inside | `msiexec /a file-manager-fm-<version>-x64.msi TARGETDIR=C:\temp /qn` |
+
+**Interface language**: add the property `FMLANG` to a silent install, for example `msiexec /i file-manager-fm-<version>-x64.msi /qn FMLANG=en` (`en` English, `zh` Traditional Chinese). Without it, an earlier choice is kept; with none, the Windows display language decides (any Chinese gives Traditional Chinese, otherwise English). An interactive first install asks on its first screen. Users can change it later under Help > Language in the program.
+
+- Upgrade by installing the new version over the old; downgrades are blocked.
+- Since 1.3.0 you can upgrade while the program is open: old executables are moved aside before the new ones are copied, open programs aren't closed and there is no automatic restart (`MSIRESTARTMANAGERCONTROL=DisableShutdown`, `REBOOT=ReallySuppress`). The new version is in place when setup finishes; users get it after closing all old windows, which may until then ask them to reopen the program.
+- Settings are kept when upgrading from 1.1.1 to 1.2.0. If settings were saved in 1.2.0 with the Compact view, going back to 1.1.1 can't read them: defaults are used and the original file is renamed (`settings.broken-….json`).
+- Removal deletes only installed files and shortcuts; `%LOCALAPPDATA%\FileManagerFm\` (settings, operation log, file name list, Recent) and remembered passwords in Credential Manager stay.
+- A package released before 1.1.0 installed to `C:\Program Files\FileManagerFm\` with a different upgrade code; **this version doesn't remove it**, so remove it first.
+
+## 3. What it connects to
+
+| Program | Connections |
+|---|---|
+| `fm.exe` (including the three workers and the preview WebView2) | Makes no internet connections of its own; previews use no network. `\\server\share` paths that the user types, pins, autocompletes or searches with subfolders use Windows' SMB |
+| `fm-dl.exe` | Only the download URLs the user pastes (http/https, including redirects), using Windows WinHTTP and the Windows proxy settings. If a proxy answers 407 asking for Negotiate/NTLM, the current Windows identity answers **the proxy** (`WinHttpSetCredentials`, proxy target only; nothing is sent for a site's 401). Proxies needing a separate password aren't supported |
+| `fm-net.exe` | Only hosts the user sets up under remote connections. With type "Automatic" and no port it tries 22, 21 and 990 on that host, sending no user name, password or key. FTP/FTPS use passive mode, plus the data port the server names. It listens on no port |
+| `fm-ai.exe` | No network; talks to `fm.exe` over a local named pipe. File names it returns to the AI tool (and differing text when comparing) and remote connection settings (name, type, host, port, user name, sign-in method, start folder, whether connected; no passwords or keys) are usually sent on by that AI tool to its model service |
+
+No automatic updates and no usage data sent back. FTPS certificates are checked by Windows (`crypt32`); for a certificate Windows doesn't trust but the user accepted after seeing the fingerprint, that exact certificate is compared afterwards. Whether other programs' context menu items use the network depends on those programs.
+
+## 4. Other things it does
+
+| Behavior | Notes |
+|---|---|
+| Reads folders, files, icons, thumbnails | Only what the user browses to, with the user's rights. Programs (exe) and shortcuts show their own icons |
+| Copy, move, rename, recycle | Only when the user does it (or, with "AI access" on, the categories below). Local deletion always goes to the Recycle Bin; local files are deleted permanently only when the user chooses "Delete permanently" or "Empty Recycle Bin" on the program's Recycle Bin page (or presses Delete or Shift+Delete there), or right-clicks Recycle Bin in the navigation pane and empties it (always asks first). Deletion on a remote server can't be undone and is confirmed first |
+| Recycle Bin | When the user opens it, reads the **current user's** `$Recycle.Bin\<SID>` records on each local fixed, removable and RAM disk. Restore renames an item back; permanent deletion applies only to selected items. Emptying first rereads the bin, shows that count and size, and deletes only what was read, including items hidden by a filter; unreadable drives are excluded and named. Both need confirmation. `fm-ai.exe` gets neither the contents nor these actions |
+| Navigation pane folder tree | Lists the next level (folders only) when the user expands a disk, pin or network location, and watches it while expanded |
+| Scans file names on local disks | **Starts only at the first "This PC" search, or the first file name search by an AI tool (with "AI access" on)**: reads names, sizes and dates (not contents) on all local fixed disks (NTFS, ReFS), watching for changes before scanning and after. This is the behavior detection rules are most likely to notice |
+| Previews | With the preview pane open, reads the selected file (picture, text, PDF, Office, web). Online-only files aren't downloaded for preview |
+| Direct upload to the final name | When the server refuses rename or delete (detected for SFTP, remembered for FTP, or checked by the user), writes the destination directly without a temporary file; replacing overwrites the original, stated in the window beforehand |
+| Drag and drop with other programs | Standard Windows OLE drag and drop. Out: only items from local and network folders and search results, as file paths; copy is suggested, move (with Shift, if the target accepts) is performed by the target (search results and Recent offer copy only). In or paste: file lists, and content that isn't a file yet such as mail attachments; the latter (and sources in temporary folders) are first written to `%TEMP%\.fm-extract-…` and then copied normally. When dragging with Shift from a temporary folder, originals are recycled (never permanently deleted) after the copy is verified; those that can't be are left and reported. There is no switch to turn drag and drop off. Not yet tested with mouse dragging into mail programs or browsers |
+| Subfolder search, path autocomplete | Lists directories (name, attributes, size, date) when used; reads no contents; doesn't follow junctions or symlinks; builds no index. Local and `\\server\share` only |
+| "Recent" list | **On by default**: the last 50 files opened and 50 folders visited (including network and remote paths), in `recent.dat`, encrypted with the current user's DPAPI (in theory readable by other programs run as that user). `fm-ai.exe` doesn't return it. The user can stop recording or clear it (with confirmation); no company-wide setting |
+| Per-folder view settings | Only folders whose view, sorting or grouping the user changed: path and values in `settings.json` (up to 500, **not encrypted**). Unaffected by Recent |
+| Map network drive | The `+` in the navigation pane opens Windows' own dialog (`WNetConnectionDialog`); the program doesn't see or keep the credentials |
+| Disconnect network drive | When the user chooses it (`WNetCancelConnection2`) |
+| Eject USB devices and memory cards | When the user chooses "Eject", without administrator rights. Ordinary USB devices are removed through Windows (`CM_Request_Device_EjectW`); a card in a reader is locked, dismounted and ejected (`\\.\X:`, `FSCTL_LOCK_VOLUME`, `FSCTL_DISMOUNT_VOLUME`, `IOCTL_STORAGE_EJECT_MEDIA`). The device behind a drive letter is queried to decide (`SetupDi…`, `IOCTL_STORAGE_QUERY_PROPERTY`, `IOCTL_STORAGE_GET_DEVICE_NUMBER`). Not fully tested with physical devices |
+| Reads shortcut targets | When the user opens a `.lnk`, via `IShellLink`; asks Windows to find a moved target (`Resolve`, no UI, shortcut not rewritten), waiting a few seconds at most. A shortcut to `\\server` connects to that server |
+| "New" menu document types | Reads the registry (`ShellNew`) when the menu is first opened; templates only from local paths, up to 64 MB |
+| Opens files | Through Windows' default program (`ShellExecuteEx`) |
+| Opens a terminal | "Open in Terminal" starts Windows Terminal, or Windows PowerShell |
+| Run as administrator | Only when the user chooses it, with the UAC prompt; `.bat` and `.cmd` via `cmd.exe`. The program itself doesn't elevate (`asInvoker`) |
+| Mounts ISO | Windows' built-in virtual disc, read-only |
+| Extract and compress | Done by the program. RAR compression calls the user's installed WinRAR (no option without it) |
+| Wallpaper, shortcuts, Send to | When the user chooses them; wallpaper changes the current user's desktop |
+| Duplicates, compare, images, encodings, split/join | Only on files the user selects; new files are produced, originals unchanged |
+| Git status | Reads `.git` only; runs no git or hooks |
+| Clipboard | When the user copies, cuts or pastes; pasting mail attachment content writes it out as above |
+| Remembers passwords | Only for remote connections with "Remember password", in Windows Credential Manager (`FileManagerFm:net:…`). Archive passwords aren't saved |
+| Marks downloads | Adds the `Zone.Identifier` stream (host name only). On drives without streams (FAT32, exFAT) the download completes without it and says so. Files from remote connections aren't marked |
+| Reads SSH files and ssh-agent | `fm-net.exe` reads `%USERPROFILE%\.ssh\known_hosts` read-only (only to say a host key has been seen); reads a key file the user selects; for "ssh-agent" sign-in connects to `\\.\pipe\openssh-ssh-agent` |
+| Lists processes | Only when `fm-ai.exe` can't reach the pipe: it looks once for the same user's `fm.exe`, to tell "not open" from "AI access off". Reads names and owners only |
+| Reads the registry | Read only: Windows version, Recycle Bin settings, WinRAR location, packaged apps' context menu items, "New" document types |
+| Foreground window | The UI library sends one simulated Alt press with `SendInput` when bringing its window forward; other programs' menu items use `AllowSetForegroundWindow`/`SetForegroundWindow` so their windows can appear |
+| AI access | Off by default. When on, for local files an AI tool can view, extract, compress, convert, split/join and mount ISOs in folders the user allows; it can't delete, move, rename or run. For remote servers it can add connections and, with the user's saved connections, list, download and upload new files (done directly, visible in the task bar, cancelable); rename, delete, move and overwrite prompt every time. Passwords don't pass through the AI, and key file paths and host fingerprints aren't given to it. "Allowed folders" apply to local paths only: the saved connection list (name, host, port, user) is visible regardless. The user can turn off four categories (below, all on by default) and set "AI can use it" and "AI can only use this folder" per connection; disallowed connections aren't listed. These are user settings with no company-wide lock. AI can't see the Recycle Bin page or permanently delete local files. The next three rows are new in 1.4.3 |
+| Connections added by AI | A connection added with `remote_add` prompts before its first use (before connecting), showing host, port, user and type; it connects only on "Allow". Connections the user added, and existing ones, are unaffected |
+| Places AI can't write to | Whether or not inside an allowed folder, AI can't write to: the Startup folders of the current user and all users, the settings folder actually in use, `%LOCALAPPDATA%\Programs\` and the program's own folder (checked after resolving shortcuts, junctions and short names; archive entries one by one). Reading and the user's own actions are unaffected |
+| Accident protection on AI prompts | Clicks and keys in the first 0.8 seconds don't count (counted only while the window is in front); 1 second between prompts |
+
+**Tools behind the four "AI access" switches**
+
+| Switch | Tools |
+|---|---|
+| View local files | `state`, `list`, `search`, `open`, `archive_list`, `hash`, `compare`, `duplicates`, `git_status`, `who_locks` |
+| Create local files | `extract`, `compress`, `image`, `encode`, `split`, `join`, `mount`, `unmount` |
+| Download from remote | `remote_list`, `remote_download`, `remote_sites` |
+| Upload and change remote | `remote_upload`, `remote_rename`, `remote_delete`, `remote_move`, `remote_add`, `remote_sites` |
+
+`remote_sites` works if either remote switch is on. `job` follows the category of the tool that started the job; turning it off stops unfinished jobs and withholds their results.
+
+System DLLs imported by the executables are loaded only from `System32` (`DependentLoadFlags=0x800`), so a DLL of the same name placed beside the program isn't loaded.
+
+The program doesn't inject into other programs, install keyboard hooks, load drivers, read disk sectors directly, use packers or obfuscation, or change file associations.
+
+**Child processes**
+
+| Started by | Starts | When |
+|---|---|---|
+| `fm.exe` | `fm-dl.exe`, `fm-net.exe` (same folder, via standard input and output) | Downloads or remote connections are used |
+| `fm.exe` | `fm.exe` (the four arguments in section 1) | As listed there |
+| `fm.exe --preview-worker` | Windows WebView2 (`msedgewebview2.exe`) | Web page preview |
+| `fm.exe` | Windows Terminal `wt.exe`, or `powershell.exe -NoExit` | "Open in Terminal" |
+| `fm.exe` | Files and programs the user opens (`ShellExecuteEx`, including "Run as administrator") | User action |
+| `fm.exe --archive-worker` | `Rar.exe` on the user's PC | Compressing to RAR |
+| `fm.exe --shell-menu-worker` | Whatever another program's extension starts | User runs that item |
+
+`fm-dl.exe`, `fm-net.exe` and `fm-ai.exe` start no programs.
+
+**Named pipes and mutexes**
+
+| Name | Who | Purpose |
+|---|---|---|
+| `\\.\pipe\FileManager.AI.<user SID>` | opened by `fm.exe`, used by `fm-ai.exe` | Only while "AI access" is on; current user only, no remote clients; `fm-ai.exe` checks the server process owner |
+| `Global\FileManager.AI.<user SID>` (mutex) | `fm.exe` | Tells whether another window is already serving |
+| `Local\FM.Iso.…` (mutex) | `fm.exe` | Stops two windows mounting or ejecting one ISO at once |
+| `Local\fm-preview-web-0` to `7` (mutex) | `fm.exe` | Keeps windows' `webview2\<number>\` preview folders apart |
+| `\\.\pipe\openssh-ssh-agent` | used by `fm-net.exe` | Only for ssh-agent sign-in |
+
+`fm-dl.exe` and `fm-net.exe` talk to `fm.exe` over standard input and output, without pipes.
+
+**Where it writes**
+
+Its own data is in `%LOCALAPPDATA%\FileManagerFm\`:
+
+| File or folder | Contents |
+|---|---|
+| `settings.json`, `sites.json`, `settings.lock`, `sites.lock` | Settings (window position, per-folder views and paths) and remote connection list (brief `*.tmp` while saving; unreadable old files kept as `*.broken-….json`) |
+| `recent.dat`, `recent.lock` (brief `recent.dat.<n>.tmp`) | "Recent" list, DPAPI encrypted; "Clear" deletes `recent.dat` |
+| `journal\` | Operation log (used to clean up unfinished temporary items) |
+| `net\journal\` | Operation log when `fm-net.exe` recycles old files |
+| `net-resume.json`, `net-resume.lock`, `net-resume.<n>.new` | Resume records for remote transfers |
+| `net-busy\` | Small markers holding destinations during transfers, removed on close |
+| `index\` (`names.fmi`, `names.tmp`, `writer.lock`) | File name list for PC search |
+| `downloads.json`, `downloads.json.tmp`, `downloads.lock`, `downloads.bad<N>.json` | Download list (including URLs of unfinished downloads) |
+| `webview2\<number>\` | Temporary WebView2 data for web previews, removed after use or at next start |
+
+"Help > What's new" writes `fm-whats-new.html` in `%TEMP%` so the browser can open that section of the guide. Mail attachments dragged or pasted in use `.fm-extract-…` folders under `%TEMP%`, removed when done; those for remote uploads and after crashes are cleaned at the next start.
+
+Temporary items that may appear in the user's folders during work (removed or renamed when done; may remain after interruptions):
+
+| Name | Feature |
+|---|---|
+| `.fm-extract-…` folder (with `.fm-part-…` inside) | Extract |
+| `.fm-compress-….tmp` | Compress |
+| `.fm-….tmp` | Images, encodings, split/join |
+| `name.fmdl`, `name.fmdl.json` | Downloads |
+| `name.<code>.fmpart` (local and server), `name.fmold<N>` (server, while replacing) | Remote transfers |
+
+All other writes are results the user (or an AI tool with "AI access") asked for. `fm-ai.exe` writes no files itself.
+
+**Archive formats**
+
+| Action | Formats |
+|---|---|
+| View and extract | ZIP, 7z, RAR, TAR, TAR.GZ (TGZ), TAR.BZ2, TAR.XZ, TAR.ZST, GZ, BZ2, XZ, ZST, ISO (UDF 2.50 and similar can't be extracted; mount instead) |
+| Create | ZIP, 7z, TAR.GZ; RAR needs WinRAR |
+
+**Functions you'll see in the import tables** (those endpoint protection often watches; the executables' import tables are complete):
+
+| Function | Why |
+|---|---|
+| `RegCreateKeyEx`, `RegSetValueEx` (`fm.exe`) | Brought in by the UI library's system notification feature, which the program doesn't use |
+| `RegGetValue`, `RegOpenKeyEx`, `RegEnumKeyEx` | Reads only, see "Reads the registry" (in `fm-net.exe`, Recycle Bin settings) |
+| `CreateProcess` (`fm.exe`) | Starts `fm-dl.exe`, `fm-net.exe`, its workers, the terminal |
+| `CreateProcess`, `CreateJobObject` (`fm-net.exe`) | Come with file code shared with `fm.exe`; `fm-net.exe` starts no programs |
+| `ShellExecute` (`fm.exe`) | Open with default program, run as administrator |
+| `CreateJobObject`, `AssignProcessToJobObject`, `TerminateJobObject`, `TerminateProcess` | Managing its own workers (memory limit, end with parent); `TerminateProcess` also comes from the runtime |
+| `CreateToolhelp32Snapshot`, `Process32First`, `Process32Next` (`fm-ai.exe`) | See "Lists processes" |
+| `GetNamedPipeServerProcessId`, `WaitNamedPipe`, `ConnectNamedPipe` | Local AI access pipe |
+| `CreateMutex` | The mutexes above, and the runtime |
+| `RmStartSession`, `RmGetList` (`fm.exe`) | "What's using this file" (Restart Manager, query only) |
+| `DeviceIoControl` | Lock and dismount before ejecting ISO or cards, read disk information; `fm-dl.exe` makes multi-connection temporary files sparse (`FSCTL_SET_SPARSE`) |
+| `CM_Request_Device_EjectW`, `CM_Get_Parent`, `SetupDi…` (`fm.exe`) | Eject USB devices |
+| `GetFileInformationByHandleEx` (`fm-dl.exe`) | Actual disk space of temporary files |
+| `ReadDirectoryChangesW`, `SHChangeNotifyRegister` | Watch folder changes and drive insertion |
+| `SetFileInformationByHandle` | Rename files whose identity was checked, delete its own temporary files |
+| `SendInput`, `GetKeyState`, `GetKeyboardState`, `SetForegroundWindow`, `AllowSetForegroundWindow` | Keyboard input and window switching. No `SetWindowsHookEx` or `GetAsyncKeyState` |
+| `GetClipboardData`, `SetClipboardData` | Copy, cut, paste |
+| `LoadLibrary`, `GetProcAddress`, `IsDebuggerPresent` | Ordinary use by UI and runtime libraries |
+| `WinHttp…` (`fm-dl.exe`) | Downloads, including `WinHttpQueryAuthSchemes`, `WinHttpSetCredentials` for proxy authentication |
+| `MultiByteToWideChar` (`fm-dl.exe`) | Decodes non-UTF-8 file names from servers |
+| `Cert…` (`fm-net.exe`) | FTPS certificate checks |
+| `connect`, `bind`, `listen`, `accept`, `getaddrinfo` (`fm-net.exe`) | From the networking library; the program only makes outgoing connections |
+| `CredRead`, `CredWrite`, `CredDelete` | `fm-net.exe` for remembered passwords; in `fm.exe` from the UI library |
+| `NetShareEnum`, `WNet…` | Lists the user's network drives and shares, checks whether a path is on the network; `WNetConnectionDialog` |
+| `RegisterDragDrop`, `RevokeDragDrop`, `SHDoDragDrop`, `SHCreateDataObject`, `OleGetClipboard`, `StgCreateDocfile` (`fm.exe`) | Drag and drop, pasting mail attachments |
+| `CryptProtectData`, `CryptUnprotectData` (`fm.exe`) | Only for its own `recent.dat`; reads no other program's data |
+| `CreateNamedPipe`, `OpenProcess`, `OpenProcessToken` | AI access pipe and checking the other side's identity (`fm-ai.exe` also uses `OpenProcess`) |
+| `AttachVirtualDisk`, `DetachVirtualDisk` | Mount and eject ISO |
+
+## 5. Verifying hashes
+
+Each release comes with `SHA256SUMS.txt`: SHA-256 of the installer and the portable ZIP. The files are currently **not signed**, so Windows may show "Unknown publisher". Check what you receive:
+
+`Get-FileHash -LiteralPath .\file-manager-fm-1.4.3-x64.msi | Format-List`
+
+The reference is `SHA256SUMS.txt` on the GitHub release page.
+
+Since 1.4.2 the installer and portable version on the GitHub release page are built by GitHub's machines from the public source and carry a build provenance attestation. With GitHub CLI installed and signed in (the four executables can be checked the same way):
+
+`gh attestation verify .\file-manager-fm-1.4.3-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.4.3 --deny-self-hosted-runners`
+
+It proves where the file came from. It isn't a digital signature and doesn't show the program is free of problems.
+
+Hashes change with every version; the list is with each release on the Releases page.
+
+Source code and dependency versions are locked and available to IT. Third-party packages use permissive licenses (MIT, Apache-2.0, BSD, Zlib and the like), plus one small unmodified MPL-2.0 package, `option-ext`; there is no GPL or AGPL. The character frequency table used to guess file name encodings in old archives is documented in `crates\fm-archive\src\data\NOTICE.md` (jieba: MIT; OpenCC: Apache-2.0).
+
+## 6. If antivirus or endpoint protection blocks it
+
+1. Stop using it and report the version, hash, detection name and time. Don't rename, move or rewrite it to get around the block.
+2. To allow it during a **trial**: test group only, this version's hashes only. Don't allow a whole folder or turn detection off.
+3. **Once stable**: sign with the company's code signing certificate and allow by certificate.
+
+We can't promise there will be no false positives.
+
+## 7. What to check on a test PC (one week)
+
+- Ordinary browsing, copying, renaming, undo.
+- The first "This PC" search: does protection software react?
+- Right-click "Show more options": does protection software react?
+- Extract, compress and mount an ISO once each.
+- Open the company's usual network drives; no hang when the network drops.
+- Drag or paste an attachment from mail into a folder and drag a file into mail; watch protection and data loss prevention.
+- Use downloads, remote connections and AI access once each (block what the company doesn't allow with firewall or policy; the program has no company-level switch).
+- Display and input methods over Remote Desktop.
+- Pass: no detections in a week.

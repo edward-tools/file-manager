@@ -23,8 +23,12 @@ use super::files::Dialog;
 use super::net_work::{NetClip, NetReport, Transfer};
 
 /// 遠端分頁沒有提供時用的字。
-pub const NOT_HERE: &str = "遠端資料夾不支援這個功能。";
-const NO_SERVICE: &str = "這個版本沒有遠端連線。";
+pub fn not_here() -> &'static str {
+    fm_core::t!(shared::not_here)
+}
+fn no_service() -> &'static str {
+    fm_core::t!(app_remote::no_service)
+}
 /// 超過這麼久沒回應就顯示「等待回應」。
 const SLOW_AFTER: Duration = Duration::from_secs(1);
 
@@ -131,8 +135,10 @@ impl Main {
     }
 
     pub(crate) fn site_name(&self, id: &str) -> String {
-        self.site(id)
-            .map_or_else(|| "已刪除的連線".to_owned(), |s| s.name.clone())
+        self.site(id).map_or_else(
+            || fm_core::t!(app_remote::deleted_site).to_owned(),
+            |s| s.name.clone(),
+        )
     }
 
     /// 這一欄是遠端資料夾時回傳連線編號。
@@ -215,7 +221,7 @@ impl Main {
         match self.store.as_ref().map(|store| store.update_sites(&change)) {
             Some(Ok(sites)) => self.settings.sites = sites,
             Some(Err(error)) => {
-                self.say(format!("連線清單存不進去：{error}"), cx);
+                self.say(fm_core::t!(app_remote::save_list_failed(&error)), cx);
                 change(&mut self.settings.sites);
             }
             None => change(&mut self.settings.sites),
@@ -261,7 +267,7 @@ impl Main {
                 self.net.defined.insert(id.clone());
                 if live {
                     self.disconnect(&id, cx);
-                    self.say("連線設定在另一個視窗改過了，按「重新連線」。", cx);
+                    self.say(fm_core::t!(app_remote::changed_elsewhere), cx);
                 }
             } else if !live && !busy {
                 // 下次用到時把新的內容告訴引擎。
@@ -334,8 +340,8 @@ impl Main {
         let (sender, receiver) = async_channel::unbounded();
         if !self.define(&at) {
             let why = match self.net.backend {
-                Some(_) => "這筆連線已經刪除。",
-                None => NO_SERVICE,
+                Some(_) => fm_core::t!(app_remote::site_deleted),
+                None => no_service(),
             };
             let failed = ListEvent::Failed(error(ErrorKind::NotFound, why));
             let _ = sender.try_send(failed);
@@ -465,6 +471,8 @@ impl Main {
                 self.entries_arrived(id, path, Vec::new(), window, cx);
                 if let Some(request) = self.net.requests.remove(&id) {
                     let _ = request.sender.try_send(ListEvent::Done);
+                    // 使用者自己打開並連上了：AI 之後用它不用再問。
+                    self.vouch_site(&request.site, cx);
                 }
             }
             Event::Failed { id, kind, message } => self.failed(id, kind, message, window, cx),
@@ -555,7 +563,7 @@ impl Main {
                     _ => ErrorKind::Other,
                 };
                 let shown = match kind {
-                    FailKind::Cancelled => "已取消連線。".to_owned(),
+                    FailKind::Cancelled => fm_core::t!(app_remote::connect_cancelled).to_owned(),
                     _ => message.clone(),
                 };
                 let _ = request
@@ -590,7 +598,7 @@ impl Main {
         cx: &mut Context<Self>,
     ) {
         self.net.live.remove(at);
-        let message = message.unwrap_or_else(|| "已中斷連線。".to_owned());
+        let message = message.unwrap_or_else(|| fm_core::t!(app_remote::disconnected).to_owned());
         self.ai_site_lost(at, kind);
         let panes: Vec<u64> = self
             .ws
@@ -671,7 +679,7 @@ impl Main {
     ) {
         let pane = self.active_id();
         let Some(target) = entry.remote.as_deref().cloned() else {
-            return self.say("這個名稱讀不出來，不能開啟。", cx);
+            return self.say(fm_core::t!(app_remote::unreadable_name), cx);
         };
         match target.kind {
             RemoteKind::Folder => {
@@ -680,8 +688,8 @@ impl Main {
                 }
             }
             RemoteKind::File => self.ask_fetch(vec![target], window, cx),
-            RemoteKind::Link => self.say("這是連結，不會跟進去。", cx),
-            RemoteKind::Other => self.say("這種特殊檔案不能開啟。", cx),
+            RemoteKind::Link => self.say(fm_core::t!(app_remote::link_not_followed), cx),
+            RemoteKind::Other => self.say(fm_core::t!(app_remote::special_file), cx),
         }
     }
 
@@ -701,7 +709,7 @@ impl Main {
         let text: Vec<String> = list.iter().map(|p| site::url(found, p)).collect();
         self.files.cut = None;
         self.net.clip = None;
-        self.say(format!("已複製 {} 個路徑", text.len()), cx);
+        self.say(fm_core::t!(app_remote::copied_paths(text.len())), cx);
         cx.write_to_clipboard(ClipboardItem::new_string(text.join("\r\n")));
     }
 
@@ -727,7 +735,7 @@ impl Main {
             return false;
         };
         let Some(location) = location else {
-            self.say("找不到符合的遠端路徑或連線。", cx);
+            self.say(fm_core::t!(app_remote::no_match), cx);
             return true;
         };
         self.address_editing = false;
@@ -787,6 +795,18 @@ impl Main {
         self.files.waiting.retain(|d| !of_site(d));
         if self.files.dialog.as_ref().is_some_and(of_site) {
             self.end_dialog(window, cx);
+        }
+    }
+}
+
+impl Main {
+    /// 換語言時重取遠端這一區快取住的字。
+    pub(crate) fn relabel_remote(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
+        // 下載清單每一列的說明是下載那一端組好的字：重新要一次。
+        if !self.loads.items.is_empty()
+            && let Some(downloads) = &self.loads.backend
+        {
+            downloads.send(fm_core::download::Command::List);
         }
     }
 }

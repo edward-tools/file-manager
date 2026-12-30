@@ -138,7 +138,9 @@ fn composing_note(text: &str, colors: Palette) -> Deferred {
         .border_color(colors.accent)
         .bg(colors.chrome)
         .text_size(px(SMALL))
-        .child(SharedString::from(format!("找檔名：{text}")));
+        .child(SharedString::from(fm_core::t!(app_list::pane::find_name(
+            text
+        ))));
     deferred(note.test_support())
 }
 
@@ -302,9 +304,15 @@ impl Main {
         {
             let offline = self.is_offline(id);
             let (head, again) = if offline {
-                ("已中斷", "重新連線")
+                (
+                    fm_core::t!(app_list::pane::offline),
+                    fm_core::t!(app_list::pane::reconnect),
+                )
             } else {
-                ("清單不完整", "重試")
+                (
+                    fm_core::t!(app_list::pane::incomplete),
+                    fm_core::t!(app_list::pane::retry),
+                )
             };
             column = column.child(
                 div()
@@ -317,7 +325,13 @@ impl Main {
                     .border_color(colors.warning)
                     .text_size(px(SMALL))
                     .child(icon(IconName::TriangleAlert, 14., colors.warning))
-                    .child(line(format!("{head}：{}", error_text(error))).flex_1())
+                    .child(
+                        line(fm_core::t!(app_list::pane::banner(
+                            head,
+                            &error_text(error)
+                        )))
+                        .flex_1(),
+                    )
                     .child(
                         text_button(("retry-banner", index), again, false, colors)
                             .on_click(cx.listener(move |m, _, _, cx| m.connect(id, cx)))
@@ -397,16 +411,22 @@ impl Main {
         let found = self.finder.results.get(&id).map(|r| match &r.error {
             Some(error) => (
                 IconName::TriangleAlert,
-                "搜尋失敗".to_owned(),
+                fm_core::t!(app_list::pane::search_failed).to_owned(),
                 Some(error.to_string()),
             ),
-            None if r.pending => (IconName::Loader, "搜尋中…".to_owned(), None),
-            None if r.under.as_ref().is_some_and(|u| u.stopped) => {
-                (IconName::SearchX, "已停止搜尋".to_owned(), None)
-            }
+            None if r.pending => (
+                IconName::Loader,
+                fm_core::t!(app_list::pane::searching).to_owned(),
+                None,
+            ),
+            None if r.under.as_ref().is_some_and(|u| u.stopped) => (
+                IconName::SearchX,
+                fm_core::t!(app_list::pane::search_stopped).to_owned(),
+                None,
+            ),
             None => (
                 IconName::SearchX,
-                format!("找不到符合「{}」的項目", r.text),
+                fm_core::t!(app_list::pane::no_match_search(&r.text)),
                 None,
             ),
         });
@@ -417,38 +437,59 @@ impl Main {
             Some(found) => found,
             None if recent => (
                 IconName::Clock,
-                "還沒有最近的項目".into(),
-                self.settings.recent_off.then(|| "目前不記錄".to_owned()),
+                fm_core::t!(app_list::pane::no_recent).into(),
+                self.settings
+                    .recent_off
+                    .then(|| fm_core::t!(app_list::pane::recording_off).to_owned()),
             ),
             None if waiting => (
                 IconName::Server,
-                "還沒有連線".into(),
+                fm_core::t!(app_list::pane::not_connected).into(),
                 Some(self.header_of(&pane.location)),
             ),
             None => match &pane.state {
-                LoadState::Idle | LoadState::Loading => (IconName::Loader, "載入中…".into(), None),
+                LoadState::Idle | LoadState::Loading => (
+                    IconName::Loader,
+                    fm_core::t!(app_list::pane::loading).into(),
+                    None,
+                ),
                 LoadState::Slow => (
                     IconName::Hourglass,
-                    "等待回應…".into(),
+                    fm_core::t!(app_list::pane::waiting).into(),
                     Some(self.header_of(&pane.location)),
                 ),
                 LoadState::Failed(error) => {
                     retry = true;
                     let (symbol, title) = match error.kind {
-                        ErrorKind::Unreachable => (IconName::Unplug, "連不上"),
-                        ErrorKind::AccessDenied => (IconName::Lock, "沒有權限"),
-                        ErrorKind::NotFound => (IconName::FileQuestionMark, "找不到"),
-                        ErrorKind::Busy => (IconName::Hourglass, "這台伺服器正忙"),
-                        _ => (IconName::TriangleAlert, "讀不到"),
+                        ErrorKind::Unreachable => {
+                            (IconName::Unplug, fm_core::t!(app_list::pane::unreachable))
+                        }
+                        ErrorKind::AccessDenied => {
+                            (IconName::Lock, fm_core::t!(app_list::pane::access_denied))
+                        }
+                        ErrorKind::NotFound => (
+                            IconName::FileQuestionMark,
+                            fm_core::t!(app_list::pane::not_found),
+                        ),
+                        ErrorKind::Busy => (
+                            IconName::Hourglass,
+                            fm_core::t!(app_list::pane::server_busy),
+                        ),
+                        _ => (
+                            IconName::TriangleAlert,
+                            fm_core::t!(app_list::pane::unreadable),
+                        ),
                     };
                     (symbol, title.to_owned(), Some(error_text(error)))
                 }
-                LoadState::Done if pane.listing.total() == 0 => {
-                    (IconName::FolderOpen, "這個資料夾是空的".into(), None)
-                }
+                LoadState::Done if pane.listing.total() == 0 => (
+                    IconName::FolderOpen,
+                    fm_core::t!(app_list::pane::folder_empty).into(),
+                    None,
+                ),
                 LoadState::Done => (
                     IconName::SearchX,
-                    format!("沒有符合「{}」的項目", pane.listing.filter()),
+                    fm_core::t!(app_list::pane::no_match_filter(pane.listing.filter())),
                     None,
                 ),
             },
@@ -483,9 +524,9 @@ impl Main {
         }
         if retry || waiting {
             let label = match (waiting, offline) {
-                (true, _) => "按這裡連線",
-                (false, true) => "重新連線",
-                (false, false) => "重試",
+                (true, _) => fm_core::t!(app_list::pane::click_connect),
+                (false, true) => fm_core::t!(app_list::pane::reconnect),
+                (false, false) => fm_core::t!(app_list::pane::retry),
             };
             body = body.child(
                 text_button(("retry", index), label, false, colors)
@@ -640,14 +681,24 @@ impl Main {
             .text_color(colors.muted);
         let mut columns = [
             (1, SortColumn::Modified, time_label, Some(widths.modified)),
-            (2, SortColumn::Kind, "類型", Some(widths.kind)),
+            (
+                2,
+                SortColumn::Kind,
+                fm_core::t!(app_list::pane::kind),
+                Some(widths.kind),
+            ),
         ];
         if widths.results {
             let place = self.kind_label(look.pane, true);
             columns = [(2, SortColumn::Kind, place, Some(widths.kind)), columns[0]];
         }
-        let name = (0, SortColumn::Name, "名稱", None);
-        let size = (3, SortColumn::Size, "大小", Some(widths.size));
+        let name = (0, SortColumn::Name, fm_core::t!(app_list::pane::name), None);
+        let size = (
+            3,
+            SortColumn::Size,
+            fm_core::t!(app_list::pane::size),
+            Some(widths.size),
+        );
         let columns = [name, columns[0], columns[1], size];
         for (position, column, label, width) in columns {
             if width == Some(0.) {
@@ -756,9 +807,9 @@ impl Main {
             .fold(0., f32::max);
         // 欄名與排序箭頭也要放得下。
         let label = match position {
-            1 => "修改日期",
-            2 => "類型",
-            _ => "大小",
+            1 => fm_core::t!(app_list::pane::date_modified),
+            2 => fm_core::t!(app_list::pane::kind),
+            _ => fm_core::t!(app_list::pane::size),
         };
         let header = text_width(label, SMALL, window) + 16.;
         let width = Columns::clamp(widest.max(header).ceil() + 20.);
@@ -1190,6 +1241,7 @@ impl Main {
             }
         };
         let row_height = theme::row_height(ViewMode::List);
+        // i18n-ok: 程式內部的斷言訊息
         let ui = self.panes.get_mut(&look.pane).expect("這一欄剛建立過");
         let area = if ui.size.width > px(0.) {
             ui.size
@@ -1343,6 +1395,7 @@ impl Main {
 
     /// 一行放得下幾格。
     fn measure_grid(&mut self, look: Look, thumb: u32, window: &Window) {
+        // i18n-ok: 程式內部的斷言訊息
         let ui = self.panes.get_mut(&look.pane).expect("這一欄剛建立過");
         let width = if ui.size.width > px(0.) {
             f32::from(ui.size.width)
@@ -1492,7 +1545,10 @@ impl Main {
         let colors = look.colors;
         let note = match (&rename.error, rename.busy) {
             (Some(error), _) => Some((error.clone(), colors.danger)),
-            (None, true) => Some((SharedString::from("處理中…"), colors.muted)),
+            (None, true) => Some((
+                SharedString::from(fm_core::t!(app_list::pane::busy)),
+                colors.muted,
+            )),
             (None, false) => None,
         };
         let bounds = self.files.rename_box.clone();

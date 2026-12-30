@@ -29,9 +29,10 @@ impl Main {
                 match answer {
                     Ok(Ok(true)) => main.load_places(cx),
                     Ok(Ok(false)) => {}
-                    Ok(Err(error)) => {
-                        main.say(format!("連線網路磁碟機失敗：{}", error_text(&error)), cx)
-                    }
+                    Ok(Err(error)) => main.say(
+                        fm_core::t!(app_tools::drive::connect_failed(&error_text(&error))),
+                        cx,
+                    ),
                     Err(_) => {}
                 }
                 cx.notify();
@@ -100,7 +101,10 @@ impl Main {
             MenuCommand::EmptyBin => {
                 matches!(side, Side::Place(Location::RecycleBin)) && self.can_change_files()
             }
-            MenuCommand::Manual | MenuCommand::WhatsNew | MenuCommand::About => true,
+            MenuCommand::Manual
+            | MenuCommand::WhatsNew
+            | MenuCommand::About
+            | MenuCommand::Settings => true,
             MenuCommand::Disconnect => kind == Some(PlaceKind::Network),
             MenuCommand::Archive(ArchiveItem::Eject) => {
                 kind == Some(PlaceKind::Removable)
@@ -178,6 +182,7 @@ impl Main {
             (MenuCommand::Manual, Side::Help) => self.open_manual(cx),
             (MenuCommand::WhatsNew, Side::Help) => self.open_whats_new(cx),
             (MenuCommand::About, Side::Help) => self.show_about(window, cx),
+            (MenuCommand::Settings, Side::Help) => self.show_settings(window, cx),
             (MenuCommand::Open, Side::Place(at)) => self.go(at, window, cx),
             (MenuCommand::NewTab, Side::Place(at)) => self.open_in_new_tab(at, cx),
             (MenuCommand::Open, Side::Site(id)) => self.open_site(&id, window, cx),
@@ -257,7 +262,7 @@ impl Main {
         let name = self.place_name(&root);
         let jobs: usize = group.iter().map(|root| self.jobs_using(root)).sum();
         if jobs > 0 {
-            let why = format!("還有 {jobs} 個工作在用「{name}」，做完再退出。");
+            let why = fm_core::t!(app_tools::drive::busy(jobs, &name));
             return self.say(why, cx);
         }
         let mut left = Vec::new();
@@ -265,14 +270,14 @@ impl Main {
             left.extend(self.leave_drive(root, window, cx));
         }
         let drives = group.iter().fold(0, |bits, root| bits | drive_bit(root));
-        self.say("正在退出…", cx);
+        self.say(fm_core::t!(app_tools::drive::ejecting), cx);
         let reply = self.backend.eject_drive(&root);
         cx.spawn_in(window, async move |this, cx| {
             let result = reply.recv().await;
             let _ = this.update_in(cx, |main, window, cx| {
                 match result {
                     Ok(Ok(())) => {
-                        main.say(format!("已退出「{name}」，可以拔掉了。"), cx);
+                        main.say(fm_core::t!(app_tools::drive::ejected(&name)), cx);
                         main.drives_changed(drives, cx);
                     }
                     failure => {
@@ -280,9 +285,9 @@ impl Main {
                         main.reload_all(cx);
                         let why = match failure {
                             Ok(Err(error)) => error_text(&error),
-                            _ => "沒有回應。".to_owned(),
+                            _ => fm_core::t!(app_tools::drive::no_answer).to_owned(),
                         };
-                        main.say(format!("沒有退出「{name}」：{why}"), cx);
+                        main.say(fm_core::t!(app_tools::drive::eject_failed(&name, &why)), cx);
                     }
                 }
                 main.save_soon(cx);
@@ -359,14 +364,14 @@ impl Main {
         }
         let name = self.place_name(&root);
         let left = self.leave_drive(&root, window, cx);
-        self.say("正在中斷…", cx);
+        self.say(fm_core::t!(app_tools::drive::disconnecting), cx);
         let reply = self.backend.disconnect(&root, force);
         cx.spawn_in(window, async move |this, cx| {
             let result = reply.recv().await;
             let _ = this.update_in(cx, |main, window, cx| {
                 match result {
                     Ok(Ok(())) => {
-                        main.say(format!("已中斷連線：{name}"), cx);
+                        main.say(fm_core::t!(app_tools::drive::disconnected(&name)), cx);
                         // 有代號的那個磁碟要重讀；清單與側欄跟著更新。
                         main.drives_changed(drive_bit(&root), cx);
                     }
@@ -385,9 +390,15 @@ impl Main {
                             }
                             Ok(Err(error)) => {
                                 let why = error_text(&error);
-                                main.say(format!("沒有中斷「{name}」：{why}"), cx);
+                                main.say(
+                                    fm_core::t!(app_tools::drive::disconnect_failed(&name, &why)),
+                                    cx,
+                                );
                             }
-                            _ => main.say(format!("沒有中斷「{name}」：沒有回應。"), cx),
+                            _ => main.say(
+                                fm_core::t!(app_tools::drive::disconnect_no_answer(&name)),
+                                cx,
+                            ),
                         }
                     }
                 }

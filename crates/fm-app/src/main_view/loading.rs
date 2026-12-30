@@ -16,7 +16,9 @@ use super::actions::short;
 const DRAIN_PAUSE: Duration = Duration::from_millis(30);
 /// 資料夾一直在變（下載中、記錄檔、編譯輸出）時，列完之後隔多久才再列一次。
 const BUSY_GAP: Duration = Duration::from_secs(1);
-const LOST_NOTICE: &str = "這個資料夾已經看不到了，停止自動更新。";
+fn lost_notice() -> &'static str {
+    fm_core::t!(app_list::loading::lost)
+}
 
 /// 列得出來之後要做什麼。
 pub(crate) enum Arrive {
@@ -32,13 +34,13 @@ pub(crate) enum Arrive {
 }
 
 pub(crate) fn gone_text(place: &str) -> String {
-    format!("捷徑指向的資料夾找不到了：{place}")
+    fm_core::t!(app_list::loading::shortcut_gone(place))
 }
 
 fn lost() -> ListEvent {
     ListEvent::Failed(FmError {
         kind: ErrorKind::Other,
-        message: "讀取中斷。".into(),
+        message: fm_core::t!(app_list::loading::read_interrupted).into(),
         code: None,
     })
 }
@@ -224,7 +226,7 @@ impl Main {
             // 失敗的話清單上已經寫了原因，不再自動重列，也不再多講一句。
             let done = matches!(pane.state, LoadState::Done);
             if std::mem::take(&mut ui.lost_pending) && done && active {
-                self.notice = Some(LOST_NOTICE.into());
+                self.notice = Some(lost_notice().into());
             }
             // 重列的間隔從列完起算。
             if std::mem::take(&mut ui.paced_load) {
@@ -326,7 +328,7 @@ impl Main {
         }
         if lost {
             match pane.state {
-                LoadState::Done if active => self.notice = Some(LOST_NOTICE.into()),
+                LoadState::Done if active => self.notice = Some(lost_notice().into()),
                 LoadState::Done => {}
                 LoadState::Failed(_) => return,
                 _ => ui.lost_pending = true,
@@ -458,7 +460,9 @@ impl Main {
     ) {
         let id = self.active_id();
         let receiver = self.backend.list(&location);
-        let waiting = SharedString::from(format!("等待回應：{}", path::text_of(&location)));
+        let waiting = SharedString::from(fm_core::t!(app_list::loading::waiting(&path::text_of(
+            &location
+        ))));
         let task = cx.spawn_in(window, async move |this, cx| {
             // 「等待回應」不算成功，等到真的有結果才換位置。
             let first = loop {
@@ -530,7 +534,10 @@ impl Main {
             self.notice = Some(
                 match gone {
                     true => gone_text(&place),
-                    false => format!("開不了「{}」：{}", short(&place), error_text(error)),
+                    false => fm_core::t!(app_list::loading::cannot_open(
+                        &short(&place),
+                        &error_text(error)
+                    )),
                 }
                 .into(),
             );
@@ -604,7 +611,10 @@ impl Main {
                         }
                     }
                     Ok(Err(error)) => {
-                        main.notice = Some(format!("常用位置讀不到：{}", error.message).into());
+                        main.notice = Some(
+                            fm_core::t!(app_list::loading::places_unreadable(&error.message))
+                                .into(),
+                        );
                     }
                     Err(_) => {}
                 }

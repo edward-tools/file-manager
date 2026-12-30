@@ -1,7 +1,7 @@
 //! ```text
 //! mkmsi build --version 1.0.0 --exe-dir <資料夾> --agent-dir <資料夾>
 //!             --manual <安裝與使用說明.html> --licenses <THIRD-PARTY-LICENSES.html>
-//!             --icon <fm.ico> --out <資料夾>
+//!             --icon <fm.ico> --out <資料夾> [--manual-en <user-guide.html>]
 //! mkmsi list  --version 1.0.0 --exe-dir <資料夾> --agent-dir <資料夾> --out <資料夾>
 //!             --manual <安裝與使用說明.html> --licenses <THIRD-PARTY-LICENSES.html>
 //!             --commit <雜湊> [--dirty] [--signed] [--test]
@@ -14,7 +14,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use mkmsi::{
-    DOCUMENTS, EXECUTABLES, Input, MANUALS, Source, Version, build, file_name, sha256_hex,
+    EXECUTABLES, Input, MANUALS, OPTIONAL_MANUALS, Source, Version, build, document_names,
+    file_name, sha256_hex,
 };
 
 const LIST_NAME: &str = "發佈清單.txt";
@@ -74,9 +75,11 @@ fn sources(dir: &Path, names: &[&str]) -> Result<Vec<Source>, String> {
 
 /// 使用者說明：來源檔名跟安裝後的不一樣，各自指定。
 fn manuals(args: &Args) -> Result<Vec<Source>, String> {
+    let english = args.values.contains_key("manual-en");
     ["manual", "licenses"]
         .iter()
         .zip(MANUALS)
+        .chain(english.then_some((&"manual-en", OPTIONAL_MANUALS[0])))
         .map(|(option, name)| {
             Ok(Source {
                 name: name.to_string(),
@@ -94,7 +97,7 @@ fn build_packages(args: &Args) -> Result<(), Box<dyn Error>> {
     let icon = read(Path::new(args.value("icon")?))?;
     fs::create_dir_all(&out)?;
     let files = sources(&exe_dir, &EXECUTABLES)?;
-    let documents = sources(&agent_dir, &DOCUMENTS)?;
+    let documents = sources(&agent_dir, &document_names(&agent_dir))?;
     let manuals = manuals(args)?;
     let msi = build(&Input {
         version,
@@ -152,7 +155,7 @@ fn write_list(args: &Args) -> Result<(), Box<dyn Error>> {
         entry(&mut text, name, Some(version), &read(&exe_dir.join(name))?);
     }
     text.push_str("\r\n安裝包裡的 AI 工具說明（agent 資料夾）\r\n");
-    for name in DOCUMENTS {
+    for name in document_names(&agent_dir) {
         let listed = format!("agent\\{name}");
         entry(&mut text, &listed, None, &read(&agent_dir.join(name))?);
     }

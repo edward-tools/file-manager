@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use fm_core::ops::{Blocked, Conflict, UndoToken};
 
 use super::identity::Stamp;
+use super::journal::{Code, Said};
 use super::undo::Undo;
 
 /// 各磁碟區（`Known::volume`）的大小：回收筒一顆磁碟一個，分開算。
@@ -125,6 +126,8 @@ impl Step {
 #[derive(Debug, Default)]
 pub(crate) struct Draft {
     pub label: String,
+    /// 寫進操作紀錄的代號；沒有的照 `label` 存。
+    pub code: Option<Code>,
     pub steps: Vec<Step>,
     pub blocked: Vec<Blocked>,
     pub conflicts: Vec<Conflict>,
@@ -150,6 +153,24 @@ pub(crate) struct Draft {
 }
 
 impl Draft {
+    pub(crate) fn name(&mut self, code: Code) {
+        self.label = code.text();
+        self.code = Some(code);
+    }
+
+    pub(crate) fn named(code: Code) -> Self {
+        let mut draft = Self::default();
+        draft.name(code);
+        draft
+    }
+
+    /// 寫進操作紀錄的名稱。
+    pub(crate) fn said(&self) -> Said {
+        self.code
+            .clone()
+            .map_or_else(|| Said::from(&self.label), Said::from)
+    }
+
     pub(crate) fn ready(&self) -> usize {
         if let Some(make) = &self.make {
             return make.sources().len();

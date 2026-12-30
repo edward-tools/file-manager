@@ -9,9 +9,8 @@ use fm_core::api::Location;
 use fm_core::fileops::{self, Report, ReportLine};
 use fm_core::format::error_text;
 use fm_core::net::{
-    CHECK_SERVER, Clash, Command, Decision, FailKind, ItemReport, ItemState, LEFT_PARTIAL,
-    MOVED_BUT, ORIGINAL_GONE, Refused, RemoteKind, RemotePath, RemoteTarget, UPLOADED_BUT, Work,
-    WorkProgress, valid_name,
+    Clash, Command, Decision, FailKind, ItemReport, ItemState, Refused, RemoteKind, RemotePath,
+    RemoteTarget, Work, WorkProgress, starts_moved_but, starts_uploaded_but, valid_name,
 };
 use fm_core::ops::{Choice, Conflict, Side};
 use fm_core::{path, site};
@@ -19,7 +18,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
 use super::Main;
-use super::files::{CLOSING, Dialog};
+use super::files::{Dialog, closing};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -133,41 +132,44 @@ fn name_of(path: &RemotePath) -> &str {
 
 fn what(items: &[RemoteTarget]) -> String {
     match items {
-        [one] => format!("「{}」", name_of(&one.path)),
-        _ => format!(" {} 個項目", items.len()),
+        [one] => fm_core::t!(app_remote::quoted(name_of(&one.path))),
+        _ => fm_core::t!(app_remote::items_count(items.len())),
     }
 }
 
 fn local_what(items: &[PathBuf]) -> String {
     match items {
-        [one] => format!("「{}」", fileops::file_name(one)),
-        _ => format!(" {} 個項目", items.len()),
-    }
-}
-
-fn verb(work: &Work) -> &'static str {
-    match work {
-        Work::CreateFolder { .. } => "新增資料夾",
-        Work::Rename { .. } => "改名",
-        Work::Move { .. } => "搬移",
-        Work::Delete { .. } => "刪除",
-        Work::Upload { .. } => "上傳",
-        Work::Download { .. } => "下載",
+        [one] => fm_core::t!(app_remote::quoted(fileops::file_name(one))),
+        _ => fm_core::t!(app_remote::items_count(items.len())),
     }
 }
 
 pub(super) fn describe(work: &Work) -> String {
     match work {
-        Work::CreateFolder { name, .. } => format!("新增資料夾「{name}」"),
+        Work::CreateFolder { name, .. } => fm_core::t!(app_remote::new_folder_named(&name)),
         Work::Rename { item, name } => {
-            format!("把「{}」改名為「{name}」", name_of(&item.path))
+            fm_core::t!(app_remote::rename_to(name_of(&item.path), &name))
         }
-        Work::Move { items, into } => format!("搬移{}到 {into}", what(items)),
-        Work::Delete { items } => format!("刪除{}", what(items)),
-        Work::Upload { items, into } => format!("上傳{}到 {into}", local_what(items)),
+        Work::Move { items, into } => fm_core::t!(app_remote::move_to(what(items), &into)),
+        Work::Delete { items } => fm_core::t!(app_remote::delete_what(what(items))),
+        Work::Upload { items, into } => {
+            fm_core::t!(app_remote::upload_to(local_what(items), &into))
+        }
         Work::Download { items, into } => {
-            format!("下載{}到 {}", what(items), into.to_string_lossy())
+            fm_core::t!(app_remote::download_to(what(items), into.to_string_lossy()))
         }
+    }
+}
+
+/// 做完的彙總。
+fn done_line(work: &Work, done: u32) -> String {
+    match work {
+        Work::CreateFolder { .. } => fm_core::t!(app_remote::done_created(done)),
+        Work::Rename { .. } => fm_core::t!(app_remote::done_renamed(done)),
+        Work::Move { .. } => fm_core::t!(app_remote::done_moved(done)),
+        Work::Delete { .. } => fm_core::t!(app_remote::done_deleted(done)),
+        Work::Upload { .. } => fm_core::t!(app_remote::done_uploaded(done)),
+        Work::Download { .. } => fm_core::t!(app_remote::done_downloaded(done)),
     }
 }
 
@@ -191,19 +193,22 @@ fn conflicts_of(clashes: Vec<Clash>) -> Vec<Conflict> {
         .collect()
 }
 
-const FROM_START: &str = "按「繼續」會再傳沒做完的；直接上傳的檔案要從頭傳。";
+fn from_start_text() -> &'static str {
+    fm_core::t!(app_remote::from_start)
+}
 
 /// 舊檔改了名、原檔不在了，或伺服器上可能留下暫存檔、不完整的檔案。
 fn left_on_server(text: &str) -> bool {
-    [
-        ".fmold",
-        ".fmpart",
-        LEFT_PARTIAL,
-        CHECK_SERVER,
-        ORIGINAL_GONE,
-    ]
-    .iter()
-    .any(|mark| text.contains(mark))
+    [".fmold", ".fmpart"]
+        .into_iter()
+        .chain(fm_core::either!(core_net::left_partial))
+        .chain(fm_core::either!(core_net::check_server))
+        .chain(fm_core::either!(core_net::original_gone))
+        .any(|mark| text.contains(mark))
+}
+
+fn starts_with_any(text: &str, marks: [&str; 2]) -> bool {
+    marks.iter().any(|mark| text.starts_with(mark))
 }
 
 fn line(path: impl Into<PathBuf>, text: impl Into<String>, uncertain: bool) -> ReportLine {
@@ -232,7 +237,7 @@ impl Main {
     ) {
         // 遠端項目的鍵不是本機路徑。
         if items.iter().any(|p| site::is_key(p)) {
-            return self.say("兩台遠端主機之間不能直接傳，先下載到本機再上傳。", cx);
+            return self.say(fm_core::t!(app_remote::two_servers), cx);
         }
         if !items.is_empty() {
             self.submit_work(at, Work::Upload { items, into }, cx);
@@ -289,13 +294,13 @@ impl Main {
             return;
         }
         if self.closing_started() {
-            return self.say(CLOSING, cx);
+            return self.say(closing(), cx);
         }
         if self.net.jobs.iter().any(|j| j.site == at && j.work == work) {
-            return self.say("一樣的動作還在做。", cx);
+            return self.say(fm_core::t!(app_remote::already_running), cx);
         }
         if !self.define(&at) {
-            return self.say("這筆連線已經不在了。", cx);
+            return self.say(fm_core::t!(app_remote::connection_gone), cx);
         }
         self.notice = None;
         self.net.live.insert(at.clone());
@@ -314,7 +319,12 @@ impl Main {
             resumed: false,
             from_start: false,
         });
-        self.net.send(Command::Prepare { id, site: at, work });
+        self.net.send(Command::Prepare {
+            id,
+            site: at,
+            work,
+            by_ai: false,
+        });
         cx.notify();
     }
 
@@ -332,7 +342,7 @@ impl Main {
         if let Some(job) = self.drop_job(id) {
             self.net.send(Command::Cancel { id });
             if job.resumed {
-                self.keep_resumable(job, "已取消。");
+                self.keep_resumable(job, fm_core::t!(app_remote::cancelled_sentence));
             }
         }
         cx.notify();
@@ -357,12 +367,8 @@ impl Main {
     pub(crate) fn say_no_rename(&mut self, name: &str, cx: &mut Context<Self>) {
         self.net.reports.push(NetReport {
             report: Report {
-                title: format!("已記住這台不能改名：{name}"),
-                lines: vec![line(
-                    "",
-                    "之後直接用正式名稱上傳。可以在連線設定的進階取消。",
-                    false,
-                )],
+                title: fm_core::t!(app_remote::remembered_no_rename(&name)),
+                lines: vec![line("", fm_core::t!(app_remote::remembered_hint), false)],
             },
             again: None,
         });
@@ -384,7 +390,7 @@ impl Main {
         } else if kind != FailKind::Cancelled {
             self.net.reports.push(NetReport {
                 report: Report {
-                    title: format!("沒有做任何事：{}", job.title),
+                    title: fm_core::t!(app_remote::nothing_done(&job.title)),
                     lines: vec![line("", message, false)],
                 },
                 again: None,
@@ -397,9 +403,9 @@ impl Main {
     /// 「繼續」會做什麼。
     fn resume_hint(from_start: bool) -> &'static str {
         if from_start {
-            FROM_START
+            from_start_text()
         } else {
-            "做到一半的檔案留著，按「繼續」可以接著傳。"
+            fm_core::t!(app_remote::resume_partial)
         }
     }
 
@@ -407,7 +413,7 @@ impl Main {
     fn keep_resumable(&mut self, job: Transfer, message: &str) {
         self.net.reports.push(NetReport {
             report: Report {
-                title: format!("還沒接著做：{}", job.title),
+                title: fm_core::t!(app_remote::not_resumed(&job.title)),
                 lines: vec![
                     line("", message, false),
                     line("", Self::resume_hint(job.from_start), false),
@@ -439,7 +445,7 @@ impl Main {
             if !refused.is_empty() {
                 self.net.reports.push(NetReport {
                     report: Report {
-                        title: format!("沒有做任何事：{title}"),
+                        title: fm_core::t!(app_remote::nothing_done(&title)),
                         lines: refused_lines(&refused),
                     },
                     again: None,
@@ -464,8 +470,8 @@ impl Main {
                 self.net.send(Command::Cancel { id });
                 self.net.reports.push(NetReport {
                     report: Report {
-                        title: format!("沒有做任何事：{title}"),
-                        lines: vec![line("", "已經有同名的項目。", false)],
+                        title: fm_core::t!(app_remote::nothing_done(&title)),
+                        lines: vec![line("", fm_core::t!(app_remote::name_exists), false)],
                     },
                     again: None,
                 });
@@ -519,7 +525,7 @@ impl Main {
             return;
         };
         if self.closing_started() {
-            return self.say(CLOSING, cx);
+            return self.say(closing(), cx);
         }
         match *dialog {
             NetDialog::Confirm { job, clashes, .. } => self.ask_clashes(job, clashes, window, cx),
@@ -575,7 +581,7 @@ impl Main {
                 }
                 ItemState::Uncertain { message } => lines.push(line(
                     &item.source,
-                    format!("不確定有沒有完成：{message}"),
+                    fm_core::t!(app_remote::uncertain_result(&message)),
                     true,
                 )),
             }
@@ -584,36 +590,39 @@ impl Main {
         let left_behind = lines.iter().any(|l| left_on_server(&l.text));
         if lines.is_empty() && !resumable {
             let mut text = match (cancelled, done) {
-                (true, 0) => "已取消".to_owned(),
-                (true, _) => format!("已取消，做完 {done} 個"),
-                (false, _) => format!("已{} {done} 個", verb(&job.work)),
+                (true, 0) => fm_core::t!(app_remote::cancelled_head).to_owned(),
+                (true, _) => fm_core::t!(app_remote::cancelled_after(done)),
+                (false, _) => done_line(&job.work, done),
             };
             if skipped > 0 {
-                text.push_str(&format!("，略過 {skipped} 個"));
+                text.push_str(&fm_core::t!(app_remote::skipped_tail(skipped)));
             }
             self.show_toast(text, None, cx);
         } else {
             let head = if cancelled {
-                "已取消"
-            } else if lines.iter().any(|l| l.text.starts_with("不確定")) {
-                "不確定有沒有完成"
-            } else if lines.iter().all(|l| l.text.starts_with(UPLOADED_BUT)) {
+                fm_core::t!(app_remote::cancelled_head)
+            } else if lines
+                .iter()
+                .any(|l| starts_with_any(&l.text, fm_core::either!(app_remote::uncertain_mark)))
+            {
+                fm_core::t!(app_remote::uncertain_head)
+            } else if lines.iter().all(|l| starts_uploaded_but(&l.text)) {
                 if lines.iter().any(|l| l.text.contains(".fmold")) {
-                    "傳好了，但舊檔的備份刪不掉"
+                    fm_core::t!(app_remote::backup_left)
                 } else {
-                    "傳好了，但有暫存檔刪不掉"
+                    fm_core::t!(app_remote::temp_left)
                 }
-            } else if lines.iter().all(|l| l.text.starts_with(MOVED_BUT)) {
-                "搬好了，但舊檔的備份刪不掉"
+            } else if lines.iter().all(|l| starts_moved_but(&l.text)) {
+                fm_core::t!(app_remote::moved_backup_left)
             } else {
-                "沒有全部完成"
+                fm_core::t!(app_remote::not_all_done)
             };
             if resumable {
                 lines.push(line("", Self::resume_hint(from_start), false));
             }
             self.net.reports.push(NetReport {
                 report: Report {
-                    title: format!("{head}：{}", job.title),
+                    title: fm_core::t!(app_remote::head_title(&head, &job.title)),
                     lines,
                 },
                 again,
@@ -653,7 +662,10 @@ impl Main {
         }
         self.net.reports.push(NetReport {
             report: Report {
-                title: format!("沒有全部完成：{}{title}", super::ai_jobs::PREFIX),
+                title: fm_core::t!(app_remote::ai_not_all_done(
+                    super::ai_jobs::prefix(),
+                    &title
+                )),
                 lines,
             },
             again: None,
@@ -756,7 +768,9 @@ impl Main {
             if self.net.jobs.len() > jobs {
                 if let Some(job) = self.net.jobs.last_mut() {
                     job.resumed = true;
-                    job.from_start = report.report.lines.iter().any(|l| l.text == FROM_START);
+                    job.from_start = report.report.lines.iter().any(|l| {
+                        fm_core::either!(app_remote::from_start).contains(&l.text.as_str())
+                    });
                 }
             } else {
                 // 這次沒送出去（例如一樣的動作還在做）：原本那則放回去。
@@ -807,7 +821,7 @@ impl Main {
     /// 斷線時畫面上的清單只能看。
     fn ready_remote(&mut self, at: &str, cx: &mut Context<Self>) -> bool {
         if !self.net.live.contains(at) {
-            self.say("已經中斷連線，先按「重新連線」。", cx);
+            self.say(fm_core::t!(app_remote::reconnect_first), cx);
             return false;
         }
         true
@@ -840,7 +854,7 @@ impl Main {
                     self.show_name_form(at, Some(item.clone()), parent, &old, window, cx);
                 }
             }
-            _ => self.say("遠端一次只能改一個名稱。", cx),
+            _ => self.say(fm_core::t!(app_remote::one_rename), cx),
         }
     }
 
@@ -857,9 +871,9 @@ impl Main {
             return;
         }
         if self.closing_started() {
-            return self.say(CLOSING, cx);
+            return self.say(closing(), cx);
         }
-        let input = self.dialog_input("名稱", value, window, cx);
+        let input = self.dialog_input(fm_core::t!(app_remote::name_label), value, window, cx);
         // Enter 由視窗接（`ui::net::name_card`）。
         let subscription = cx.subscribe_in(&input, window, |this, _, event, _, cx| {
             if matches!(event, InputEvent::Change)
@@ -892,7 +906,7 @@ impl Main {
         };
         let name = form.input.read(cx).value().to_string();
         if !valid_name(&name) {
-            form.error = Some("名稱不能空白、不能是 . 或 ..，也不能有 /。".into());
+            form.error = Some(fm_core::t!(app_remote::bad_name).into());
             return cx.notify();
         }
         let unchanged = form
@@ -927,7 +941,7 @@ impl Main {
             return;
         }
         let Some(into) = self.downloads_folder() else {
-            return self.say("找不到「下載」資料夾。開雙欄後用「下載到另一欄」。", cx);
+            return self.say(fm_core::t!(app_remote::no_downloads_folder), cx);
         };
         let fetch = Fetch {
             site: at,
@@ -977,9 +991,9 @@ impl Main {
             }));
         }
         let text = if cut {
-            format!("已剪下 {count} 個，貼上後才會搬移")
+            fm_core::t!(app_remote::cut_count(count))
         } else {
-            format!("已複製 {count} 個，貼到本機資料夾就是下載")
+            fm_core::t!(app_remote::copied_count(count))
         };
         self.say(text, cx);
     }
@@ -1000,7 +1014,7 @@ impl Main {
         self.with_clipboard(window, cx, move |main, local, window, cx| {
             if let Some((items, cut)) = local {
                 if cut {
-                    main.say("上傳是複製，本機的檔案不會被搬走。", cx);
+                    main.say(fm_core::t!(app_remote::upload_copies), cx);
                 }
                 return main.upload(items, at, into, cx);
             }
@@ -1011,7 +1025,9 @@ impl Main {
                         staged.keep();
                         main.upload(items, at, into, cx);
                     }
-                    Err(error) => main.say(format!("沒有貼上：{}", error_text(&error)), cx),
+                    Err(error) => {
+                        main.say(fm_core::t!(app_remote::not_pasted(error_text(&error))), cx)
+                    }
                     _ => main.paste_remote_clip(at, into, cx),
                 }
             });
@@ -1022,13 +1038,13 @@ impl Main {
     fn paste_remote_clip(&mut self, at: String, into: RemotePath, cx: &mut Context<Self>) {
         let main = self;
         let Some(clip) = &main.net.clip else {
-            return main.say("剪貼簿裡沒有檔案。", cx);
+            return main.say(fm_core::t!(app_remote::clipboard_empty), cx);
         };
         if clip.site != at {
-            return main.say("兩台遠端主機之間不能直接傳，先下載到本機再上傳。", cx);
+            return main.say(fm_core::t!(app_remote::two_servers), cx);
         }
         if !clip.cut {
-            return main.say("同一台主機內只能搬移（剪下再貼上），不能複製。", cx);
+            return main.say(fm_core::t!(app_remote::same_server_move), cx);
         }
         let items = clip.items.clone();
         main.net.clip = None;
@@ -1067,7 +1083,7 @@ impl Main {
                 let (at, items, cut) = (clip.site.clone(), clip.items.clone(), clip.cut);
                 if cut {
                     main.net.clip = None;
-                    main.say("下載是複製，遠端的檔案不會被刪掉。", cx);
+                    main.say(fm_core::t!(app_remote::download_copies), cx);
                 }
                 main.download(at, items, folder, cx);
             });

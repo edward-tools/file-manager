@@ -1,6 +1,7 @@
 //! 壓縮。先掃過來源、寫到暫存檔、重新打開逐項驗過才算成功。
 //! 正式名稱由呼叫端決定。來源只讀不改。
 
+use fm_core::t;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -57,9 +58,9 @@ enum Failure {
 
 fn output_error(error: impl std::fmt::Display, full: bool) -> Failure {
     Failure::Stop(Stop::Failed(if full {
-        "磁碟空間不足".into()
+        t!(archive::disk_full).into()
     } else {
-        format!("寫不進去：{error}")
+        t!(archive::cannot_write(&error.to_string()))
     }))
 }
 
@@ -141,7 +142,7 @@ fn scan(
     run: &Run,
     skipped: &mut Vec<(OsString, String)>,
 ) -> Result<Vec<Member>, Failure> {
-    let work = job.temp.parent().expect("有暫存資料夾");
+    let work = job.temp.parent().expect("有暫存資料夾"); // i18n-ok: 程式錯誤才會看到
     let temp = names::fold(&work.to_string_lossy());
     let mut members = Vec::new();
     let mut tops = HashSet::new();
@@ -149,7 +150,7 @@ fn scan(
     for source in &job.sources {
         let path = PathBuf::from(source);
         let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
-            skipped.push((source.clone(), "整個磁碟不能直接壓，請選裡面的項目".into()));
+            skipped.push((source.clone(), t!(archive::whole_disk).into()));
             continue;
         };
         // 不同資料夾選來的同名項目改個名字。
@@ -172,16 +173,16 @@ fn scan(
         let meta = match fs::symlink_metadata(long_path(&path)) {
             Ok(meta) => meta,
             Err(e) => {
-                skip(format!("讀不到：{e}"));
+                skip(t!(archive::cannot_read(&e.to_string())));
                 continue;
             }
         };
         if meta.file_type().is_symlink() {
-            skip("是連結，沒有跟進去".into());
+            skip(t!(archive::link_not_followed).into());
             continue;
         }
         if path.file_name().is_some_and(|n| n.to_str().is_none()) {
-            skip("名稱含有無法表示的字元".into());
+            skip(t!(archive::unrepresentable_name).into());
             continue;
         }
         if meta.is_dir() {
@@ -200,7 +201,7 @@ fn scan(
                     }
                 }
                 Err(e) => {
-                    skip(format!("打不開資料夾：{e}"));
+                    skip(t!(archive::cannot_open_folder(&e.to_string())));
                     continue;
                 }
             }
@@ -221,9 +222,9 @@ fn scan(
 
 fn locked_reason(error: &io::Error) -> String {
     if matches!(error.raw_os_error(), Some(32 | 33)) {
-        "被別的程式使用中".into()
+        t!(archive::in_use).into()
     } else {
-        format!("讀不到：{error}")
+        t!(archive::cannot_read(&error.to_string()))
     }
 }
 
@@ -246,7 +247,7 @@ impl Read for Lazy {
             if self.file.is_none() {
                 self.file = Some(File::open(&self.path)?);
             }
-            self.file.as_mut().expect("剛開").read(buffer)
+            self.file.as_mut().expect("剛開").read(buffer) // i18n-ok: 程式錯誤才會看到
         })();
         match result {
             Ok(n) => {
@@ -294,7 +295,9 @@ fn zip_options<'a>(
     level: Level,
     password: Option<&'a Secret>,
 ) -> Result<FullFileOptions<'a, 'static>, Failure> {
-    let bad = |e: zip::result::ZipError| Failure::Stop(Stop::Failed(format!("壓不了：{e}")));
+    let bad = |e: zip::result::ZipError| {
+        Failure::Stop(Stop::Failed(t!(archive::cannot_compress(&e.to_string()))))
+    };
     let mut options = FullFileOptions::default()
         .compression_method(CompressionMethod::Deflated)
         .compression_level(Some(zip_level(level)))
@@ -322,7 +325,9 @@ fn zip_options<'a>(
 fn zip_error(error: zip::result::ZipError) -> Failure {
     match error {
         zip::result::ZipError::Io(e) => io_output(e),
-        other => Failure::Stop(Stop::Failed(format!("壓不了：{other}"))),
+        other => Failure::Stop(Stop::Failed(t!(archive::cannot_compress(
+            &other.to_string()
+        )))),
     }
 }
 
@@ -407,7 +412,7 @@ fn write_zip(
                     .collect();
                 handles
                     .into_iter()
-                    .map(|h| h.join().expect("壓縮執行緒"))
+                    .map(|h| h.join().expect("壓縮執行緒")) // i18n-ok: 程式錯誤才會看到
                     .collect()
             });
             for (&index, result) in batch.iter().zip(packed) {
@@ -671,13 +676,13 @@ fn write_rar(job: &CompressJob, run: &mut Run, members: &[Member]) -> Result<(),
     let rar = job
         .rar
         .as_ref()
-        .ok_or_else(|| failed("這台電腦沒有安裝 WinRAR".into()))?;
+        .ok_or_else(|| failed(t!(archive::no_winrar).into()))?;
     let level = match job.level {
         Level::Fast => "-m1",
         Level::Normal => "-m3",
         Level::Best => "-m5",
     };
-    let work = job.temp.parent().expect("有暫存資料夾");
+    let work = job.temp.parent().expect("有暫存資料夾"); // i18n-ok: 程式錯誤才會看到
     let exclusions = rar_exclusions(work, &job.sources);
     let add = |run: &mut Run, sources: &[&OsStr]| {
         // `-ep1`：不記上層路徑；`-ol`：連結存成連結，不跟進去；`--` 之後都是檔名。
@@ -745,11 +750,11 @@ fn run_rar(mut command: Command, run: &mut Run) -> Result<(), Failure> {
         .stderr(Stdio::null())
         .creation_flags(NO_WINDOW)
         .spawn()
-        .map_err(|e| failed(format!("Rar.exe 開不起來：{e}")))?;
+        .map_err(|e| failed(t!(archive::rar_cannot_start(&e.to_string()))))?;
     let status = loop {
         if let Some(status) = child
             .try_wait()
-            .map_err(|e| failed(format!("等不到 Rar.exe：{e}")))?
+            .map_err(|e| failed(t!(archive::rar_cannot_wait(&e.to_string()))))?
         {
             break status;
         }
@@ -763,8 +768,8 @@ fn run_rar(mut command: Command, run: &mut Run) -> Result<(), Failure> {
     match status.code() {
         // 1 是警告、6 是有檔案打不開：其他的都壓好了，少的由後面逐項核對列出來。
         Some(0 | 1 | 6) => Ok(()),
-        Some(5) => Err(failed("寫不進去（磁碟空間不足？）".into())),
-        code => Err(failed(format!("Rar.exe 失敗（代碼 {code:?}）"))),
+        Some(5) => Err(failed(t!(archive::rar_cannot_write).into())),
+        code => Err(failed(t!(archive::rar_failed(&format!("{code:?}"))))),
     }
 }
 
@@ -795,7 +800,7 @@ fn rar_members(
 ) -> Result<(), Failure> {
     // 名稱不分大小寫比；同一個資料夾分大小寫時會有兩個，各自記著。
     let mut actual = HashMap::<(String, bool), Vec<Option<u64>>>::new();
-    let mismatch = || Failure::Stop(Stop::Failed("驗證沒過：RAR 有非預期的項目".into()));
+    let mismatch = || Failure::Stop(Stop::Failed(t!(archive::verify_unexpected).into()));
     for item in items {
         let RawName::Text(name) = item.name else {
             return Err(mismatch());
@@ -826,9 +831,9 @@ fn rar_members(
             }
             Some(_) => {
                 wrong_size = true;
-                "RAR 內的大小與來源不符"
+                t!(archive::verify_size)
             }
-            None => "RAR 內找不到這個項目",
+            None => t!(archive::verify_missing),
         };
         report
             .skipped
@@ -872,11 +877,12 @@ fn verify(
     // 各格式對資料夾項目要不要回呼 `begin` 不一樣，所以只要求不比檔案少。
     match result {
         Ok(()) if count.files >= expected => Ok(()),
-        Ok(()) => Err(Failure::Stop(Stop::Failed("驗證沒過：項目變少了".into()))),
-        Err(fault) => Err(Failure::Stop(Stop::Failed(format!(
-            "驗證沒過：{:?}",
-            fault.stop()
-        )))),
+        Ok(()) => Err(Failure::Stop(Stop::Failed(
+            t!(archive::verify_fewer).into(),
+        ))),
+        Err(fault) => Err(Failure::Stop(Stop::Failed(t!(archive::verify_failed(
+            &format!("{:?}", fault.stop())
+        ))))),
     }
 }
 
@@ -903,19 +909,21 @@ fn write_once(
         PackFormat::Zip => write_zip(job, run, members, output, lost),
         PackFormat::SevenZ => write_seven(job, run, members, output),
         PackFormat::TarGz => write_tar_gz(job, run, members, output),
-        PackFormat::Rar => unreachable!("上面處理掉了"),
+        PackFormat::Rar => unreachable!("上面處理掉了"), // i18n-ok: 程式錯誤才會看到
     }
 }
 
 fn pack(job: &CompressJob, run: &mut Run, report: &mut PackReport) -> Result<(), Failure> {
     if job.password.is_some() && !job.format.takes_password() {
         return Err(Failure::Stop(Stop::Failed(
-            "只有 ZIP 與 7z 可以設密碼".into(),
+            t!(archive::password_formats).into(),
         )));
     }
     let mut members = scan(job, run, &mut report.skipped)?;
     if members.is_empty() {
-        return Err(Failure::Stop(Stop::Failed("沒有可以壓的項目".into())));
+        return Err(Failure::Stop(Stop::Failed(
+            t!(archive::nothing_to_pack).into(),
+        )));
     }
     loop {
         run.meter.done.set(0);
@@ -971,13 +979,15 @@ pub fn run(job: &CompressJob, hooks: Hooks) -> PackReport {
     };
     // 已經有的檔案不是我們的，不能刪。
     if job.format == PackFormat::Rar && fs::symlink_metadata(long_path(&job.temp)).is_ok() {
-        report.stopped = Some(Stop::Failed("暫存檔已經存在".into()));
+        report.stopped = Some(Stop::Failed(t!(archive::temp_exists).into()));
         return report;
     }
     if let Err(failure) = pack(job, &mut run, &mut report) {
         report.stopped = Some(match failure {
             Failure::Stop(stop) => stop,
-            Failure::Source(_, error) => Stop::Failed(format!("讀不到來源：{error}")),
+            Failure::Source(_, error) => {
+                Stop::Failed(t!(archive::cannot_read_source(&error.to_string())))
+            }
         });
     }
     report

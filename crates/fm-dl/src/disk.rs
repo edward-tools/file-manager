@@ -185,7 +185,7 @@ pub fn create_new(path: &Path) -> io::Result<File> {
 pub fn open_same(path: &Path, expected: FileId) -> io::Result<File> {
     let file = options().open(path)?;
     if file_id(&file)? != expected {
-        return Err(io::Error::other("檔案已經被換掉"));
+        return Err(io::Error::other(fm_core::download::Note::Replaced.code()));
     }
     Ok(file)
 }
@@ -252,13 +252,13 @@ pub fn mark_from_internet(file_path: &Path, origin: &str) -> io::Result<()> {
 /// 目的資料夾要是本機磁碟上的資料夾。回傳真正的路徑（`\\?\` 開頭）。
 pub fn destination(folder: &Path) -> Result<PathBuf, String> {
     if !folder.is_absolute() {
-        return Err("存放位置要是完整路徑。".into());
+        return Err(fm_core::download::Note::NeedFullFolder.code());
     }
     let real = folder
         .canonicalize()
-        .map_err(|_| "存放的資料夾不存在或打不開。".to_string())?;
+        .map_err(|_| fm_core::download::Note::FolderMissing.code())?;
     if !real.is_dir() {
-        return Err("存放位置不是資料夾。".into());
+        return Err(fm_core::download::Note::NotAFolder.code());
     }
     let local = matches!(
         real.components().next(),
@@ -267,7 +267,7 @@ pub fn destination(folder: &Path) -> Result<PathBuf, String> {
     // SAFETY: root 是有效的字串。
     let kind = volume_root(&real).map(|root| unsafe { GetDriveTypeW(&root) });
     if !local || !kind.is_some_and(|k| [DRIVE_FIXED, DRIVE_REMOVABLE, DRIVE_RAMDISK].contains(&k)) {
-        return Err("只能下載到這台電腦的磁碟。要放到網路磁碟，請先下載到本機再複製。".into());
+        return Err(fm_core::download::Note::LocalDiskOnly.code());
     }
     Ok(real)
 }

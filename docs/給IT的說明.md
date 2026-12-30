@@ -1,10 +1,10 @@
-# 檔案總管 FM（自製）1.4.2：給 IT 的說明
+# 檔案總管 FM（自製）1.4.3：給 IT 的說明
 
 給公司 IT／資安看的。只寫查證過的事；還不知道的列在最後。只有一個版本，有安裝檔與免安裝版兩種。
 
 ## 1. 這是什麼
 
-Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（MSI）與免安裝版。四個執行檔：
+Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（MSI）與免安裝版。介面有繁體中文和英文。四個執行檔：
 
 | 檔案 | 做什麼 | 什麼時候跑 |
 |---|---|---|
@@ -13,7 +13,7 @@ Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（
 | `fm-net.exe` | 遠端連線引擎（SFTP、FTPS、FTP） | `fm.exe` 在使用遠端連線時啟動 |
 | `fm-ai.exe` | 讓使用者的 AI 工具查看與處理檔案（命令列與 MCP） | 使用者自己的 AI 工具啟動；要先在程式裡開啟「AI 連線」（預設關閉） |
 
-另外有使用者看的兩份（`docs\` 子資料夾：`使用說明.html`、`THIRD-PARTY-LICENSES.html`），和三份給 AI 工具看的說明文件（`agent\` 子資料夾）。
+另外有使用者看的幾份（`docs\` 子資料夾：`使用說明.html`、英文版 `user-guide.html`、`THIRD-PARTY-LICENSES.html`），和給 AI 工具看的說明文件（`agent\` 子資料夾，英文版在 `agent\en\`）。這份說明也有英文版 `IT-notes-en.md`，放在發佈頁（免安裝版的 `docs\` 裡也有）。
 
 `fm.exe` 有時會再開一個自己，做容易當掉或卡住的事。工作管理員裡會看到不只一個 `fm.exe`：
 
@@ -41,7 +41,7 @@ Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（
 ## 2. 裝在哪裡、安裝與移除
 
 - 裝給目前使用者，**不需要系統管理員**：`%LOCALAPPDATA%\Programs\FileManagerFm\`。開始功能表與桌面各一個捷徑。
-- 沒有自訂動作、不裝服務、不開機自動啟動。安裝包只寫 `HKCU\Software\FileManagerFm` 的三個安裝識別值（`Installed`、`AgentInstalled`、`DocsInstalled`，移除時一起刪），Windows Installer 自己的安裝紀錄除外。
+- 沒有自訂動作、不裝服務、不開機自動啟動。安裝包只寫 `HKCU\Software\FileManagerFm` 的三個安裝識別值（`Installed`、`AgentInstalled`、`DocsInstalled`）和介面語言 `Language`（`zh` 或 `en`），移除時一起刪，Windows Installer 自己的安裝紀錄除外。
 - 因為裝在使用者的資料夾，使用者自己改得到這些檔案。佈署工具要以**使用者身分**執行安裝。
 
 | 要做的事 | 指令（在使用者自己的工作階段） |
@@ -51,6 +51,8 @@ Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（
 | 只解開看內容 | `msiexec /a file-manager-fm-<版本>-x64.msi TARGETDIR=C:\暫存 /qn` |
 
 中文檔名的安裝檔把檔名換掉就好。
+
+**介面語言**：靜默安裝可以加安裝參數 `FMLANG`，例如 `msiexec /i file-manager-fm-<版本>-x64.msi /qn FMLANG=en`（`zh` 繁體中文、`en` 英文）。沒給的話沿用以前選過的；沒選過就照 Windows 的顯示語言（任何中文是繁體中文，其他是英文）。互動安裝第一次會在第一個畫面問。使用者之後可以在程式的「說明 → 語言（Language）」改。
 
 - 升級直接裝新版，不用先移除；裝舊版會被擋。
 - 1.3.0 起程式開著也能升級：安裝時先把舊的執行檔移開再複製新的，不關使用者開著的程式，也不會自動重開機（`MSIRESTARTMANAGERCONTROL=DisableShutdown`、`REBOOT=ReallySuppress`）。安裝完成就到位，不用重開機。舊視窗全部關掉再開才用到新版；在那之前舊視窗可能顯示「請重新開啟檔案總管」。
@@ -104,7 +106,10 @@ Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（
 | 列舉行程 | `fm-ai.exe` 連不到檔案總管的管道時，才列一次行程清單，找同一個使用者的 `fm.exe`，用來回答「沒開」還是「AI 連線沒打開」。只讀行程名稱與擁有者 |
 | 讀登錄檔 | 只讀：Windows 版本、資源回收筒設定、WinRAR 裝在哪、套件式程式公開的右鍵項目、「新增」的文件類型 |
 | 前景視窗 | 介面程式庫在把自己的視窗帶到前面時，會用 `SendInput` 模擬一次 Alt 鍵的按下與放開；右鍵「其他程式的項目」會用 `AllowSetForegroundWindow`／`SetForegroundWindow` 讓對方的視窗出得來 |
-| AI 連線 | 預設關閉。開了以後，本機檔案：AI 工具在使用者允許的資料夾裡可以查看、解壓縮、壓縮、轉檔、分割合併、掛載 ISO；不能刪除、搬移、改名、執行。遠端伺服器：可以新增連線，用使用者存的遠端連線列出、下載、上傳新的檔案（直接做，工作列看得到、可取消）；改名、刪除、搬移、覆蓋每次跳視窗，使用者按確定才做。密碼不經過 AI，金鑰檔路徑與主機指紋不給 AI。「允許的資料夾」只管本機路徑：使用者存的遠端連線清單（名稱、主機、埠、帳號）AI 查得到，不受它限制。使用者可以分別關掉四類（下表，預設全開）；每個連線另有「AI 可以用」與「AI 只能用這個資料夾底下」，沒開放的連線不列給 AI。這些是使用者自己的設定，沒有公司層級的鎖定。AI 看不到資源回收筒那一頁，也不能永久刪除本機的東西 |
+| AI 連線 | 預設關閉。開了以後，本機檔案：AI 工具在使用者允許的資料夾裡可以查看、解壓縮、壓縮、轉檔、分割合併、掛載 ISO；不能刪除、搬移、改名、執行。遠端伺服器：可以新增連線，用使用者存的遠端連線列出、下載、上傳新的檔案（直接做，工作列看得到、可取消）；改名、刪除、搬移、覆蓋每次跳視窗，使用者按確定才做。密碼不經過 AI，金鑰檔路徑與主機指紋不給 AI。「允許的資料夾」只管本機路徑：使用者存的遠端連線清單（名稱、主機、埠、帳號）AI 查得到，不受它限制。使用者可以分別關掉四類（下表，預設全開）；每個連線另有「AI 可以用」與「AI 只能用這個資料夾底下」，沒開放的連線不列給 AI。這些是使用者自己的設定，沒有公司層級的鎖定。AI 看不到資源回收筒那一頁，也不能永久刪除本機的東西。下面三項是 1.4.3 加的 |
+| AI 新增的連線 | AI 用 `remote_add` 新增的連線，第一次使用（連線之前）跳視窗顯示主機、埠、帳號與類型，使用者按「允許」才連；使用者自己新增的與以前就有的不受影響 |
+| AI 不能寫進的位置 | 不管有沒有在允許的資料夾裡，AI 都不能寫進：目前使用者與所有使用者的「啟動」資料夾、程式實際使用的設定資料夾、`%LOCALAPPDATA%\Programs\` 與程式自己所在的資料夾（解析捷徑、junction、短檔名之後比對，壓縮檔裡的項目逐一比對）。讀取與使用者自己的操作不受影響 |
+| AI 確認視窗防誤按 | 出現後 0.8 秒內的點擊與按鍵不算（視窗在前景才計時）；兩個視窗之間間隔 1 秒 |
 
 **「AI 連線」的四個開關對應的工具**
 
@@ -116,6 +121,8 @@ Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（
 | 上傳與修改遠端 | `remote_upload`、`remote_rename`、`remote_delete`、`remote_move`、`remote_add`、`remote_sites` |
 
 `remote_sites` 兩個遠端開關有一個開著就能用。`job` 看它查的那件工作是哪個工具開的；那一類關掉後，還沒做完的工作會停下來，也不給結果。
+
+執行檔匯入的系統 DLL 只從 `System32` 載入（`DependentLoadFlags=0x800`），放在程式旁邊的同名 DLL 不會被載入。
 
 程式本身：不注入別的程式、不裝鍵盤掛鉤、不載入驅動、不直接讀磁碟磁區、不加殼、不混淆、不改檔案關聯。
 
@@ -219,15 +226,15 @@ Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（
 
 每次發佈附 `SHA256SUMS.txt`：安裝檔與免安裝版的 SHA-256。目前**沒有簽章**，Windows 可能顯示「不明的發行者」。收到檔案先核對：
 
-`Get-FileHash -LiteralPath .\file-manager-fm-1.4.2-x64.msi | Format-List`
+`Get-FileHash -LiteralPath .\file-manager-fm-1.4.3-x64.msi | Format-List`
 
-中文檔名的安裝檔改用 `Get-FileHash -LiteralPath .\檔案總管FM-1.4.2-x64.msi | Format-List`。
+中文檔名的安裝檔改用 `Get-FileHash -LiteralPath .\檔案總管FM-1.4.3-x64.msi | Format-List`。
 
 比對的依據是 GitHub 發佈頁的 `SHA256SUMS.txt`（裡面的檔名是 `file-manager-fm-<版本>-x64.msi`）；中文檔名的 `檔案總管FM-<版本>-x64.msi` 只是名字不同，比對同一串。
 
 1.4.2 起，GitHub 發佈頁上的安裝檔與免安裝版是 GitHub 的機器從公開的原始碼編譯的，附有來源證明（build provenance attestation）。裝好 GitHub CLI 並登入後可以核對（四個執行檔也可以同樣核對）：
 
-`gh attestation verify .\file-manager-fm-1.4.2-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.4.2 --deny-self-hosted-runners`
+`gh attestation verify .\file-manager-fm-1.4.3-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.4.3 --deny-self-hosted-runners`
 
 它證明檔案從哪裡來，不是數位簽章，也不代表程式沒有問題。
 
@@ -251,6 +258,6 @@ Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（
 - 解壓縮、壓縮、掛載 ISO 各一次。
 - 開公司常用的網路磁碟；網路斷線時不會卡住。
 - 從郵件軟體拖或貼一個附件進資料夾、把檔案拖到郵件軟體，看防護軟體與資料外洩防護有沒有反應。
-- 下載、遠端連線、AI 連線各用一次（公司不允許的項目要另外用防火牆或政策擋，程式本身沒有關閉開關）。
+- 下載、遠端連線、AI 連線各用一次（公司不允許的項目要另外用防火牆或政策擋，程式沒有公司統一關閉的開關）。
 - 遠端桌面下的顯示與注音輸入。
 - 過關：一週內沒有偵測紀錄。

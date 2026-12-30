@@ -6,6 +6,7 @@
 //! 白名單的檢查全部在管道伺服器那一側做完，畫面只收到已經允許的要求。
 //! 密碼不在任何一個型別裡：要密碼時由檔案總管視窗問使用者。
 
+use crate::t;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -320,6 +321,9 @@ pub struct SiteView {
     /// 連上後開的資料夾；空的是帳號的家目錄。
     pub start: String,
     pub connected: bool,
+    /// AI 新增、還沒用過的連線：第一次使用時檔案總管會先問使用者。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub first_use_asks: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -755,10 +759,10 @@ impl AiSwitch {
     /// 視窗上的名稱。
     pub fn label(self) -> &'static str {
         match self {
-            Self::Look => "看本機檔案",
-            Self::Create => "在本機新增檔案",
-            Self::Download => "從遠端下載",
-            Self::Upload => "上傳與修改遠端",
+            Self::Look => t!(core_ai::switch_look),
+            Self::Create => t!(core_ai::switch_create),
+            Self::Download => t!(core_ai::switch_download),
+            Self::Upload => t!(core_ai::switch_upload),
         }
     }
 
@@ -819,11 +823,8 @@ impl AiSwitches {
         if needs.is_empty() || needs.iter().any(|&s| self.get(s)) {
             return None;
         }
-        let names: Vec<String> = needs.iter().map(|s| format!("「{}」", s.label())).collect();
-        Some(format!(
-            "使用者沒有開放{}，沒有做任何事。要用的話請使用者在檔案總管的「AI 連線」視窗打開；不要重試。",
-            names.join("")
-        ))
+        let names: Vec<&str> = needs.iter().map(|s| s.label()).collect();
+        Some(t!(core_ai::not_opened(&names)))
     }
 }
 

@@ -78,7 +78,7 @@ impl Line {
 }
 
 fn busy() -> FmError {
-    error::new(ErrorKind::Busy, "剪貼簿正被別的程式使用，請再試一次。")
+    error::new(ErrorKind::Busy, fm_core::t!(win::clipboard::busy))
 }
 
 /// 只問格式在不在，不用打開剪貼簿，不會被別的程式卡住。
@@ -247,7 +247,7 @@ pub(crate) fn read(memory: &Memory) -> Result<Option<Clip>, FmError> {
     if failed == Some(sequence()) {
         return Err(error::new(
             ErrorKind::Other,
-            "剛才的剪下／複製沒有寫進剪貼簿，裡面還是舊的內容，請重新剪下或複製一次。",
+            fm_core::t!(win::clipboard::not_written),
         ));
     }
     // SAFETY: 只查詢格式。
@@ -287,7 +287,10 @@ pub(crate) fn write(memory: &Memory, items: Vec<Target>, cut: bool) -> Result<Cl
 
 fn place(items: Vec<Target>, cut: bool) -> Result<Clip, FmError> {
     if items.is_empty() {
-        return Err(error::new(ErrorKind::Other, "沒有可以放進剪貼簿的項目。"));
+        return Err(error::new(
+            ErrorKind::Other,
+            fm_core::t!(win::clipboard::nothing),
+        ));
     }
     // 別的程式讀不懂 Shell 會改掉的名稱，不放進去。
     let items = items

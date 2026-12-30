@@ -102,12 +102,8 @@ impl Vault for CredentialManager {
             ..Default::default()
         };
         // SAFETY: 結構裡的指標在呼叫期間有效。
-        unsafe { CredWriteW(&credential, 0) }.map_err(|e| {
-            Fail::other(format!(
-                "密碼存不進 Windows 認證管理員（0x{:08X}）。",
-                e.code().0
-            ))
-        })
+        unsafe { CredWriteW(&credential, 0) }
+            .map_err(|e| Fail::other(fm_core::t!(net::cred_save_failed(e.code().0))))
     }
 
     fn delete(&self, site: &str) -> Result<()> {
@@ -120,10 +116,9 @@ impl Vault for CredentialManager {
         match unsafe { CredDeleteW(PCWSTR(name.as_ptr()), CRED_TYPE_GENERIC, None) } {
             Ok(()) => Ok(()),
             Err(e) if e.code() == ERROR_NOT_FOUND.to_hresult() => Ok(()),
-            Err(e) => Err(Fail::other(format!(
-                "認證管理員裡的密碼刪不掉（0x{:08X}）。",
+            Err(e) => Err(Fail::other(fm_core::t!(net::cred_delete_failed(
                 e.code().0
-            ))),
+            )))),
         }
     }
 }

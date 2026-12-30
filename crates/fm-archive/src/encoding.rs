@@ -107,6 +107,7 @@ fn half_width_katakana(all: &[u8]) -> bool {
     };
     let mut kana = 0;
     for c in text.chars().filter(|c| !c.is_ascii()) {
+        // i18n-ok: 判斷編碼用的字元範圍
         if !('\u{ff61}'..='\u{ff9f}').contains(&c) {
             return false;
         }
@@ -202,6 +203,7 @@ fn common(text: &str, encoding: &'static Encoding) -> f32 {
             tables.simplified.contains(&c)
         } else {
             // 日文：假名，或漢字常用字（日文漢字繁簡字形都有用到）。
+            // i18n-ok: 判斷編碼用的字元範圍
             ('\u{3040}'..='\u{30ff}').contains(&c)
                 || tables.traditional.contains(&c)
                 || tables.simplified.contains(&c)

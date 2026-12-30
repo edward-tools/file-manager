@@ -23,7 +23,7 @@ fn unsupported(message: impl Into<String>) -> FmError {
 pub(crate) fn parent(path: &Path) -> Result<&Path, FmError> {
     path.parent()
         .filter(|p| !p.as_os_str().is_empty() && path.file_name().is_some())
-        .ok_or_else(|| unsupported("磁碟或共用資料夾本身不能這樣操作。"))
+        .ok_or_else(|| unsupported(fm_core::t!(win::ops::not_the_root)))
 }
 
 /// 畫面上那一列現在還是同一個。
@@ -105,17 +105,15 @@ fn inspect(
 pub(crate) fn copyable(folder: &Path, cancelled: Cancelled) -> Result<tree::Tree, FmError> {
     let tree = tree::scan(folder, cancelled)?;
     if let Some(first) = &tree.first_link {
-        return Err(unsupported(format!(
-            "資料夾裡有 {} 個連結（第一個是 {}），不能複製或搬到別的磁碟。",
+        return Err(unsupported(fm_core::t!(win::ops::has_links(
             tree.links,
-            first.display()
-        )));
+            &first.display()
+        ))));
     }
     if tree.odd_names > 0 {
-        return Err(unsupported(format!(
-            "資料夾裡有 {} 個名稱結尾是空白或點的項目，Windows 會弄錯，所以不做。",
+        return Err(unsupported(fm_core::t!(win::ops::has_bad_names(
             tree.odd_names
-        )));
+        ))));
     }
     Ok(tree)
 }
@@ -137,7 +135,7 @@ pub(crate) fn not_into_itself(source: &Known, into: &Path) -> Result<(), FmError
         }
     };
     if inside {
-        return Err(unsupported("不能把資料夾放進它自己或它裡面。"));
+        return Err(unsupported(fm_core::t!(win::ops::into_itself)));
     }
     Ok(())
 }
@@ -156,9 +154,7 @@ pub(crate) fn engine_can_copy(source: &Path, longest: usize, into: &Path) -> Res
     let inside = longest.saturating_sub(length(source));
     let arriving = length(into) + 1 + name + inside;
     if longest > LONGEST_PATH || arriving > LONGEST_PATH {
-        return Err(unsupported(
-            "路徑超過 260 字，Windows 的複製引擎做不了（同一顆磁碟內可以搬移或改名）。",
-        ));
+        return Err(unsupported(fm_core::t!(win::ops::long_path)));
     }
     Ok(())
 }

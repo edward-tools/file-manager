@@ -18,6 +18,7 @@
 //! **壓縮**：`ops::Request::Compress`；完成的項目 `now` 是實際寫出的檔名
 //! （同名會自動變成「名稱 (2).zip」）。沒壓進去的項目在 `items` 裡是 `Failed`。
 
+use crate::t;
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -137,7 +138,9 @@ pub struct ArchiveStamp {
     pub modified: u64,
 }
 
-pub const ARCHIVE_CHANGED: &str = "壓縮檔已經變了，請重新操作";
+pub fn archive_changed() -> &'static str {
+    t!(archive::changed)
+}
 
 /// 解到哪一層。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -254,7 +257,7 @@ pub fn default_pack_name(items: &[Target], format: PackFormat) -> OsString {
         [] => OsString::new(),
     };
     let mut name = if base.is_empty() {
-        OsString::from("壓縮檔")
+        OsString::from(t!(archive::default_name))
     } else {
         base
     };
@@ -284,7 +287,9 @@ pub type Release = Box<dyn FnOnce(&Path) -> Receiver<()> + Send>;
 pub type Stop = Box<dyn Fn() -> bool + Send>;
 
 /// 因為 [`Stop`] 而沒有做時，錯誤裡的字。
-pub const DISC_STOPPED: &str = "已取消，沒有動手。";
+pub fn disc_stopped() -> &'static str {
+    t!(archive::disc_stopped)
+}
 
 /// ISO 掛載。
 pub trait Discs: Send + Sync + 'static {
@@ -294,7 +299,7 @@ pub trait Discs: Send + Sync + 'static {
     fn mount(&self, iso: &Path) -> Reply<PathBuf>;
     /// 退出。`target` 是 ISO 檔，或光碟機的根目錄。有檔案開著時回錯誤、不退。
     fn eject(&self, target: &Path, release: Release) -> Reply<()>;
-    /// 同 `mount`，但還沒真的掛之前 `stop` 成立就回 [`DISC_STOPPED`]。
+    /// 同 `mount`，但還沒真的掛之前 `stop` 成立就回 [`disc_stopped`]。
     fn mount_unless(&self, iso: &Path, stop: Stop) -> Reply<PathBuf> {
         let _ = stop;
         self.mount(iso)

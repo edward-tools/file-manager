@@ -98,7 +98,12 @@ pub(crate) fn from_icon(icon: HICON, size: u32) -> Result<Bitmap, FmError> {
 }
 
 pub(crate) fn from_hbitmap(bitmap: &OwnedBitmap) -> Result<Bitmap, FmError> {
-    let failed = || error::new(fm_core::api::ErrorKind::Other, "無法讀取縮圖的像素。");
+    let failed = || {
+        error::new(
+            fm_core::api::ErrorKind::Other,
+            fm_core::t!(win::thumbnail_pixels),
+        )
+    };
     let mut shape = BITMAP::default();
     // SAFETY: 輸出大小與 BITMAP 一致。
     let got = unsafe {

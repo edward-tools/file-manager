@@ -4,7 +4,7 @@ use std::fs;
 
 use super::*;
 
-const ITEMS: [&str; 3] = ["使用說明", "這一版更新了什麼", "關於"];
+const ITEMS: [&str; 4] = ["使用說明", "這一版更新了什麼", "關於", "語言（Language）"];
 
 fn temp(name: &str) -> PathBuf {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
@@ -29,7 +29,7 @@ fn opened(app: &App) -> Vec<PathBuf> {
 }
 
 #[gpui_kit::test]
-fn the_help_button_is_the_last_one_and_lists_three_items(cx: &mut TestAppContext) {
+fn the_help_button_is_the_last_one_and_lists_four_items(cx: &mut TestAppContext) {
     let mut app = open(cx, PROJECT);
     let help = app.bounds_of("help-button");
     for other in ["dual", "pin", "undo"] {

@@ -1,5 +1,6 @@
 //! 壓縮、解壓、ISO 的視窗。按得到的東西都能用 Tab 走到、用 Enter 按下。
 
+use fm_core::t;
 use std::ops::Range;
 
 use fm_core::archive::{Level, NameEncoding, Need, PackFormat};
@@ -42,7 +43,7 @@ fn cancel(label: &'static str, colors: Palette, cx: &mut Context<Main>) -> impl 
 
 /// 這個問題是 AI 的要求引起的。
 fn from_ai(colors: Palette) -> impl IntoElement {
-    note("AI 要求。密碼只在這裡使用，不會交給 AI。", colors)
+    note(t!(app_archive::from_ai), colors)
         .id("from-ai")
         .test_support()
 }
@@ -50,13 +51,12 @@ fn from_ai(colors: Palette) -> impl IntoElement {
 /// 超過上限的說明。
 fn too_large(need: &Need) -> String {
     match need {
-        Need::HighRatio { unpacked, packed } => format!(
-            "解開後有 {} 以上，壓縮檔本身只有 {}。壓縮率高得不尋常。",
-            size_text(*unpacked),
-            size_text(*packed)
-        ),
-        Need::TooMany { items } => format!("裡面有超過 {items} 個項目。"),
-        Need::Password { .. } => "需要密碼。".to_owned(),
+        Need::HighRatio { unpacked, packed } => t!(app_archive::high_ratio(
+            &size_text(*unpacked),
+            &size_text(*packed)
+        )),
+        Need::TooMany { items } => t!(app_archive::too_many(*items)),
+        Need::Password { .. } => t!(app_archive::needs_password).to_owned(),
     }
 }
 
@@ -85,23 +85,25 @@ impl Main {
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        card("輸入密碼", colors)
+        card(t!(app_archive::enter_password), colors)
             .when(form.op.ai.is_some(), |this| this.child(from_ai(colors)))
-            .child(line(format!("「{}」有密碼。", form.name)))
+            .child(line(t!(app_archive::has_password(&form.name))))
             .when(form.wrong, |this| {
                 this.child(
-                    problem("密碼不對，請再試一次。", colors)
+                    problem(t!(app_archive::wrong_password), colors)
                         .id("password-wrong")
                         .test_support(),
                 )
             })
             .child(Input::new(&form.input).small())
             .child(
-                buttons().child(cancel("取消", colors, cx)).child(
-                    button("password-ok", "確定", true, colors)
-                        .on_click(cx.listener(|m, _, w, cx| m.confirm_password(w, cx)))
-                        .test_support(),
-                ),
+                buttons()
+                    .child(cancel(t!(app_archive::cancel), colors, cx))
+                    .child(
+                        button("password-ok", t!(app_archive::ok), true, colors)
+                            .on_click(cx.listener(|m, _, w, cx| m.confirm_password(w, cx)))
+                            .test_support(),
+                    ),
             )
     }
 
@@ -111,23 +113,25 @@ impl Main {
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        card("輸入密碼", colors)
+        card(t!(app_archive::enter_password), colors)
             .child(from_ai(colors))
-            .child(line(format!("「{}」有密碼。", form.name)))
+            .child(line(t!(app_archive::has_password(&form.name))))
             .when(form.wrong, |this| {
                 this.child(
-                    problem("密碼不對，請再試一次。", colors)
+                    problem(t!(app_archive::wrong_password), colors)
                         .id("password-wrong")
                         .test_support(),
                 )
             })
             .child(Input::new(&form.input).small())
             .child(
-                buttons().child(cancel("取消", colors, cx)).child(
-                    button("password-ok", "確定", true, colors)
-                        .on_click(cx.listener(|m, _, w, cx| m.confirm_ai_password(w, cx)))
-                        .test_support(),
-                ),
+                buttons()
+                    .child(cancel(t!(app_archive::cancel), colors, cx))
+                    .child(
+                        button("password-ok", t!(app_archive::ok), true, colors)
+                            .on_click(cx.listener(|m, _, w, cx| m.confirm_ai_password(w, cx)))
+                            .test_support(),
+                    ),
             )
     }
 
@@ -137,7 +141,7 @@ impl Main {
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        card("要繼續解壓縮嗎？", colors)
+        card(t!(app_archive::continue_title), colors)
             .when(form.op.ai.is_some(), |this| this.child(from_ai(colors)))
             .child(
                 div()
@@ -146,11 +150,13 @@ impl Main {
                     .test_support(),
             )
             .child(
-                buttons().child(cancel("取消", colors, cx)).child(
-                    button("dialog-continue", "繼續", false, colors)
-                        .on_click(cx.listener(|m, _, w, cx| m.confirm_large(w, cx)))
-                        .test_support(),
-                ),
+                buttons()
+                    .child(cancel(t!(app_archive::cancel), colors, cx))
+                    .child(
+                        button("dialog-continue", t!(app_archive::proceed), false, colors)
+                            .on_click(cx.listener(|m, _, w, cx| m.confirm_large(w, cx)))
+                            .test_support(),
+                    ),
             )
     }
 
@@ -167,20 +173,27 @@ impl Main {
             .find(|r| r.key == ask.key)
             .map(|r| r.title.clone())
             .unwrap_or_default();
-        card("要繼續解壓縮嗎？", colors)
+        card(t!(app_archive::continue_title), colors)
             .child(div().flex_shrink_0().child(title))
             .child(
                 div()
                     .id("large-why")
-                    .child(format!("解到一半超過上限。{}", too_large(&ask.need)))
+                    .child(t!(app_archive::over_limit(&too_large(&ask.need))))
                     .test_support(),
             )
             .child(
-                buttons().child(cancel("停下來", colors, cx)).child(
-                    button("dialog-continue", "繼續解", false, colors)
+                buttons()
+                    .child(cancel(t!(app_archive::stop), colors, cx))
+                    .child(
+                        button(
+                            "dialog-continue",
+                            t!(app_archive::keep_extracting),
+                            false,
+                            colors,
+                        )
                         .on_click(cx.listener(|m, _, w, cx| m.answer_job(true, w, cx)))
                         .test_support(),
-                ),
+                    ),
             )
     }
 
@@ -197,9 +210,9 @@ impl Main {
             .flex_shrink_0()
             .items_center()
             .gap(px(6.))
-            .child(field("位置", input).flex_1().min_w_0())
+            .child(field(t!(app_archive::location), input).flex_1().min_w_0())
             .child(
-                option("place-browse", "瀏覽…", false, colors)
+                option("place-browse", t!(app_archive::browse), false, colors)
                     .on_click(cx.listener(move |m, _, w, cx| m.pick_folder(picked.clone(), w, cx)))
                     .test_support(),
             )
@@ -211,17 +224,22 @@ impl Main {
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        card(format!("「{}」解壓縮到", file_name(&form.archive)), colors)
-            .w(px(520.))
-            .child(self.place_field(&form.place, colors, cx))
-            .children(form.error.clone().map(|why| problem(why, colors)))
-            .child(
-                buttons().child(cancel("取消", colors, cx)).child(
-                    button("where-ok", "解壓縮", true, colors)
+        card(
+            t!(app_archive::extract_to(&file_name(&form.archive))),
+            colors,
+        )
+        .w(px(520.))
+        .child(self.place_field(&form.place, colors, cx))
+        .children(form.error.clone().map(|why| problem(why, colors)))
+        .child(
+            buttons()
+                .child(cancel(t!(app_archive::cancel), colors, cx))
+                .child(
+                    button("where-ok", t!(app_archive::extract), true, colors)
                         .on_click(cx.listener(|m, _, w, cx| m.confirm_where(w, cx)))
                         .test_support(),
                 ),
-            )
+        )
     }
 
     pub(super) fn pack_card(
@@ -230,10 +248,7 @@ impl Main {
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let title = match form.count() {
-            1 => "壓縮 1 個項目".to_owned(),
-            n => format!("壓縮 {n} 個項目"),
-        };
+        let title = t!(app_archive::compress_title(form.count()));
         let formats = [
             (PackFormat::Zip, "format-zip", "ZIP"),
             (PackFormat::SevenZ, "format-7z", "7z"),
@@ -250,9 +265,9 @@ impl Main {
             })
             .collect::<Vec<_>>();
         let levels = [
-            (Level::Fast, "level-fast", "快"),
-            (Level::Normal, "level-normal", "標準"),
-            (Level::Best, "level-best", "最小"),
+            (Level::Fast, "level-fast", t!(app_archive::fast)),
+            (Level::Normal, "level-normal", t!(app_archive::normal)),
+            (Level::Best, "level-best", t!(app_archive::smallest)),
         ]
         .map(|(level, id, label)| {
             option(id, label, form.level == level, colors)
@@ -262,31 +277,31 @@ impl Main {
         let labelled =
             |label: &'static str| segments().child(div().w(px(84.)).flex_shrink_0().child(label));
         let mut content = body("pack-body")
-            .child(labelled("格式").children(formats))
-            .child(field("檔名", &form.name))
+            .child(labelled(t!(app_archive::format)).children(formats))
+            .child(field(t!(app_archive::file_name), &form.name))
             .child(self.place_field(&form.place, colors, cx))
-            .child(labelled("壓縮程度").children(levels));
+            .child(labelled(t!(app_archive::level)).children(levels));
         if form.format.takes_password() {
             let password = form.password.read(cx).value();
             content = content
-                .child(field("密碼", &form.password))
-                .child(field("確認密碼", &form.confirm));
+                .child(field(t!(app_archive::password), &form.password))
+                .child(field(t!(app_archive::confirm_password), &form.confirm));
             if !password.is_empty() && form.format == PackFormat::Zip {
                 content = content.child(
-                    note("有密碼的 ZIP，Windows 內建的可能打不開。", colors)
+                    note(t!(app_archive::zip_hint), colors)
                         .id("hint-zip")
                         .test_support(),
                 );
             }
             if unusual_password(&password) {
                 content = content.child(
-                    note("密碼有中文等非英數的字，別的程式可能打不開。", colors)
+                    note(t!(app_archive::unicode_hint), colors)
                         .id("hint-unicode")
                         .test_support(),
                 );
             }
         } else {
-            content = content.child(note("這個格式不能設密碼。", colors));
+            content = content.child(note(t!(app_archive::no_password_format), colors));
         }
         card(title, colors)
             .w(px(520.))
@@ -297,11 +312,13 @@ impl Main {
                     .map(|why| problem(why, colors).id("pack-error").test_support()),
             )
             .child(
-                buttons().child(cancel("取消", colors, cx)).child(
-                    button("pack-ok", "壓縮", true, colors)
-                        .on_click(cx.listener(|m, _, w, cx| m.confirm_pack(w, cx)))
-                        .test_support(),
-                ),
+                buttons()
+                    .child(cancel(t!(app_archive::cancel), colors, cx))
+                    .child(
+                        button("pack-ok", t!(app_archive::compress), true, colors)
+                            .on_click(cx.listener(|m, _, w, cx| m.confirm_pack(w, cx)))
+                            .test_support(),
+                    ),
             )
     }
 
@@ -312,37 +329,48 @@ impl Main {
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let title = format!("「{}」的內容", file_name(&form.archive));
+        let title = t!(app_archive::contents_of(&file_name(&form.archive)));
         let shell = card(title, colors).w(px(720.));
         match &form.state {
             BrowseState::Loading => shell
-                .child(div().id("browse-loading").child("讀取中…").test_support())
-                .child(buttons().child(cancel("取消", colors, cx))),
+                .child(
+                    div()
+                        .id("browse-loading")
+                        .child(t!(app_archive::loading))
+                        .test_support(),
+                )
+                .child(buttons().child(cancel(t!(app_archive::cancel), colors, cx))),
             BrowseState::Failed(why) => shell
                 .child(
                     div()
                         .id("browse-failed")
                         .text_color(colors.warning)
-                        .child(format!("讀不出內容：{why}"))
+                        .child(t!(app_archive::cannot_read(why)))
                         .test_support(),
                 )
-                .child(buttons().child(cancel("關閉", colors, cx))),
+                .child(buttons().child(cancel(t!(app_archive::close), colors, cx))),
             BrowseState::Password { wrong } => shell
-                .child(div().flex_shrink_0().child("內容有加密，請輸入密碼。"))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .child(t!(app_archive::encrypted_contents)),
+                )
                 .when(*wrong, |this| {
                     this.child(
-                        problem("密碼不對，請再試一次。", colors)
+                        problem(t!(app_archive::wrong_password), colors)
                             .id("password-wrong")
                             .test_support(),
                     )
                 })
                 .child(Input::new(&form.secret).small())
                 .child(
-                    buttons().child(cancel("取消", colors, cx)).child(
-                        button("password-ok", "確定", true, colors)
-                            .on_click(cx.listener(|m, _, w, cx| m.browse_password(w, cx)))
-                            .test_support(),
-                    ),
+                    buttons()
+                        .child(cancel(t!(app_archive::cancel), colors, cx))
+                        .child(
+                            button("password-ok", t!(app_archive::ok), true, colors)
+                                .on_click(cx.listener(|m, _, w, cx| m.browse_password(w, cx)))
+                                .test_support(),
+                        ),
                 ),
             BrowseState::Ready => self.browse_ready(shell, form, window, colors, cx),
         }
@@ -358,7 +386,7 @@ impl Main {
     ) -> Div {
         let here = &form.tree.nodes[form.folder].path;
         let shown = if here.is_empty() {
-            "最上層".to_owned()
+            t!(app_archive::top_level).to_owned()
         } else {
             here.replace('/', " › ")
         };
@@ -368,7 +396,7 @@ impl Main {
             .items_center()
             .gap(px(8.))
             .child(
-                option("browse-up", "上一層", false, colors)
+                option("browse-up", t!(app_archive::up), false, colors)
                     .when(form.folder == 0, |this| this.opacity(0.4))
                     .on_click(cx.listener(|m, _, w, cx| m.browse_up(w, cx)))
                     .test_support(),
@@ -385,12 +413,20 @@ impl Main {
         let mut content = shell.child(top);
         if form.legacy_names {
             let choices = [
-                (NameEncoding::Auto, "enc-auto", "自動"),
+                (
+                    NameEncoding::Auto,
+                    "enc-auto",
+                    t!(app_archive::encoding_auto),
+                ),
                 (NameEncoding::Utf8, "enc-utf8", "UTF-8"),
                 (NameEncoding::Big5, "enc-big5", "Big5"),
                 (NameEncoding::Gbk, "enc-gbk", "GBK"),
                 (NameEncoding::ShiftJis, "enc-sjis", "Shift-JIS"),
-                (NameEncoding::Cp437, "enc-cp437", "西歐"),
+                (
+                    NameEncoding::Cp437,
+                    "enc-cp437",
+                    t!(app_archive::encoding_western),
+                ),
             ]
             .map(|(encoding, id, label)| {
                 option(id, label, form.encoding == encoding, colors)
@@ -399,16 +435,16 @@ impl Main {
             });
             content = content.child(
                 segments()
-                    .child(div().flex_shrink_0().child("檔名編碼"))
+                    .child(div().flex_shrink_0().child(t!(app_archive::name_encoding)))
                     .children(choices),
             );
         }
         if form.partial {
             content = content.child(
                 segments()
-                    .child(note("項目太多或太大，只列出一部分。", colors))
+                    .child(note(t!(app_archive::partial_list), colors))
                     .child(
-                        option("browse-all", "全部列出", false, colors)
+                        option("browse-all", t!(app_archive::list_all), false, colors)
                             .on_click(cx.listener(|m, _, w, cx| m.browse_all(w, cx)))
                             .test_support(),
                     ),
@@ -421,9 +457,18 @@ impl Main {
             .px(px(8.))
             .text_size(px(SMALL))
             .text_color(colors.muted)
-            .child(div().flex_1().pl(px(38.)).child("名稱"))
-            .child(div().w(px(SIZE_WIDTH)).child("大小"))
-            .child(div().w(px(TIME_WIDTH)).child("修改時間"));
+            .child(
+                div()
+                    .flex_1()
+                    .pl(px(38.))
+                    .child(t!(app_archive::column_name)),
+            )
+            .child(div().w(px(SIZE_WIDTH)).child(t!(app_archive::column_size)))
+            .child(
+                div()
+                    .w(px(TIME_WIDTH))
+                    .child(t!(app_archive::column_modified)),
+            );
         // 高度跟著視窗走，小視窗也看得到按鈕。
         let room = f32::from(window.viewport_size().height) - 340.;
         let height = room.clamp(72., 360.);
@@ -463,12 +508,12 @@ impl Main {
             .test_support();
         let chosen = form.selected.len();
         let footer = match &form.into {
-            Some(into) => format!(
-                "共 {} 項，選了 {chosen} 項。解到 {}",
+            Some(into) => t!(app_archive::footer_into(
                 form.rows.len(),
-                into.to_string_lossy()
-            ),
-            None => format!("共 {} 項", form.rows.len()),
+                chosen,
+                &into.to_string_lossy()
+            )),
+            None => t!(app_archive::footer(form.rows.len())),
         };
         let ready = chosen > 0 && form.into.is_some();
         content
@@ -481,12 +526,19 @@ impl Main {
                     .test_support(),
             )
             .child(
-                buttons().child(cancel("關閉", colors, cx)).child(
-                    button("browse-extract", "解壓縮選取的項目", true, colors)
+                buttons()
+                    .child(cancel(t!(app_archive::close), colors, cx))
+                    .child(
+                        button(
+                            "browse-extract",
+                            t!(app_archive::extract_selected),
+                            true,
+                            colors,
+                        )
                         .when(!ready, |this| disabled(this, colors))
                         .on_click(cx.listener(|m, _, w, cx| m.browse_extract(w, cx)))
                         .test_support(),
-                ),
+                    ),
             )
     }
 
@@ -520,7 +572,7 @@ impl Main {
                     colors.muted
                 };
                 let name = match &node.problem {
-                    Some(why) => format!("{}（不會解：{why}）", node.name),
+                    Some(why) => t!(app_archive::not_extractable(&node.name, why)),
                     None => node.name.clone(),
                 };
                 let id = SharedString::from(format!("arc-{row}"));

@@ -22,6 +22,7 @@ mod holders;
 mod html_preview;
 mod icons;
 mod index;
+pub mod keep_out;
 mod link;
 mod link_target;
 mod list;
@@ -76,7 +77,9 @@ pub use crate::shell::WindowsShell;
 #[doc(hidden)]
 pub use crate::shell_menu::{Provider as MenuProvider, run_with as run_shell_menu_worker_with};
 pub use crate::shell_menu::{WORKER_ARG as SHELL_MENU_WORKER_ARG, WindowsShellMenu};
-pub use locale::first_day_of_week;
+pub use locale::{
+    first_day_of_week, installed, installer_language, startup_language, windows_language,
+};
 
 /// `fm.exe --shell-menu-worker` 的本體：讀並執行其他程式的右鍵項目。
 pub fn run_shell_menu_worker() -> i32 {

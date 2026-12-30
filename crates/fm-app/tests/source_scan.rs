@@ -77,6 +77,8 @@ fn nothing_loads_from_a_string() {
             || file.ends_with("demo.rs")
             || file.ends_with("download.rs")
             || file.ends_with("download_url.rs")
+            // 語言檔只有畫面上的字（下載的提示裡有網址開頭）。
+            || file.parent().and_then(Path::parent).is_some_and(|p| p.ends_with("i18n"))
         {
             continue;
         }

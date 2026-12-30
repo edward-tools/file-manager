@@ -1,5 +1,6 @@
 //! 假的整機搜尋與資料夾大小：走假資料夾樹。
 
+use super::words::{path as localized, zh};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -94,8 +95,8 @@ impl Search for DemoSearch {
         let words: Vec<&str> = text.split_whitespace().collect();
         let forgotten = self.forgotten.lock().unwrap();
         let mut hits = Vec::new();
-        for root in ROOTS {
-            walk(&self.world, Path::new(root), &mut |mut entry| {
+        for root in ROOTS.map(localized) {
+            walk(&self.world, Path::new(&root), &mut |mut entry| {
                 let name = entry.name.to_string_lossy().to_lowercase();
                 if words.iter().all(|w| name.contains(w)) && !forgotten.contains(&entry.location) {
                     entry.id = None;
@@ -132,7 +133,7 @@ impl DemoSizes {
 }
 
 fn measure(world: &World, folder: &Path, total: &mut FolderSize) {
-    if folder.ends_with("沒有權限") {
+    if zh(&folder.to_string_lossy()).ends_with("沒有權限") {
         total.unreadable += 1;
         return;
     }

@@ -410,7 +410,7 @@ impl Main {
                     }
                     Ok(ListEvent::Done) => Ok(folders),
                     Ok(ListEvent::Failed(error)) => Err(error_text(&error).into()),
-                    Err(_) => Err("沒有回應。".into()),
+                    Err(_) => Err(fm_core::t!(app_list::tree::no_answer).into()),
                 };
                 let _ = this.update(cx, |main, cx| main.node_loaded(&key, result, cx));
                 break;
@@ -565,7 +565,7 @@ impl Main {
                 .cloned()
         });
         let (Some(target), Some((pin, root))) = (target, found) else {
-            return self.say("目前的位置不在側欄可以展開的資料夾裡。", cx);
+            return self.say(fm_core::t!(app_list::tree::not_in_sidebar), cx);
         };
         let Some(top) = root_path(&root) else {
             return;

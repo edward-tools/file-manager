@@ -120,6 +120,7 @@ impl Main {
         let Some(row) = listing.row_of_path(&target.path) else {
             return;
         };
+        // i18n-ok: 程式內部的斷言訊息
         let entry = listing.entry(row).expect("剛找到的列");
         if entry.id != target.id {
             return;
@@ -199,7 +200,7 @@ impl Main {
             }
             cx.notify();
         } else if self.closing_started() {
-            self.say(super::files::CLOSING, cx);
+            self.say(super::files::closing(), cx);
         } else if fileops::changes_extension(&rename.original, &text, rename.folder) {
             self.show_dialog(Dialog::Extension, window, cx);
         } else {
@@ -444,7 +445,7 @@ impl Main {
             .map(|e| e.id);
         if same != Some(rename.target.id) {
             self.files.rename = None;
-            self.say("要改名的項目已經不在了，沒有改名。", cx);
+            self.say(fm_core::t!(app_list::rename::target_gone), cx);
             if focused {
                 self.focus_pane(window, cx);
             }

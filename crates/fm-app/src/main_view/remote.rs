@@ -1,5 +1,6 @@
 //! AI 連線：設定、狀態、最近的要求，以及 AI 要我們切到哪裡。
 
+use fm_core::t;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -183,7 +184,7 @@ impl Main {
     pub fn copy_ai_command(&mut self, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(self.ai.command.clone()));
         self.files.cut = None;
-        self.say("已複製指令", cx);
+        self.say(t!(app_ai::command_copied), cx);
     }
 
     fn ai_call(&mut self, call: AppCall, window: &mut Window, cx: &mut Context<Self>) {
@@ -321,7 +322,7 @@ impl Main {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         if self.busy_with_user(window, cx) {
-            return Err("使用者正在操作檔案總管，這次沒有切換。".into());
+            return Err(t!(app_ai::user_busy).into());
         }
         let id = self.active_id();
         self.leave_search(id, cx);

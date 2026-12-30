@@ -89,15 +89,15 @@ pub enum SubMenu {
 impl SubMenu {
     fn label(self) -> &'static str {
         match self {
-            Self::Extract => "解壓縮到",
-            Self::Compress => "壓縮",
-            Self::Tools => "工具",
-            Self::SendTo => "傳送到",
-            Self::CopyPath => "複製路徑",
-            Self::Sort => "排序方式",
-            Self::Group => "分組方式",
-            Self::New => "新增",
-            Self::Others => "顯示其他選項",
+            Self::Extract => fm_core::t!(app_menu::menu::extract_to),
+            Self::Compress => fm_core::t!(app_menu::menu::compress_menu),
+            Self::Tools => fm_core::t!(app_menu::menu::tools),
+            Self::SendTo => fm_core::t!(app_menu::menu::send_to),
+            Self::CopyPath => fm_core::t!(app_menu::menu::copy_path_menu),
+            Self::Sort => fm_core::t!(app_menu::menu::sort_by),
+            Self::Group => fm_core::t!(app_menu::menu::group_by),
+            Self::New => fm_core::t!(app_menu::menu::new),
+            Self::Others => fm_core::t!(app_menu::menu::more_options),
             Self::Nested(_) => "",
         }
     }
@@ -265,8 +265,10 @@ impl Menu {
             // 磁碟機根目錄。
             None => {
                 let text = self.folder.as_deref().map(Path::to_string_lossy);
-                text.and_then(|t| t.chars().next())
-                    .map_or_else(|| "壓縮檔".to_owned(), String::from)
+                text.and_then(|t| t.chars().next()).map_or_else(
+                    || fm_core::t!(app_menu::menu::archive_name).to_owned(),
+                    String::from,
+                )
             }
         }
     }
@@ -374,40 +376,71 @@ impl Main {
             return vec![self.usable(
                 menu,
                 &[
-                    (Manual, "使用說明", "F1"),
-                    (WhatsNew, "這一版更新了什麼", ""),
-                    (About, "關於", ""),
+                    (Manual, fm_core::t!(app_menu::menu::manual), "F1"),
+                    (WhatsNew, fm_core::t!(app_menu::menu::whats_new), ""),
+                    (About, fm_core::t!(app_menu::menu::about), ""),
+                    (Settings, fm_core::t!(app_settings::menu_item), ""),
                 ],
             )];
         }
         if matches!(side, Side::Tab(_)) {
             return drop_empty(vec![
-                self.usable(menu, &[(DuplicateTab, "複製分頁", "")]),
+                self.usable(
+                    menu,
+                    &[(DuplicateTab, fm_core::t!(app_menu::menu::duplicate_tab), "")],
+                ),
                 self.usable(
                     menu,
                     &[
-                        (CloseTab, "關閉分頁", "Ctrl+W"),
-                        (CloseOtherTabs, "關閉其他分頁", ""),
-                        (CloseTabsRight, "關閉右側的分頁", ""),
+                        (CloseTab, fm_core::t!(app_menu::menu::close_tab), "Ctrl+W"),
+                        (
+                            CloseOtherTabs,
+                            fm_core::t!(app_menu::menu::close_other_tabs),
+                            "",
+                        ),
+                        (
+                            CloseTabsRight,
+                            fm_core::t!(app_menu::menu::close_tabs_right),
+                            "",
+                        ),
                     ],
                 ),
             ]);
         }
-        let expand = self.usable(menu, &[(ExpandToCurrent, "展開到目前資料夾", "")]);
+        let expand = self.usable(
+            menu,
+            &[(
+                ExpandToCurrent,
+                fm_core::t!(app_menu::menu::expand_to_current),
+                "",
+            )],
+        );
         if matches!(side, Side::Sidebar) {
             return vec![expand];
         }
-        let mut groups =
-            vec![self.usable(menu, &[(Open, "開啟", ""), (NewTab, "在新分頁開啟", "")])];
+        let mut groups = vec![self.usable(
+            menu,
+            &[
+                (Open, fm_core::t!(app_menu::menu::open), ""),
+                (NewTab, fm_core::t!(app_menu::menu::open_new_tab), ""),
+            ],
+        )];
         if matches!(side, Side::Place(Location::RecycleBin)) {
-            groups.push(self.usable(menu, &[(EmptyBin, "清空資源回收筒", "")]));
+            groups.push(self.usable(
+                menu,
+                &[(EmptyBin, fm_core::t!(app_menu::menu::empty_bin), "")],
+            ));
         }
         if matches!(side, Side::Place(Location::Folder(_))) {
             groups.push(self.usable(
                 menu,
                 &[
-                    (Disconnect, "中斷連線", ""),
-                    (Archive(ArchiveItem::Eject), "退出", ""),
+                    (Disconnect, fm_core::t!(app_menu::menu::disconnect), ""),
+                    (
+                        Archive(ArchiveItem::Eject),
+                        fm_core::t!(app_menu::menu::eject),
+                        "",
+                    ),
                 ],
             ));
         }
@@ -424,7 +457,12 @@ impl Main {
         let folder = self.ws.pane_by_id(menu.pane).is_some_and(|p| p.is_folder());
         if folder && !menu.results {
             let command = MenuCommand::ViewEverywhere;
-            rows.push(self.row(menu, command, "所有資料夾都用這個顯示方式", ""));
+            rows.push(self.row(
+                menu,
+                command,
+                fm_core::t!(app_menu::menu::view_everywhere),
+                "",
+            ));
         }
         rows
     }
@@ -437,18 +475,25 @@ impl Main {
                 .map(|&(command, label, keys)| self.row(menu, command, label, keys))
                 .collect()
         };
-        let empty = rows(&[(EmptyBin, "清空資源回收筒", "")]);
+        let empty = rows(&[(EmptyBin, fm_core::t!(app_menu::menu::empty_bin), "")]);
         if menu.clicked.is_none() {
             return vec![self.arrange_rows(menu), empty];
         }
         // 最上面那一排圖示的順序跟一般選單一樣：剪下、複製、改名、刪除。
         vec![
-            rows(&[(Restore, "還原", ""), (Open, "開啟", "Enter")]),
             rows(&[
-                (Cut, "剪下", "Ctrl+X"),
-                (Copy, "複製", "Ctrl+C"),
-                (Rename, "改名", "F2"),
-                (Recycle, "永久刪除", "Delete"),
+                (Restore, fm_core::t!(app_menu::menu::restore), ""),
+                (Open, fm_core::t!(app_menu::menu::open), "Enter"),
+            ]),
+            rows(&[
+                (Cut, fm_core::t!(app_menu::menu::cut), "Ctrl+X"),
+                (Copy, fm_core::t!(app_menu::menu::copy), "Ctrl+C"),
+                (Rename, fm_core::t!(app_menu::menu::rename), "F2"),
+                (
+                    Recycle,
+                    fm_core::t!(app_menu::menu::delete_forever),
+                    "Delete",
+                ),
             ]),
             empty,
         ]
@@ -470,36 +515,64 @@ impl Main {
             // 搜尋結果只能開啟與複製。
             return build(&[
                 &[
-                    (Open, "開啟", "Enter"),
-                    (OpenContaining, "開啟所在資料夾", ""),
+                    (Open, fm_core::t!(app_menu::menu::open), "Enter"),
+                    (
+                        OpenContaining,
+                        fm_core::t!(app_menu::menu::open_location),
+                        "",
+                    ),
                 ],
                 &[
-                    (Copy, "複製", "Ctrl+C"),
-                    (CopyPath, "複製路徑", "Ctrl+Shift+C"),
+                    (Copy, fm_core::t!(app_menu::menu::copy), "Ctrl+C"),
+                    (
+                        CopyPath,
+                        fm_core::t!(app_menu::menu::copy_path),
+                        "Ctrl+Shift+C",
+                    ),
                 ],
             ]);
         };
         let mut groups = build(&[
-            &[(Open, "開啟", "Enter")],
+            &[(Open, fm_core::t!(app_menu::menu::open), "Enter")],
             &[
-                (Cut, "剪下", "Ctrl+X"),
-                (Copy, "複製", "Ctrl+C"),
-                (Paste, "貼上", "Ctrl+V"),
+                (Cut, fm_core::t!(app_menu::menu::cut), "Ctrl+X"),
+                (Copy, fm_core::t!(app_menu::menu::copy), "Ctrl+C"),
+                (Paste, fm_core::t!(app_menu::menu::paste), "Ctrl+V"),
             ],
         ]);
         if menu.dual {
-            groups.extend(build(&[&[(CopyToOther, "下載到另一欄", "")]]));
+            groups.extend(build(&[&[(
+                CopyToOther,
+                fm_core::t!(app_menu::menu::download_other),
+                "",
+            )]]));
         }
         if !remote.items.is_empty() {
-            groups.extend(build(&[&[(Download, "下載到「下載」資料夾", "")]]));
+            groups.extend(build(&[&[(
+                Download,
+                fm_core::t!(app_menu::menu::download_downloads),
+                "",
+            )]]));
         }
         groups.extend(build(&[
             &[
-                (Rename, "改名", "F2"),
-                (Recycle, "永久刪除", "Delete"),
-                (NewFolder, "新增資料夾", "Ctrl+Shift+N"),
+                (Rename, fm_core::t!(app_menu::menu::rename), "F2"),
+                (
+                    Recycle,
+                    fm_core::t!(app_menu::menu::delete_forever),
+                    "Delete",
+                ),
+                (
+                    NewFolder,
+                    fm_core::t!(app_menu::menu::new_folder),
+                    "Ctrl+Shift+N",
+                ),
             ],
-            &[(CopyPath, "複製路徑", "Ctrl+Shift+C")],
+            &[(
+                CopyPath,
+                fm_core::t!(app_menu::menu::copy_path),
+                "Ctrl+Shift+C",
+            )],
         ]));
         groups
     }
@@ -508,15 +581,22 @@ impl Main {
         use MenuCommand::*;
         let archive = |item| MenuCommand::Archive(item);
         let mut folded = Folded::default();
-        let paste = (Paste, "貼上", "Ctrl+V");
-        let new_folder = (NewFolder, "新增資料夾", "Ctrl+Shift+N");
+        let paste = (Paste, fm_core::t!(app_menu::menu::paste), "Ctrl+V");
+        let new_folder = (
+            NewFolder,
+            fm_core::t!(app_menu::menu::new_folder),
+            "Ctrl+Shift+N",
+        );
 
         if menu.items.is_empty() {
             let mut make = Vec::new();
             if self.menu_enabled(menu, NewFolder) {
                 make.push(Self::opener(SubMenu::New));
             }
-            make.extend(self.usable(menu, &[(Terminal, "在終端機開啟", "")]));
+            make.extend(self.usable(
+                menu,
+                &[(Terminal, fm_core::t!(app_menu::menu::terminal), "")],
+            ));
             let mut groups = vec![self.arrange_rows(menu), self.usable(menu, &[paste]), make];
             let mut last = Vec::new();
             if !self.tool_rows(menu, &folded).is_empty() {
@@ -526,7 +606,10 @@ impl Main {
                 last.push(Self::opener(SubMenu::Others));
             }
             last.push(Self::opener(SubMenu::CopyPath));
-            last.extend(self.usable(menu, &[(Properties, "內容", "")]));
+            last.extend(self.usable(
+                menu,
+                &[(Properties, fm_core::t!(app_menu::menu::properties), "")],
+            ));
             groups.push(last);
             return (drop_empty(groups), folded);
         }
@@ -535,77 +618,121 @@ impl Main {
         let mut top = Vec::new();
         if menu.all_files(is_archive) {
             if menu.items.len() == 1 {
-                top = self.usable(menu, &[(archive(ArchiveItem::ExtractSmart), "解壓縮", "")]);
+                top = self.usable(
+                    menu,
+                    &[(
+                        archive(ArchiveItem::ExtractSmart),
+                        fm_core::t!(app_menu::menu::extract),
+                        "",
+                    )],
+                );
                 if !self.extract_rows(menu).is_empty() {
                     top.push(Self::opener(SubMenu::Extract));
                 }
             } else {
                 top = self.usable(
                     menu,
-                    &[(archive(ArchiveItem::ExtractEach), "各自解壓縮", "")],
+                    &[(
+                        archive(ArchiveItem::ExtractEach),
+                        fm_core::t!(app_menu::menu::extract_each),
+                        "",
+                    )],
                 );
             }
         } else if menu.single_file().is_some_and(is_iso) {
-            let unpack = format!(
-                "解開到「{}」資料夾",
-                crate::ui::fit_middle(&menu.archive_name(), 90.)
-            );
+            let unpack = fm_core::t!(app_menu::menu::unpack_iso(&crate::ui::fit_middle(
+                &menu.archive_name(),
+                90.
+            )));
             top = if menu.mounted {
                 self.usable(
                     menu,
                     &[
-                        (archive(ArchiveItem::OpenDisc), "開啟光碟", ""),
-                        (archive(ArchiveItem::Eject), "退出", ""),
+                        (
+                            archive(ArchiveItem::OpenDisc),
+                            fm_core::t!(app_menu::menu::open_disc),
+                            "",
+                        ),
+                        (
+                            archive(ArchiveItem::Eject),
+                            fm_core::t!(app_menu::menu::eject),
+                            "",
+                        ),
                     ],
                 )
             } else {
                 self.usable(
                     menu,
                     &[
-                        (archive(ArchiveItem::Mount), "掛載", ""),
+                        (
+                            archive(ArchiveItem::Mount),
+                            fm_core::t!(app_menu::menu::mount),
+                            "",
+                        ),
                         (archive(ArchiveItem::UnpackIso), &unpack, ""),
                     ],
                 )
             };
         } else if menu.optical {
-            top = self.usable(menu, &[(archive(ArchiveItem::Eject), "退出", "")]);
+            top = self.usable(
+                menu,
+                &[(
+                    archive(ArchiveItem::Eject),
+                    fm_core::t!(app_menu::menu::eject),
+                    "",
+                )],
+            );
         } else if matches!(menu.single(), Some((_, EntryKind::Drive))) {
             // 「本機」頁的網路磁碟機。
-            top = self.usable(menu, &[(Disconnect, "中斷連線", "")]);
+            top = self.usable(
+                menu,
+                &[(Disconnect, fm_core::t!(app_menu::menu::disconnect), "")],
+            );
         }
 
         let pinned = menu
             .single_folder()
             .is_some_and(|f| self.settings.is_pinned(&Location::Folder(f.into())));
         let pin = if pinned {
-            "從側欄取消釘選"
+            fm_core::t!(app_menu::menu::unpin_sidebar)
         } else {
-            "釘選到側欄"
+            fm_core::t!(app_menu::menu::pin_sidebar)
         };
         let open = self.usable(
             menu,
             &[
-                (Open, "開啟", "Enter"),
-                (OpenWith, "用其他程式開啟", ""),
-                (RunAsAdmin, "以系統管理員身分執行", ""),
-                (NewTab, "在新分頁開啟", "Ctrl+Enter"),
-                (NewWindow, "開新視窗", ""),
-                (Terminal, "在終端機開啟", ""),
+                (Open, fm_core::t!(app_menu::menu::open), "Enter"),
+                (OpenWith, fm_core::t!(app_menu::menu::open_with), ""),
+                (RunAsAdmin, fm_core::t!(app_menu::menu::run_as_admin), ""),
+                (
+                    NewTab,
+                    fm_core::t!(app_menu::menu::open_new_tab),
+                    "Ctrl+Enter",
+                ),
+                (NewWindow, fm_core::t!(app_menu::menu::new_window), ""),
+                (Terminal, fm_core::t!(app_menu::menu::terminal), ""),
                 (Pin, pin, ""),
             ],
         );
         let clipboard = self.usable(
             menu,
-            &[(Cut, "剪下", "Ctrl+X"), (Copy, "複製", "Ctrl+C"), paste],
+            &[
+                (Cut, fm_core::t!(app_menu::menu::cut), "Ctrl+X"),
+                (Copy, fm_core::t!(app_menu::menu::copy), "Ctrl+C"),
+                paste,
+            ],
         );
         let other = if menu.other_remote {
-            self.usable(menu, &[(CopyToOther, "上傳到另一欄", "")])
+            self.usable(
+                menu,
+                &[(CopyToOther, fm_core::t!(app_menu::menu::upload_other), "")],
+            )
         } else if menu.dual {
             self.usable(
                 menu,
                 &[
-                    (CopyToOther, "複製到另一欄", ""),
-                    (MoveToOther, "搬移到另一欄", ""),
+                    (CopyToOther, fm_core::t!(app_menu::menu::copy_other), ""),
+                    (MoveToOther, fm_core::t!(app_menu::menu::move_other), ""),
                 ],
             )
         } else {
@@ -614,20 +741,24 @@ impl Main {
         let change = self.usable(
             menu,
             &[
-                (Rename, "改名", "F2"),
-                (Recycle, "丟到資源回收筒", "Delete"),
+                (Rename, fm_core::t!(app_menu::menu::rename), "F2"),
+                (Recycle, fm_core::t!(app_menu::menu::recycle), "Delete"),
                 new_folder,
             ],
         );
-        let zip = format!(
-            "壓縮成「{}.zip」",
-            crate::ui::fit_middle(&menu.archive_name(), 90.)
-        );
+        let zip = fm_core::t!(app_menu::menu::compress_named(&crate::ui::fit_middle(
+            &menu.archive_name(),
+            90.
+        )));
         let compress = self.usable(
             menu,
             &[
                 (archive(ArchiveItem::CompressNamed), &zip, ""),
-                (archive(ArchiveItem::CompressAsk), "壓縮…", ""),
+                (
+                    archive(ArchiveItem::CompressAsk),
+                    fm_core::t!(app_menu::menu::compress_ask),
+                    "",
+                ),
             ],
         );
 
@@ -642,7 +773,10 @@ impl Main {
             last.push(Self::opener(SubMenu::Others));
         }
         last.push(Self::opener(SubMenu::CopyPath));
-        last.extend(self.usable(menu, &[(Properties, "內容", "")]));
+        last.extend(self.usable(
+            menu,
+            &[(Properties, fm_core::t!(app_menu::menu::properties), "")],
+        ));
 
         let mut groups = vec![top, open, clipboard, other, change, compress, last];
         // 超過上限時只收這次新加的；原本就有的（新增資料夾、另一欄……）留在第一層。
@@ -706,18 +840,26 @@ impl Main {
             row
         };
         let columns = [
-            (SortColumn::Name, "名稱"),
+            (SortColumn::Name, fm_core::t!(app_menu::menu::name)),
             (SortColumn::Modified, self.modified_label(menu.pane)),
             (SortColumn::Kind, self.kind_label(menu.pane, menu.results)),
-            (SortColumn::Size, "大小"),
+            (SortColumn::Size, fm_core::t!(app_menu::menu::size)),
         ];
         vec![
             columns
                 .map(|(column, label)| row(SortBy(column), label, now.column == column))
                 .into(),
             vec![
-                row(SortDirection(false), "遞增", !now.descending),
-                row(SortDirection(true), "遞減", now.descending),
+                row(
+                    SortDirection(false),
+                    fm_core::t!(app_menu::menu::ascending),
+                    !now.descending,
+                ),
+                row(
+                    SortDirection(true),
+                    fm_core::t!(app_menu::menu::descending),
+                    now.descending,
+                ),
             ],
         ]
     }
@@ -725,22 +867,22 @@ impl Main {
     /// 日期欄放的是什麼：「最近」是開啟時間，資源回收筒是刪除日期。
     pub(crate) fn modified_label(&self, pane: u64) -> &'static str {
         if self.in_bin(pane) {
-            "刪除日期"
+            fm_core::t!(app_menu::menu::deleted_date)
         } else if self.in_recent(pane) && !self.finder.results.contains_key(&pane) {
-            "開啟時間"
+            fm_core::t!(app_menu::menu::opened_time)
         } else {
-            "修改日期"
+            fm_core::t!(app_menu::menu::modified_date)
         }
     }
 
     /// 類型欄：搜尋結果與「最近」放位置，資源回收筒放原位置。
     pub(crate) fn kind_label(&self, pane: u64, results: bool) -> &'static str {
         if self.in_bin(pane) {
-            "原位置"
+            fm_core::t!(app_menu::menu::original_location)
         } else if results {
-            "位置"
+            fm_core::t!(app_menu::menu::location)
         } else {
-            "類型"
+            fm_core::t!(app_menu::menu::kind)
         }
     }
 
@@ -753,14 +895,14 @@ impl Main {
         let listing = &pane.listing;
         let now = listing.group_by();
         let choices = [
-            (None, "（不分組）"),
-            (Some(GroupBy::Name), "名稱"),
+            (None, fm_core::t!(app_menu::menu::no_group)),
+            (Some(GroupBy::Name), fm_core::t!(app_menu::menu::name)),
             (Some(GroupBy::Modified), self.modified_label(menu.pane)),
             (
                 Some(GroupBy::Kind),
                 self.kind_label(menu.pane, menu.results),
             ),
-            (Some(GroupBy::Size), "大小"),
+            (Some(GroupBy::Size), fm_core::t!(app_menu::menu::size)),
         ];
         let rows = choices.map(|(group, label)| {
             let mut row = self.row(menu, Group(group), label, "");
@@ -786,13 +928,26 @@ impl Main {
                 .position(|g| (g.start..g.start + g.len).contains(&row))
         });
         if let Some(index) = here {
-            fold.push(self.row(menu, CollapseGroup(index), "收合目前這一組", ""));
+            fold.push(self.row(
+                menu,
+                CollapseGroup(index),
+                fm_core::t!(app_menu::menu::collapse_here),
+                "",
+            ));
         }
-        fold.push(self.row(menu, CollapseAll, "全部收合", ""));
-        fold.push(self.row(menu, ExpandAll, "全部展開", ""));
+        fold.push(self.row(
+            menu,
+            CollapseAll,
+            fm_core::t!(app_menu::menu::collapse_all),
+            "",
+        ));
+        fold.push(self.row(menu, ExpandAll, fm_core::t!(app_menu::menu::expand_all), ""));
         // 鍵盤走不到組標題：收合起來的組在這裡一組一組打開。
         for (index, group) in groups.iter().enumerate().filter(|(_, g)| g.is_collapsed()) {
-            let label = format!("展開「{}」", crate::ui::fit_middle(&group.title, 160.));
+            let label = fm_core::t!(app_menu::menu::expand(&crate::ui::fit_middle(
+                &group.title,
+                160.
+            )));
             fold.push(self.row(menu, ExpandGroup(index), &label, ""));
         }
         out.push(fold);
@@ -801,19 +956,31 @@ impl Main {
 
     fn extract_rows(&self, menu: &Menu) -> Vec<MenuRow> {
         use ArchiveItem::*;
-        let named = format!(
-            "到「{}」資料夾",
-            crate::ui::fit_middle(&menu.archive_name(), 110.)
-        );
+        let named = fm_core::t!(app_menu::menu::to_named(&crate::ui::fit_middle(
+            &menu.archive_name(),
+            110.
+        )));
         let archive = MenuCommand::Archive;
         self.usable(
             menu,
             &[
-                (archive(ExtractHere), "到這裡", ""),
+                (
+                    archive(ExtractHere),
+                    fm_core::t!(app_menu::menu::extract_here),
+                    "",
+                ),
                 (archive(ExtractNamed), &named, ""),
-                (archive(ExtractOther), "到另一欄", ""),
-                (archive(ExtractChoose), "選擇位置…", ""),
-                (archive(Browse), "看內容", ""),
+                (
+                    archive(ExtractOther),
+                    fm_core::t!(app_menu::menu::extract_other),
+                    "",
+                ),
+                (
+                    archive(ExtractChoose),
+                    fm_core::t!(app_menu::menu::choose_location),
+                    "",
+                ),
+                (archive(Browse), fm_core::t!(app_menu::menu::browse), ""),
             ],
         )
     }
@@ -822,9 +989,13 @@ impl Main {
         use MenuCommand::*;
         let sizes: &[_] = if self.can_measure() {
             &[
-                (CalcSize, "計算大小", ""),
-                (CalcAllSizes, "計算這裡所有資料夾的大小", ""),
-                (StopSizes, "停止計算大小", ""),
+                (CalcSize, fm_core::t!(app_menu::menu::calc_size), ""),
+                (
+                    CalcAllSizes,
+                    fm_core::t!(app_menu::menu::calc_all_sizes),
+                    "",
+                ),
+                (StopSizes, fm_core::t!(app_menu::menu::stop_sizes), ""),
             ]
         } else {
             &[]
@@ -835,28 +1006,55 @@ impl Main {
                 menu,
                 &[
                     (Hash, "SHA-256", ""),
-                    (Tool(ToolItem::CompareFiles), "比對這兩個檔案", ""),
-                    (Tool(ToolItem::CompareFolders), "比較兩邊資料夾", ""),
-                    (Tool(ToolItem::Duplicates), "找重複檔案", ""),
-                    (Holders, "誰占用這個檔案", ""),
+                    (
+                        Tool(ToolItem::CompareFiles),
+                        fm_core::t!(app_menu::menu::compare_files),
+                        "",
+                    ),
+                    (
+                        Tool(ToolItem::CompareFolders),
+                        fm_core::t!(app_menu::menu::compare_folders),
+                        "",
+                    ),
+                    (
+                        Tool(ToolItem::Duplicates),
+                        fm_core::t!(app_menu::menu::duplicates),
+                        "",
+                    ),
+                    (Holders, fm_core::t!(app_menu::menu::holders), ""),
                 ],
             ),
             self.usable(
                 menu,
                 &[
-                    (Tool(ToolItem::Images), "圖片轉檔、縮放、旋轉…", ""),
-                    (Wallpaper, "設成桌布", ""),
+                    (
+                        Tool(ToolItem::Images),
+                        fm_core::t!(app_menu::menu::images),
+                        "",
+                    ),
+                    (Wallpaper, fm_core::t!(app_menu::menu::wallpaper), ""),
                 ],
             ),
             self.usable(
                 menu,
                 &[
-                    (Tool(ToolItem::Encoding), "文字編碼轉換…", ""),
-                    (Tool(ToolItem::Split), "分割…", ""),
-                    (Tool(ToolItem::Join), "合併…", ""),
+                    (
+                        Tool(ToolItem::Encoding),
+                        fm_core::t!(app_menu::menu::encoding),
+                        "",
+                    ),
+                    (
+                        Tool(ToolItem::Split),
+                        fm_core::t!(app_menu::menu::split),
+                        "",
+                    ),
+                    (Tool(ToolItem::Join), fm_core::t!(app_menu::menu::join), ""),
                 ],
             ),
-            self.usable(menu, &[(CreateShortcut, "建立捷徑", "")]),
+            self.usable(
+                menu,
+                &[(CreateShortcut, fm_core::t!(app_menu::menu::shortcut), "")],
+            ),
             self.usable(menu, sizes),
         ])
     }
@@ -880,8 +1078,16 @@ impl Main {
                 let mut rows = self.usable(
                     menu,
                     &[
-                        (NewFolder, "資料夾", "Ctrl+Shift+N"),
-                        (NewFile(0), "文字文件", ""),
+                        (
+                            NewFolder,
+                            fm_core::t!(app_menu::menu::new_folder_item),
+                            "Ctrl+Shift+N",
+                        ),
+                        (
+                            NewFile(0),
+                            fm_core::t!(app_menu::menu::new_text_document),
+                            "",
+                        ),
                     ],
                 );
                 for (at, kind) in self.new_types.iter().enumerate() {
@@ -900,9 +1106,13 @@ impl Main {
             SubMenu::CopyPath => drop_empty(vec![self.usable(
                 menu,
                 &[
-                    (CopyPath, "完整路徑", "Ctrl+Shift+C"),
-                    (CopyName, "檔名", ""),
-                    (CopyStem, "不含副檔名", ""),
+                    (
+                        CopyPath,
+                        fm_core::t!(app_menu::menu::full_path),
+                        "Ctrl+Shift+C",
+                    ),
+                    (CopyName, fm_core::t!(app_menu::menu::file_name), ""),
+                    (CopyStem, fm_core::t!(app_menu::menu::file_stem), ""),
                 ],
             )]),
             SubMenu::SendTo => {
@@ -916,10 +1126,12 @@ impl Main {
                     art: None,
                 };
                 let targets = match &menu.nav.send_to {
-                    None | Some(SendList::Loading) => vec![note("載入中…".into())],
+                    None | Some(SendList::Loading) => {
+                        vec![note(fm_core::t!(app_menu::menu::loading).into())]
+                    }
                     Some(SendList::Failed(why)) => vec![note(why.clone())],
                     Some(SendList::Ready(list)) if list.is_empty() => {
-                        vec![note("「傳送到」沒有項目".into())]
+                        vec![note(fm_core::t!(app_menu::menu::send_to_empty).into())]
                     }
                     Some(SendList::Ready(list)) => list
                         .iter()
@@ -1191,7 +1403,10 @@ impl Main {
                     menu.nav.send_to = Some(match result {
                         Ok(list) => SendList::Ready(list),
                         Err(error) => SendList::Failed(
-                            format!("讀不到：{}", fm_core::format::error_text(&error)).into(),
+                            fm_core::t!(app_menu::menu::unreadable(&fm_core::format::error_text(
+                                &error
+                            )))
+                            .into(),
                         ),
                     });
                     let waiting = menu.nav.sub == Some(SubMenu::SendTo)

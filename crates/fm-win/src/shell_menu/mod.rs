@@ -15,7 +15,6 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use fm_core::STALE;
 use fm_core::shell_menu::{MenuFailure, MenuQuery, MenuReply, ShellEntries, ShellMenu};
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{HANDLE, HWND, POINT, RECT, WAIT_OBJECT_0};
@@ -102,6 +101,8 @@ struct Worker {
     pid: u32,
     /// 第幾個工作行程；選單編號要帶著它，舊行程的就不會認錯。
     generation: u64,
+    /// 啟動時帶給它的畫面語言。
+    lang: fm_core::i18n::Lang,
 }
 
 fn job() -> io::Result<OwnedHandle> {
@@ -167,6 +168,7 @@ impl Worker {
             job: limit,
             pid: started.pid,
             generation,
+            lang: fm_core::i18n::screen(),
         })
     }
 
@@ -284,7 +286,13 @@ impl Manager {
     }
 
     fn ensure(&mut self) -> io::Result<()> {
-        if self.worker.as_ref().is_some_and(Worker::exited) {
+        // 換了語言：開著的工作行程還是舊語言，重開一個。
+        let lang = fm_core::i18n::screen();
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(|w| w.exited() || w.lang != lang)
+        {
             self.worker = None;
         }
         if self.worker.is_none() {
@@ -325,7 +333,7 @@ impl Manager {
         // 閒置的行程可能剛好自己結束：送不到就換一個再送一次。
         for _ in 0..2 {
             if let Err(failure) = self.ensure() {
-                let why = format!("開不了工作行程：{failure}");
+                let why = fm_core::t!(win::menu::no_worker(&failure));
                 let _ = answer.try_send(Err(MenuFailure::Failed(why)));
                 return;
             }
@@ -363,7 +371,9 @@ impl Manager {
                         Err(why) => Err(MenuFailure::Failed(why)),
                     });
                 }
-                Ok(FromWorker::Stale) => break Some(Err(MenuFailure::Failed(STALE.to_owned()))),
+                Ok(FromWorker::Stale) => {
+                    break Some(Err(MenuFailure::Failed(fm_core::stale().to_owned())));
+                }
                 Ok(_) => {}
                 Err(TryRecvError::Disconnected) => break Some(Err(MenuFailure::Crashed)),
                 // 外掛開的子行程可能還握著管道：行程不在了就是不在了。
@@ -445,7 +455,7 @@ fn attend(worker: Worker, answer: Answer<()>) {
             }
             Ok(FromWorker::Stale) if !answered => {
                 answered = true;
-                let _ = answer.try_send(Err(MenuFailure::Failed(STALE.to_owned())));
+                let _ = answer.try_send(Err(MenuFailure::Failed(fm_core::stale().to_owned())));
             }
             Ok(_) => {}
             Err(RecvTimeoutError::Timeout) if !worker.exited() => {}

@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::sync::mpsc;
 
 use base64::Engine as _;
-use fm_core::api::{Document, DocumentBody, DocumentRequest, NO_WEB_VIEW};
+use fm_core::api::{Document, DocumentBody, DocumentRequest, no_web_view};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     CallDevToolsProtocolMethodCompletedHandler, CoreWebView2EnvironmentOptions,
@@ -63,9 +63,9 @@ pub(crate) fn render(
     request: DocumentRequest,
     data_dir: &Path,
 ) -> Result<Document, String> {
-    let folder = file.parent().ok_or("網頁畫不出來")?;
+    let folder = file.parent().ok_or(fm_core::t!(win::preview::web_failed))?;
     let name = file.file_name().and_then(|n| n.to_str());
-    let name = name.ok_or("網頁畫不出來")?;
+    let name = name.ok_or(fm_core::t!(win::preview::web_failed))?;
     let page = Page {
         folder: folder.to_owned(),
         start: format!("{HOST}{}", encode(name)),
@@ -73,7 +73,8 @@ pub(crate) fn render(
         html,
     };
     let (png, truncated) = capture(page, request, data_dir)?;
-    let picture = fm_preview::picture_from_png(&png).ok_or("網頁畫不出來")?;
+    let picture =
+        fm_preview::picture_from_png(&png).ok_or(fm_core::t!(win::preview::web_failed))?;
     Ok(Document {
         body: DocumentBody::Picture,
         pictures: vec![picture],
@@ -552,8 +553,8 @@ fn capture(
     request: DocumentRequest,
     data_dir: &Path,
 ) -> Result<(Vec<u8>, bool), String> {
-    let unavailable = |_: Failed| NO_WEB_VIEW.to_owned();
-    let failed = |_: Failed| "網頁畫不出來".to_owned();
+    let unavailable = |_: Failed| no_web_view().to_owned();
+    let failed = |_: Failed| fm_core::t!(win::preview::web_failed).to_owned();
     let scale = f64::from(request.scale).clamp(0.5, 4.);
     let width = (f64::from(request.width) / scale)
         .round()

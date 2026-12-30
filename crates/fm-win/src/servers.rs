@@ -14,7 +14,6 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread;
 
 use async_channel::{Receiver, Sender};
-use fm_core::STALE;
 use fm_core::net::{
     Answer, Command, Event, FailKind, ItemReport, ItemState, Question, Servers, Site,
 };
@@ -27,6 +26,8 @@ const PROGRAM: &str = "fm-net.exe";
 
 enum Request {
     Send(Box<Command>),
+    /// 畫面換了語言。
+    Language,
     /// 引擎說了接受指紋或改了 TLS 版本。
     Changed(Box<Event>),
     /// 引擎問了可以記住的密碼：回答時要知道是哪個連線。
@@ -157,7 +158,7 @@ impl WindowsServers {
             .name("fm-servers".into())
             .spawn(move || owner.run(&incoming));
         if let Err(error) = spawned {
-            shared.trouble(format!("遠端連線功能啟動失敗：{error}"));
+            shared.trouble(fm_core::t!(win_net::remote_failed_start(&error)));
         }
         Self {
             requests,
@@ -191,6 +192,10 @@ impl Servers for WindowsServers {
             _ => {}
         }
         let _ = self.requests.send(Request::Send(Box::new(command)));
+    }
+
+    fn language_changed(&self) {
+        let _ = self.requests.send(Request::Language);
     }
 
     fn events(&self) -> Receiver<Event> {
@@ -238,6 +243,10 @@ impl Owner {
         while let Ok(request) = incoming.recv() {
             match request {
                 Request::Send(command) => self.send(*command),
+                Request::Language if self.running() => self.write(Command::Language {
+                    lang: fm_core::i18n::screen(),
+                }),
+                Request::Language => {}
                 Request::Changed(event) => self.changed(*event),
                 Request::Asked(ask, site) => {
                     self.asks.insert(ask, site);
@@ -318,7 +327,7 @@ impl Owner {
                             brief: None,
                             source: String::new(),
                             state: ItemState::Failed {
-                                message: "檢查結果已經失效，請重做一次。".into(),
+                                message: fm_core::t!(win_net::check_expired).into(),
                                 kind: FailKind::Other,
                             },
                         }],
@@ -341,8 +350,10 @@ impl Owner {
                 return;
             }
             if let Err(error) = self.start() {
-                self.shared.trouble(format!("啟動不了連線程式：{error}"));
-                self.shared.give_up("啟動不了連線程式。");
+                self.shared
+                    .trouble(fm_core::t!(win_net::connector_launch_failed(&error)));
+                self.shared
+                    .give_up(fm_core::t!(win_net::connector_not_started));
                 return;
             }
         }
@@ -423,8 +434,9 @@ impl Owner {
         let sent = engine.child.write_line(&line);
         line.zeroize();
         if !sent {
-            self.shared.trouble("指令送不到連線程式，請再試一次。");
-            self.shared.give_up("連線程式意外結束。");
+            self.shared
+                .trouble(fm_core::t!(win_net::connector_send_failed));
+            self.shared.give_up(fm_core::t!(win_net::connector_died));
         }
     }
 
@@ -434,7 +446,8 @@ impl Owner {
         };
         // 引擎收完「取代」最多要 18 秒。在 `fm-servers` 執行緒上等，不卡畫面。
         if !engine.child.stop(20_000) {
-            self.shared.trouble("連線程式沒有在時限內結束。");
+            self.shared
+                .trouble(fm_core::t!(win_net::connector_slow_exit));
         }
         self.shared.pid.store(0, Ordering::SeqCst);
     }
@@ -445,12 +458,12 @@ impl Owner {
 fn stale(line: &str, pending: &mut Pending) -> (Vec<Event>, Option<Command>) {
     let value: Value = serde_json::from_str(line).unwrap_or_default();
     let trouble = Event::Trouble {
-        message: STALE.to_owned(),
+        message: fm_core::stale().to_owned(),
     };
     let lost = |site: &str| Event::Disconnected {
         site: site.to_owned(),
         kind: FailKind::Other,
-        message: Some(STALE.to_owned()),
+        message: Some(fm_core::stale().to_owned()),
     };
     let site = value["site"].as_str();
     // 認不得的詢問：沒人能回答，取消它。
@@ -476,7 +489,7 @@ fn stale(line: &str, pending: &mut Pending) -> (Vec<Event>, Option<Command>) {
     let Some(waiting) = pending.0.remove(&id) else {
         return (vec![trouble], None);
     };
-    let event = match gone(id, waiting, STALE) {
+    let event = match gone(id, waiting, fm_core::stale()) {
         Event::Finished {
             id,
             items,
@@ -508,7 +521,7 @@ fn repaired(mut value: Value) -> Option<Event> {
                 brief: None,
                 source: item["source"].as_str().unwrap_or_default().to_owned(),
                 state: ItemState::Uncertain {
-                    message: STALE.to_owned(),
+                    message: fm_core::stale().to_owned(),
                 },
             };
             *item = serde_json::to_value(report).ok()?;
@@ -573,8 +586,8 @@ impl Reader {
             .pid
             .compare_exchange(watch.pid, 0, Ordering::SeqCst, Ordering::SeqCst);
         if !watch.closing.load(Ordering::SeqCst) {
-            shared.give_up("連線程式意外結束，不確定有沒有完成。請重新整理確認。");
-            shared.trouble("連線程式意外結束。");
+            shared.give_up(fm_core::t!(win_net::connector_died_unsure));
+            shared.trouble(fm_core::t!(win_net::connector_died));
         }
     }
 }
@@ -594,7 +607,7 @@ mod tests {
             brief: None,
             source: source.to_owned(),
             state: ItemState::Uncertain {
-                message: STALE.to_owned(),
+                message: fm_core::stale().to_owned(),
             },
         };
 
@@ -626,7 +639,7 @@ mod tests {
         let line = r#"{"event":"failed","id":3,"kind":"new","message":"x"}"#;
         let (events, _) = stale(line, &mut pending);
         assert!(
-            matches!(&events[..], [Event::Failed { id: 3, message, .. }] if message == STALE),
+            matches!(&events[..], [Event::Failed { id: 3, message, .. }] if fm_core::is_stale(message)),
             "{events:?}"
         );
         assert!(pending.0.is_empty());
@@ -675,6 +688,7 @@ mod tests {
             plain_accepted: false,
             direct: false,
             detected: false,
+            ai_added: false,
             ai: Default::default(),
         };
         owner.note_sites(&Command::Site {

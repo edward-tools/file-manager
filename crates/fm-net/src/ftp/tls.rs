@@ -44,8 +44,8 @@ pub fn fingerprint(der: &[u8]) -> String {
 fn describe(der: &[u8], reason: String) -> Rejected {
     let mut out = Rejected {
         fingerprint: fingerprint(der),
-        subject: "（讀不出來）".into(),
-        issuer: "（讀不出來）".into(),
+        subject: fm_core::t!(net::cert_unreadable).into(),
+        issuer: fm_core::t!(net::cert_unreadable).into(),
         not_before: 0,
         not_after: 0,
         reason,
@@ -65,22 +65,20 @@ fn describe(der: &[u8], reason: String) -> Rejected {
 fn reason(error: &rustls::Error) -> String {
     match error {
         rustls::Error::InvalidCertificate(e) => match e {
-            CertificateError::UnknownIssuer => {
-                "發行者不受 Windows 信任（例如 NAS 自簽憑證）".into()
-            }
+            CertificateError::UnknownIssuer => fm_core::t!(net::why_unknown_issuer).into(),
             CertificateError::Expired | CertificateError::ExpiredContext { .. } => {
-                "憑證已過期".into()
+                fm_core::t!(net::why_expired).into()
             }
             CertificateError::NotValidYet | CertificateError::NotValidYetContext { .. } => {
-                "憑證還沒生效".into()
+                fm_core::t!(net::why_not_yet).into()
             }
             CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. } => {
-                "憑證上的名稱跟主機不符".into()
+                fm_core::t!(net::why_name).into()
             }
-            CertificateError::Revoked => "憑證已被撤銷".into(),
-            other => format!("憑證驗證沒過（{other:?}）"),
+            CertificateError::Revoked => fm_core::t!(net::why_revoked).into(),
+            other => fm_core::t!(net::why_other_debug(&other)),
         },
-        other => format!("憑證驗證沒過（{other}）"),
+        other => fm_core::t!(net::why_other(&other)),
     }
 }
 
@@ -100,22 +98,22 @@ fn reasons(
     if let Ok((_, cert)) = x509_parser::parse_x509_certificate(der) {
         let now = i64::try_from(now.as_secs()).unwrap_or(i64::MAX);
         if now > cert.validity().not_after.timestamp() {
-            add("憑證已過期");
+            add(fm_core::t!(net::why_expired));
         }
         if now < cert.validity().not_before.timestamp() {
-            add("憑證還沒生效");
+            add(fm_core::t!(net::why_not_yet));
         }
         if cert.issuer().as_raw() == cert.subject().as_raw() {
-            add("自簽憑證");
+            add(fm_core::t!(net::why_self_signed));
         }
     }
     if rustls::server::ParsedCertificate::try_from(der)
         .and_then(|c| rustls::client::verify_server_name(&c, server_name))
         .is_err_and(|e| matches!(e, rustls::Error::InvalidCertificate(_)))
     {
-        add("憑證上的名稱跟主機不符");
+        add(fm_core::t!(net::why_name));
     }
-    all.join("；")
+    all.join(fm_core::t!(net::why_gap))
 }
 
 pub fn provider() -> Arc<CryptoProvider> {
@@ -133,7 +131,7 @@ pub enum Trust {
 pub fn system_trust() -> Result<Trust, String> {
     rustls_platform_verifier::Verifier::new(provider())
         .map(|v| Trust::System(Arc::new(v)))
-        .map_err(|e| format!("讀不到 Windows 憑證庫（{e}）。"))
+        .map_err(|e| fm_core::t!(net::cert_store_failed(&e)))
 }
 
 #[derive(Debug)]
@@ -182,7 +180,11 @@ impl ServerCertVerifier for Verifier {
                 if *pin == fingerprint(end_entity) {
                     Ok(ServerCertVerified::assertion())
                 } else {
-                    Err(self.refuse(end_entity, "憑證跟確認過的那一張不同".into(), false))
+                    Err(self.refuse(
+                        end_entity,
+                        fm_core::t!(net::why_not_confirmed).into(),
+                        false,
+                    ))
                 }
             }
             Trust::System(system) => system
@@ -304,7 +306,7 @@ impl Connector {
         };
         let mut config = ClientConfig::builder_with_provider(provider())
             .with_protocol_versions(versions)
-            .map_err(|e| format!("加密設定失敗（{e}）。"))?
+            .map_err(|e| fm_core::t!(net::tls_setup_failed(&e)))?
             .dangerous()
             .with_custom_certificate_verifier(verifier.clone())
             .with_no_client_auth();

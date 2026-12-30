@@ -55,13 +55,13 @@ async fn auto(login: &mut Login) -> Result<Arc<dyn Link>> {
     };
     match connected {
         // SSH 有開、SFTP 沒開：沒填埠的話接著找 FTPS。
-        Err(fail) if fail.message == crate::sftp::NO_SFTP && port == 0 && !only_sftp => {
+        Err(fail) if fail.message == crate::sftp::no_sftp() && port == 0 && !only_sftp => {
             let Ok(next) = detect(&host, 0, ports, false, true).await else {
                 return Err(fail);
             };
             login.note = Some(match next.0 {
-                Protocol::Ftp => "這台沒有開 SFTP，改用沒有加密的 FTP".into(),
-                _ => "這台沒有開 SFTP，改用 FTPS".into(),
+                Protocol::Ftp => fm_core::t!(net::no_sftp_used_ftp).into(),
+                _ => fm_core::t!(net::no_sftp_used_ftps).into(),
             });
             // 要問的話先退回「自動」：沒答應（或中途取消）就不留下任何類型。
             if next.0 == Protocol::Ftp {

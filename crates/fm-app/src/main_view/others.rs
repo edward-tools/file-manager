@@ -79,9 +79,9 @@ impl MenuNav {
 
 fn failure_text(failure: &MenuFailure) -> SharedString {
     match failure {
-        MenuFailure::Timeout => "其他程式沒有回應".into(),
-        MenuFailure::Crashed => "某個程式的右鍵外掛當掉了".into(),
-        MenuFailure::Changed => "檔案已經變了，請重新打開選單".into(),
+        MenuFailure::Timeout => fm_core::t!(app_menu::others::timeout).into(),
+        MenuFailure::Crashed => fm_core::t!(app_menu::others::crashed).into(),
+        MenuFailure::Changed => fm_core::t!(app_menu::others::changed).into(),
         MenuFailure::Failed(why) => why.clone().into(),
     }
 }
@@ -153,12 +153,15 @@ impl Main {
     pub(crate) fn others_groups(&self, menu: &Menu, parent: Option<usize>) -> Groups {
         let (nodes, list) = match &menu.nav.others {
             None | Some(Others::Loading) => {
-                return vec![vec![note("others-note", "讀取中…".into())]];
+                return vec![vec![note(
+                    "others-note",
+                    fm_core::t!(app_menu::others::loading).into(),
+                )]];
             }
             Some(Others::Failed(why)) => {
                 let retry = MenuRow {
                     id: "others-retry".into(),
-                    label: "重試".into(),
+                    label: fm_core::t!(app_menu::others::retry).into(),
                     keys: "",
                     command: Some(MenuCommand::RetryOthers),
                     sub: None,
@@ -199,7 +202,10 @@ impl Main {
         }
         groups.retain(|g| !g.is_empty());
         if groups.is_empty() {
-            groups.push(vec![note("others-note", "沒有其他項目".into())]);
+            groups.push(vec![note(
+                "others-note",
+                fm_core::t!(app_menu::others::nothing_more).into(),
+            )]);
         }
         groups
     }
@@ -282,7 +288,10 @@ impl Main {
             let result = receiver.recv().await.unwrap_or(Err(MenuFailure::Crashed));
             let _ = this.update(cx, |main, cx| {
                 if let Err(failure) = result {
-                    main.say(format!("沒有執行：{}", failure_text(&failure)), cx);
+                    main.say(
+                        fm_core::t!(app_menu::others::not_run(&failure_text(&failure))),
+                        cx,
+                    );
                 }
                 let folders: Vec<u64> = main
                     .ws

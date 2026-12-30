@@ -9,6 +9,7 @@ use fm_core::rename_many::{self, Problem, ProblemKind};
 
 use super::check::{self, Cancelled};
 use super::identity;
+use super::journal::Code;
 use super::names;
 use super::step::{Draft, Known, PerVolume, Step, Transfer};
 use super::undo::Store;
@@ -35,16 +36,17 @@ pub(crate) fn draft(
         Request::Purge { items } => Ok(purge(items, cancelled)),
         Request::Undo(token) => undo.draft(token, cancelled),
         // 在 `archive` 與 `make` 模組。
-        Request::Extract(_) | Request::Compress(_) | Request::Make(_) => {
-            Err(error::new(ErrorKind::Unsupported, "不是這裡處理的動作。"))
-        }
+        Request::Extract(_) | Request::Compress(_) | Request::Make(_) => Err(error::new(
+            ErrorKind::Unsupported,
+            fm_core::t!(win::ops::not_handled_here),
+        )),
     }
 }
 
 pub(crate) fn exists_error(name: &OsStr) -> FmError {
     error::new(
         ErrorKind::Exists,
-        format!("已經有叫「{}」的了。", name.to_string_lossy()),
+        fm_core::t!(win::ops::name_taken(&name.to_string_lossy())),
     )
 }
 
@@ -55,12 +57,13 @@ fn create_folder(parent: &Path, name: &OsStr) -> Result<Draft, FmError> {
         return Err(exists_error(name));
     }
     Ok(Draft {
-        label: format!("新增資料夾「{}」", name.to_string_lossy()),
         steps: vec![Step::CreateFolder {
             parent,
             name: name.to_os_string(),
         }],
-        ..Draft::default()
+        ..Draft::named(Code::NewFolder {
+            name: name.to_string_lossy().into_owned(),
+        })
     })
 }
 
@@ -71,13 +74,14 @@ fn create_file(parent: &Path, name: &OsStr, template: &NewTemplate) -> Result<Dr
         return Err(exists_error(name));
     }
     Ok(Draft {
-        label: format!("新增「{}」", name.to_string_lossy()),
         steps: vec![Step::CreateFile {
             parent,
             name: name.to_os_string(),
             template: template.clone(),
         }],
-        ..Draft::default()
+        ..Draft::named(Code::NewFile {
+            name: name.to_string_lossy().into_owned(),
+        })
     })
 }
 
@@ -102,19 +106,23 @@ fn rename(item: &Target, name: &OsStr) -> Result<Draft, FmError> {
     let source = check::target(item)?;
     name_free(&source, name)?;
     Ok(Draft {
-        label: format!("改名為「{}」", name.to_string_lossy()),
         steps: vec![Step::Rename {
             source,
             name: name.to_os_string(),
         }],
-        ..Draft::default()
+        ..Draft::named(Code::Rename {
+            name: name.to_string_lossy().into_owned(),
+        })
     })
 }
 
 /// 整批一起檢查：任何一個不能改，整批都不做。
 fn rename_many(items: &[Target], names: &[OsString]) -> Result<Draft, FmError> {
     if items.len() != names.len() {
-        return Err(error::new(ErrorKind::Other, "項目與新名稱的數量對不起來。"));
+        return Err(error::new(
+            ErrorKind::Other,
+            fm_core::t!(win::ops::count_mismatch),
+        ));
     }
     let checked: Vec<Result<Known, FmError>> = items.iter().map(check::target).collect();
     let problems = match checked.iter().cloned().collect::<Result<Vec<_>, _>>() {
@@ -126,9 +134,8 @@ fn rename_many(items: &[Target], names: &[OsString]) -> Result<Draft, FmError> {
     };
     let mut draft = Draft::default();
     for (item, problem) in items.iter().zip(problems) {
-        let error = problem.unwrap_or_else(|| {
-            error::new(ErrorKind::Other, "同一批裡有項目不能改，整批都沒有動。")
-        });
+        let error = problem
+            .unwrap_or_else(|| error::new(ErrorKind::Other, fm_core::t!(win::ops::batch_blocked)));
         block(&mut draft, &item.path, error);
     }
     Ok(draft)
@@ -142,7 +149,7 @@ fn arrange(sources: &[Known], names: &[OsString]) -> Result<Order, FmError> {
     if sources.iter().any(|s| s.path.parent() != Some(folder)) {
         return Err(error::new(
             ErrorKind::Unsupported,
-            "批次改名只能改同一個資料夾裡的項目。",
+            fm_core::t!(win::ops::batch_one_folder),
         ));
     }
     let pairs: Vec<(OsString, OsString)> = sources
@@ -176,7 +183,7 @@ fn arrange(sources: &[Known], names: &[OsString]) -> Result<Order, FmError> {
 }
 
 fn nothing() -> FmError {
-    error::new(ErrorKind::Other, "沒有要改名的項目。")
+    error::new(ErrorKind::Other, fm_core::t!(win::ops::nothing_to_rename))
 }
 
 fn as_error(problem: Problem) -> FmError {
@@ -190,7 +197,6 @@ fn as_error(problem: Problem) -> FmError {
 
 fn batch(sources: &[Known], names: &[OsString], order: &[usize]) -> Draft {
     Draft {
-        label: format!("批次改名 {} 個項目", order.len()),
         steps: order
             .iter()
             .map(|&i| Step::Rename {
@@ -199,7 +205,7 @@ fn batch(sources: &[Known], names: &[OsString], order: &[usize]) -> Draft {
             })
             .collect(),
         stop_on_failure: true,
-        ..Draft::default()
+        ..Draft::named(Code::RenameMany { count: order.len() })
     }
 }
 
@@ -231,7 +237,9 @@ fn restore(items: &[Target], cancelled: Cancelled) -> Draft {
             block(&mut draft, &item.path, failure);
         }
     }
-    draft.label = format!("還原 {} 個項目", draft.steps.len());
+    draft.name(Code::Restore {
+        count: draft.steps.len(),
+    });
     draft
 }
 
@@ -265,7 +273,7 @@ fn restore_one(
         ))
     } else {
         earlier.map(|other| {
-            let reason = Some("同名的另一個也是這次要處理的，不能互相取代。".to_string());
+            let reason = Some(fm_core::t!(win::ops::cannot_replace_each_other).to_string());
             let side = check::side(original.clone(), &other.stamp);
             (None, side, reason)
         })
@@ -297,7 +305,9 @@ fn purge(items: &[Target], cancelled: Cancelled) -> Draft {
             Err(failure) => block(&mut draft, &item.path, failure),
         }
     }
-    draft.label = format!("永久刪除 {} 個項目", draft.steps.len());
+    draft.name(Code::Purge {
+        count: draft.steps.len(),
+    });
     draft
 }
 
@@ -327,9 +337,11 @@ fn recycle(items: &[Target], cancelled: Cancelled) -> Draft {
     if !draft.warned.is_empty() {
         draft
             .warnings
-            .push("資源回收筒快滿了，丟進這些之後，Windows 會永久清掉裡面最舊的項目。".to_string());
+            .push(fm_core::t!(win::ops::bin_nearly_full).to_string());
     }
-    draft.label = format!("丟到資源回收筒 {} 個項目", draft.steps.len());
+    draft.name(Code::Recycle {
+        count: draft.steps.len(),
+    });
     draft
 }
 
@@ -366,12 +378,11 @@ fn transfer(
     space(&draft, &into.folder.path)?;
     stream_warning(&mut draft, &into.folder.path, cancelled);
     purge_warning(&mut draft, cancelled);
-    let verb = if moving { "搬移" } else { "複製" };
-    draft.label = format!(
-        "{verb} {} 個項目到 {}",
-        draft.steps.len(),
-        into.folder.path.display()
-    );
+    draft.name(Code::Transfer {
+        moving,
+        count: draft.steps.len(),
+        into: into.folder.path.display().to_string(),
+    });
     Ok(draft)
 }
 
@@ -394,11 +405,11 @@ fn one(
     let here = same_folder(parent, &into.folder)?;
     let unsupported = |text: &str| error::new(ErrorKind::Unsupported, text);
     if moving && here {
-        return Err(unsupported("已經在這個資料夾裡了。"));
+        return Err(unsupported(fm_core::t!(win::ops::already_here)));
     }
     check::not_into_itself(&source, &into.folder.path)?;
     if moving && (into.network || check::is_network(parent)) {
-        return Err(unsupported("網路位置不支援搬移，請改用複製。"));
+        return Err(unsupported(fm_core::t!(win::ops::no_network_move)));
     }
     let cross = match (source.stamp.id, into.folder.stamp.id) {
         (Some(a), Some(b)) => a.volume != b.volume,
@@ -406,7 +417,7 @@ fn one(
     };
     let copies = !moving || cross;
     if source.stamp.link && copies {
-        return Err(unsupported("連結不能複製或搬到別的磁碟。"));
+        return Err(unsupported(fm_core::t!(win::ops::no_link_across_disks)));
     }
     let mut bytes = source.stamp.size;
     let mut longest = check::length(&source.path);
@@ -458,7 +469,7 @@ fn conflict(
         (Some(existing), check::side(path, &stamp), reason)
     } else if let Some(other) = earlier(draft, &planned.name) {
         let side = check::side(other.source.path.clone(), &other.source.stamp);
-        let reason = Some("同名的另一個也是這次要處理的，不能互相取代。".to_string());
+        let reason = Some(fm_core::t!(win::ops::cannot_replace_each_other).to_string());
         (None, side, reason)
     } else {
         return Ok(());
@@ -480,14 +491,14 @@ pub(crate) fn cannot_replace(
     cancelled: Cancelled,
 ) -> Option<String> {
     if network {
-        return Some("網路位置上不可以取代。".to_string());
+        return Some(fm_core::t!(win::ops::no_network_replace).to_string());
     }
     let holds_source = existing.stamp.id.is_some_and(|id| {
         source.stamp.id == Some(id)
             || check::parent(&source.path).is_ok_and(|p| identity::lineage(p).contains(&id))
     });
     if holds_source {
-        return Some("要取代的是來源自己，或裝著來源的資料夾。".to_string());
+        return Some(fm_core::t!(win::ops::replace_source).to_string());
     }
     check::recyclable(existing, 0, cancelled)
         .err()
@@ -499,11 +510,7 @@ fn space(draft: &Draft, into: &Path) -> Result<(), FmError> {
     match check::free_space(into) {
         Some(free) if needed > free => Err(error::new(
             ErrorKind::NoSpace,
-            format!(
-                "空間不夠：需要 {} MB，只剩 {} MB。",
-                needed.div_ceil(1 << 20),
-                free >> 20
-            ),
+            fm_core::t!(win::ops::no_space(&needed.div_ceil(1 << 20), &free >> 20)),
         )),
         _ => Ok(()),
     }
@@ -536,11 +543,11 @@ fn purge_warning(draft: &mut Draft, cancelled: Cancelled) {
         }
     }
     if !draft.warned.is_empty() {
-        draft.warnings.push(PURGES.to_string());
+        draft
+            .warnings
+            .push(fm_core::t!(win::ops::replace_purges).to_string());
     }
 }
-
-const PURGES: &str = "資源回收筒快滿了：如果選「取代」，Windows 會永久清掉回收筒裡最舊的項目。";
 
 /// 壓縮要取代的那一個檔丟進回收筒會清掉舊的：先說。丟不進去的到時候另外取名。
 pub(super) fn warn_purge(draft: &mut Draft, old: &Path, cancelled: Cancelled) {
@@ -556,7 +563,9 @@ pub(super) fn warn_purge(draft: &mut Draft, old: &Path, cancelled: Cancelled) {
     };
     if matches!(check::recyclable(&old, 0, cancelled), Ok((_, true))) {
         draft.warned.insert(old.volume());
-        draft.warnings.push(PURGES.to_string());
+        draft
+            .warnings
+            .push(fm_core::t!(win::ops::replace_purges).to_string());
     }
 }
 
@@ -581,8 +590,8 @@ fn stream_warning(draft: &mut Draft, into: &Path, cancelled: Cancelled) {
         }
     }
     if count > 0 {
-        draft.warnings.push(format!(
-            "目的磁碟不支援附加資料流，{count} 個檔案的附加資料（主要內容以外的部分）不會帶過去。"
-        ));
+        draft
+            .warnings
+            .push(fm_core::t!(win::ops::no_streams(count)));
     }
 }

@@ -26,10 +26,18 @@ const TYPING_PAUSE: Duration = Duration::from_millis(150);
 /// 子資料夾搜尋兩批之間隔這麼久才整理畫面，免得一直重排。
 const UNDER_PAUSE: Duration = Duration::from_millis(40);
 const LIMIT: usize = 1000;
-pub const NO_CHANGES_HERE: &str = "搜尋結果不能這樣做，請先「開啟所在資料夾」。";
-pub const NO_CHANGES_IN_RECENT: &str = "「最近」不能這樣做，請先開啟所在的資料夾。";
-pub const UNDER_REMOTE: &str = "遠端（SFTP、FTP）資料夾不能搜尋子資料夾，只能過濾目前這一層。";
-pub const UNDER_NOWHERE: &str = "先打開一個資料夾，才能搜尋它和子資料夾。";
+pub fn no_changes_here() -> &'static str {
+    fm_core::t!(app_list::search::no_changes_here)
+}
+pub fn no_changes_in_recent() -> &'static str {
+    fm_core::t!(app_list::search::no_changes_in_recent)
+}
+pub fn under_remote() -> &'static str {
+    fm_core::t!(app_list::search::under_remote)
+}
+pub fn under_nowhere() -> &'static str {
+    fm_core::t!(app_list::search::under_nowhere)
+}
 
 /// 搜尋框找哪裡。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,15 +79,15 @@ impl DateChoice {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Any => "任何日期",
-            Self::Today => "今天",
-            Self::Yesterday => "昨天",
-            Self::ThisWeek => "本週",
-            Self::LastWeek => "上週",
-            Self::ThisMonth => "本月",
-            Self::LastMonth => "上個月",
-            Self::ThisYear => "今年",
-            Self::LastYear => "去年",
+            Self::Any => fm_core::t!(app_list::search::any_date),
+            Self::Today => fm_core::t!(app_list::search::today),
+            Self::Yesterday => fm_core::t!(app_list::search::yesterday),
+            Self::ThisWeek => fm_core::t!(app_list::search::this_week),
+            Self::LastWeek => fm_core::t!(app_list::search::last_week),
+            Self::ThisMonth => fm_core::t!(app_list::search::this_month),
+            Self::LastMonth => fm_core::t!(app_list::search::last_month),
+            Self::ThisYear => fm_core::t!(app_list::search::this_year),
+            Self::LastYear => fm_core::t!(app_list::search::last_year),
         }
     }
 
@@ -216,6 +224,13 @@ impl Finder {
         }
     }
 
+    /// 換了語言：收起來的原本清單，分組標題也要重取。
+    pub(crate) fn relabel(&mut self) {
+        for results in self.results.values_mut() {
+            results.saved.relabel_groups();
+        }
+    }
+
     /// 存設定時要用原本清單的排序，不是搜尋結果的。
     pub(crate) fn saved_listing(&self, pane: u64) -> Option<&Listing> {
         self.results.get(&pane).map(|r| &r.saved)
@@ -279,13 +294,13 @@ impl Main {
     pub(crate) fn no_changes_here(&self) -> &'static str {
         let id = self.active_id();
         if self.finder.results.contains_key(&id) {
-            NO_CHANGES_HERE
+            no_changes_here()
         } else if self.in_recent(id) {
-            NO_CHANGES_IN_RECENT
+            no_changes_in_recent()
         } else if self.in_bin(id) {
-            super::recycle::NOT_IN_BIN
+            super::recycle::not_in_bin()
         } else {
-            NO_CHANGES_HERE
+            no_changes_here()
         }
     }
 
@@ -315,13 +330,13 @@ impl Main {
         match scope {
             SearchScope::Computer if !self.can_search() => return,
             SearchScope::Computer if self.remote_pane(id).is_some() => {
-                return self.say(super::net::NOT_HERE, cx);
+                return self.say(super::net::not_here(), cx);
             }
             SearchScope::Under if self.remote_pane(id).is_some() => {
-                return self.say(UNDER_REMOTE, cx);
+                return self.say(under_remote(), cx);
             }
             SearchScope::Under if self.under_folder(id).is_none() => {
-                return self.say(UNDER_NOWHERE, cx);
+                return self.say(under_nowhere(), cx);
             }
             _ => {}
         }
@@ -528,7 +543,9 @@ impl Main {
             let _ = this.update(cx, |main, cx| match answer {
                 Ok(Ok(found)) => main.show_found(id, found, cx),
                 Ok(Err(error)) => main.search_failed(id, error_text(&error), cx),
-                Err(_) => main.search_failed(id, "搜尋沒有回應。".to_owned(), cx),
+                Err(_) => {
+                    main.search_failed(id, fm_core::t!(app_list::search::no_answer).to_owned(), cx)
+                }
             });
         }));
         cx.notify();
@@ -569,7 +586,11 @@ impl Main {
             loop {
                 let Ok(first) = receiver.recv().await else {
                     let _ = this.update(cx, |main, cx| {
-                        main.search_failed(id, "搜尋沒有回應。".to_owned(), cx);
+                        main.search_failed(
+                            id,
+                            fm_core::t!(app_list::search::no_answer).to_owned(),
+                            cx,
+                        );
                     });
                     break;
                 };
@@ -788,10 +809,9 @@ impl Main {
     pub(crate) fn gone(&mut self, item: &Path, cx: &mut Context<Self>) {
         if self.forget_recent(item, cx) {
             self.notice = Some(
-                format!(
-                    "「{}」已經不在了，已從清單拿掉。",
-                    fm_core::fileops::file_name(item)
-                )
+                fm_core::t!(app_list::search::gone_from_list(
+                    &fm_core::fileops::file_name(item)
+                ))
                 .into(),
             );
             if let Some(search) = &self.finder.backend {
@@ -803,10 +823,9 @@ impl Main {
             search.forget(item);
         }
         self.notice = Some(
-            format!(
-                "「{}」已經不在了，已從搜尋清單拿掉。",
-                fm_core::fileops::file_name(item)
-            )
+            fm_core::t!(app_list::search::gone_from_results(
+                &fm_core::fileops::file_name(item)
+            ))
             .into(),
         );
     }
@@ -822,21 +841,23 @@ impl Main {
     pub(crate) fn results_text(&self, id: u64, shown: usize) -> Option<String> {
         let results = self.finder.results.get(&id)?;
         if results.error.is_some() && !results.pending {
-            return Some("搜尋失敗".into());
+            return Some(fm_core::t!(app_list::search::failed).into());
         }
         if let Some(under) = &results.under {
             return Some(under_text(under, results.total, shown));
         }
         if results.pending && results.total == 0 {
-            return Some("搜尋中…".into());
+            return Some(fm_core::t!(app_list::search::searching).into());
         }
         let total = group_digits(results.total as u64);
-        let mut text = format!("找到 {total} 個");
+        let mut text = fm_core::t!(app_list::search::found(&total));
         if results.total > shown {
-            text.push_str(&format!("，列出前 {} 個", group_digits(shown as u64)));
+            text.push_str(&fm_core::t!(app_list::search::first_listed(&group_digits(
+                shown as u64
+            ))));
         }
         if results.pending {
-            text.push_str("　搜尋中…");
+            text.push_str(fm_core::t!(app_list::search::still_searching));
         }
         Some(text)
     }
@@ -846,16 +867,18 @@ impl Main {
         match &self.finder.status {
             IndexStatus::Scanning { items, usable } => {
                 let can = if *usable {
-                    "現在就可以搜，結果還不完整"
+                    fm_core::t!(app_list::search::usable_now)
                 } else {
-                    "等一下就可以搜"
+                    fm_core::t!(app_list::search::usable_soon)
                 };
-                Some(format!(
-                    "正在建立清單，已掃 {} 個；{can}",
-                    group_digits(*items)
-                ))
+                Some(fm_core::t!(app_list::search::scanning(
+                    &group_digits(*items),
+                    can
+                )))
             }
-            IndexStatus::Failed(why) => Some(format!("清單建不起來：{why}")),
+            IndexStatus::Failed(why) => Some(fm_core::t!(app_list::search::index_failed(
+                &why.to_string()
+            ))),
             IndexStatus::Off | IndexStatus::Ready { .. } => None,
         }
     }
@@ -865,32 +888,34 @@ fn under_text(under: &Under, total: usize, shown: usize) -> String {
     let count = group_digits(total as u64);
     let folders = group_digits(under.folders);
     let mut text = match under.running && total == 0 {
-        true => "搜尋中…".to_owned(),
-        false => format!("找到 {count} 個"),
+        true => fm_core::t!(app_list::search::searching).to_owned(),
+        false => fm_core::t!(app_list::search::found(&count)),
     };
     if total > shown {
-        text.push_str(&format!("，顯示 {} 個", group_digits(shown as u64)));
+        text.push_str(&fm_core::t!(app_list::search::shown(&group_digits(
+            shown as u64
+        ))));
     }
     if under.running {
         if total > 0 {
-            text.push_str("　搜尋中…");
+            text.push_str(fm_core::t!(app_list::search::still_searching));
         }
-        text.push_str(&format!("（已看 {folders} 個資料夾）"));
+        text.push_str(&fm_core::t!(app_list::search::folders_seen(&folders)));
     }
     if under.stopped {
-        text.push_str("　已停止，結果不完整");
+        text.push_str(fm_core::t!(app_list::search::stopped_incomplete));
     }
     if under.truncated {
-        text.push_str(&format!(
-            "　超過 {} 個，只列出前面的",
-            group_digits(UNDER_LIMIT as u64)
-        ));
+        text.push_str(&fm_core::t!(app_list::search::over_limit(&group_digits(
+            UNDER_LIMIT as u64
+        ))));
     }
     if under.skipped > 0 {
-        text.push_str(&format!(
-            "　{} 個資料夾讀不到，已略過",
-            group_digits(under.skipped)
-        ));
+        let shown = group_digits(under.skipped);
+        text.push_str(&fm_core::t!(app_list::search::unreadable_folders(
+            under.skipped,
+            &shown
+        )));
     }
     text
 }

@@ -50,34 +50,28 @@ pub(crate) fn judge(
     longest: usize,
 ) -> Result<bool, FmError> {
     if facts.network {
-        return Err(no("網路位置沒有資源回收筒，丟掉就找不回來，所以不刪。"));
+        return Err(no(fm_core::t!(win::bin::network)));
     }
     if !facts.has_bin {
-        return Err(no("這個磁碟沒有資源回收筒，丟掉就找不回來，所以不刪。"));
+        return Err(no(fm_core::t!(win::bin::no_bin)));
     }
     if facts.deletes_directly {
-        return Err(no(
-            "這個磁碟的資源回收筒設成「直接刪除」，丟掉就找不回來，所以不刪。",
-        ));
+        return Err(no(fm_core::t!(win::bin::set_to_delete)));
     }
     if longest > LONGEST_PATH {
-        return Err(no("路徑太長，進不了資源回收筒，所以不刪。"));
+        return Err(no(fm_core::t!(win::bin::path_too_long)));
     }
     let Some(capacity) = facts.capacity else {
         if earlier.saturating_add(size) > UNKNOWN_LIMIT {
-            return Err(no(
-                "讀不到資源回收筒的大小上限，超過 1 GB 的不敢丟，所以不刪。",
-            ));
+            return Err(no(fm_core::t!(win::bin::unknown_limit)));
         }
         return Ok(false);
     };
     if size > capacity {
-        return Err(no("比資源回收筒的上限還大，丟掉會直接消失，所以不刪。"));
+        return Err(no(fm_core::t!(win::bin::over_limit)));
     }
     if earlier.saturating_add(size) > capacity {
-        return Err(no(
-            "跟這次其他項目加起來超過資源回收筒上限，先丟的會被清掉，所以這個不刪。",
-        ));
+        return Err(no(fm_core::t!(win::bin::over_total)));
     }
     Ok(facts.used.saturating_add(earlier).saturating_add(size) > capacity)
 }

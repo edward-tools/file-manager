@@ -131,6 +131,8 @@ pub enum Task {
 #[derive(Debug)]
 pub struct Plan {
     pub site: String,
+    /// AI 要求的。
+    pub by_ai: bool,
     pub task: Task,
     pub clashes: Vec<Clash>,
     pub refused: Vec<Refused>,
@@ -190,7 +192,9 @@ fn unchanged(target: &RemoteTarget, now: &Stat) -> bool {
                     .is_none_or(|m| now.modified.is_none_or(|n| n == m))))
 }
 
-pub const CHANGED: &str = "這個項目在畫面列出之後變了，請重新整理再試。";
+pub fn changed() -> &'static str {
+    fm_core::t!(net::changed_since_listed)
+}
 
 fn facts(path: String, folder: bool, size: Option<u64>, modified: Option<i64>) -> Facts {
     Facts {
@@ -266,10 +270,10 @@ impl Look<'_> {
     async fn folder(&mut self, path: &RemotePath) -> Result<()> {
         match self.stat(path).await? {
             Some(s) if matches!(s.kind, RemoteKind::Folder | RemoteKind::Link) => Ok(()),
-            Some(_) => Err(Fail::other("目的地不是資料夾。")),
+            Some(_) => Err(Fail::other(fm_core::t!(net::target_not_folder))),
             None => Err(Fail::new(
                 fm_core::net::FailKind::NotFound,
-                "目的地的資料夾不見了。",
+                fm_core::t!(net::target_gone),
             )),
         }
     }
@@ -281,8 +285,8 @@ impl Look<'_> {
     ) -> Result<std::result::Result<Stat, String>> {
         Ok(match self.stat_sure(&item.path).await? {
             Some(now) if unchanged(item, &now) => Ok(now),
-            Some(_) => Err(CHANGED.to_owned()),
-            None => Err("伺服器上已經沒有這個項目了。".to_owned()),
+            Some(_) => Err(changed().to_owned()),
+            None => Err(fm_core::t!(net::already_gone).to_owned()),
         })
     }
 
@@ -387,15 +391,19 @@ impl Look<'_> {
             node.same = true;
         } else {
             let cannot = if node.folder && there.kind == RemoteKind::Link {
-                Some("伺服器上同名的是捷徑連結，不跟進去；資料夾不能取代。")
+                Some(fm_core::t!(net::server_has_link))
             } else if node.folder && there.kind != RemoteKind::Folder {
-                Some("一邊是資料夾、一邊是檔案；資料夾不能取代。")
+                Some(fm_core::t!(net::folder_over_file))
             } else if node.folder {
-                Some(unsure.as_deref().unwrap_or("資料夾不能取代。"))
+                Some(
+                    unsure
+                        .as_deref()
+                        .unwrap_or(fm_core::t!(net::folder_not_replaced)),
+                )
             } else if there.kind == RemoteKind::Folder {
-                Some("一邊是檔案、一邊是資料夾；資料夾不能取代。")
+                Some(fm_core::t!(net::file_over_folder))
             } else if there.kind == RemoteKind::Other {
-                Some("那不是一般檔案，不能取代。")
+                Some(fm_core::t!(net::not_regular_replace))
             } else {
                 unsure.as_deref()
             };
@@ -521,9 +529,9 @@ impl Look<'_> {
             node.same = true;
         } else {
             let cannot = if node.folder || there.is_dir() {
-                Some("資料夾不能取代。".to_owned())
+                Some(fm_core::t!(net::folder_not_replaced).to_owned())
             } else if !there.is_file() {
-                Some("那是捷徑連結或特殊檔案，不取代。".to_owned())
+                Some(fm_core::t!(net::link_not_replaced).to_owned())
             } else {
                 let (bin, path) = (self.shared.bin.clone(), dest.clone());
                 match tokio::task::spawn_blocking(move || bin.check(&path)).await {
@@ -536,7 +544,7 @@ impl Look<'_> {
                         None
                     }
                     Ok(Err(message)) => Some(message),
-                    Err(_) => Some("檢查資源回收筒失敗。".to_owned()),
+                    Err(_) => Some(fm_core::t!(net::bin_check_failed).to_owned()),
                 }
             };
             node.seen = Some((Some(there.len()), modified));
@@ -605,7 +613,7 @@ impl Look<'_> {
                 return Ok(());
             }
         }
-        Err(Fail::other("找不到可以用的新名稱。"))
+        Err(Fail::other(fm_core::t!(net::no_new_name)))
     }
 
     async fn upload(&mut self, items: Vec<PathBuf>, into: RemotePath) -> Result<Vec<Top<Node>>> {
@@ -621,7 +629,7 @@ impl Look<'_> {
                     (scan_local(&path, 0, &mut skipped), skipped)
                 })
                 .await
-                .map_err(|_| Fail::other("讀本機資料夾失敗。"))?
+                .map_err(|_| Fail::other(fm_core::t!(net::read_folder_failed)))?
             };
             self.refused.extend(skipped);
             let mut node = match scanned {
@@ -634,7 +642,7 @@ impl Look<'_> {
             // 確認前後本機內容（含資料夾裡的）有沒有變，看這一筆。
             self.inside.push(local_inside(source.clone(), &node));
             if !taken.insert(node.name.clone()) {
-                tops.push(self.refuse(source, "選了兩個同名的項目，只能傳第一個。"));
+                tops.push(self.refuse(source, fm_core::t!(net::dup_first_only)));
                 continue;
             }
             let resumed = self.resumed("up", &source, into.as_str());
@@ -642,7 +650,7 @@ impl Look<'_> {
                 node.name.clone_from(name);
             }
             let Some(dest) = into.join(&node.name) else {
-                tops.push(self.refuse(source, "這個名稱不能用在伺服器上。"));
+                tops.push(self.refuse(source, fm_core::t!(net::name_not_on_server)));
                 continue;
             };
             let existing = self.existing(&dest).await?;
@@ -697,11 +705,10 @@ impl Look<'_> {
         files.retain(|file| host.must_overwrite(file));
         if whole {
             self.warnings
-                .push("這台伺服器不能改名，取代時會直接蓋掉原檔，中途斷線原檔就不完整。".into());
+                .push(fm_core::t!(shared::direct_overwrite).into());
         } else if !files.is_empty() {
-            self.warnings.push(
-                "有的檔案伺服器不准用改名取代，取代時會直接蓋掉原檔，中途斷線原檔就不完整。".into(),
-            );
+            self.warnings
+                .push(fm_core::t!(shared::direct_overwrite_some).into());
         }
         self.direct.extend(files);
         Ok(())
@@ -715,7 +722,7 @@ impl Look<'_> {
         depth: usize,
     ) -> Result<()> {
         if depth > DEEPEST {
-            return Err(Fail::other("資料夾層數太多，停止。"));
+            return Err(Fail::other(fm_core::t!(net::too_deep_stop)));
         }
         let mut entries = self.list(path).await?;
         // 順序固定，重做時編出來的名稱才一樣。
@@ -724,7 +731,7 @@ impl Look<'_> {
         for entry in entries {
             let shown = format!("{path}/{}", entry.name);
             let Some(child_path) = entry.path else {
-                self.note(shown, "檔名解不出來或不安全，不下載。");
+                self.note(shown, fm_core::t!(net::bad_name_skipped));
                 continue;
             };
             let Some(name) = child_path.name().map(str::to_owned) else {
@@ -734,11 +741,11 @@ impl Look<'_> {
                 RemoteKind::Folder => true,
                 RemoteKind::File => false,
                 RemoteKind::Link => {
-                    self.note(shown, "是捷徑連結，不跟進去。");
+                    self.note(shown, fm_core::t!(net::link_skipped));
                     continue;
                 }
                 RemoteKind::Other => {
-                    self.note(shown, "不是一般檔案，不下載。");
+                    self.note(shown, fm_core::t!(net::not_regular_skipped));
                     continue;
                 }
             };
@@ -765,7 +772,7 @@ impl Look<'_> {
 
     async fn download(&mut self, items: Vec<RemoteTarget>, into: &Path) -> Result<Vec<Top<Node>>> {
         if !tokio::fs::metadata(into).await.is_ok_and(|m| m.is_dir()) {
-            return Err(Fail::other("本機的目的地資料夾不見了。"));
+            return Err(Fail::other(fm_core::t!(net::local_target_gone)));
         }
         let into_text = into.display().to_string();
         let mut tops = Vec::new();
@@ -782,8 +789,8 @@ impl Look<'_> {
                 }
             };
             let problem = match now.kind {
-                RemoteKind::Link => Some("是捷徑連結，不下載。"),
-                RemoteKind::Other => Some("不是一般檔案，不下載。"),
+                RemoteKind::Link => Some(fm_core::t!(net::link_no_download)),
+                RemoteKind::Other => Some(fm_core::t!(net::not_regular_skipped)),
                 _ => None,
             };
             if let Some(problem) = problem {
@@ -847,7 +854,7 @@ impl Look<'_> {
                 *count += 1;
                 if examples.len() < 3 {
                     let old = path.name().unwrap_or_default();
-                    examples.push(format!("「{old}」改成「{}」", node.name));
+                    examples.push(fm_core::t!(net::renamed_example(&old, &node.name)));
                 }
             }
             for child in &node.children {
@@ -861,10 +868,10 @@ impl Look<'_> {
             }
         }
         if count > 0 {
-            self.warnings.push(format!(
-                "{count} 個檔名 Windows 不能用（或會互相撞名），會改成別的名稱，例如：{}。",
-                examples.join("、")
-            ));
+            self.warnings.push(fm_core::t!(net::renamed_warning(
+                count,
+                examples.join(fm_core::t!(net::list_gap))
+            )));
         }
     }
 
@@ -883,15 +890,15 @@ impl Look<'_> {
                 continue;
             }
             let Some(dest) = item.path.name().and_then(|n| into.join(n)) else {
-                tops.push(self.refuse(source, "這個項目不能搬。"));
+                tops.push(self.refuse(source, fm_core::t!(net::cant_move)));
                 continue;
             };
             let problem = if into.is_under(&item.path) {
-                Some("不能搬到自己裡面。")
+                Some(fm_core::t!(net::move_into_self))
             } else if item.path.parent().as_ref() == Some(into) {
-                Some("已經在這個資料夾了。")
+                Some(fm_core::t!(net::already_there))
             } else if !taken.insert(dest.clone()) {
-                Some("選了兩個同名的項目，只能搬第一個。")
+                Some(fm_core::t!(net::dup_move_first))
             } else {
                 None
             };
@@ -908,7 +915,7 @@ impl Look<'_> {
             if let Some(there) = there {
                 let folder = moving.item.kind == RemoteKind::Folder;
                 let cannot = if folder || there.kind == RemoteKind::Folder {
-                    Some("資料夾不能取代。")
+                    Some(fm_core::t!(net::folder_not_replaced))
                 } else {
                     unsure.as_deref()
                 };
@@ -938,12 +945,12 @@ impl Look<'_> {
         depth: usize,
     ) -> Result<()> {
         if depth > DEEPEST {
-            return Err(Fail::other("資料夾層數太多。"));
+            return Err(Fail::other(fm_core::t!(net::too_deep)));
         }
         for entry in self.list(folder).await? {
             let path = entry
                 .path
-                .ok_or_else(|| Fail::other("裡面有沒辦法操作的檔名。"))?;
+                .ok_or_else(|| Fail::other(fm_core::t!(net::unworkable_name)))?;
             let is_folder = entry.kind == RemoteKind::Folder;
             if is_folder {
                 Box::pin(self.tree(&path, inside, found, depth + 1)).await?;
@@ -965,7 +972,7 @@ impl Look<'_> {
         for item in items {
             let source = item.path.to_string();
             if item.path.parent().is_none() {
-                tops.push(self.refuse(source, "最上層資料夾不能刪。"));
+                tops.push(self.refuse(source, fm_core::t!(net::no_delete_root)));
                 continue;
             }
             let now = match self.same_item(&item).await? {
@@ -982,7 +989,7 @@ impl Look<'_> {
                     if fail.lost {
                         return Err(fail);
                     }
-                    let message = format!("裡面列不完整，整個不刪。{}", fail.message);
+                    let message = fm_core::t!(net::incomplete_listing(&fail.message));
                     tops.push(self.refuse(source, message));
                     if let Some(refused) = self.refused.last_mut() {
                         refused.kind = fail.kind;
@@ -1007,9 +1014,8 @@ impl Look<'_> {
             tops.push(Top::Ready(Delete { item, inside }));
         }
         if files + folders > 0 {
-            self.warnings.push(format!(
-                "會永久刪除 {files} 個檔案、{folders} 個資料夾，不能復原。"
-            ));
+            self.warnings
+                .push(fm_core::t!(net::delete_warning(files, folders)));
         }
         Ok(tops)
     }
@@ -1023,7 +1029,7 @@ impl Look<'_> {
     ) -> Result<Top<RemotePath>> {
         let source = format!("{}/{name}", parent.as_str().trim_end_matches('/'));
         Ok(match parent.join(name) {
-            None => self.refuse(source, "名稱不能是空白、「.」「..」，也不能有「/」。"),
+            None => self.refuse(source, fm_core::t!(net::bad_new_name)),
             Some(path) => {
                 let listed = match from {
                     Some(from) => retry!(
@@ -1039,7 +1045,7 @@ impl Look<'_> {
                     None => self.stat(&path).await?.is_some(),
                 };
                 match taken {
-                    true => self.refuse(source, "已經有同名的項目。"),
+                    true => self.refuse(source, fm_core::t!(net::name_taken)),
                     false => Top::Ready(path),
                 }
             }
@@ -1109,13 +1115,13 @@ fn scan_local(
 ) -> std::result::Result<Node, String> {
     let meta = std::fs::symlink_metadata(path).map_err(|e| local::explain(&e))?;
     if meta.is_symlink() {
-        return Err("是捷徑連結，不跟進去。".into());
+        return Err(fm_core::t!(net::link_not_followed).into());
     }
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
         .filter(|n| valid_name(n))
-        .ok_or("這個名稱不能傳到伺服器。")?;
+        .ok_or(fm_core::t!(net::name_not_sendable))?;
     let mut node = Node::new(
         Origin::Local(path.to_path_buf()),
         name.to_owned(),
@@ -1125,7 +1131,7 @@ fn scan_local(
     );
     if meta.is_dir() {
         if depth > DEEPEST {
-            return Err("資料夾層數太多。".into());
+            return Err(fm_core::t!(net::too_deep).into());
         }
         for child in std::fs::read_dir(path).map_err(|e| local::explain(&e))? {
             let child = child.map_err(|e| local::explain(&e))?.path();
@@ -1178,7 +1184,7 @@ pub async fn prepare(shared: &Arc<Shared>, host: &Arc<Host>, work: Work) -> Resu
             let source = item.path.to_string();
             let top = match (look.same_item(&item).await?, item.path.parent()) {
                 (Err(message), _) => look.refuse(source, message),
-                (_, None) => look.refuse(source, "最上層資料夾不能改名。"),
+                (_, None) => look.refuse(source, fm_core::t!(net::no_rename_root)),
                 (Ok(_), Some(parent)) => {
                     match look.new_name(&parent, &name, Some(&item.path)).await? {
                         Top::Ready(to) => Top::Ready((item, to)),
@@ -1215,6 +1221,7 @@ pub async fn prepare(shared: &Arc<Shared>, host: &Arc<Host>, work: Work) -> Resu
     *browse = look.lane;
     Ok(Plan {
         site: String::new(),
+        by_ai: false,
         task,
         clashes: look.clashes,
         refused: look.refused,

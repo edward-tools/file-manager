@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use fm_core::download::{BUSY_ELSEWHERE, Command, Event, ItemState, NewDownload};
+use fm_core::download::{Command, Event, ItemState, NewDownload, busy_elsewhere};
 
 use crate::job::{self, CANCEL, Env, PAUSE, RUN, SHUTDOWN};
 use crate::store::{self, Record};
@@ -49,14 +49,14 @@ pub struct Engine {
 
 /// 同一個設定資料夾只能有一個引擎在寫紀錄。
 fn lock(state_dir: &Path) -> Result<File, String> {
-    fs::create_dir_all(state_dir).map_err(|e| format!("建立不了設定資料夾：{e}"))?;
+    fs::create_dir_all(state_dir).map_err(|e| fm_core::t!(dl::cant_create_config(e)))?;
     OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(false)
         .share_mode(0)
         .open(state_dir.join("downloads.lock"))
-        .map_err(|_| BUSY_ELSEWHERE.to_string())
+        .map_err(|_| busy_elsewhere().to_string())
 }
 
 impl Engine {
@@ -158,7 +158,7 @@ impl Engine {
     fn save(&mut self) {
         self.saved_at = Instant::now();
         if let Err(error) = store::save(&self.state_dir, &self.records) {
-            let message = format!("存不了下載紀錄：{error}");
+            let message = fm_core::t!(dl::cant_save_records(error));
             (self.output)(Event::Trouble { message });
         }
     }
@@ -215,6 +215,7 @@ impl Engine {
                 self.parallel = usize::from(parallel.clamp(1, 10));
             }
             Command::List => self.list(),
+            Command::Language { lang } => fm_core::i18n::set(lang),
         }
         self.schedule();
         self.save();
@@ -414,7 +415,7 @@ fn validate(record: &mut Record) -> Result<(), String> {
     record.plain = !url.secure;
     let good = |s: &String| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
     if record.sha256.as_ref().is_some_and(|s| !good(s)) {
-        return Err("SHA-256 要是 64 個十六進位字。".into());
+        return Err(fm_core::download::Note::BadSha.code());
     }
     Ok(())
 }

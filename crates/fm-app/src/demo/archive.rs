@@ -5,6 +5,7 @@
 //! 「壞掉」打不開、「舊編碼」改編碼看得到不同的檔名、「大量」有十萬個項目、
 //! 「單一」最上層只有一個資料夾、「空的」什麼都沒有。「使用中」的光碟退不出來。
 
+use super::words::{d, path as localized, zh};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
@@ -55,7 +56,7 @@ fn entry(index: usize, path: &str, size: Option<u64>) -> ArchiveEntry {
 /// 同一串位元組用不同編碼讀出來的名字。
 fn legacy_name(encoding: NameEncoding) -> &'static str {
     match encoding {
-        NameEncoding::Auto | NameEncoding::Big5 => "會議紀錄",
+        NameEncoding::Auto | NameEncoding::Big5 => d("會議紀錄", "Meeting notes"),
         NameEncoding::Utf8 => "�|ij����",
         NameEncoding::Gbk => "穦某魁",
         NameEncoding::ShiftJis => "ｷｼﾄｳｬ",
@@ -64,35 +65,53 @@ fn legacy_name(encoding: NameEncoding) -> &'static str {
 }
 
 pub(super) fn open_pack(archive: &Path, encoding: NameEncoding) -> Result<Pack, FmError> {
-    let name = file_name(archive);
+    let name = zh(&file_name(archive));
     let has = |word: &str| name.contains(word);
     if has("壞掉") {
-        return Err(error("壓縮檔壞了或不是支援的格式，打不開。"));
+        return Err(error(d(
+            "壓縮檔壞了或不是支援的格式，打不開。",
+            "The archive is damaged or in an unsupported format and can't be opened.",
+        )));
     }
     let listed: Vec<(String, Option<u64>)> = if has("空的") {
         Vec::new()
     } else if has("大量") {
         (0..HUGE_COUNT)
-            .map(|n| (format!("紀錄-{n:06}.log"), Some(512 + n as u64 % 4_096)))
+            .map(|n| {
+                (
+                    format!("{}-{n:06}.log", d("紀錄", "log")),
+                    Some(512 + n as u64 % 4_096),
+                )
+            })
             .collect()
     } else if has("舊編碼") {
         let base = legacy_name(encoding);
         vec![
             (format!("{base}/"), None),
-            (format!("{base}/{base}-一月.txt"), Some(2_048)),
+            (
+                format!("{base}/{base}{}.txt", d("-一月", "-January")),
+                Some(2_048),
+            ),
             (format!("{base}.txt"), Some(512)),
         ]
     } else {
         let mut list = vec![
-            ("相片/".to_owned(), None),
-            ("相片/海邊.jpg".to_owned(), Some(2_480_113)),
-            ("相片/山上.jpg".to_owned(), Some(1_902_554)),
-            ("相片/2026/".to_owned(), None),
-            ("相片/2026/夜景.png".to_owned(), Some(3_102_007)),
+            (localized("相片/"), None),
+            (localized("相片/海邊.jpg"), Some(2_480_113)),
+            (localized("相片/山上.jpg"), Some(1_902_554)),
+            (localized("相片/2026/"), None),
+            (
+                format!(
+                    "{}{}",
+                    localized("相片/2026/"),
+                    d("夜景.png", "Night view.png")
+                ),
+                Some(3_102_007),
+            ),
         ];
         if !has("單一") {
-            list.push(("說明.txt".to_owned(), Some(812)));
-            list.push(("行程.docx".to_owned(), Some(48_213)));
+            list.push((d("說明.txt", "About.txt").to_owned(), Some(812)));
+            list.push((d("行程.docx", "Itinerary.docx").to_owned(), Some(48_213)));
         }
         list
     };
@@ -107,8 +126,18 @@ pub(super) fn open_pack(archive: &Path, encoding: NameEncoding) -> Result<Pack, 
         })
         .collect();
     if has("部分") {
-        let mut bad = entry(entries.len(), "..\\壞東西.txt", Some(10));
-        bad.problem = Some("名稱想跳出目的資料夾。".to_owned());
+        let mut bad = entry(
+            entries.len(),
+            d("..\\壞東西.txt", "..\\Bad thing.txt"),
+            Some(10),
+        );
+        bad.problem = Some(
+            d(
+                "名稱想跳出目的資料夾。",
+                "The name tries to escape the destination folder.",
+            )
+            .to_owned(),
+        );
         entries.push(bad);
     }
     Ok(Pack {
@@ -121,7 +150,7 @@ pub(super) fn open_pack(archive: &Path, encoding: NameEncoding) -> Result<Pack, 
 
 /// 解開後太大、要先問的。
 pub(super) fn too_large(archive: &Path) -> Option<Need> {
-    file_name(archive)
+    zh(&file_name(archive))
         .contains("超大")
         .then_some(Need::HighRatio {
             unpacked: 48 << 30,
@@ -204,25 +233,35 @@ impl Discs for DemoDiscs {
     }
 
     fn mount(&self, iso: &Path) -> Reply<PathBuf> {
-        if file_name(iso).contains("壞掉") {
-            return reply(Err(error("這個映像檔壞了或不是 ISO，掛不起來。")));
+        if zh(&file_name(iso)).contains("壞掉") {
+            return reply(Err(error(d(
+                "這個映像檔壞了或不是 ISO，掛不起來。",
+                "This image is damaged or isn't an ISO and can't be mounted.",
+            ))));
         }
         reply(Ok(self.world.mount(iso)))
     }
 
     fn eject(&self, target: &Path, release: Release) -> Reply<()> {
         let Some((iso, root)) = self.world.disc(target) else {
-            return reply(Err(error("這台光碟機裡沒有可以退出的東西。")));
+            return reply(Err(error(d(
+                "這台光碟機裡沒有可以退出的東西。",
+                "There is nothing to eject in this drive.",
+            ))));
         };
         let left = release(&root);
         let (sender, receiver) = async_channel::unbounded();
         let world = self.world.clone();
         let finish = move || {
-            let result = if file_name(&iso).contains("使用中") {
+            let result = if zh(&file_name(&iso)).contains("使用中") {
                 let drive = root.to_string_lossy();
                 Err(error(&format!(
-                    "{} 上還有檔案或視窗開著，先關掉再退出。沒有退出。",
-                    drive.trim_end_matches('\\')
+                    "{}{}",
+                    drive.trim_end_matches('\\'),
+                    d(
+                        " 上還有檔案或視窗開著，先關掉再退出。沒有退出。",
+                        " still has open files or windows. Close them, then eject. It wasn't ejected.",
+                    )
                 )))
             } else {
                 world.unmount(&root);

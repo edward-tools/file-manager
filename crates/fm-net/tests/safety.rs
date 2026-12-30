@@ -289,6 +289,7 @@ async fn two_hosts_never_write_the_same_local_file() {
                 items: vec![item.clone()],
                 into: into.clone(),
             },
+            by_ai: false,
         });
         rig.until(|e| matches!(e, Event::Prepared { id: i, .. } if i == id).then_some(()))
             .await;

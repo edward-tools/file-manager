@@ -106,6 +106,9 @@ pub struct Site {
     /// 類型原本是「自動」，連線時認出來的。AI 新增「自動」的連線時，只跟這種或還沒認出來的比重複。
     #[serde(default)]
     pub detected: bool,
+    /// AI 新增、使用者還沒確認過：AI 第一次用它之前要先問。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ai_added: bool,
     /// AI 能不能用這筆連線、限在哪個資料夾。沒有限制時不寫進檔案。
     #[serde(default, skip_serializing_if = "SiteAi::is_default")]
     pub ai: SiteAi,
@@ -223,7 +226,7 @@ impl TryFrom<String> for RemotePath {
     type Error = &'static str;
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
-        Self::parse(&text).ok_or("不是有效的遠端路徑")
+        Self::parse(&text).ok_or(crate::t!(core_net::bad_remote_path))
     }
 }
 
@@ -350,6 +353,8 @@ pub struct Inside {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Command {
+    /// 畫面換了語言。
+    Language { lang: crate::i18n::Lang },
     /// 新增或改過的連線。用到之前一定先送；同一個 `id` 再送一次就換成新的內容，舊連線關掉。
     Site { site: Box<Site> },
     /// 沒連線就先連。結果是一串 `Entries`，最後 `Listed` 或 `Failed`。
@@ -360,7 +365,14 @@ pub enum Command {
         path: Option<RemotePath>,
     },
     /// 只檢查，不改動任何東西。回 `Prepared` 或 `Failed`。
-    Prepare { id: u64, site: String, work: Work },
+    Prepare {
+        id: u64,
+        site: String,
+        work: Work,
+        /// AI 要求的：下載不能寫進某些本機位置。
+        #[serde(default)]
+        by_ai: bool,
+    },
     /// `id` 是 `Prepare` 的那個，只能用一次；`decisions` 與 `clashes` 一一對應，少的當作略過。
     Start { id: u64, decisions: Vec<Decision> },
     /// 停止列出、檢查或動作。
@@ -460,11 +472,11 @@ pub enum FailKind {
 /// 只給視窗看；沒有分類到、但看起來帶本機路徑或指紋的，換成一句通用的說法。
 pub fn ai_text(kind: FailKind, message: &str) -> String {
     let fixed = match kind {
-        FailKind::IdentityChanged => "主機的身分跟上次不一樣，請使用者在檔案總管確認。",
-        FailKind::Certificate => "伺服器的憑證有問題，請使用者在檔案總管確認。",
-        FailKind::KeyFile => "金鑰檔讀不到，請使用者檢查連線設定。",
-        FailKind::Encryption => "加密連線沒有建立，請使用者在檔案總管查看原因。",
-        _ if private(message) => "沒有做成，詳細原因請使用者在檔案總管查看。",
+        FailKind::IdentityChanged => crate::t!(core_net::ai_identity),
+        FailKind::Certificate => crate::t!(core_net::ai_certificate),
+        FailKind::KeyFile => crate::t!(core_net::ai_key_file),
+        FailKind::Encryption => crate::t!(core_net::ai_encryption),
+        _ if private(message) => crate::t!(core_net::ai_private),
         _ => message,
     };
     fixed.to_owned()
@@ -591,13 +603,43 @@ pub struct WorkProgress {
 }
 
 /// 直接上傳留下東西時訊息裡固定的字，畫面靠它決定標題與要不要自動關窗。
-pub const LEFT_PARTIAL: &str = "伺服器上留下不完整的檔案：";
-pub const UPLOADED_BUT: &str = "檔案已經傳好了。";
-pub const CHECK_SERVER: &str = "請到伺服器上檢查：";
+pub fn left_partial() -> &'static str {
+    crate::t!(core_net::left_partial)
+}
+pub fn uploaded_but() -> &'static str {
+    crate::t!(shared::uploaded_but)
+}
+pub fn check_server() -> &'static str {
+    crate::t!(core_net::check_server)
+}
 /// 直接取代沒做完：原本的檔不在了（或只剩不完整的）。後面接完整路徑。
-pub const ORIGINAL_GONE: &str = "原檔已經不在：";
+pub fn original_gone() -> &'static str {
+    crate::t!(core_net::original_gone)
+}
 /// 開頭是這句：搬好了，只是伺服器上多留了舊檔的備份。
-pub const MOVED_BUT: &str = "已經搬好了。";
+pub fn moved_but() -> &'static str {
+    crate::t!(shared::moved_but)
+}
+
+/// 開頭是不是 [`uploaded_but`]（任一語言：訊息可能是切換語言前組好的）。
+pub fn starts_uploaded_but(message: &str) -> bool {
+    let said = crate::either!(shared::uploaded_but);
+    said.iter().any(|said| message.starts_with(said))
+}
+
+/// 開頭是不是 [`moved_but`]（任一語言）。
+pub fn starts_moved_but(message: &str) -> bool {
+    let said = crate::either!(shared::moved_but);
+    said.iter().any(|said| message.starts_with(said))
+}
+
+/// 這句注意事項是不是已經說了「取代會直接蓋掉原檔」（任一語言）。
+pub fn warns_direct(warning: &str) -> bool {
+    crate::either!(shared::direct_overwrite)
+        .into_iter()
+        .chain(crate::either!(shared::direct_overwrite_some))
+        .any(|said| warning.contains(said))
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemReport {
@@ -631,6 +673,8 @@ pub enum ItemState {
 pub trait Servers: Send + Sync + 'static {
     /// 需要時才啟動 `fm-net.exe`。
     fn send(&self, command: Command);
+    /// 畫面換了語言：開著的引擎跟著換；沒開著的啟動時本來就是新語言。
+    fn language_changed(&self) {}
     /// 只能取一次。
     fn events(&self) -> Receiver<Event>;
     /// 正在進行的傳輸與改動數量，關視窗前要問。

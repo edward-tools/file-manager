@@ -40,8 +40,9 @@ const CONNECT_WAIT: Duration = Duration::from_secs(30);
 /// 等不到就照樣往下送。
 const SUBSYSTEM_WAIT: Duration = Duration::from_secs(10);
 /// 登入成功、但伺服器不給 `sftp` 子系統。
-pub(crate) const NO_SFTP: &str =
-    "這台開了 SSH，但沒有開 SFTP。請在主機上打開 SFTP，或到連線設定改選 FTPS。";
+pub(crate) fn no_sftp() -> &'static str {
+    fm_core::t!(net::no_sftp)
+}
 /// 單一要求等多久。逾時從送出起算，排在後面的要等前面的資料走完：每秒 5 KB 的線路上
 /// 兩條傳輸線加 8 個小檔同時在路上約 4 MB，要 800 秒。死掉的連線靠 keepalive 與 `Stall` 發現。
 const REQUEST_SECONDS: u64 = 900;
@@ -95,27 +96,26 @@ fn tidy(text: &str) -> String {
 }
 
 fn lost() -> Fail {
-    Fail::lost("跟伺服器的連線中斷了。檢查網路後再試一次。")
+    Fail::lost(fm_core::t!(net::sftp_lost))
 }
 
 fn translate(error: &SftpError) -> Fail {
     match error {
         SftpError::Status(status) => match status.status_code {
-            StatusCode::NoSuchFile => Fail::new(FailKind::NotFound, "伺服器上找不到這個項目。"),
+            StatusCode::NoSuchFile => {
+                Fail::new(FailKind::NotFound, fm_core::t!(net::sftp_not_found))
+            }
             StatusCode::PermissionDenied => {
-                Fail::new(FailKind::Denied, "沒有權限。請確認這個帳號能讀寫這個位置。")
+                Fail::new(FailKind::Denied, fm_core::t!(net::sftp_denied))
             }
             StatusCode::NoConnection | StatusCode::ConnectionLost => lost(),
             StatusCode::OpUnsupported => {
-                Fail::new(FailKind::Unsupported, "這台伺服器不支援這個動作。")
+                Fail::new(FailKind::Unsupported, fm_core::t!(net::sftp_unsupported))
             }
-            _ => Fail::other(format!(
-                "伺服器回報失敗（{}）。常見原因：硬碟滿了或超過配額、已經有同名的項目、資料夾不是空的。",
-                tidy(&status.error_message)
-            )),
+            _ => Fail::other(fm_core::t!(net::sftp_failure(tidy(&status.error_message)))),
         },
-        SftpError::Timeout => Fail::lost("伺服器太久沒有回應。檢查網路後再試一次。"),
-        SftpError::Limited(_) => Fail::other("超過這台伺服器的限制（例如同時開的檔案太多）。"),
+        SftpError::Timeout => Fail::lost(fm_core::t!(net::sftp_timeout)),
+        SftpError::Limited(_) => Fail::other(fm_core::t!(net::sftp_limited)),
         SftpError::IO(_) | SftpError::UnexpectedPacket | SftpError::UnexpectedBehavior(_) => lost(),
     }
 }
@@ -123,27 +123,24 @@ fn translate(error: &SftpError) -> Fail {
 fn from_io(error: &io::Error) -> Fail {
     match error.get_ref().and_then(|e| e.downcast_ref::<SftpError>()) {
         Some(inner) => translate(inner),
-        None => Fail::other(format!(
-            "傳輸失敗，伺服器回報「{}」。常見原因是硬碟滿了、超過配額或沒有權限。",
-            tidy(&error.to_string())
-        )),
+        None => Fail::other(fm_core::t!(net::sftp_transfer_failed(tidy(
+            &error.to_string()
+        )))),
     }
 }
 
 fn from_ssh(error: &russh::Error) -> Fail {
     match error {
-        russh::Error::NoCommonAlgo { .. } => Fail::new(
-            FailKind::Encryption,
-            "這台伺服器只提供舊的、不安全的加密方式，沒辦法連。請更新伺服器的 SSH。",
-        ),
-        russh::Error::IO(e) if e.kind() == io::ErrorKind::ConnectionRefused => Fail::new(
-            FailKind::Unreachable,
-            "伺服器拒絕連線。請確認埠號，以及 SFTP 服務有沒有打開。",
-        ),
-        russh::Error::ConnectionTimeout | russh::Error::KeepaliveTimeout => {
-            Fail::lost("伺服器太久沒有回應。")
+        russh::Error::NoCommonAlgo { .. } => {
+            Fail::new(FailKind::Encryption, fm_core::t!(net::old_crypto_only))
         }
-        _ => Fail::lost("跟伺服器的連線中斷了，或對方不是 SFTP 伺服器。"),
+        russh::Error::IO(e) if e.kind() == io::ErrorKind::ConnectionRefused => {
+            Fail::new(FailKind::Unreachable, fm_core::t!(net::refused_connect))
+        }
+        russh::Error::ConnectionTimeout | russh::Error::KeepaliveTimeout => {
+            Fail::lost(fm_core::t!(net::server_silent))
+        }
+        _ => Fail::lost(fm_core::t!(net::sftp_lost_or_not)),
     }
 }
 
@@ -202,14 +199,11 @@ async fn dial(
     let handle = match timeout(CONNECT_WAIT, connecting).await {
         Err(_) => Err(Fail::new(
             FailKind::Unreachable,
-            "連不上伺服器（等了 30 秒）。請確認主機名稱、埠號與網路。",
+            fm_core::t!(net::unreachable_30s),
         )),
-        Ok(Err(russh::Error::IO(e))) if e.kind() != io::ErrorKind::ConnectionRefused => {
-            Err(Fail::new(
-                FailKind::Unreachable,
-                "連不上伺服器。請確認主機名稱、埠號與網路。",
-            ))
-        }
+        Ok(Err(russh::Error::IO(e))) if e.kind() != io::ErrorKind::ConnectionRefused => Err(
+            Fail::new(FailKind::Unreachable, fm_core::t!(net::unreachable)),
+        ),
         Ok(Err(e)) => Err(from_ssh(&e)),
         Ok(Ok(handle)) => Ok(handle),
     };
@@ -241,9 +235,7 @@ async fn verified(login: &mut Login) -> Result<Handle> {
         Some(_) => {
             return Err(Fail::new(
                 FailKind::IdentityChanged,
-                format!(
-                    "這台主機的身分跟上次不一樣，已經停下來，沒有送出帳號密碼。可能是伺服器重灌過，也可能有人在中間冒充。確認沒問題的話，到連線設定清掉舊指紋再連（現在是 {fingerprint}）。"
-                ),
+                fm_core::t!(net::host_key_changed(&fingerprint)),
             ));
         }
         None => {}
@@ -260,7 +252,7 @@ async fn verified(login: &mut Login) -> Result<Handle> {
     if seen.0.is_some_and(|(_, now)| now != fingerprint) {
         return Err(Fail::new(
             FailKind::IdentityChanged,
-            "確認指紋的時候主機的身分又變了，已經停下來，沒有送出帳號密碼。",
+            fm_core::t!(net::host_key_changed_again),
         ));
     }
     handle
@@ -302,6 +294,7 @@ async fn interactive(
                 break;
             };
             let asks_password = |text: &str| {
+                // i18n-ok: 比對伺服器給的提示
                 text.to_ascii_lowercase().contains("password") || text.contains("密碼")
             };
             let answers: Vec<Zeroizing<String>> = match prompts.as_slice() {
@@ -331,7 +324,7 @@ async fn interactive(
         match step {
             Kbd::Success => return Ok(true),
             _ if handle.is_closed() => break,
-            _ => reason = Some("驗證沒有通過，請再試一次。".to_owned()),
+            _ => reason = Some(fm_core::t!(net::auth_retry).to_owned()),
         }
     }
     Ok(false)
@@ -352,13 +345,13 @@ async fn password(handle: &mut Handle, login: &mut Login) -> Result<()> {
     let plain = remaining_methods.contains(&MethodKind::Password);
     let asked = remaining_methods.contains(&MethodKind::KeyboardInteractive);
     if !plain && !asked {
-        return Err(refused(
-            "這台伺服器不接受密碼登入。請改用金鑰檔或 ssh-agent。",
-        ));
+        return Err(refused(fm_core::t!(net::password_refused)));
     }
     let mut reason = None;
     for _ in 0..TRIES {
-        let secret = login.secret("密碼", reason.clone()).await?;
+        let secret = login
+            .secret(fm_core::t!(net::password_word), reason.clone())
+            .await?;
         alive(handle, login).await?;
         if !plain {
             if interactive(handle, login, Some(secret)).await? {
@@ -379,19 +372,19 @@ async fn password(handle: &mut Handle, login: &mut Login) -> Result<()> {
                     if interactive(handle, login, None).await? {
                         return Ok(());
                     }
-                    return Err(refused("第二步驗證沒有通過。"));
+                    return Err(refused(fm_core::t!(net::second_step_failed)));
                 }
                 AuthResult::Failure { .. } => {}
             }
         }
         reason = Some(if login.was_stored() {
-            "記住的密碼不對，請重新輸入。".to_owned()
+            fm_core::t!(net::stored_password_wrong).to_owned()
         } else {
-            "密碼不對。".to_owned()
+            fm_core::t!(net::wrong_password).to_owned()
         });
         alive(handle, login).await?;
     }
-    Err(refused("帳號或密碼不對。"))
+    Err(refused(fm_core::t!(net::wrong_login)))
 }
 
 /// 金鑰或 agent 之後伺服器還要第二步。
@@ -411,7 +404,7 @@ async fn second_step(
             {
                 Ok(Some(()))
             } else {
-                Err(refused("金鑰通過了，但伺服器要求的下一步驗證沒有通過。"))
+                Err(refused(fm_core::t!(net::key_then_failed)))
             }
         }
         AuthResult::Failure { .. } => Ok(None),
@@ -420,12 +413,7 @@ async fn second_step(
 
 async fn read_key(path: &Path) -> Result<Zeroizing<String>> {
     let shown = path.display();
-    let unreadable = || {
-        Fail::new(
-            FailKind::KeyFile,
-            format!("讀不到金鑰檔「{shown}」。請確認檔案還在、你有權限。"),
-        )
-    };
+    let unreadable = || Fail::new(FailKind::KeyFile, fm_core::t!(net::key_unreadable(&shown)));
     let file = tokio::fs::File::open(path)
         .await
         .map_err(|_| unreadable())?;
@@ -434,12 +422,8 @@ async fn read_key(path: &Path) -> Result<Zeroizing<String>> {
         .read_to_end(&mut bytes)
         .await
         .map_err(|_| unreadable())?;
-    let text = std::str::from_utf8(&bytes).map_err(|_| {
-        Fail::new(
-            FailKind::KeyFile,
-            format!("「{shown}」不是文字格式的金鑰檔。"),
-        )
-    })?;
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| Fail::new(FailKind::KeyFile, fm_core::t!(net::key_not_text(&shown))))?;
     Ok(Zeroizing::new(text.to_owned()))
 }
 
@@ -453,13 +437,13 @@ async fn open_key(login: &mut Login, path: &Path) -> Result<PrivateKey> {
         || text.contains("ENCRYPTED")
         || text.contains("Encryption: aes");
     if !encrypted {
-        return Err(refused(
-            "讀不懂這個金鑰檔。支援 OpenSSH、PEM 與 PuTTY（PPK）格式的 ed25519、ECDSA、RSA 金鑰。",
-        ));
+        return Err(refused(fm_core::t!(net::key_format)));
     }
     let mut reason = None;
     for _ in 0..TRIES {
-        let phrase = login.secret("金鑰通行碼", reason).await?;
+        let phrase = login
+            .secret(fm_core::t!(net::key_passphrase), reason)
+            .await?;
         // 解密要算一陣子，不要卡住其他連線。
         let (content, pass) = (text.clone(), phrase.clone());
         let decoded =
@@ -467,9 +451,9 @@ async fn open_key(login: &mut Login, path: &Path) -> Result<PrivateKey> {
         if let Ok(Ok(key)) = decoded {
             return Ok(key);
         }
-        reason = Some("通行碼不對。".to_owned());
+        reason = Some(fm_core::t!(net::wrong_passphrase).to_owned());
     }
-    Err(refused("金鑰通行碼不對。"))
+    Err(refused(fm_core::t!(net::wrong_key_passphrase)))
 }
 
 /// RSA 一定用 SHA-2；`None` 就是 SHA-1。
@@ -494,15 +478,11 @@ async fn with_key(handle: &mut Handle, login: &mut Login, path: &Path) -> Result
         .map_err(|e| from_ssh(&e))?;
     second_step(handle, login, result)
         .await?
-        .ok_or_else(|| refused("伺服器不接受這把金鑰。請確認公鑰已經加到伺服器上，帳號也沒打錯。"))
+        .ok_or_else(|| refused(fm_core::t!(net::key_rejected)))
 }
 
 async fn with_agent(handle: &mut Handle, login: &mut Login) -> Result<()> {
-    let absent = || {
-        refused(
-            "連不到 Windows 的 ssh-agent。請確認「OpenSSH Authentication Agent」服務有啟動，而且用 ssh-add 加過金鑰。",
-        )
-    };
+    let absent = || refused(fm_core::t!(net::no_agent));
     let connecting = AgentClient::connect_named_pipe(AGENT_PIPE);
     let mut agent = timeout(Duration::from_secs(5), connecting)
         .await
@@ -530,9 +510,7 @@ async fn with_agent(handle: &mut Handle, login: &mut Login) -> Result<()> {
             return Ok(());
         }
     }
-    Err(refused(
-        "ssh-agent 裡的金鑰伺服器都不接受（或 agent 裡沒有金鑰）。",
-    ))
+    Err(refused(fm_core::t!(net::agent_rejected)))
 }
 
 /// SFTP 通道；記下對方有沒有把它關掉（`SftpError` 看不出是通道還是整條連線斷了）。
@@ -590,7 +568,7 @@ async fn open_channel(handle: &Handle, gone: &Arc<AtomicBool>) -> Result<Watched
         let mut channel = handle
             .channel_open_session()
             .await
-            .map_err(|_| Fail::other("伺服器不肯再開一條連線。"))?;
+            .map_err(|_| Fail::other(fm_core::t!(net::no_more_channels)))?;
         channel
             .request_subsystem(true, "sftp")
             .await
@@ -602,7 +580,7 @@ async fn open_channel(handle: &Handle, gone: &Arc<AtomicBool>) -> Result<Watched
                     Some(ChannelMsg::Success) => return Ok(()),
                     // 不可以用 `Other`：那一類 `pool` 會當成連線太多而重連、重問密碼。
                     Some(ChannelMsg::Failure) => {
-                        return Err(Fail::new(FailKind::Unsupported, NO_SFTP));
+                        return Err(Fail::new(FailKind::Unsupported, no_sftp()));
                     }
                     Some(ChannelMsg::Close | ChannelMsg::Eof) | None => {
                         gone.store(true, Ordering::SeqCst);
@@ -625,7 +603,7 @@ async fn open_channel(handle: &Handle, gone: &Arc<AtomicBool>) -> Result<Watched
     }
     timeout(CONNECT_WAIT, opening)
         .await
-        .unwrap_or_else(|_| Err(Fail::lost("伺服器太久沒有回應。")))
+        .unwrap_or_else(|_| Err(Fail::lost(fm_core::t!(net::server_silent))))
 }
 
 /// SSH 連線本身還在不在：再開一個通道看看（伺服器不肯開也代表還在）。
@@ -676,7 +654,7 @@ pub async fn connect(login: &mut Login) -> Result<Arc<dyn Link>> {
         // 通道被關掉、連線還在：子程式根本不存在（Dropbear 沒有 sftp-server 會先回成功）。
         // 只有第一次連線這樣判斷；之後開的線被關不算沒開 SFTP。
         Err(_) if gone.load(Ordering::SeqCst) && still_there(&handle).await => {
-            return Err(Fail::new(FailKind::Unsupported, NO_SFTP));
+            return Err(Fail::new(FailKind::Unsupported, no_sftp()));
         }
         Err(fail) => return Err(fail),
     };
@@ -735,7 +713,7 @@ impl SftpLine {
         self.codec
             .encode(path.as_str())
             .map(SftpString::from)
-            .ok_or_else(|| Fail::other("這個名稱裡有連線設定的檔名編碼寫不出來的字。"))
+            .ok_or_else(|| Fail::other(fm_core::t!(net::unencodable_name)))
     }
 }
 
@@ -759,7 +737,7 @@ impl Session for SftpLine {
         self.codec
             .decode(real.as_bytes())
             .and_then(|text| RemotePath::parse(&text))
-            .ok_or_else(|| Fail::other("伺服器給的起始位置看不懂，請在連線設定填起始資料夾。"))
+            .ok_or_else(|| Fail::other(fm_core::t!(net::start_unreadable)))
     }
 
     async fn list(&mut self, folder: &RemotePath, sink: &mut Sink<'_>) -> Result<()> {
@@ -833,7 +811,7 @@ impl Session for SftpLine {
             Ok(true) => Ok(()),
             Ok(false) => Err(Fail::new(
                 FailKind::Unsupported,
-                "這台伺服器不支援直接取代。",
+                fm_core::t!(net::no_direct_replace),
             )),
             Err(e) => Err(translate(&e)),
         }

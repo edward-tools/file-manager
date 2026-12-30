@@ -16,7 +16,7 @@ use gix::sec::Permission;
 use gix::status::{Submodule, UntrackedFiles, index_worktree};
 
 fn fail(e: impl std::fmt::Display) -> ToolError {
-    ToolError::Failed(format!("讀不到 Git 狀態：{e}"))
+    ToolError::Failed(fm_core::t!(tools::git_failed(&e)))
 }
 
 /// Git for Windows 的系統設定（`core.autocrlf` 通常在這裡）。

@@ -9,6 +9,7 @@
 //!
 //! 登入方式是密碼的要先輸入密碼（打 `wrong` 會被退回）；`otp.` 開頭再問一次驗證碼。
 
+use super::words::{d, path as localized, zh};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -106,7 +107,7 @@ fn sample_tree() -> Tree {
                 size,
                 modified: DAY - index as i64 * 86_400,
             };
-            (path(at), node)
+            (path(&localized(at)), node)
         })
         .collect()
 }
@@ -232,8 +233,12 @@ fn apply(
             .iter()
             .map(|item| {
                 let source = item.path.to_string();
-                if item.path.name().is_some_and(|n| n.contains("不確定")) {
-                    let message = "連線中斷，不知道主機有沒有刪掉。".into();
+                if item.path.name().is_some_and(|n| zh(n).contains("不確定")) {
+                    let message = d(
+                        "連線中斷，不知道主機有沒有刪掉。",
+                        "The connection dropped, so it's unknown whether the server deleted it.",
+                    )
+                    .into();
                     return report(source, ItemState::Uncertain { message });
                 }
                 tree.retain(|p, _| !p.is_under(&item.path));
@@ -340,7 +345,8 @@ fn prepare(tree: &Tree, work: &Work) -> (usize, u64, Vec<Clash>, Vec<Refused>, V
     let clash = |incoming: Facts, to: &RemotePath, node: &Node| Clash {
         incoming,
         existing: facts(to, node),
-        cannot_replace: (node.kind == RemoteKind::Folder).then(|| "資料夾不能取代。".into()),
+        cannot_replace: (node.kind == RemoteKind::Folder)
+            .then(|| d("資料夾不能取代。", "A folder can't be replaced.").into()),
     };
     let count = match work {
         Work::CreateFolder { parent, name } => {
@@ -378,9 +384,14 @@ fn prepare(tree: &Tree, work: &Work) -> (usize, u64, Vec<Clash>, Vec<Refused>, V
                     }
                 }
             }
-            warnings.push(format!(
-                "會永久刪除 {files} 個檔案、{folders} 個資料夾，不能復原。"
-            ));
+            warnings.push(match fm_core::i18n::lang() {
+                fm_core::i18n::Lang::Zh => {
+                    format!("會永久刪除 {files} 個檔案、{folders} 個資料夾，不能復原。")
+                }
+                fm_core::i18n::Lang::En => format!(
+                    "This will permanently delete files: {files}, folders: {folders}. This can't be undone."
+                ),
+            });
             items.len()
         }
         Work::Upload { items, into } => {
@@ -406,7 +417,7 @@ fn prepare(tree: &Tree, work: &Work) -> (usize, u64, Vec<Clash>, Vec<Refused>, V
                 bytes += item.size.unwrap_or(1_000_000);
                 let name = item.path.name().unwrap_or_default();
                 // 示範：「下載」裡已經有一份報告。
-                if name == "報告.pdf"
+                if zh(name) == "報告.pdf"
                     && let Some(node) = tree.get(&item.path)
                 {
                     clashes.push(Clash {
@@ -420,11 +431,15 @@ fn prepare(tree: &Tree, work: &Work) -> (usize, u64, Vec<Clash>, Vec<Refused>, V
                         cannot_replace: None,
                     });
                 }
-                if name.contains("沒權限") {
+                if zh(name).contains("沒權限") {
                     refused.push(Refused {
                         kind: Default::default(),
                         path: item.path.to_string(),
-                        message: "沒有權限讀這個檔案。".into(),
+                        message: d(
+                            "沒有權限讀這個檔案。",
+                            "You don't have permission to read this file.",
+                        )
+                        .into(),
                     });
                 }
             }
@@ -493,7 +508,7 @@ impl DemoServers {
         };
         let mut world = self.world.lock().unwrap();
         let tree = world.trees.entry(site.into()).or_insert_with(sample_tree);
-        tree.insert(path(at), node);
+        tree.insert(path(&localized(at)), node);
     }
 
     fn list(&self, world: &mut World, id: u64, at: &str, folder: Option<RemotePath>) {
@@ -505,7 +520,10 @@ impl DemoServers {
             });
         };
         let Some(site) = world.sites.get(at).cloned() else {
-            return fail(FailKind::Other, "沒有這筆連線。");
+            return fail(
+                FailKind::Other,
+                d("沒有這筆連線。", "This connection no longer exists."),
+            );
         };
         if !world.connected.contains(at) {
             // 存著的一般 FTP 還沒同意過沒加密：跟引擎一樣先問。
@@ -524,7 +542,10 @@ impl DemoServers {
             }
             let host = site.host.as_str();
             if host.starts_with("offline.") {
-                return fail(FailKind::Unreachable, "連不上這台主機。");
+                return fail(
+                    FailKind::Unreachable,
+                    d("連不上這台主機。", "Can't connect to this server."),
+                );
             }
             if host.starts_with("slow.") {
                 return;
@@ -532,7 +553,10 @@ impl DemoServers {
             if host.starts_with("changed.") {
                 return fail(
                     FailKind::IdentityChanged,
-                    "主機金鑰指紋跟上次記下的不一樣。",
+                    d(
+                        "主機金鑰指紋跟上次記下的不一樣。",
+                        "The server's key fingerprint differs from the one saved last time.",
+                    ),
                 );
             }
             let question = if site.trusted.is_none() && host.starts_with("new.") {
@@ -545,10 +569,14 @@ impl DemoServers {
                 Some(Question::Certificate {
                     fingerprint: CERT_FINGERPRINT.into(),
                     subject: "nas.local".into(),
-                    issuer: "nas.local（自己簽的）".into(),
+                    issuer: d("nas.local（自己簽的）", "nas.local (self-signed)").into(),
                     not_before: DAY - 300 * 86_400,
                     not_after: DAY + 800 * 86_400,
-                    reason: "簽發者不在 Windows 的信任清單".into(),
+                    reason: d(
+                        "簽發者不在 Windows 的信任清單",
+                        "The issuer isn't trusted by Windows",
+                    )
+                    .into(),
                 })
             } else if site.login == Login::Password {
                 Some(password_question(&site, None))
@@ -562,17 +590,29 @@ impl DemoServers {
         }
         let tree = world.trees.entry(at.into()).or_insert_with(sample_tree);
         let folder = folder.unwrap_or_else(|| path("/home/demo"));
-        if folder.name() == Some("沒有權限") {
-            return fail(FailKind::Denied, "沒有權限開啟這個資料夾。");
+        if folder.name().map(zh).as_deref() == Some("沒有權限") {
+            return fail(
+                FailKind::Denied,
+                d(
+                    "沒有權限開啟這個資料夾。",
+                    "You don't have permission to open this folder.",
+                ),
+            );
         }
         if tree.get(&folder).map(|n| n.kind) != Some(RemoteKind::Folder) {
-            return fail(FailKind::NotFound, "主機上沒有這個資料夾。");
+            return fail(
+                FailKind::NotFound,
+                d(
+                    "主機上沒有這個資料夾。",
+                    "This folder doesn't exist on the server.",
+                ),
+            );
         }
         let mut entries = children(tree, &folder);
         // 名稱解不出來的：只能看。
         if folder == path("/home/demo") {
             entries.push(RemoteEntry {
-                name: "舊系統\u{fffd}\u{fffd}.doc".into(),
+                name: d("舊系統\u{fffd}\u{fffd}.doc", "Old syst\u{fffd}\u{fffd}.doc").into(),
                 path: None,
                 kind: RemoteKind::File,
                 size: Some(20_480),
@@ -646,7 +686,7 @@ impl DemoServers {
             Answer::Cancel => self.emit(Event::Failed {
                 id,
                 kind: FailKind::Cancelled,
-                message: "已取消。".into(),
+                message: d("已取消。", "Canceled.").into(),
             }),
             Answer::Trust => {
                 let Some(site) = world.sites.get_mut(&at) else {
@@ -669,14 +709,17 @@ impl DemoServers {
                     return;
                 };
                 if values.iter().any(|v| v.0 == "wrong") {
-                    let question = password_question(&site, Some("密碼不對，請再試一次。"));
+                    let question = password_question(
+                        &site,
+                        Some(d("密碼不對，請再試一次。", "Wrong password. Try again.")),
+                    );
                     return self.ask(world, &at, (id, folder), question);
                 }
                 world.passwords += 1;
                 if site.host.starts_with("otp.") && world.passwords % 2 == 1 {
                     let question = Question::Secrets {
                         prompts: vec![Prompt {
-                            text: "手機上的 6 位數驗證碼".into(),
+                            text: d("手機上的 6 位數驗證碼", "6-digit code from your phone").into(),
                             echo: false,
                         }],
                         reason: None,
@@ -776,9 +819,9 @@ fn password_question(site: &Site, reason: Option<&str>) -> Question {
     Question::Secrets {
         prompts: vec![Prompt {
             text: if site.protocol == Protocol::Sftp && matches!(site.login, Login::Key(_)) {
-                "金鑰通行碼".into()
+                d("金鑰通行碼", "Key passphrase").into()
             } else {
-                "密碼".into()
+                d("密碼", "Password").into()
             },
             echo: false,
         }],
@@ -802,10 +845,10 @@ impl Servers for DemoServers {
                 self.emit(Event::Failed {
                     id,
                     kind: FailKind::Unreachable,
-                    message: "連不上這台主機。".into(),
+                    message: d("連不上這台主機。", "Can't connect to this server.").into(),
                 });
             }
-            Command::Prepare { id, site, work } => {
+            Command::Prepare { id, site, work, .. } => {
                 let tree = world.trees.entry(site.clone()).or_insert_with(sample_tree);
                 let (ready, bytes, clashes, refused, warnings) = prepare(tree, &work);
                 let inside = inside(tree, &work);
@@ -843,7 +886,7 @@ impl Servers for DemoServers {
             Command::Disconnect { site } => {
                 world.connected.remove(&site);
             }
-            Command::Forget { .. } => {}
+            Command::Forget { .. } | Command::Language { .. } => {}
         }
     }
 

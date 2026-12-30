@@ -21,12 +21,12 @@ use windows::Win32::Storage::FileSystem::{
 };
 
 use super::identity::{self, Stamp};
-use super::journal::Journal;
+use super::journal::{Code, Journal, Said};
 use super::origin::Origin;
 use super::shell::{self, Control, Report, Verb};
 use super::step::{Known, PerVolume, Transfer};
-use super::undo::{self, Undo};
-use super::{check, names, prepare, tree};
+use super::undo::Undo;
+use super::{check, names, prepare, quick, tree};
 use crate::error;
 use crate::recycled;
 use crate::shell_new::LARGEST_FILE;
@@ -73,7 +73,7 @@ impl Context<'_> {
         self.control.cancelled().load(Ordering::Acquire)
     }
 
-    pub(crate) fn note(&self, text: &str) -> Result<(), FmError> {
+    pub(crate) fn note(&self, text: impl Into<Said>) -> Result<(), FmError> {
         self.journal.note(self.op, self.index, text)
     }
 }
@@ -106,7 +106,7 @@ pub(crate) fn create_folder(parent: &Known, name: &OsStr) -> Did {
 
 /// 讀範本。大小看開起來的那一個檔，讀到上限就停，不整份吞進來。
 fn read_template(source: &Path) -> Result<Vec<u8>, FmError> {
-    let too_large = || error::new(ErrorKind::Other, "範本太大");
+    let too_large = || error::new(ErrorKind::Other, fm_core::t!(win::ops::template_too_large));
     let file = fs::File::open(source).map_err(|e| error::from_io(&e))?;
     let size = file.metadata().map_err(|e| error::from_io(&e))?.len();
     if size > LARGEST_FILE {
@@ -204,7 +204,7 @@ fn in_use(mut failure: FmError) -> FmError {
         Some(32 | 33) => failure.kind = ErrorKind::InUse,
         Some(80 | 183) => {
             failure.kind = ErrorKind::Exists;
-            failure.message = "目的地已經有同名的，沒有動它。".to_string();
+            failure.message = fm_core::t!(win::ops::destination_exists).to_string();
         }
         _ => {}
     }
@@ -230,8 +230,6 @@ pub(crate) fn rename(source: &Known, name: &OsStr) -> Did {
     Did::done(Some(target), undo)
 }
 
-const NOT_TOLD: &str = "回收筒快滿了，Windows 會清掉最舊的項目；再做一次會先問你。";
-
 /// 丟到資源回收筒，回傳它在回收筒裡的位置。沒丟成回傳該項目的結果。
 pub(crate) fn recycle(item: &Known, context: &Context) -> Result<Known, ItemResult> {
     let failed = ItemResult::Failed;
@@ -241,9 +239,9 @@ pub(crate) fn recycle(item: &Known, context: &Context) -> Result<Known, ItemResu
         check::recyclable_after(item, &context.binned.borrow(), &cancelled).map_err(failed)?;
     if purges {
         let refusal = if context.keep_old {
-            Some(undo::WOULD_PURGE)
+            Some(fm_core::t!(win::undo::would_purge))
         } else {
-            (!context.warned.contains(&item.volume())).then_some(NOT_TOLD)
+            (!context.warned.contains(&item.volume())).then(|| fm_core::t!(win::ops::not_told))
         };
         if let Some(why) = refusal {
             return Err(failed(error::new(ErrorKind::NotRecyclable, why)));
@@ -263,7 +261,7 @@ pub(crate) fn recycle(item: &Known, context: &Context) -> Result<Known, ItemResu
     if report.refused {
         return Err(failed(error::new(
             ErrorKind::NotRecyclable,
-            "Windows 表示這個項目不會進資源回收筒，所以沒有刪除。",
+            fm_core::t!(win::ops::would_delete),
         )));
     }
     if identity::exists(&item.path).map_err(failed)? {
@@ -283,11 +281,7 @@ pub(crate) fn recycle(item: &Known, context: &Context) -> Result<Known, ItemResu
     let total = binned.entry(item.volume()).or_default();
     *total = total.saturating_add(size);
     drop(binned);
-    found.ok_or_else(|| {
-        ItemResult::Uncertain(
-            "原位置已經沒有了，但無法確認它在資源回收筒裡，請打開資源回收筒看一下。".to_string(),
-        )
-    })
+    found.ok_or_else(|| ItemResult::Uncertain(fm_core::t!(win::ops::bin_unconfirmed).to_string()))
 }
 
 pub(crate) fn recycle_item(item: &Known, context: &Context) -> Did {
@@ -317,7 +311,7 @@ pub(crate) fn free_name(
             return Ok(name);
         }
     }
-    Err(other("找不到可以用的名稱。"))
+    Err(other(fm_core::t!(win::ops::no_free_name)))
 }
 
 pub(crate) fn transfer(item: &Transfer, choice: Choice, context: &Context) -> Did {
@@ -344,7 +338,7 @@ fn try_transfer(item: &Transfer, choice: Choice, context: &Context) -> Result<Di
     {
         let old = existing
             .as_ref()
-            .ok_or_else(|| other("同名的另一個也是這次要處理的，不能互相取代。"))?;
+            .ok_or_else(|| other(fm_core::t!(win::ops::cannot_replace_each_other)))?;
         return replace(item, old, context);
     }
     let name = free_name(into, |n| names::numbered(&item.name, folder, n), 2)?;
@@ -386,7 +380,25 @@ fn place(item: &Transfer, name: &OsStr, context: &Context) -> Result<Did, FmErro
         identity::expect(&item.source.path, &item.source.stamp)?;
         identity::expect_folder(into, &item.into.stamp)
     };
-    let report = shell::perform(verb, &item.source.path, context.control.clone(), &verify)?;
+    // 一般檔案複製到沒有同名的地方，走比較快的那條路（`quick`）；做不成照舊。
+    let plain = !item.moving
+        && item.conflict.is_none()
+        && item.origin.is_none()
+        && name == item.name
+        && !too_long
+        && !stamp.folder
+        && !stamp.link
+        && quick::eligible(&item.source.path);
+    let fast = if plain {
+        verify()?;
+        quick::copy(&item.source.path, &target, context.control.as_ref())
+    } else {
+        None
+    };
+    let report = match fast {
+        Some(report) => report,
+        None => shell::perform(verb, &item.source.path, context.control.clone(), &verify)?,
+    };
     let did = judge(item, before.as_ref(), report);
     Ok(match &item.origin {
         Some(origin) => from_origin(origin, stamp.folder, did, context),
@@ -404,7 +416,7 @@ fn make_parents(folder: &Path) -> Result<(), FmError> {
         let real = identity::verbatim(level)?;
         match std::fs::metadata(&real) {
             Ok(found) if found.is_dir() => {}
-            Ok(_) => return Err(other("原位置的上層現在是一個檔案，放不回去。")),
+            Ok(_) => return Err(other(fm_core::t!(win::ops::parent_is_file))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 std::fs::create_dir(&real).map_err(|e| error::from_io(&e))?;
             }
@@ -445,10 +457,9 @@ fn replace_restore(
         path: parent.to_path_buf(),
         stamp: stamp(parent)?,
     };
-    context.note(&format!(
-        "取代：準備把舊的 {} 丟到資源回收筒",
-        old.path.display()
-    ))?;
+    context.note(Code::ReplacePrepare {
+        old: old.path.display().to_string(),
+    })?;
     let bin = match discard(old, context) {
         Ok(bin) => bin,
         Err(result) => return Ok(Did::of(not_replaced(result))),
@@ -473,7 +484,7 @@ fn try_restore(
     make_parents(parent)?;
     let name = original
         .file_name()
-        .ok_or_else(|| other("看不懂原位置。"))?;
+        .ok_or_else(|| other(fm_core::t!(win::ops::unknown_origin)))?;
     if !identity::exists(original)? {
         return Ok(put_back_unless_cancelled(
             source,
@@ -486,7 +497,7 @@ fn try_restore(
     {
         let old = existing
             .as_ref()
-            .ok_or_else(|| other("同名的另一個也是這次要處理的，不能互相取代。"))?;
+            .ok_or_else(|| other(fm_core::t!(win::ops::cannot_replace_each_other)))?;
         return replace_restore(source, original, old, context, identity::stamp, recycle);
     }
     let folder = source.stamp.folder;
@@ -560,9 +571,9 @@ fn names(paths: &[PathBuf], under: &Path) -> String {
         .take(SHOWN)
         .map(|p| p.strip_prefix(under).unwrap_or(p).display().to_string())
         .collect::<Vec<_>>()
-        .join("、");
+        .join(fm_core::t!(core_tools::list_sep));
     if paths.len() > SHOWN {
-        out.push_str(&format!(" 等 {} 個", paths.len()));
+        out.push_str(&fm_core::t!(win::ops::and_more(paths.len())));
     }
     out
 }
@@ -595,10 +606,7 @@ fn from_origin(origin: &Arc<Origin>, folder: bool, did: Did, context: &Context) 
     if !matches!(did.result, ItemResult::Done { .. }) {
         let result = match did.result {
             ItemResult::Failed(mut failure) => {
-                failure.message = format!(
-                    "沒有全部放進去，原本的檔案沒有動。放到一半的在 {}。",
-                    made.path.display()
-                );
+                failure.message = fm_core::t!(win::ops::partly_placed(&made.path.display()));
                 ItemResult::Failed(failure)
             }
             other => other,
@@ -620,22 +628,20 @@ fn from_origin(origin: &Arc<Origin>, folder: bool, did: Did, context: &Context) 
         },
         // 一個原檔都沒丟掉：復原照舊（拿掉放好的那一份）。
         Err(left) if left.binned.is_empty() => Did {
-            result: ItemResult::Failed(other(format!(
-                "已經放到 {}；原本的沒有刪乾淨，還留著（{}）。",
-                made.path.display(),
-                left.why
-            ))),
+            result: ItemResult::Failed(other(fm_core::t!(win::ops::originals_left(
+                &made.path.display(),
+                &left.why
+            )))),
             undo: Some(copied),
         },
         // 丟了一部分：復原只會拿掉放好的那一份、回收筒裡的不會回來，所以不給復原。
         Err(left) => Did {
-            result: ItemResult::Failed(other(format!(
-                "已經放到 {}。原本的沒有刪乾淨：{} 已經在資源回收筒；{} 還留著（{}）。這一項不能復原。",
-                made.path.display(),
-                names(&left.binned, &origin.home.path),
-                names(&left.kept, &origin.home.path),
-                left.why
-            ))),
+            result: ItemResult::Failed(other(fm_core::t!(win::ops::originals_split(
+                &made.path.display(),
+                &names(&left.binned, &origin.home.path),
+                &names(&left.kept, &origin.home.path),
+                &left.why
+            )))),
             undo: None,
         },
     }
@@ -688,11 +694,10 @@ fn judge(item: &Transfer, before: Option<&tree::Tree>, report: Report) -> Did {
     };
     // Windows 說放好了、我們卻核對不到（例如 NAS 這時斷線）：不知道，不說成失敗。
     let unverified = |path: &Path, failure: FmError| {
-        Did::of(ItemResult::Uncertain(format!(
-            "Windows 回報已經放到 {}，但沒辦法核對（{}），請看一下兩邊。",
-            path.display(),
-            failure.message
-        )))
+        Did::of(ItemResult::Uncertain(fm_core::t!(win::ops::unverified(
+            &path.display(),
+            &failure.message
+        ))))
     };
     let new = match report.new.clone() {
         None => None,
@@ -704,7 +709,7 @@ fn judge(item: &Transfer, before: Option<&tree::Tree>, report: Report) -> Did {
     let Some(new) = new else {
         return if !left {
             Did::of(ItemResult::Uncertain(
-                "來源已經不在原位置，但找不到它的新位置，請到目的地看一下。".to_string(),
+                fm_core::t!(win::ops::lost_source).to_string(),
             ))
         } else if report.cancelled {
             Did::of(ItemResult::Skipped)
@@ -757,21 +762,23 @@ fn partly(
     report: &Report,
 ) -> FmError {
     let reason = if report.cancelled {
-        "已取消".to_string()
+        fm_core::t!(win::ops::cancelled).to_string()
     } else {
         shell::explain(report.error).message
     };
     let mut text = match before {
-        Some(tree) => format!(
-            "{reason}：{} 個檔案裡有 {} 個完成，在 {}。",
-            tree.files,
-            tree.files.saturating_sub(missing),
-            new.display()
-        ),
-        None => format!("{reason}：{} 可能不完整。", new.display()),
+        Some(tree) => fm_core::t!(win::ops::partly_done(
+            &reason,
+            &tree.files,
+            &tree.files.saturating_sub(missing),
+            &new.display()
+        )),
+        None => fm_core::t!(win::ops::maybe_incomplete(&reason, &new.display())),
     };
     if item.moving && left {
-        text.push_str(&format!("還沒搬走的留在 {}。", item.source.path.display()));
+        text.push_str(&fm_core::t!(win::ops::rest_stays(
+            &item.source.path.display()
+        )));
     }
     other(text)
 }
@@ -830,20 +837,18 @@ fn replace(item: &Transfer, old: &Known, context: &Context) -> Result<Did, FmErr
         return Err(error::new(ErrorKind::NotRecyclable, reason));
     }
     identity::expect(&old.path, &old.stamp)?;
-    context.note(&format!(
-        "取代：準備把舊的 {} 丟到資源回收筒",
-        old.path.display()
-    ))?;
+    context.note(Code::ReplacePrepare {
+        old: old.path.display().to_string(),
+    })?;
     let bin = match recycle(old, context) {
         Ok(bin) => bin,
         Err(result) => return Ok(Did::of(not_replaced(result))),
     };
-    let note = format!(
-        "取代：舊的 {} 現在在資源回收筒（{}）",
-        old.path.display(),
-        bin.path.display()
-    );
-    let did = match context.note(&note) {
+    let note = Code::ReplaceInBin {
+        old: old.path.display().to_string(),
+        bin: bin.path.display().to_string(),
+    };
+    let did = match context.note(note) {
         Ok(()) => place(item, &item.name, context).unwrap_or_else(Did::failed),
         Err(failure) => Did::failed(failure),
     };
@@ -853,10 +858,7 @@ fn replace(item: &Transfer, old: &Known, context: &Context) -> Result<Did, FmErr
 pub(crate) fn not_replaced(result: ItemResult) -> ItemResult {
     match result {
         ItemResult::Failed(mut failure) => {
-            failure.message = format!(
-                "舊的沒辦法丟到資源回收筒，所以沒有取代。{}",
-                failure.message
-            );
+            failure.message = fm_core::t!(win::ops::not_replaced(&failure.message));
             ItemResult::Failed(failure)
         }
         other => other,
@@ -882,9 +884,9 @@ pub(crate) fn finish_replace(old: &Known, bin: Known, home: Known, did: Did) -> 
     let empty = identity::exists(&old.path).is_ok_and(|there| !there);
     let restored = empty && rename_no_replace(&bin, &old.path).is_ok();
     let tail = if restored {
-        "舊的已經放回原位。".to_string()
+        fm_core::t!(win::ops::old_restored).to_string()
     } else {
-        format!("舊的現在在資源回收筒（原位置 {}）。", old.path.display())
+        fm_core::t!(win::ops::old_in_bin(&old.path.display()))
     };
     let result = match did.result {
         ItemResult::Failed(mut failure) => {

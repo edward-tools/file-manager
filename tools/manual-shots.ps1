@@ -1,11 +1,29 @@
 # 安裝與使用說明（docs）用的截圖：示範資料，只截 fm.exe 自己的視窗（PrintWindow），截完就關。
-# 用法：pwsh tools/manual-shots.ps1 [名稱 ...]；步驟在 manual-shots.json，原始 PNG 在 target/manual-shots（不進版本控制）。
-param([string[]]$Only)
+# 用法：pwsh tools/manual-shots.ps1 [-Lang zh|en] [名稱 ...]；步驟在 manual-shots.json。
+# 原始 PNG 不進版本控制：中文在 target/manual-shots，英文在 target/manual-shots/en。
+# 英文：示範資料的路徑、連線名稱與打的字照下面的對照表換掉；步驟裡的 "en" 物件蓋掉同名欄位（座標不同的圖）。
+[CmdletBinding(PositionalBinding = $false)]
+param([ValidateSet('zh', 'en')][string]$Lang = 'zh', [Parameter(ValueFromRemainingArguments)][string[]]$Only)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $exe = Join-Path $root 'target\release\fm.exe'
-$out = Join-Path $root 'target\manual-shots'
+$en = $Lang -eq 'en'
+$out = Join-Path $root $(if ($en) { 'target\manual-shots\en' } else { 'target\manual-shots' })
+# 中文 → 英文（示範模式的名字照 crates/fm-app/src/demo/words.rs）。長的排前面。
+$words = [ordered]@{
+    '示範文件' = 'Sample documents'; '驗證碼主機' = 'Code server'; '憑證主機' = 'Cert server'; '連不上的主機' = 'Silent server'
+    '備份機（FTPS）' = 'Backup box (FTPS)'; '辦公室主機' = 'Office server'; '家裡 NAS' = 'Home NAS'; '新主機' = 'New server'
+    '舊主機' = 'Old server'; '報表上傳' = 'Report upload'; '舊系統匯出' = 'Legacy export'
+    '預算 2027.xlsx' = 'Budget 2027.xlsx'; 'M1-唯讀版規格.md' = 'M1 read-only spec.md'; '密碼abc' = 'passwordabc'
+    '動作測試' = 'Action tests'; '目的地' = 'Destination'; '工具示範' = 'Tools demo'; '左邊' = 'Left'; '右邊' = 'Right'
+    '壓縮示範' = 'Archive demo'; '專案' = 'Projects'; '網站' = 'Storefront'; '相片' = 'Photos'
+    '簡報' = 'Slides'; '提案' = 'Deck'; '報告' = 'report'
+}
+function T([string]$text) {
+    if ($en) { foreach ($key in $words.Keys) { $text = $text.Replace($key, $words[$key]) } }
+    $text
+}
 New-Item -ItemType Directory -Force $out | Out-Null
 
 Add-Type -AssemblyName System.Drawing
@@ -155,7 +173,7 @@ function New-Pane($path, $view = 'Details') {
 
 # 示範的遠端連線：主機名稱開頭決定會遇到什麼（`demo\servers.rs`）。側欄第 n 筆的 y 是 524 + 25.8n（示範網路位置有三筆時）。
 function New-Site($id, $name, $remoteHost, $protocol = 'sftp', $login = 'agent') {
-    @{ id = $id; name = $name; protocol = $protocol; host = $remoteHost; port = @{ sftp = 22; ftps_explicit = 21 }[$protocol]; user = 'demo'
+    @{ id = $id; name = (T $name); protocol = $protocol; host = $remoteHost; port = @{ sftp = 22; ftps_explicit = 21 }[$protocol]; user = 'demo'
         login = $login; start = ''; remember = $false; encoding = 'utf8'; tls = 'auto'; trusted = $null; plain_accepted = $false }
 }
 $sites = @(
@@ -174,7 +192,7 @@ function New-Config($name, $left, $right, $dual, $view, $shot) {
     $tab = @{ panes = @((New-Pane $left $view), (New-Pane $right)); dual = $dual; active = 0 }
     $second = @{ panes = @((New-Pane 'C:\Users\demo\Downloads'), (New-Pane $null)); dual = $false; active = 0 }
     $settings = @{
-        pins = @(@{ Folder = 'D:\專案\網站' }, @{ Folder = 'D:\相片' })
+        pins = @(@{ Folder = (T 'D:\專案\網站') }, @{ Folder = (T 'D:\相片') })
         columns = @{ modified = 132; kind = 112; size = 84 }
         window = @{ width = 1100; height = 700; maximized = $false }
         sites = $sites
@@ -188,6 +206,10 @@ function New-Config($name, $left, $right, $dual, $view, $shot) {
     if ($shot.height) { $settings.window.height = $shot.height }
     # "ai": true：AI 連線是開著的（四個勾選才看得到）。
     if ($shot.ai) { $settings.remote = @{ enabled = $true; folders = @() } }
+    # "aiFirst": true：清單多一筆 AI 新增、還沒用過的連線，示範模式會跳第一次使用的視窗。
+    if ($shot.aiFirst) { $settings.sites = @($settings.sites) + ((New-Site 'ai-first' '報表上傳' 'upload.example') + @{ ai_added = $true }) }
+    # "direct": true：第一筆連線記成「直接用正式名稱上傳」（確認視窗才會寫這件事）。
+    if ($shot.direct) { $settings.sites = @($settings.sites | ForEach-Object { $c = $_.Clone(); if ($c.id -eq 'a') { $c.direct = $true }; $c }) }
     # "group"：左欄那個資料夾照什麼分組（Name、Modified、Kind、Size）。
     if ($shot.group) {
         $settings.folders = @(@{ location = @{ Folder = $left }; prefs = @{ sort = @{ column = 'Name'; descending = $false }; view = $view; thumb = 'Medium'; group = $shot.group } })
@@ -200,7 +222,7 @@ function New-Config($name, $left, $right, $dual, $view, $shot) {
             @('D:\專案\網站\spec\M1-唯讀版規格.md', $true), @('D:\相片', $false), @('C:\Users\demo\Documents\預算 2027.xlsx', $true),
             @('D:\專案\網站', $false), @('D:\專案\網站\README.md', $true), @('\\nas\backup', $false))) {
             $hour += 3
-            @{ at = @{ Folder = $entry[0] }; file = $entry[1]; opened = [DateTimeOffset]::Now.AddHours(-$hour).ToUnixTimeSeconds() }
+            @{ at = @{ Folder = (T $entry[0]) }; file = $entry[1]; opened = [DateTimeOffset]::Now.AddHours(-$hour).ToUnixTimeSeconds() }
         }
         $bytes = [Text.Encoding]::UTF8.GetBytes((@{ items = @($items) } | ConvertTo-Json -Depth 6 -Compress))
         [IO.File]::WriteAllBytes((Join-Path $folder 'recent.dat'), [byte[]]($bytes | ForEach-Object { $_ -bxor 0x5A }))
@@ -212,18 +234,30 @@ function New-Config($name, $left, $right, $dual, $view, $shot) {
 # 步驟：["key",vk,extended] ["ctrl",vk] ["ctrlshift",vk] ["click",x,y] ["right",x,y] ["hover",x,y] ["drag",x1,y1,x2,y2]
 #       ["text",字] ["sleep",秒] ["shot",名稱]
 # 座標是邏輯像素。
-$shots = Get-Content -Raw (Join-Path $PSScriptRoot 'manual-shots.json') | ConvertFrom-Json
+$shots = (T (Get-Content -Raw (Join-Path $PSScriptRoot 'manual-shots.json'))) | ConvertFrom-Json
+if ($en) {
+    foreach ($shot in $shots) {
+        foreach ($field in @(if ($shot.en) { $shot.en.PSObject.Properties })) { $shot | Add-Member -NotePropertyName $field.Name -NotePropertyValue $field.Value -Force }
+    }
+}
 
 
 # "real": true 的圖不用示範模式：看的是 target\manual-samples 裡的虛構檔案（示範模式的預覽是假的）。
 # 這種圖一定要有 crop，側欄（真的磁碟與資料夾）不可以進圖。
-$samples = Join-Path $root 'target\manual-samples\示範文件'
-if (-not (Test-Path $samples) -and @($shots | Where-Object { $_.real -and (-not $Only -or $_.name -in $Only) })) {
+# 英文的樣本檔由 manual-samples-en.py 產生（舊格式 .doc、.xls、.ppt 沒有英文樣本，英文手冊沒有那三張）。
+$samples = Join-Path $root (T 'target\manual-samples\示範文件')
+$needSamples = @($shots | Where-Object { $_.real -and (-not $Only -or $_.name -in $Only) })
+# 英文樣本是從中文那一組換出來的。
+if ($needSamples -and -not (Test-Path (Join-Path $root 'target\manual-samples\示範文件'))) {
     Push-Location $root
     try {
         & (Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe') test -p fm-app --test manual_samples -- --ignored
         if ($LASTEXITCODE -ne 0) { throw 'sample files were not written' }
     } finally { Pop-Location }
+}
+if ($en -and $needSamples -and -not (Test-Path $samples)) {
+    python (Join-Path $PSScriptRoot 'manual-samples-en.py')
+    if ($LASTEXITCODE -ne 0) { throw 'English sample files were not written' }
 }
 
 $neutral = Join-Path $env:PUBLIC 'FileManagerFm'
@@ -231,12 +265,13 @@ $neutralExisted = Test-Path $neutral
 
 foreach ($shot in $shots) {
     if ($Only -and $shot.name -notin $Only) { continue }
+    if ($en -and $shot.zhOnly) { continue }
     if ($shot.real -and -not $shot.crop) { throw "$($shot.name): real 的圖一定要有 crop" }
     $view = if ($shot.view) { $shot.view } else { 'Details' }
     $left = $shot.left
     if ($shot.real) {
         # 預覽窗格會寫出檔案的位置：把示範文件搬到同一個中性的資料夾再開。
-        $left = Join-Path $neutral '示範文件'
+        $left = Join-Path $neutral (T '示範文件')
         if (-not (Test-Path $left)) {
             New-Item -ItemType Directory -Force $neutral | Out-Null
             Copy-Item -Recurse $samples $left
@@ -244,7 +279,9 @@ foreach ($shot in $shots) {
     }
     $config = New-Config $shot.name $left $shot.right ([bool]$shot.dual) $view $shot
     $theme = if ($shot.dark) { '--dark' } else { '--light' }
+    # "noLang": true：不指定語言（拍第一次開啟問語言的視窗，要從不像安裝位置的資料夾開）。
     $mode = @($theme, '--config-dir', "`"$config`"")
+    if (-not $shot.noLang) { $mode = @('--lang', $Lang) + $mode }
     if (-not $shot.real) { $mode = @('--demo') + $mode }
     # "neutral": true：畫面上會寫出程式與設定的位置，從一個不含任何人名、開發路徑的資料夾開。
     $program = $exe
@@ -253,7 +290,14 @@ foreach ($shot in $shots) {
         $program = Join-Path $neutral 'fm.exe'
         if (-not (Test-Path $program)) { Copy-Item $exe $program }
     }
+    # "ask"：示範模式假裝 AI 提出要求，要用 manual-patched-exe.py 編的那一個。
+    if ($shot.ask) {
+        $program = Join-Path $root 'target\manual-shots\fm-shot.exe'
+        if (-not (Test-Path $program)) { throw 'run: python tools/manual-patched-exe.py' }
+        $env:FM_SHOT_AI = $shot.ask
+    }
     $process = Start-Process $program -ArgumentList $mode -PassThru
+    $env:FM_SHOT_AI = $null
     try {
         $window = Get-Window $process $shot.name
         Start-Sleep -Seconds 2
@@ -308,6 +352,43 @@ foreach ($name in 'archive-light-menu', 'archive-light-menu-iso', 'archive-light
 $wanted = @($borrowed.Keys | Where-Object { -not $Only -or $_ -in $Only })
 if ($wanted) {
     $list = ($wanted | ForEach-Object { "'$($borrowed[$_])'" }) -join ','
-    pwsh -NoProfile -Command "& '$PSScriptRoot\shots.ps1' -Only $list"
-    foreach ($name in $wanted) { Copy-Item (Join-Path $root "target\shots\$($borrowed[$name]).png") (Join-Path $out "$name.png") -Force }
+    $script = Join-Path $PSScriptRoot 'shots.ps1'
+    $shotsOut = Join-Path $root 'target\shots'
+    # shots.ps1 不改：改好的一份放在 target\ 裡跑。
+    $text = T (Get-Content -Raw $script)
+    $changes = @(
+        @('$root = Split-Path $PSScriptRoot -Parent', "`$root = '$root'"),
+        # 1.4.3 下載面板的「收起」按鈕位置比 shots.ps1 記的高一點。
+        @('Send-Click $w 1057 483', 'Send-Click $w 1057 469'))
+    if ($en) {
+        $shotsOut = Join-Path $root 'target\shots\en'
+        $changes += @(
+            @("Join-Path `$root 'target\shots'", "Join-Path `$root 'target\shots\en'"),
+            @("-ArgumentList '--demo',", "-ArgumentList '--demo', '--lang', 'en',"),
+            # 壓縮與工具兩個示範資料夾照名稱排序，英文名的順序不一樣，列號要跟著換。
+            @('Arc-Menu $w 11; Menu-Keys', 'Arc-Menu $w 16; Menu-Keys'),
+            @('& $fold $w; Arc-Menu $w 9 }', '& $fold $w; Arc-Menu $w 7 }'),
+            @('Arc-First $w 3; Send-Text', 'Arc-First $w 13; Send-Text'),
+            @('Arc-Sub $w 10 0', 'Arc-Sub $w 17 0'),
+            @('Arc-First $w 11; Start-Sleep -Seconds 4; Arc-First $w 12', 'Arc-First $w 16; Start-Sleep -Seconds 4; Arc-First $w 17'),
+            @('Arc-Sub $w 11 2', 'Arc-Sub $w 16 2'),
+            @('Arc-Menu $w 12; Menu-Keys $w $up', 'Arc-Menu $w 10; Menu-Keys $w $up'),
+            @('Arc-Sub $w 11 3', 'Arc-Sub $w 16 3'),
+            @('Arc-First $w 9; Start-Sleep', 'Arc-First $w 7; Start-Sleep'),
+            @('Send-Click $w $rowX (Tool-Row 16); Send-Shift-Down $w 1; Send-Click $w $rowX (Tool-Row 16) -Right', 'Send-Click $w $rowX (Tool-Row 12); Send-Shift-Down $w 1; Send-Click $w $rowX (Tool-Row 12) -Right'),
+            @('On-Rows $w 2 11 0', 'On-Rows $w 2 15 0'),
+            @('On-Rows $w 16 2 0', 'On-Rows $w 12 2 0'),
+            @('On-Row $w 17 2 }', 'On-Row $w 7 2 }'),
+            @('On-Row $w 13 2', 'On-Row $w 17 2'),
+            @("name = 'light-preview-csv'; theme = '--light'; left = `$project; downs = 11", "name = 'light-preview-csv'; theme = '--light'; left = `$project; downs = 14"))
+    }
+    foreach ($change in $changes) {
+        if (-not $text.Contains($change[0])) { throw "shots.ps1 changed: $($change[0])" }
+        $text = $text.Replace($change[0], $change[1])
+    }
+    $script = Join-Path $root "target\manual-shots\shots-$Lang.ps1"
+    New-Item -ItemType Directory -Force (Split-Path $script) | Out-Null
+    Set-Content $script $text -Encoding utf8BOM
+    pwsh -NoProfile -Command "& '$script' -Only $list"
+    foreach ($name in $wanted) { Copy-Item (Join-Path $shotsOut "$($borrowed[$name]).png") (Join-Path $out "$name.png") -Force }
 }

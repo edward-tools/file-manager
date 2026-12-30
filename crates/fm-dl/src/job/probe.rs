@@ -80,7 +80,7 @@ fn again(job: &mut Job, open: Open, resume: Resume) -> Result<(Open, Option<Stre
                 return Err(Stop::Changed);
             }
             if range.start != from || range.end + 1 != range.total {
-                return Err(Stop::Failed("伺服器回的區間不對。".into()));
+                return Err(Stop::Failed(fm_core::download::Note::BadRange.code()));
             }
             let stream = Stream {
                 response,
@@ -106,7 +106,7 @@ fn refused(validator: &Validator, response: &Response, total: u64) -> Stop {
         response.header("last-modified"),
     );
     if same && response.header("content-length").and_then(headers::number) == Some(total) {
-        Stop::Failed("伺服器這次不接受續傳。稍後按「繼續」，或「重新下載」。".into())
+        Stop::Failed(fm_core::download::Note::ResumeRefused.code())
     } else {
         Stop::Changed
     }
@@ -120,7 +120,7 @@ fn fresh(job: &mut Job, existing: Option<Open>) -> Result<(Open, Stream), Stop> 
         // 空檔案回 416；只回前面一截的伺服器也改用不分段的要求。
         (response, url, answer) = ask(job, None, None)?;
         if !matches!(answer, Answer::Full) {
-            return Err(Stop::Failed("伺服器回的區間不對。".into()));
+            return Err(Stop::Failed(fm_core::download::Note::BadRange.code()));
         }
     }
     let mut stream = describe(response, url, answer);
@@ -161,7 +161,7 @@ fn fresh(job: &mut Job, existing: Option<Open>) -> Result<(Open, Stream), Stop> 
         Some(open) => {
             open.temp
                 .set_len(0)
-                .map_err(|e| failed("清不掉舊的暫存檔", &e))?;
+                .map_err(|e| failed(fm_core::download::Note::ClearTemp, &e))?;
             open
         }
         None => create(job, &stream)?,
@@ -262,7 +262,7 @@ fn reject_compressed(stream: &Stream) -> Result<(), Stop> {
     if plain || (packed(&stream.url) && encoding.as_deref() == Some("gzip")) {
         return Ok(());
     }
-    Err(Stop::Failed("伺服器回傳壓縮過的內容，沒有下載。".into()))
+    Err(Stop::Failed(fm_core::download::Note::Compressed.code()))
 }
 
 fn create(job: &mut Job, stream: &Stream) -> Result<Open, Stop> {
@@ -299,7 +299,7 @@ fn save_first(job: &Job, open: &Open, stream: &Stream) -> Result<(), Stop> {
             };
             progress::save(job.env.disk.as_ref(), &open.progress, &second)
         })
-        .map_err(|e| failed("寫不了進度檔", &e))
+        .map_err(|e| failed(fm_core::download::Note::WriteProgress, &e))
 }
 
 /// 送第一個要求；斷線、5xx、429 照規定重試。
@@ -365,9 +365,9 @@ fn pause_before_retry(job: &mut Job, asked: Option<u64>, backoff: Duration) -> R
         return job.wait(backoff);
     };
     if seconds > LONGEST_WAIT {
-        return Err(Stop::Failed(format!(
-            "伺服器要求 {seconds} 秒後再試，請晚點按「繼續」。"
-        )));
+        return Err(Stop::Failed(
+            fm_core::download::Note::RetryLater { seconds }.code(),
+        ));
     }
     job.set_state(fm_core::download::ItemState::Waiting {
         seconds,

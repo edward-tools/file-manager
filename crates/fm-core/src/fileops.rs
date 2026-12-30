@@ -12,7 +12,10 @@ use crate::ops::{Choice, Conflict, ItemResult, Outcome, Request, Target, UndoTok
 use crate::tools::Make;
 
 pub const UNDO_LIMIT: usize = 20;
-pub const NEW_FOLDER: &str = "新增資料夾";
+/// 新資料夾的預設名稱（跟檔案總管一樣照目前的語言）。
+pub fn new_folder() -> &'static str {
+    crate::t!(core::fileops::new_folder)
+}
 
 /// 按下的當下，把選取的項目固定下來。之後清單怎麼變都與它無關。
 pub fn targets(listing: &Listing) -> Vec<Target> {
@@ -63,10 +66,10 @@ pub fn free_folder_name(listing_names: &[OsString]) -> OsString {
         .iter()
         .map(|n| n.to_string_lossy().to_lowercase())
         .collect();
-    let mut name = NEW_FOLDER.to_owned();
+    let mut name = new_folder().to_owned();
     let mut number = 2;
     while taken.contains(&name.to_lowercase()) {
-        name = format!("{NEW_FOLDER} ({number})");
+        name = format!("{} ({number})", new_folder());
         number += 1;
     }
     name.into()
@@ -83,10 +86,10 @@ pub fn free_file_name(listing_names: &[OsString], kind: &str, extension: &str) -
         .chars()
         .filter(|c| !r#"\/:*?"<>|"#.contains(*c) && !c.is_control())
         .collect();
-    let mut name = format!("新增 {kind}{extension}");
+    let mut name = crate::t!(core::fileops::new_file(&kind, extension));
     let mut number = 2;
     while taken.contains(&name.to_lowercase()) {
-        name = format!("新增 {kind} ({number}){extension}");
+        name = crate::t!(core::fileops::new_file_numbered(&kind, number, extension));
         number += 1;
     }
     name.into()
@@ -115,8 +118,8 @@ pub fn file_name(path: &Path) -> String {
 
 fn what(items: &[Target]) -> String {
     match items {
-        [one] => format!("「{}」", file_name(&one.path)),
-        _ => format!(" {} 個項目", items.len()),
+        [one] => crate::t!(core::fileops::one(&file_name(&one.path))),
+        _ => crate::t!(core::fileops::many(items.len())),
     }
 }
 
@@ -125,49 +128,58 @@ pub fn describe(request: &Request) -> String {
     let into = |folder: &Path| folder.to_string_lossy().into_owned();
     match request {
         Request::CreateFolder { name, .. } => {
-            format!("新增資料夾「{}」", name.to_string_lossy())
+            crate::t!(core::fileops::create_folder(&name.to_string_lossy()))
         }
         Request::CreateFile { name, .. } => {
-            format!("新增「{}」", name.to_string_lossy())
+            crate::t!(core::fileops::create_file(&name.to_string_lossy()))
         }
-        Request::Rename { item, name } => format!(
-            "把「{}」改名為「{}」",
-            file_name(&item.path),
-            name.to_string_lossy()
-        ),
+        Request::Rename { item, name } => {
+            crate::t!(core::fileops::rename(
+                &file_name(&item.path),
+                &name.to_string_lossy()
+            ))
+        }
         Request::Copy {
             items,
             into: folder,
-        } => format!("複製{}到 {}", what(items), into(folder)),
+        } => crate::t!(core::fileops::copy(&what(items), &into(folder))),
         Request::Move {
             items,
             into: folder,
-        } => format!("搬移{}到 {}", what(items), into(folder)),
-        Request::Recycle { items } => format!("把{}丟到資源回收筒", what(items)),
+        } => crate::t!(core::fileops::move_to(&what(items), &into(folder))),
+        Request::Recycle { items } => crate::t!(core::fileops::recycle(&what(items))),
         // 回收筒裡的檔名（`$R…`）沒有意義，只講幾個。
-        Request::Restore { items } => format!("還原 {} 個項目", items.len()),
-        Request::Purge { items } => format!("永久刪除 {} 個項目", items.len()),
-        Request::RenameMany { items, .. } => format!("批次改名{}", what(items)),
-        Request::Extract(x) => format!("解壓縮「{}」到 {}", file_name(&x.archive), into(&x.into)),
+        Request::Restore { items } => crate::t!(core::fileops::restore(items.len())),
+        Request::Purge { items } => crate::t!(core::fileops::purge(items.len())),
+        Request::RenameMany { items, .. } => crate::t!(core::fileops::rename_many(&what(items))),
+        Request::Extract(x) => {
+            crate::t!(core::fileops::extract(
+                &file_name(&x.archive),
+                &into(&x.into)
+            ))
+        }
         Request::Compress(c) => {
-            format!("把{}壓縮成「{}」", what(&c.items), c.name.to_string_lossy())
+            crate::t!(core::fileops::compress(
+                &what(&c.items),
+                &c.name.to_string_lossy()
+            ))
         }
         Request::Make(make) => describe_make(make),
-        Request::Undo(token) => format!("復原：{}", token.label),
+        Request::Undo(token) => crate::t!(core::fileops::undo(&token.label)),
     }
 }
 
 fn describe_make(make: &Make) -> String {
     match make {
         Make::Images { items, .. } => match items.as_slice() {
-            [one] => format!("轉換「{}」", file_name(one)),
-            _ => format!("轉換 {} 張圖片", items.len()),
+            [one] => crate::t!(core::fileops::convert_one(&file_name(one))),
+            _ => crate::t!(core::fileops::convert_many(items.len())),
         },
         Make::Text { item, to, .. } => {
-            format!("把「{}」另存成 {}", file_name(item), to.label())
+            crate::t!(core::fileops::save_as(&file_name(item), to.label()))
         }
-        Make::Split { item, .. } => format!("分割「{}」", file_name(item)),
-        Make::Join { first } => format!("合併「{}」", file_name(first)),
+        Make::Split { item, .. } => crate::t!(core::fileops::split(&file_name(item))),
+        Make::Join { first } => crate::t!(core::fileops::join(&file_name(first))),
     }
 }
 
@@ -175,40 +187,46 @@ fn describe_make(make: &Make) -> String {
 fn done_text(request: &Request, count: usize) -> String {
     match request {
         Request::CreateFolder { name, .. } => {
-            format!("已新增資料夾「{}」", name.to_string_lossy())
+            crate::t!(core::fileops::done_create_folder(&name.to_string_lossy()))
         }
-        Request::CreateFile { name, .. } => format!("已新增「{}」", name.to_string_lossy()),
-        Request::Rename { name, .. } => format!("已改名為「{}」", name.to_string_lossy()),
-        Request::Copy { .. } => format!("已複製 {count} 個"),
-        Request::Move { .. } => format!("已搬移 {count} 個"),
-        Request::Recycle { .. } => format!("已丟到資源回收筒 {count} 個"),
-        Request::Restore { .. } => format!("已還原 {count} 個"),
-        Request::Purge { .. } => format!("已永久刪除 {count} 個"),
-        Request::RenameMany { .. } => format!("已改名 {count} 個"),
-        Request::Extract(_) => "已解壓縮".into(),
-        Request::Compress(_) => "已壓縮".into(),
-        Request::Make(Make::Images { .. }) => format!("已轉換 {count} 張，原檔沒有變"),
-        Request::Make(Make::Text { .. }) => "已另存新檔，原檔沒有變".into(),
-        Request::Make(Make::Split { .. }) => "已分割".into(),
-        Request::Make(Make::Join { .. }) => "已合併".into(),
-        Request::Undo(token) => format!("已復原：{}", token.label),
+        Request::CreateFile { name, .. } => {
+            crate::t!(core::fileops::done_create_file(&name.to_string_lossy()))
+        }
+        Request::Rename { name, .. } => {
+            crate::t!(core::fileops::done_rename(&name.to_string_lossy()))
+        }
+        Request::Copy { .. } => crate::t!(core::fileops::done_copy(count)),
+        Request::Move { .. } => crate::t!(core::fileops::done_move(count)),
+        Request::Recycle { .. } => crate::t!(core::fileops::done_recycle(count)),
+        Request::Restore { .. } => crate::t!(core::fileops::done_restore(count)),
+        Request::Purge { .. } => crate::t!(core::fileops::done_purge(count)),
+        Request::RenameMany { .. } => crate::t!(core::fileops::done_rename_many(count)),
+        Request::Extract(_) => crate::t!(core::fileops::done_extract).into(),
+        Request::Compress(_) => crate::t!(core::fileops::done_compress).into(),
+        Request::Make(Make::Images { .. }) => crate::t!(core::fileops::done_images(count)),
+        Request::Make(Make::Text { .. }) => crate::t!(core::fileops::done_text_file).into(),
+        Request::Make(Make::Split { .. }) => crate::t!(core::fileops::done_split).into(),
+        Request::Make(Make::Join { .. }) => crate::t!(core::fileops::done_join).into(),
+        Request::Undo(token) => crate::t!(core::fileops::done_undo(&token.label)),
     }
 }
 
 fn verb(request: &Request) -> &'static str {
     match request {
-        Request::CreateFolder { .. } => "新增資料夾",
-        Request::CreateFile { .. } => "新增檔案",
-        Request::Rename { .. } | Request::RenameMany { .. } => "改名",
-        Request::Copy { .. } => "複製",
-        Request::Move { .. } => "搬移",
-        Request::Recycle { .. } => "丟到資源回收筒",
-        Request::Restore { .. } => "還原",
-        Request::Purge { .. } => "永久刪除",
-        Request::Extract(_) => "解壓縮",
-        Request::Compress(_) => "壓縮",
+        Request::CreateFolder { .. } => crate::t!(core::fileops::verb_create_folder),
+        Request::CreateFile { .. } => crate::t!(core::fileops::verb_create_file),
+        Request::Rename { .. } | Request::RenameMany { .. } => {
+            crate::t!(core::fileops::verb_rename)
+        }
+        Request::Copy { .. } => crate::t!(core::fileops::verb_copy),
+        Request::Move { .. } => crate::t!(core::fileops::verb_move),
+        Request::Recycle { .. } => crate::t!(core::fileops::verb_recycle),
+        Request::Restore { .. } => crate::t!(core::fileops::verb_restore),
+        Request::Purge { .. } => crate::t!(core::fileops::verb_purge),
+        Request::Extract(_) => crate::t!(core::fileops::verb_extract),
+        Request::Compress(_) => crate::t!(core::fileops::verb_compress),
         Request::Make(make) => make.verb(),
-        Request::Undo(_) => "復原",
+        Request::Undo(_) => crate::t!(core::fileops::verb_undo),
     }
 }
 
@@ -248,7 +266,11 @@ pub fn report_line(request: &Request, path: &Path, text: String, uncertain: bool
     if let Request::Extract(x) = request {
         let prefix = format!("{}\\", x.archive.to_string_lossy());
         if let Some(inside) = path.to_string_lossy().strip_prefix(&prefix) {
-            return line(Path::new(""), format!("{inside}：{text}"), uncertain);
+            return line(
+                Path::new(""),
+                crate::t!(core::fileops::inside(inside, &text)),
+                uncertain,
+            );
         }
     }
     line(path, text, uncertain)
@@ -288,8 +310,8 @@ fn restored_to(outcome: &Outcome) -> String {
         return String::new();
     };
     match folders.all(|other| other == first) {
-        true => format!("到 {}", first.display()),
-        false => "到原位置".into(),
+        true => crate::t!(core::fileops::to_folder(&first.display().to_string())),
+        false => crate::t!(core::fileops::to_original).into(),
     }
 }
 
@@ -306,9 +328,9 @@ pub fn summarize(request: &Request, outcome: &Outcome, chosen: &[PathBuf]) -> Su
             }
             ItemResult::Skipped => {
                 let text = if outcome.cancelled {
-                    "已取消，沒有做"
+                    crate::t!(core::fileops::not_done_cancelled)
                 } else {
-                    "略過，沒有動"
+                    crate::t!(core::fileops::skipped_untouched)
                 };
                 lines.push(report_line(request, &item.source, text.into(), false));
             }
@@ -318,7 +340,7 @@ pub fn summarize(request: &Request, outcome: &Outcome, chosen: &[PathBuf]) -> Su
             }
             ItemResult::Uncertain(detail) => {
                 unsure += 1;
-                let text = format!("不確定有沒有做完：{detail}");
+                let text = crate::t!(core::fileops::uncertain(detail));
                 lines.push(report_line(request, &item.source, text, true));
             }
         }
@@ -332,29 +354,31 @@ pub fn summarize(request: &Request, outcome: &Outcome, chosen: &[PathBuf]) -> Su
             text = format!("{text}{}", restored_to(outcome));
         }
         if skipped > 0 {
-            text = format!("{text}，略過 {skipped} 個");
+            text = crate::t!(core::fileops::with_skipped(&text, skipped));
         }
-        for note in &outcome.notes {
-            text = format!("{text}。{note}");
+        if !outcome.notes.is_empty() {
+            let mut all = vec![text];
+            all.extend(outcome.notes.iter().cloned());
+            text = crate::t!(core::fileops::sentences(&all));
         }
         return Summary::Done(text);
     }
-    let mut parts = vec![format!("{done} 個完成")];
+    let mut parts = vec![crate::t!(core::fileops::count_done(done))];
     if skipped > 0 {
-        parts.push(format!("{skipped} 個照你的選擇略過"));
+        parts.push(crate::t!(core::fileops::count_skipped(skipped)));
     }
     let rest = lines.len() - unsure;
     if rest > 0 {
-        parts.push(format!("{rest} 個沒有完成"));
+        parts.push(crate::t!(core::fileops::count_rest(rest)));
     }
     if unsure > 0 {
-        parts.push(format!("{unsure} 個不確定有沒有做完"));
+        parts.push(crate::t!(core::fileops::count_unsure(unsure)));
     }
     if outcome.items.is_empty() {
-        parts = vec!["沒有收到任何結果，請自己看一下".into()];
+        parts = vec![crate::t!(core::fileops::no_results).into()];
     }
     let cancelled = if outcome.cancelled {
-        "（已取消）"
+        crate::t!(core::fileops::cancelled)
     } else {
         ""
     };
@@ -363,7 +387,7 @@ pub fn summarize(request: &Request, outcome: &Outcome, chosen: &[PathBuf]) -> Su
         let head = if lines.is_empty() {
             format!("{}{cancelled}", done_text(request, done))
         } else {
-            format!("{verb}{cancelled}沒有全部完成")
+            crate::t!(core::fileops::not_all_done(verb, cancelled))
         };
         // 注意事項可能很多筆：放在可以捲的清單裡，標題只留第一句。
         let mut title = vec![head];
@@ -378,15 +402,20 @@ pub fn summarize(request: &Request, outcome: &Outcome, chosen: &[PathBuf]) -> Su
             .collect();
         all.extend(lines);
         return Summary::Problems(Report {
-            title: title.join("。"),
+            title: crate::t!(core::fileops::sentences(&title)),
             lines: all,
         });
     }
     Summary::Problems(Report {
-        title: std::iter::once(format!("{verb}{cancelled}：{}", parts.join("，")))
+        title: crate::t!(core::fileops::sentences(
+            &std::iter::once(crate::t!(core::fileops::summary(
+                verb,
+                cancelled,
+                &crate::t!(core::fileops::list(&parts))
+            )))
             .chain(outcome.notes.iter().cloned())
-            .collect::<Vec<_>>()
-            .join("。"),
+            .collect::<Vec<_>>(),
+        )),
         lines,
     })
 }

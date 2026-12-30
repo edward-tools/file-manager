@@ -1,6 +1,7 @@
 //! 假的 `Tools`：照假資料夾算結果，不讀任何檔案。給 `--demo` 與測試用。
 //! 內容相同與否只看大小。
 
+use super::words::{d, name as named, path as localized};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -52,10 +53,10 @@ impl DemoTools {
         let (sender, receiver) = async_channel::unbounded();
         if self.hold.load(Ordering::Relaxed) {
             let _ = sender.try_send(ToolEvent::Progress(ToolProgress {
-                phase: "比對內容",
+                phase: d("比對內容", "Comparing contents"),
                 done: 3,
                 total: 8,
-                current: r"D:\工具示範\大影片.mp4".into(),
+                current: localized(r"D:\工具示範\大影片.mp4"),
                 ..Default::default()
             }));
             let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
@@ -167,7 +168,9 @@ impl DemoTools {
         let folder = part.parent().unwrap_or(part);
         let name = file_name(part);
         let Some((base, _)) = parse_part(&name) else {
-            return Err(ToolError::Failed("這不是分割片。".into()));
+            return Err(ToolError::Failed(
+                d("這不是分割片。", "This isn't a split part.").into(),
+            ));
         };
         let entries = self.entries(folder);
         let parts: BTreeMap<u32, u64> = entries
@@ -192,13 +195,13 @@ impl DemoTools {
             sha256: entries
                 .iter()
                 .any(|e| *e.display == format!("{base}.sha256"))
-                .then(|| "示範".into()),
+                .then(|| d("示範", "Demo").into()),
         })
     }
 
     fn diff_of(&self, left: &Path, right: &Path) -> Result<Diff, ToolError> {
         let (Some(a), Some(b)) = (self.world.find(left), self.world.find(right)) else {
-            return Err(ToolError::Failed("找不到了".into()));
+            return Err(ToolError::Failed(d("找不到了", "Not found").into()));
         };
         let same = a.size == b.size;
         let text = |p: &Path| {
@@ -227,7 +230,10 @@ impl DemoTools {
         let mut blocks = Vec::new();
         let (mut l, mut r) = (0, 0);
         for i in 1..=60 {
-            let line = format!("第 {i} 項：例行檢查完成，沒有異常。");
+            let line = match fm_core::i18n::lang() {
+                fm_core::i18n::Lang::Zh => format!("第 {i} 項：例行檢查完成，沒有異常。"),
+                fm_core::i18n::Lang::En => format!("Item {i}: routine check done, no issues."),
+            };
             let push = |rows: &mut Vec<DiffRow>, kind, left, right| {
                 rows.push(DiffRow { kind, left, right })
             };
@@ -245,13 +251,27 @@ impl DemoTools {
                 5 => {
                     l += 1;
                     r += 1;
-                    let old = "出貨日期：2026-11-30，數量 120 箱";
-                    let new = "出貨日期：2026-12-15，數量 150 箱";
+                    let old = d(
+                        "出貨日期：2026-11-30，數量 120 箱",
+                        "Ship date: 2026-11-30, quantity 120 boxes",
+                    );
+                    let new = d(
+                        "出貨日期：2026-12-15，數量 150 箱",
+                        "Ship date: 2026-12-15, quantity 150 boxes",
+                    );
                     blocks.push(rows.len());
                     rows.push(DiffRow {
                         kind: DiffKind::Changed,
-                        left: side(l, old, marked(old, "11-30，數量 120")),
-                        right: side(r, new, marked(new, "12-15，數量 150")),
+                        left: side(
+                            l,
+                            old,
+                            marked(old, d("11-30，數量 120", "11-30, quantity 120")),
+                        ),
+                        right: side(
+                            r,
+                            new,
+                            marked(new, d("12-15，數量 150", "12-15, quantity 150")),
+                        ),
                     });
                 }
                 24 => {
@@ -261,7 +281,14 @@ impl DemoTools {
                         &mut rows,
                         DiffKind::Added,
                         None,
-                        side(r, "新增：倉庫改到二號碼頭。", vec![]),
+                        side(
+                            r,
+                            d(
+                                "新增：倉庫改到二號碼頭。",
+                                "Added: the warehouse moves to Pier 2.",
+                            ),
+                            vec![],
+                        ),
                     );
                     l += 1;
                     r += 1;
@@ -278,7 +305,14 @@ impl DemoTools {
                     push(
                         &mut rows,
                         DiffKind::Removed,
-                        side(l, "刪掉：舊的聯絡人王先生。", vec![]),
+                        side(
+                            l,
+                            d(
+                                "刪掉：舊的聯絡人王先生。",
+                                "Removed: the old contact, Mr. Wang.",
+                            ),
+                            vec![],
+                        ),
                         None,
                     );
                 }
@@ -352,9 +386,10 @@ impl Tools for DemoTools {
             to,
             TextEncoding::Big5 | TextEncoding::Gbk | TextEncoding::ShiftJis | TextEncoding::Western
         );
-        let text = "客戶名稱,訂單日期,金額,備註\n\
-                    大安商行,2026-03-14,12800,已出貨 ✓\n\
-                    松山企業社,2026-04-02,4560,月底結帳\n";
+        let text = d(
+            "客戶名稱,訂單日期,金額,備註\n大安商行,2026-03-14,12800,已出貨 ✓\n松山企業社,2026-04-02,4560,月底結帳\n",
+            "Customer,Order date,Amount,Note\nNorth Store,2026-03-14,12800,Shipped ✓\nHill Trading,2026-04-02,4560,Billed at month end\n",
+        );
         let _ = newline;
         self.answer(Ok(TextPreview {
             detected,
@@ -387,8 +422,8 @@ impl Tools for DemoTools {
     }
 
     fn git_status(&self, folder: PathBuf) -> Receiver<ToolEvent<Option<GitStatus>>> {
-        let found = (folder == Path::new(PROJECT)).then(|| GitStatus {
-            root: PROJECT.into(),
+        let found = (folder == Path::new(&localized(PROJECT))).then(|| GitStatus {
+            root: localized(PROJECT).into(),
             branch: "main".into(),
             detached: false,
             changed: 2,
@@ -399,7 +434,7 @@ impl Tools for DemoTools {
             marks: [
                 ("README.md", GitMark::Changed),
                 ("main.rs", GitMark::Added),
-                ("報價單.csv", GitMark::Untracked),
+                (&named("報價單.csv"), GitMark::Untracked),
                 ("crates", GitMark::Inside),
             ]
             .into_iter()

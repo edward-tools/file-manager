@@ -94,7 +94,10 @@ impl Main {
                     code: Some(CANCELLED),
                     ..
                 }) => {}
-                Err(error) => main.say(format!("{what}：{}", error_text(&error)), cx),
+                Err(error) => main.say(
+                    fm_core::t!(app_tools::shell::failed(&what, &error_text(&error))),
+                    cx,
+                ),
             });
         })
         .detach();
@@ -103,7 +106,12 @@ impl Main {
     pub(crate) fn open_terminal(&mut self, folder: &Path, cx: &mut Context<Self>) {
         if let Some(shell) = self.shell.clone() {
             let reply = shell.open_terminal(folder);
-            self.shell_reply("開不了終端機", reply, |()| None, cx);
+            self.shell_reply(
+                fm_core::t!(app_tools::shell::terminal),
+                reply,
+                |()| None,
+                cx,
+            );
         }
     }
 
@@ -118,7 +126,7 @@ impl Main {
             let folder = folder.to_path_buf();
             let launch = move |main: &mut Self, cx: &mut Context<Self>| {
                 let reply = shell.open_window(&folder, Some(beside));
-                main.shell_reply("開不了新視窗", reply, |()| None, cx);
+                main.shell_reply(fm_core::t!(app_tools::shell::window), reply, |()| None, cx);
             };
             // 新視窗會讀設定：先把現在的寫進去。
             if let Some(saved) = self.flush_settings(None, cx) {
@@ -136,21 +144,26 @@ impl Main {
     pub(crate) fn open_with(&mut self, file: &Path, cx: &mut Context<Self>) {
         if let Some(shell) = self.shell.clone() {
             let reply = shell.open_with(file);
-            self.shell_reply("開啟失敗", reply, |()| None, cx);
+            self.shell_reply(fm_core::t!(app_tools::shell::open), reply, |()| None, cx);
         }
     }
 
     pub(crate) fn run_as_admin(&mut self, file: &Path, cx: &mut Context<Self>) {
         if let Some(shell) = self.shell.clone() {
             let reply = shell.run_as_admin(file);
-            self.shell_reply("沒有執行", reply, |()| None, cx);
+            self.shell_reply(fm_core::t!(app_tools::shell::not_run), reply, |()| None, cx);
         }
     }
 
     pub(crate) fn show_properties(&mut self, items: Vec<PathBuf>, cx: &mut Context<Self>) {
         if let Some(shell) = self.shell.clone() {
             let reply = shell.properties(items);
-            self.shell_reply("打不開內容", reply, |()| None, cx);
+            self.shell_reply(
+                fm_core::t!(app_tools::shell::properties),
+                reply,
+                |()| None,
+                cx,
+            );
         }
     }
 
@@ -160,8 +173,10 @@ impl Main {
         }
         if let Some(shell) = self.shell.clone() {
             let reply = shell.create_shortcuts(items);
-            let said = |made: Vec<PathBuf>| Some(format!("已建立 {} 個捷徑", made.len()));
-            self.shell_reply("沒有建立捷徑", reply, said, cx);
+            let said = |made: Vec<PathBuf>| {
+                Some(fm_core::t!(app_tools::shell::shortcuts_made(made.len())))
+            };
+            self.shell_reply(fm_core::t!(app_tools::shell::no_shortcuts), reply, said, cx);
         }
     }
 
@@ -177,16 +192,16 @@ impl Main {
         if let Some(shell) = self.shell.clone() {
             let reply = shell.send_to(&target, items);
             let name = target.name;
-            let said = move |()| Some(format!("已傳送到「{name}」"));
-            self.shell_reply("傳送失敗", reply, said, cx);
+            let said = move |()| Some(fm_core::t!(app_tools::shell::sent(&name)));
+            self.shell_reply(fm_core::t!(app_tools::shell::not_sent), reply, said, cx);
         }
     }
 
     pub(crate) fn set_wallpaper(&mut self, image: &Path, cx: &mut Context<Self>) {
         if let Some(shell) = self.shell.clone() {
             let reply = shell.set_wallpaper(image);
-            let said = |()| Some("已設成桌布".to_owned());
-            self.shell_reply("沒有設成桌布", reply, said, cx);
+            let said = |()| Some(fm_core::t!(app_tools::shell::wallpaper_set).to_owned());
+            self.shell_reply(fm_core::t!(app_tools::shell::no_wallpaper), reply, said, cx);
         }
     }
 
@@ -211,7 +226,7 @@ impl Main {
         if names.is_empty() {
             return;
         }
-        self.notice = Some(format!("已複製 {} 個檔名", names.len()).into());
+        self.notice = Some(fm_core::t!(app_tools::shell::names_copied(names.len())).into());
         self.copy_text(names.join("\r\n"), cx);
     }
 
@@ -220,7 +235,7 @@ impl Main {
             return;
         };
         let receiver = shell.hash(&file);
-        let expected = self.dialog_input("貼上要比對的 SHA-256", "", window, cx);
+        let expected = self.dialog_input(fm_core::t!(app_tools::hash::paste), "", window, cx);
         let of = file.clone();
         let task = cx.spawn(async move |this, cx| {
             while let Ok(event) = receiver.recv().await {
@@ -272,7 +287,7 @@ impl Main {
         };
         if let HashState::Done(digest) = &form.state {
             let digest = digest.to_string();
-            self.notice = Some("已複製 SHA-256".into());
+            self.notice = Some(fm_core::t!(app_tools::hash::copied).into());
             self.copy_text(digest, cx);
         }
     }
@@ -308,7 +323,7 @@ impl Main {
             let state = match receiver.recv().await {
                 Ok(Ok(found)) => HolderState::Found(found),
                 Ok(Err(error)) => HolderState::Failed(error_text(&error).into()),
-                Err(_) => HolderState::Failed("查詢沒有回應。".into()),
+                Err(_) => HolderState::Failed(fm_core::t!(app_tools::holders::no_answer).into()),
             };
             let _ = this.update(cx, |main, cx| {
                 let shown = main.files.dialog.iter_mut().chain(&mut main.files.waiting);

@@ -12,6 +12,7 @@ mod shell;
 mod shell_menu;
 mod tools;
 mod under;
+mod words;
 mod world;
 
 use std::ffi::OsString;
@@ -34,6 +35,7 @@ pub use services::{DemoDownloads, DemoRemote};
 pub use shell::{DEMO_DIGEST, DemoShell, ShellCall};
 pub use shell_menu::{DemoShellMenu, EntriesSender, MenuCall, demo_entries};
 pub use tools::{DEMO_TOOLS, DemoTools};
+use words::d;
 use world::{World, demo_id};
 
 pub const HUGE_COUNT: usize = 100_000;
@@ -170,20 +172,20 @@ struct Kinds {
 
 fn type_name(extension: &str) -> Arc<str> {
     match extension {
-        "txt" => "文字文件".into(),
-        "md" => "Markdown 文件".into(),
-        "rs" => "Rust 原始碼".into(),
-        "csv" => "CSV 檔案".into(),
-        "log" => "記錄檔".into(),
-        "png" => "PNG 影像".into(),
-        "jpg" => "JPEG 影像".into(),
-        "pdf" => "PDF 文件".into(),
-        "xlsx" => "Excel 活頁簿".into(),
-        "docx" => "Word 文件".into(),
-        "zip" => "壓縮檔".into(),
-        "mp4" => "MP4 影片".into(),
-        "" => "檔案".into(),
-        other => format!("{} 檔案", other.to_uppercase()).into(),
+        "txt" => d("文字文件", "Text Document").into(),
+        "md" => d("Markdown 文件", "Markdown file").into(),
+        "rs" => d("Rust 原始碼", "Rust source").into(),
+        "csv" => d("CSV 檔案", "CSV File").into(),
+        "log" => d("記錄檔", "Log file").into(),
+        "png" => d("PNG 影像", "PNG image").into(),
+        "jpg" => d("JPEG 影像", "JPEG image").into(),
+        "pdf" => d("PDF 文件", "PDF Document").into(),
+        "xlsx" => d("Excel 活頁簿", "Excel Workbook").into(),
+        "docx" => d("Word 文件", "Word Document").into(),
+        "zip" => d("壓縮檔", "Compressed folder").into(),
+        "mp4" => d("MP4 影片", "MP4 video").into(),
+        "" => d("檔案", "File").into(),
+        other => format!("{} {}", other.to_uppercase(), d("檔案", "File")).into(),
     }
 }
 
@@ -206,15 +208,17 @@ impl Folder {
             entries: Vec::new(),
             seed: parent.len() as u64,
             kinds: Kinds {
-                folder: "檔案資料夾".into(),
-                drive: "本機磁碟".into(),
-                share: "共用資料夾".into(),
+                folder: d("檔案資料夾", "File folder").into(),
+                drive: d("本機磁碟", "Local Disk").into(),
+                share: d("共用資料夾", "Shared folder").into(),
             },
         }
     }
 
     fn push(&mut self, name: &str, kind: EntryKind, size: Option<u64>) -> &mut Entry {
         self.seed += 1;
+        let name = words::name(name);
+        let name = name.as_str();
         let type_name = match kind {
             EntryKind::File => type_name(&extension(Path::new(name))),
             EntryKind::Folder => self.kinds.folder.clone(),
@@ -261,8 +265,8 @@ const ACTIONS: &str = r"D:\動作測試";
 fn drives() -> Vec<Entry> {
     let mut folder = Folder::new("");
     for (path, label) in [
-        (r"C:\", "系統 (C:)"),
-        (r"D:\", "資料 (D:)"),
+        (r"C:\", d("系統 (C:)", "System (C:)")),
+        (r"D:\", d("資料 (D:)", "Data (D:)")),
         (r"Z:\", "home (\\\\nas) (Z:)"),
     ] {
         let entry = folder.push(label, EntryKind::Drive, None);
@@ -279,7 +283,7 @@ fn disc_content(root: &Path) -> Vec<(PathBuf, Vec<Entry>)> {
     let mut first = Folder::new(&top);
     first.dirs(&["安裝程式"]);
     first.files(&[("readme.txt", 1_204), ("setup.exe", 52_000_000)]);
-    let inside = root.join("安裝程式");
+    let inside = root.join(words::name("安裝程式"));
     let mut second = Folder::new(&inside.to_string_lossy());
     second.files(&[("data.bin", 30_000_000)]);
     vec![(root.to_owned(), first.entries), (inside, second.entries)]
@@ -296,7 +300,7 @@ fn this_pc(world: &World) -> Vec<Entry> {
         entry.sort_key = sort_key(&root.to_string_lossy()).into();
         entry.name = root.as_os_str().to_owned();
         entry.location = root;
-        entry.type_name = "光碟機".into();
+        entry.type_name = d("光碟機", "CD Drive").into();
         entries.push(entry.clone());
     }
     entries
@@ -305,7 +309,7 @@ fn this_pc(world: &World) -> Vec<Entry> {
 /// 依路徑產生資料夾內容。`None`：不存在。
 fn folder(path: &str) -> Option<Vec<Entry>> {
     let mut f = Folder::new(path);
-    match path {
+    match words::zh(path).as_str() {
         r"C:\" => f.dirs(&["Program Files", "Users", "Windows"]),
         r"C:\Users" => f.dirs(&["demo", "Public"]),
         r"C:\Users\demo" => f.dirs(&["Desktop", "Documents", "Downloads", "Pictures"]),
@@ -498,7 +502,7 @@ fn folder(path: &str) -> Option<Vec<Entry>> {
 }
 
 fn numbered(f: &mut Folder, count: usize) {
-    const WORDS: [&str; 8] = [
+    const ZH: [&str; 8] = [
         "report",
         "報告",
         "會議紀錄",
@@ -508,10 +512,17 @@ fn numbered(f: &mut Folder, count: usize) {
         "draft",
         "資料",
     ];
+    const EN: [&str; 8] = [
+        "report", "summary", "minutes", "photo", "invoice", "backup", "draft", "data",
+    ];
     const EXTS: [&str; 6] = ["txt", "jpg", "pdf", "xlsx", "log", "rs"];
     f.entries.reserve(count);
     for n in 0..count {
-        let name = format!("{}_{n:06}.{}", WORDS[n * 7 % 8], EXTS[n * 5 % 6]);
+        let name = format!(
+            "{}_{n:06}.{}",
+            d(ZH[n * 7 % 8], EN[n * 7 % 8]),
+            EXTS[n * 5 % 6]
+        );
         f.push(&name, EntryKind::File, Some((n as u64 * 7_907) % 9_000_000));
     }
 }
@@ -523,7 +534,7 @@ fn shares(server: &str) -> Vec<Entry> {
         _ => &["公用"],
     };
     for name in names {
-        let path = format!(r"\\{server}\{name}");
+        let path = format!(r"\\{server}\{}", words::name(name));
         f.push(name, EntryKind::Share, None).location = path.into();
     }
     f.entries
@@ -534,7 +545,11 @@ fn script(world: &World, location: &Location) -> Vec<(u64, ListEvent)> {
     let not_found = || {
         vec![(
             0,
-            ListEvent::Failed(error(ErrorKind::NotFound, "找不到這個路徑。", 3)),
+            ListEvent::Failed(error(
+                ErrorKind::NotFound,
+                d("找不到這個路徑。", "Can't find this path."),
+                3,
+            )),
         )]
     };
     let server = match location {
@@ -561,7 +576,11 @@ fn script(world: &World, location: &Location) -> Vec<(u64, ListEvent)> {
                 (1_000, ListEvent::Slow),
                 (
                     3_000,
-                    ListEvent::Failed(error(ErrorKind::Unreachable, "連不上這台伺服器。", 53)),
+                    ListEvent::Failed(error(
+                        ErrorKind::Unreachable,
+                        d("連不上這台伺服器。", "Can't connect to this server."),
+                        53,
+                    )),
                 ),
             ];
         }
@@ -578,25 +597,35 @@ fn script(world: &World, location: &Location) -> Vec<(u64, ListEvent)> {
         _ => {}
     }
     if let Location::Folder(path) = location {
-        match path.to_str() {
+        match path.to_str().map(words::zh).as_deref() {
             Some(r"D:\沒有權限") => {
                 return vec![(
                     0,
                     ListEvent::Failed(error(
                         ErrorKind::AccessDenied,
-                        "沒有權限開啟這個資料夾。",
+                        d(
+                            "沒有權限開啟這個資料夾。",
+                            "You don't have permission to open this folder.",
+                        ),
                         5,
                     )),
                 )];
             }
             Some(r"D:\讀到一半失敗") => {
-                let mut f = Folder::new(r"D:\讀到一半失敗");
+                let mut f = Folder::new(&words::path(r"D:\讀到一半失敗"));
                 f.files(&[("只讀到這個.txt", 10), ("還有這個.txt", 20)]);
                 return vec![
                     (0, ListEvent::Batch(f.entries)),
                     (
                         200,
-                        ListEvent::Failed(error(ErrorKind::Other, "讀取裝置時發生錯誤。", 1117)),
+                        ListEvent::Failed(error(
+                            ErrorKind::Other,
+                            d(
+                                "讀取裝置時發生錯誤。",
+                                "An error occurred while reading the device.",
+                            ),
+                            1117,
+                        )),
                     ),
                 ];
             }
@@ -665,7 +694,11 @@ impl Backend for DemoBackend {
         // 示範模式用內建圖示。
         self.reply(
             0,
-            Err(error(ErrorKind::Unsupported, "示範模式沒有系統圖示。", 50)),
+            Err(error(
+                ErrorKind::Unsupported,
+                d("示範模式沒有系統圖示。", "Demo mode has no system icons."),
+                50,
+            )),
         )
     }
 
@@ -675,7 +708,14 @@ impl Backend for DemoBackend {
                 let seed = file.to_string_lossy().bytes().map(u64::from).sum::<u64>();
                 self.reply(40 + seed % 120, Ok(picture(seed, pixels, pixels * 3 / 4)))
             }
-            _ => self.reply(0, Err(error(ErrorKind::Unsupported, "沒有縮圖。", 50))),
+            _ => self.reply(
+                0,
+                Err(error(
+                    ErrorKind::Unsupported,
+                    d("沒有縮圖。", "No thumbnail."),
+                    50,
+                )),
+            ),
         }
     }
 
@@ -696,18 +736,41 @@ impl Backend for DemoBackend {
                     original: (4032, 2688),
                 })
             }
-            "md" => text(MARKDOWN.into(), "UTF-8", false),
-            "csv" => text(CSV.into(), "UTF-8 BOM", false),
+            "md" => text(sample_markdown().into(), "UTF-8", false),
+            "csv" => text(sample_csv().into(), "UTF-8 BOM", false),
             "log" => text(log_text(), "UTF-8", true),
-            "rs" | "toml" | "json" => text(CODE.into(), "UTF-8", false),
-            "html" => text("<h1>示範網頁</h1>\n".into(), "UTF-8", false),
+            "rs" | "toml" | "json" => text(sample_code().into(), "UTF-8", false),
+            "html" => text(
+                d("<h1>示範網頁</h1>\n", "<h1>Sample page</h1>\n").into(),
+                "UTF-8",
+                false,
+            ),
             "txt" if name.contains("big5") => text(
-                "這是一份 Big5 編碼的舊文件。\r\n許功蓋三個字常出問題。\r\n".into(),
+                d(
+                    "這是一份 Big5 編碼的舊文件。\r\n許功蓋三個字常出問題。\r\n",
+                    "An old Big5-encoded document.\r\nSome characters often cause trouble.\r\n",
+                )
+                .into(),
                 "Big5",
                 false,
             ),
-            "txt" => text(format!("{}\n示範用的文字內容。\n", name), "UTF-8", false),
-            _ => Err(error(ErrorKind::Unsupported, "這種檔案不支援預覽。", 50)),
+            "txt" => text(
+                format!(
+                    "{}\n{}\n",
+                    name,
+                    d("示範用的文字內容。", "Sample text content.")
+                ),
+                "UTF-8",
+                false,
+            ),
+            _ => Err(error(
+                ErrorKind::Unsupported,
+                d(
+                    "這種檔案不支援預覽。",
+                    "This type of file can't be previewed.",
+                ),
+                50,
+            )),
         };
         self.reply(80, result)
     }
@@ -717,7 +780,7 @@ impl Backend for DemoBackend {
     }
 
     fn document(&self, file: &Path, request: DocumentRequest) -> Reply<Document> {
-        let name = file.to_string_lossy();
+        let name = words::zh(&file.to_string_lossy());
         let page = |pages: u32| request.page.min(pages - 1);
         let done = |body, pictures, page, pages, sheets: &[&str]| {
             Ok(Document {
@@ -734,30 +797,41 @@ impl Backend for DemoBackend {
             vec![picture(seed, width, width * 7 / 5)]
         };
         let result = match rich_kind(file) {
-            _ if name.contains("網路") && !request.load_large => {
-                Err(error(ErrorKind::TooLarge, "檔案在網路上，比較大", 5))
-            }
-            _ if name.contains("密碼") => {
-                Err(error(ErrorKind::Unsupported, "這個 PDF 有密碼", 5))
-            }
-            _ if name.contains("壞") => Err(error(ErrorKind::Unsupported, "網頁畫不出來", 5)),
-            _ if name.contains("新版") => Err(error(ErrorKind::Unsupported, fm_core::STALE, 5)),
+            _ if name.contains("網路") && !request.load_large => Err(error(
+                ErrorKind::TooLarge,
+                d("檔案在網路上，比較大", "This large file is on the network"),
+                5,
+            )),
+            _ if name.contains("密碼") => Err(error(
+                ErrorKind::Unsupported,
+                d("這個 PDF 有密碼", "This PDF is password protected"),
+                5,
+            )),
+            _ if name.contains("壞") => Err(error(
+                ErrorKind::Unsupported,
+                d("網頁畫不出來", "The web page couldn't be displayed"),
+                5,
+            )),
+            _ if name.contains("新版") => Err(error(ErrorKind::Unsupported, fm_core::stale(), 5)),
             Some(RichKind::Pdf) => {
                 let at = page(3);
                 done(DocumentBody::Picture, drawn(at.into()), at, 3, &[])
             }
             Some(RichKind::Html) => done(DocumentBody::Picture, drawn(2), 0, 1, &[]),
             Some(RichKind::Word) => {
-                let mut blocks = markdown::parse(MARKDOWN, 100).0;
+                let mut blocks = markdown::parse(sample_markdown(), 100).0;
                 // 有粗斜體的清單（符號不能套到內文的範圍）。
-                let text = "中文粗體與斜體".to_owned();
+                let text = d("中文粗體與斜體", "Some bold and italic").to_owned();
                 let mark = |start, end, bold| markdown::Mark {
                     start,
                     end,
                     bold,
                     italic: !bold,
                 };
-                let marks = vec![mark(6, 12, true), mark(15, 21, false)];
+                let marks = match fm_core::i18n::lang() {
+                    fm_core::i18n::Lang::Zh => vec![mark(6, 12, true), mark(15, 21, false)],
+                    fm_core::i18n::Lang::En => vec![mark(5, 9, true), mark(14, 20, false)],
+                };
                 for marker in ["•", "1."] {
                     let item = markdown::Block::Item(0, marker.into(), text.clone());
                     blocks.insert(0, markdown::Block::Styled(Box::new(item), marks.clone()));
@@ -766,30 +840,43 @@ impl Backend for DemoBackend {
             }
             Some(RichKind::Slides) => {
                 let at = page(2);
-                let title = markdown::Block::Heading(2, format!("第 {} 張", at + 1));
+                let title =
+                    markdown::Block::Heading(2, format!("{} {}", d("投影片", "Slide"), at + 1));
                 done(DocumentBody::Blocks(vec![title]), Vec::new(), at, 2, &[])
             }
             Some(RichKind::Excel) => {
                 let at = page(2);
                 let cell = |text: &str| text.to_owned();
-                let rows = vec![vec![cell("工作表"), (at + 1).to_string()]];
-                let sheets = ["銷售", "庫存"];
+                let rows = vec![vec![cell(d("工作表", "Sheet")), (at + 1).to_string()]];
+                let sheets = [d("銷售", "Sales"), d("庫存", "Stock")];
                 done(DocumentBody::Table(rows), Vec::new(), at, 2, &sheets)
             }
-            _ => Err(error(ErrorKind::Unsupported, "這種檔案不支援預覽。", 50)),
+            _ => Err(error(
+                ErrorKind::Unsupported,
+                d(
+                    "這種檔案不支援預覽。",
+                    "This type of file can't be previewed.",
+                ),
+                50,
+            )),
         };
         self.reply(80, result)
     }
 
     fn shortcut_target(&self, file: &Path) -> Reply<Option<(PathBuf, Option<bool>)>> {
-        let target = match file.file_name().and_then(|n| n.to_str()) {
+        let target = match file
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(words::zh)
+            .as_deref()
+        {
             Some("專案捷徑.lnk") => Some(PROJECT),
             Some("舊照片捷徑.lnk") => Some(r"D:\已經搬走的照片"),
             _ => None,
         };
         self.reply(
             0,
-            Ok(target.map(|target| (PathBuf::from(target), Some(true)))),
+            Ok(target.map(|target| (PathBuf::from(words::path(target)), Some(true)))),
         )
     }
 
@@ -798,7 +885,10 @@ impl Backend for DemoBackend {
         let result = if extension(file) == "zip" {
             Err(error(
                 ErrorKind::Other,
-                "示範：沒有可以開啟這種檔案的程式。",
+                d(
+                    "示範：沒有可以開啟這種檔案的程式。",
+                    "Demo: no app can open this type of file.",
+                ),
                 1155,
             ))
         } else {
@@ -827,26 +917,46 @@ impl Backend for DemoBackend {
     fn places(&self, _reread: u32) -> Reply<Vec<Place>> {
         let place = |name: &str, path: &str, kind| Place {
             display: name.into(),
-            location: match path.strip_prefix(r"\\") {
+            location: match words::path(path).strip_prefix(r"\\") {
                 Some(server) if !server.contains('\\') => Location::Server(server.into()),
-                _ => Location::Folder(path.into()),
+                _ => Location::Folder(words::path(path).into()),
             },
             kind,
         };
         let mut places = vec![
-            place("桌面", r"C:\Users\demo\Desktop", PlaceKind::Known),
-            place("下載", r"C:\Users\demo\Downloads", PlaceKind::Known),
-            place("文件", r"C:\Users\demo\Documents", PlaceKind::Known),
-            place("圖片", r"C:\Users\demo\Pictures", PlaceKind::Known),
-            place("系統 (C:)", r"C:\", PlaceKind::Drive),
-            place("資料 (D:)", r"D:\", PlaceKind::Drive),
+            place(
+                d("桌面", "Desktop"),
+                r"C:\Users\demo\Desktop",
+                PlaceKind::Known,
+            ),
+            place(
+                d("下載", "Downloads"),
+                r"C:\Users\demo\Downloads",
+                PlaceKind::Known,
+            ),
+            place(
+                d("文件", "Documents"),
+                r"C:\Users\demo\Documents",
+                PlaceKind::Known,
+            ),
+            place(
+                d("圖片", "Pictures"),
+                r"C:\Users\demo\Pictures",
+                PlaceKind::Known,
+            ),
+            place(d("系統 (C:)", "System (C:)"), r"C:\", PlaceKind::Drive),
+            place(d("資料 (D:)", "Data (D:)"), r"D:\", PlaceKind::Drive),
             place("home (Z:)", r"Z:\", PlaceKind::Network),
             place("nas", r"\\nas", PlaceKind::Network),
             place("slow-nas", r"\\slow-nas", PlaceKind::Network),
             place("offline", r"\\offline", PlaceKind::Network),
         ];
         if self.usb.load(SeqCst) {
-            places.push(place("隨身碟 (E:)", r"E:\", PlaceKind::Removable));
+            places.push(place(
+                d("隨身碟 (E:)", "USB drive (E:)"),
+                r"E:\",
+                PlaceKind::Removable,
+            ));
         }
         for root in self.world.disc_roots() {
             let letter = root.to_string_lossy().trim_end_matches('\\').to_owned();
@@ -867,7 +977,11 @@ impl Backend for DemoBackend {
         if self.usb_busy.swap(false, SeqCst) {
             let busy = FmError {
                 kind: ErrorKind::InUse,
-                message: "有程式正在使用這個裝置。".into(),
+                message: d(
+                    "有程式正在使用這個裝置。",
+                    "A program is using this device.",
+                )
+                .into(),
                 code: None,
             };
             return self.reply(0, Err(busy));
@@ -925,6 +1039,24 @@ fn picture(seed: u64, width: u32, height: u32) -> Bitmap {
     }
 }
 
+fn sample_markdown() -> &'static str {
+    d(MARKDOWN, MARKDOWN_EN)
+}
+
+fn sample_csv() -> &'static str {
+    d(CSV, CSV_EN)
+}
+
+fn sample_code() -> &'static str {
+    d(CODE, CODE_EN)
+}
+
+const MARKDOWN_EN: &str = "# File Manager\n\nA read-only **sample document**. Images and links are never loaded.\n\n![diagram](\\\\\\\\server\\share\\x.png)\n\n## Shortcuts\n\n- `Space` preview\n- `Ctrl+L` type a path\n- `Ctrl+F` filter\n  - every space-separated word must match\n\n> This version does not change any file.\n\n| Feature | Status |\n|---|---|\n| Tabs | Yes |\n| Dual pane | Yes |\n\n```\ncargo test -p fm-core\n```\n\nSee the [project page](https://example.invalid).\n";
+
+const CSV_EN: &str = "Item,Qty,Price,Note\n\"Apples, Fuji\",12,35,\nBananas,6,18,\"Ripeness \"\"just right\"\"\"\nMilk,2,95,Chilled\nEggs,1,88,\n";
+
+const CODE_EN: &str = "//! Sample program.\n\nuse std::collections::HashMap;\n\nfn main() {\n    let mut counts = HashMap::new();\n    for word in \"a b c a\".split_whitespace() {\n\t\t*counts.entry(word).or_insert(0) += 1;\n    }\n    println!(\"{counts:?}\");\n}\n";
+
 const MARKDOWN: &str = "# 檔案總管\n\n唯讀版的**示範說明**。圖片與網址一律不載入。\n\n![架構圖](\\\\\\\\server\\share\\x.png)\n\n## 快速鍵\n\n- `空白鍵` 預覽\n- `Ctrl+L` 輸入路徑\n- `Ctrl+F` 過濾\n  - 空白隔開的詞都要符合\n\n> 這一版不會改動任何檔案。\n\n| 功能 | 狀態 |\n|---|---|\n| 分頁 | 有 |\n| 雙欄 | 有 |\n\n```\ncargo test -p fm-core\n```\n\n詳見[專案頁面](https://example.invalid)。\n";
 
 const CSV: &str = "品名,數量,單價,備註\n\"蘋果, 富士\",12,35,\n香蕉,6,18,\"熟度 \"\"剛好\"\"\"\n牛奶,2,95,冷藏\n雞蛋,1,88,\n";
@@ -936,10 +1068,12 @@ fn log_text() -> String {
         .map(|n: u32| {
             let level = if n % 37 == 0 { "WARN" } else { "INFO" };
             format!(
-                "2026-12-26 {:02}:{:02}:{:02} {level} 第 {n} 筆 處理完成 request_id={:08x}\n",
+                "2026-12-26 {:02}:{:02}:{:02} {level} {} {n} {} request_id={:08x}\n",
                 n / 3600 % 24,
                 n / 60 % 60,
                 n % 60,
+                d("第", "record"),
+                d("筆 處理完成", "processed"),
                 n.wrapping_mul(2_654_435u32)
             )
         })

@@ -94,7 +94,7 @@ pub(crate) fn parse(
 ) -> Result<Document, String> {
     // 有密碼的 xlsx／xlsb 外面包的是舊式複合文件。
     if extension != "xls" && has_password(&data) {
-        return Err("這個檔案有密碼".into());
+        return Err(fm_core::t!(preview::password).into());
     }
     if extension != "xls" {
         Package::check(&data)?;
@@ -103,7 +103,7 @@ pub(crate) fn parse(
     let (names, index) = match extension {
         "xls" => {
             let mut book = Xls::new(Cursor::new(data.clone())).map_err(|e| match e {
-                calamine::XlsError::Password => "這個檔案有密碼".to_owned(),
+                calamine::XlsError::Password => fm_core::t!(preview::password).to_owned(),
                 _ => broken(),
             })?;
             let (names, index, at) = pick(book.sheets_metadata(), request.page)?;

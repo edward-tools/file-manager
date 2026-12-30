@@ -115,7 +115,7 @@ impl Origin {
                 .map_err(|e| e.message)
                 .and_then(|path| match fs::remove_dir(path) {
                     Err(e) if e.kind() != io::ErrorKind::NotFound => {
-                        Err(format!("{}：{e}", folder.display()))
+                        Err(fm_core::t!(win::error::at_path(&folder.display(), &e)))
                     }
                     _ => Ok(()),
                 });
@@ -183,7 +183,7 @@ fn unchanged(file: &Recorded, made: &Path) -> Result<Option<identity::Stamp>, St
     match fs::symlink_metadata(path) {
         Ok(_) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("{}：{e}", file.at.display())),
+        Err(e) => return Err(fm_core::t!(win::error::at_path(file.at.display(), e))),
     }
     let now = identity::stamp(&file.at).map_err(|e| e.message)?;
     // 原位置指到的就是放好的那一份（同一個地方的另一種寫法）：不可以動。
@@ -196,7 +196,7 @@ fn unchanged(file: &Recorded, made: &Path) -> Result<Option<identity::Stamp>, St
         && now.size == file.size
         && now.modified == file.modified;
     if !same {
-        return Err(format!("{} 放下之後改過了", file.at.display()));
+        return Err(fm_core::t!(win::drop::changed_after(&file.at.display())));
     }
     Ok(Some(now))
 }
@@ -208,9 +208,12 @@ fn recycle(path: &Path, stamp: identity::Stamp, context: &Context) -> Result<(),
     };
     match act::recycle(&item, context) {
         Ok(_) => Ok(()),
-        Err(ItemResult::Failed(failure)) => Err(format!("{}：{}", path.display(), failure.message)),
+        Err(ItemResult::Failed(failure)) => Err(fm_core::t!(win::error::at_path(
+            path.display(),
+            failure.message
+        ))),
         Err(ItemResult::Uncertain(why)) => Err(why),
-        Err(_) => Err(format!("{} 沒有丟進資源回收筒", path.display())),
+        Err(_) => Err(fm_core::t!(win::drop::not_binned(&path.display()))),
     }
 }
 

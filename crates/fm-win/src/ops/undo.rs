@@ -11,6 +11,7 @@ use fm_core::ops::{Blocked, ItemResult, UndoToken};
 use super::act::{self, Context, Did};
 use super::check::{self, Cancelled};
 use super::identity;
+use super::journal::Code;
 use super::shell::{self, Verb};
 use super::step::{Draft, Known, PerVolume, Step};
 use super::{names, prepare, tree};
@@ -18,8 +19,6 @@ use crate::error;
 
 const KEPT: usize = 20;
 /// 復原會先把新的丟進回收筒；那會清掉舊項目時，要救回的舊檔可能就在裡面。
-pub(crate) const WOULD_PURGE: &str = "資源回收筒快滿了：復原要先把新的丟進去，Windows 會清掉舊項目，要救回的舊檔可能就在裡面，所以整項不動。";
-const PURGE_WARNING: &str = "資源回收筒快滿了，復原之後，Windows 會永久清掉回收筒裡最舊的項目。";
 
 #[derive(Clone, Debug)]
 pub(crate) enum Undo {
@@ -76,7 +75,7 @@ fn refuse(kind: ErrorKind, message: &str) -> FmError {
 
 fn vacant(path: &Path) -> Result<(), FmError> {
     if identity::exists(path)? {
-        return Err(refuse(ErrorKind::Exists, "原位置已經有東西了，不動。"));
+        return Err(refuse(ErrorKind::Exists, fm_core::t!(win::undo::occupied)));
     }
     Ok(())
 }
@@ -92,7 +91,7 @@ fn untouched(
     cancelled: Cancelled,
 ) -> Result<(), FmError> {
     identity::expect(&now.path, &now.stamp)?;
-    let changed = || refuse(ErrorKind::Changed, "複製出來之後被改過了，不動。");
+    let changed = || refuse(ErrorKind::Changed, fm_core::t!(win::undo::copy_changed));
     if now.stamp.folder {
         let current = tree::scan(&now.path, cancelled)?;
         if current.links > 0 || manifest != Some(&current.manifest) {
@@ -108,7 +107,7 @@ fn untouched(
 }
 
 fn gone() -> FmError {
-    refuse(ErrorKind::NotFound, "原本的資料夾不見了，不動。")
+    refuse(ErrorKind::NotFound, fm_core::t!(win::undo::folder_gone))
 }
 
 /// 可以搬回 `from`。
@@ -266,17 +265,17 @@ fn go_back(now: &Known, from: &Path, context: &Context) -> Result<(), FmError> {
     }
     let at = report.new.unwrap_or_else(|| now.path.clone());
     let reason = if report.cancelled {
-        "已取消".to_string()
+        fm_core::t!(win::ops::cancelled).to_string()
     } else {
         shell::explain(report.error).message
     };
     Err(error::new(
         ErrorKind::Other,
-        format!(
-            "沒有全部搬回去（{reason}），請看一下 {} 和 {}。",
-            now.path.display(),
-            at.display()
-        ),
+        fm_core::t!(win::undo::not_all_back(
+            &reason,
+            &now.path.display(),
+            &at.display()
+        )),
     ))
 }
 
@@ -328,9 +327,8 @@ impl Undo {
     /// 復原做完要多說的話。
     pub(crate) fn remark(&self) -> Option<String> {
         match self {
-            Undo::Arrived { home, now, .. } if !still_there(home) => Some(format!(
-                "原本的資料夾已經不在了，所以 {} 改丟到資源回收筒",
-                file_name(&now.path)
+            Undo::Arrived { home, now, .. } if !still_there(home) => Some(fm_core::t!(
+                win::undo::to_bin_instead(&file_name(&now.path))
             )),
             Undo::Replaced { new, .. } => new.remark(),
             _ => None,
@@ -348,7 +346,10 @@ impl Undo {
                         .next()
                         .is_some()
                 {
-                    return Err(refuse(ErrorKind::Changed, "資料夾裡已經有東西了，不動。"));
+                    return Err(refuse(
+                        ErrorKind::Changed,
+                        fm_core::t!(win::undo::folder_not_empty),
+                    ));
                 }
                 check::recyclable_after(made, binned, cancelled).map(|_| ())
             }
@@ -439,12 +440,11 @@ impl Undo {
 
 fn run_replaced(new: &Undo, old: &Undo, context: &Context) -> Did {
     if let Undo::Recycled { original, bin, .. } = old {
-        let note = format!(
-            "復原取代：舊的 {} 還在資源回收筒（{}）",
-            original.display(),
-            bin.path.display()
-        );
-        if let Err(failure) = context.note(&note) {
+        let note = Code::UndoReplaceInBin {
+            old: original.display().to_string(),
+            bin: bin.path.display().to_string(),
+        };
+        if let Err(failure) = context.note(note) {
             return Did::failed(failure);
         }
     }
@@ -460,7 +460,7 @@ fn run_replaced(new: &Undo, old: &Undo, context: &Context) -> Did {
     if let ItemResult::Failed(failure) = &mut second.result {
         failure
             .message
-            .push_str("新的已經撤掉，舊的還在資源回收筒。");
+            .push_str(fm_core::t!(win::undo::new_removed));
         second.undo = Some(old.clone());
     }
     second
@@ -515,8 +515,12 @@ fn restored(result: Result<(), FmError>, at: &Path) -> Did {
 }
 
 fn in_bin(bin: &Known) -> Result<(), FmError> {
-    identity::expect(&bin.path, &bin.stamp)
-        .map_err(|_| refuse(ErrorKind::NotFound, "已經不在資源回收筒裡了。"))
+    identity::expect(&bin.path, &bin.stamp).map_err(|_| {
+        refuse(
+            ErrorKind::NotFound,
+            fm_core::t!(win::undo::no_longer_binned),
+        )
+    })
 }
 
 /// 還是同一個，而且舊名稱是空的，或排在前面的步驟會讓出來。
@@ -542,7 +546,10 @@ fn check_replaced(
     if let Some(known) = new.discards()
         && check::recyclable_after(known, binned, cancelled)?.1
     {
-        return Err(refuse(ErrorKind::NotRecyclable, WOULD_PURGE));
+        return Err(refuse(
+            ErrorKind::NotRecyclable,
+            fm_core::t!(win::undo::would_purge),
+        ));
     }
     let Undo::Recycled {
         original,
@@ -609,20 +616,28 @@ fn purges(steps: &[Step], cancelled: Cancelled) -> BTreeSet<u64> {
 
 /// 會清掉舊項目時：裡面有「取代」就整件不動（舊檔在回收筒裡），否則先警告。
 fn guard_bin(draft: &mut Draft, replaces: bool, cancelled: Cancelled) {
-    let refused = draft.blocked.iter().any(|b| b.error.message == WOULD_PURGE);
+    let refused = draft
+        .blocked
+        .iter()
+        .any(|b| fm_core::either!(win::undo::would_purge).contains(&b.error.message.as_str()));
     let full = purges(&draft.steps, cancelled);
     if !refused && full.is_empty() {
         return;
     }
     if !replaces {
-        draft.warnings.push(PURGE_WARNING.to_string());
+        draft
+            .warnings
+            .push(fm_core::t!(win::undo::purge_warning).to_string());
         draft.warned = full;
         return;
     }
     for step in draft.steps.drain(..) {
         draft.blocked.push(Blocked {
             path: step.planned().0,
-            error: refuse(ErrorKind::NotRecyclable, WOULD_PURGE),
+            error: refuse(
+                ErrorKind::NotRecyclable,
+                fm_core::t!(win::undo::would_purge),
+            ),
         });
     }
 }
@@ -670,7 +685,7 @@ impl Store {
             .iter()
             .find(|e| e.token.id == token.id)
             .map(|e| e.steps.clone())
-            .ok_or_else(|| refuse(ErrorKind::NotFound, "這個動作已經不能復原了。"))
+            .ok_or_else(|| refuse(ErrorKind::NotFound, fm_core::t!(win::undo::gone)))
     }
 
     /// 復原做完：拿掉真的做成的步驟。還有剩就回傳標記（可以再復原一次）。
@@ -701,9 +716,10 @@ impl Store {
 
     pub(crate) fn draft(&self, token: &UndoToken, cancelled: Cancelled) -> Result<Draft, FmError> {
         let mut draft = Draft {
-            label: format!("復原：{}", token.label),
             undoing: Some(token.clone()),
-            ..Draft::default()
+            ..Draft::named(Code::Undo {
+                of: token.label.clone(),
+            })
         };
         let steps = self.steps(token)?;
         let replaces = steps

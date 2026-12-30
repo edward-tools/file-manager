@@ -3,6 +3,7 @@
 //! 伺服器建立、等結果、回答 `job` 查詢；畫面（或伺服器的背景執行緒）填進度與結果，
 //! 使用者在工作列按取消、AI 用 `job --cancel` 取消，都只是舉起同一支旗子。
 
+use crate::t;
 use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -56,9 +57,6 @@ pub struct JobInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<Box<Answer>>,
 }
-
-const WAITING: &str = "檔案總管視窗正在問使用者。請使用者到檔案總管回答，之後用 job 查結果。";
-const CANCELLING: &str = "正在停止。";
 
 #[derive(Default)]
 struct Inner {
@@ -163,8 +161,10 @@ impl AiJob {
     pub fn info(&self) -> JobInfo {
         let inner = self.inner();
         let message = match inner.status {
-            JobStatus::WaitingUser => Some(WAITING.to_owned()),
-            status if !status.finished() && self.cancelled() => Some(CANCELLING.to_owned()),
+            JobStatus::WaitingUser => Some(t!(core_ai::waiting).to_owned()),
+            status if !status.finished() && self.cancelled() => {
+                Some(t!(core_ai::cancelling).to_owned())
+            }
             _ => None,
         };
         JobInfo {

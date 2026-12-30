@@ -62,14 +62,14 @@ pub fn sort_key(name: &str) -> Vec<u8> {
 
 fn type_name(kind: RemoteKind, name: &str) -> Arc<str> {
     match kind {
-        RemoteKind::Folder => "資料夾".into(),
-        RemoteKind::Link => "連結".into(),
-        RemoteKind::Other => "特殊檔案".into(),
+        RemoteKind::Folder => crate::t!(core_net::kind_folder).into(),
+        RemoteKind::Link => crate::t!(core_net::kind_link).into(),
+        RemoteKind::Other => crate::t!(core_net::kind_special).into(),
         RemoteKind::File => match name.rsplit_once('.') {
             Some((stem, extension)) if !stem.is_empty() && !extension.is_empty() => {
-                format!("{} 檔案", extension.to_uppercase()).into()
+                crate::t!(core_net::kind_extension(extension.to_uppercase())).into()
             }
-            _ => "檔案".into(),
+            _ => crate::t!(core_net::kind_file).into(),
         },
     }
 }
@@ -249,14 +249,14 @@ pub fn validate(base: &Site, draft: &Draft) -> Result<Site, String> {
     let mut site = base.clone();
     site.name = draft.name.trim().to_owned();
     if site.name.is_empty() {
-        return Err("請幫這個連線取個名稱。".into());
+        return Err(crate::t!(core_net::need_name).into());
     }
     site.host = draft.host.trim().to_owned();
     if site.host.is_empty() {
-        return Err("請填主機名稱或 IP。".into());
+        return Err(crate::t!(core_net::need_host).into());
     }
     if site.host.contains("://") {
-        return Err("主機只填名稱或 IP，不用打 sftp:// 這類開頭。".into());
+        return Err(crate::t!(core_net::host_no_scheme).into());
     }
     if site.host.contains(['/', '\\', '@'])
         || site
@@ -264,19 +264,19 @@ pub fn validate(base: &Site, draft: &Draft) -> Result<Site, String> {
             .chars()
             .any(|c| c.is_whitespace() || c.is_control())
     {
-        return Err("主機名稱裡不能有空白、斜線或 @。".into());
+        return Err(crate::t!(core_net::host_bad_chars).into());
     }
     site.port = match draft.port.trim().parse::<u16>() {
         Ok(port) if port > 0 => port,
         _ if site.protocol == Protocol::Auto && draft.port.trim().is_empty() => 0,
-        _ => return Err("埠要填 1～65535 的數字。".into()),
+        _ => return Err(crate::t!(core_net::bad_port).into()),
     };
     site.user = draft.user.trim().to_owned();
     if site.user.is_empty() {
-        return Err("請填帳號。".into());
+        return Err(crate::t!(core_net::need_user).into());
     }
     if site.user.chars().any(char::is_control) {
-        return Err("帳號裡有不能用的字元。".into());
+        return Err(crate::t!(core_net::user_bad_chars).into());
     }
     if !matches!(site.protocol, Protocol::Sftp | Protocol::Auto) {
         site.login = Login::Password;
@@ -292,7 +292,7 @@ pub fn validate(base: &Site, draft: &Draft) -> Result<Site, String> {
         let text = key.to_string_lossy();
         let drive = text.as_bytes().get(1) == Some(&b':') && text.as_bytes().get(2) == Some(&b'\\');
         if !drive && !text.starts_with(r"\\") {
-            return Err("請填金鑰檔的完整路徑，例如 C:\\Users\\我\\.ssh\\id_ed25519。".into());
+            return Err(crate::t!(core_net::key_full_path).into());
         }
         site.login = Login::Key(key);
     }
@@ -302,11 +302,11 @@ pub fn validate(base: &Site, draft: &Draft) -> Result<Site, String> {
     } else {
         match RemotePath::parse(start) {
             Some(path) => path.as_str().to_owned(),
-            None => return Err("連上後開的資料夾要用 / 開頭，而且不能有「..」。".into()),
+            None => return Err(crate::t!(core_net::bad_start).into()),
         }
     };
     if site.protocol == Protocol::Ftp && !site.plain_accepted {
-        return Err("FTP 沒有加密。要用的話請勾選下面那一項。".into());
+        return Err(crate::t!(core_net::ftp_unencrypted).into());
     }
     // 換了主機、埠或類型，之前確認過的身分就不能沿用。
     if site.host != base.host || site.port != base.port || site.protocol != base.protocol {
@@ -353,6 +353,7 @@ mod tests {
             plain_accepted: false,
             direct: false,
             detected: false,
+            ai_added: false,
             ai: Default::default(),
         };
         let found = Site {
@@ -428,6 +429,7 @@ mod tests {
             plain_accepted: false,
             direct: false,
             detected: false,
+            ai_added: false,
             ai: Default::default(),
         }
     }

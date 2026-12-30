@@ -78,7 +78,7 @@ fn browsing_rejects_a_wrong_zip_password() {
         .recv_blocking()
         .unwrap()
         .unwrap_err();
-    assert_eq!(stale.message, fm_core::archive::ARCHIVE_CHANGED);
+    assert_eq!(stale.message, fm_core::archive::archive_changed());
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn extraction_rejects_edits_after_browsing_and_replacements_after_preparing() {
         .recv_blocking()
         .unwrap()
         .unwrap_err();
-    assert_eq!(stale.message, fm_core::archive::ARCHIVE_CHANGED);
+    assert_eq!(stale.message, fm_core::archive::archive_changed());
 
     let plan = sandbox.prepare(Request::Extract(extract_here(&archive, &into)));
     let replacement = sandbox.dir.join("replacement.zip");
@@ -119,7 +119,7 @@ fn extraction_rejects_edits_after_browsing_and_replacements_after_preparing() {
     fs::rename(&archive, sandbox.dir.join("original.zip")).unwrap();
     fs::rename(&replacement, &archive).unwrap();
     let outcome = finish(sandbox.ops.start(plan, Vec::new()));
-    assert!(messages(&outcome).contains(fm_core::archive::ARCHIVE_CHANGED));
+    assert!(messages(&outcome).contains(fm_core::archive::archive_changed()));
     assert_eq!(fs::read_dir(into).unwrap().count(), 0);
 }
 

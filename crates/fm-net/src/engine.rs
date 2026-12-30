@@ -97,7 +97,7 @@ impl Shared {
         lock(&self.hosts)
             .get(site)
             .cloned()
-            .ok_or_else(|| Fail::other("找不到這個連線的設定。"))
+            .ok_or_else(|| Fail::other(fm_core::t!(net::no_settings)))
     }
 
     /// 停掉一個連線的所有工作與檢查結果。
@@ -276,7 +276,7 @@ impl Engine {
                 shared.send(Event::Failed {
                     id,
                     kind: FailKind::Other,
-                    message: "連線程式發生內部錯誤。".into(),
+                    message: fm_core::t!(net::internal_error).into(),
                 });
             }
             let mut jobs = lock(&shared.jobs);
@@ -289,6 +289,7 @@ impl Engine {
     fn command(&self, command: Command) {
         let shared = &self.shared;
         match command {
+            Command::Language { lang } => fm_core::i18n::set(lang),
             Command::Site { site } => self.site(*site),
             Command::List { id, site, path } => {
                 let name = site.clone();
@@ -306,7 +307,12 @@ impl Engine {
                     }
                 });
             }
-            Command::Prepare { id, site, work } => {
+            Command::Prepare {
+                id,
+                site,
+                work,
+                by_ai,
+            } => {
                 let name = site.clone();
                 self.spawn(id, &name, |shared, cancel| async move {
                     let checking = async {
@@ -320,6 +326,7 @@ impl Engine {
                     match result {
                         Ok(mut plan) => {
                             plan.site = site;
+                            plan.by_ai = by_ai;
                             let event = plan.prepared(id);
                             let mut plans = lock(&shared.plans);
                             plans.insert(id, plan);
@@ -341,7 +348,7 @@ impl Engine {
                             brief: None,
                             source: String::new(),
                             state: ItemState::Failed {
-                                message: "檢查結果已經失效，請重做一次。".into(),
+                                message: fm_core::t!(net::check_expired).into(),
                                 kind: FailKind::Other,
                             },
                         }],
@@ -442,7 +449,7 @@ async fn list(shared: &Shared, host: &Arc<Host>, id: u64, path: Option<RemotePat
                         .split('/')
                         .filter(|p| !p.is_empty() && *p != ".")
                         .try_fold(home, |at, name| at.join(name))
-                        .ok_or_else(|| Fail::other("連線設定的起始資料夾寫法不對。"))?
+                        .ok_or_else(|| Fail::other(fm_core::t!(net::bad_start_folder)))?
                 }
             }
         }

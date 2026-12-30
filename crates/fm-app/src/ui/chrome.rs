@@ -23,9 +23,9 @@ use crate::keys::{
     OpenContextMenu, OpenInNewTab, OpenItem,
 };
 use crate::main_view::drag::zone;
-use crate::main_view::search::{UNDER_NOWHERE, UNDER_REMOTE};
+use crate::main_view::search::{under_nowhere, under_remote};
 use crate::main_view::tree::{SideRow, TreeContent, TreeKey, TreeRow, expandable, root_path};
-use crate::main_view::{Main, PopupKind, Resizing, SIDEBAR_EDGE, SearchScope, Side, UNAVAILABLE};
+use crate::main_view::{Main, PopupKind, Resizing, SIDEBAR_EDGE, SearchScope, Side, unavailable};
 use crate::theme::{self, Palette, SMALL, TEXT, UI_FONT};
 
 const SIDEBAR_WIDTH: f32 = 220.;
@@ -331,7 +331,7 @@ pub(super) fn app_icon() -> std::sync::Arc<Image> {
 }
 
 /// 分段切換鈕的外框與其中一格。
-fn segments(colors: Palette) -> Div {
+pub(super) fn segments(colors: Palette) -> Div {
     div()
         .flex()
         .flex_shrink_0()
@@ -344,7 +344,12 @@ fn segments(colors: Palette) -> Div {
         })
 }
 
-fn segment(id: &'static str, label: &'static str, on: bool, colors: Palette) -> Stateful<Div> {
+pub(super) fn segment(
+    id: &'static str,
+    label: &'static str,
+    on: bool,
+    colors: Palette,
+) -> Stateful<Div> {
     text_button(id, label, on, colors)
         .h(px(22.))
         .px(px(8.))
@@ -495,7 +500,7 @@ impl Main {
                         icon_button(
                             "new-tab",
                             IconName::Plus,
-                            "新分頁 (Ctrl+T)",
+                            fm_core::t!(app_list::chrome::new_tab),
                             true,
                             false,
                             colors,
@@ -546,7 +551,7 @@ impl Main {
                 button(
                     "back",
                     IconName::ArrowLeft,
-                    "上一頁 (Alt+←)",
+                    fm_core::t!(app_list::chrome::back),
                     pane.history.can_go_back(),
                 )
                 .on_click(cx.listener(|m, _, w, cx| m.go_back(w, cx))),
@@ -555,7 +560,7 @@ impl Main {
                 button(
                     "forward",
                     IconName::ArrowRight,
-                    "下一頁 (Alt+→)",
+                    fm_core::t!(app_list::chrome::forward),
                     pane.history.can_go_forward(),
                 )
                 .on_click(cx.listener(|m, _, w, cx| m.go_forward(w, cx))),
@@ -564,7 +569,7 @@ impl Main {
                 button(
                     "up",
                     IconName::ArrowUp,
-                    "上一層 (Alt+↑)",
+                    fm_core::t!(app_list::chrome::up),
                     !matches!(
                         pane.location,
                         Location::ThisPc | Location::Recent | Location::RecycleBin
@@ -573,8 +578,13 @@ impl Main {
                 .on_click(cx.listener(|m, _, w, cx| m.go_up(w, cx))),
             )
             .child(
-                button("refresh", IconName::RotateCw, "重新整理 (F5)", true)
-                    .on_click(cx.listener(|m, _, _, cx| m.refresh(cx))),
+                button(
+                    "refresh",
+                    IconName::RotateCw,
+                    fm_core::t!(app_list::chrome::refresh),
+                    true,
+                )
+                .on_click(cx.listener(|m, _, _, cx| m.refresh(cx))),
             )
             .child(self.new_folder_button(colors, cx))
             .child(self.undo_button(colors, cx))
@@ -591,9 +601,9 @@ impl Main {
                         IconName::Pin
                     },
                     if pinned {
-                        "取消釘選目前資料夾"
+                        fm_core::t!(app_list::chrome::unpin_current)
                     } else {
-                        "把目前資料夾釘選到常用位置"
+                        fm_core::t!(app_list::chrome::pin_current)
                     },
                     !matches!(
                         pane.location,
@@ -643,7 +653,7 @@ impl Main {
                 icon_button(
                     "dual",
                     IconName::Columns2,
-                    "雙欄 (F9)",
+                    fm_core::t!(app_list::chrome::dual),
                     true,
                     self.ws.tab().dual,
                     colors,
@@ -656,7 +666,7 @@ impl Main {
                     icon_button(
                         "downloads-button",
                         IconName::Download,
-                        "下載",
+                        fm_core::t!(app_list::chrome::downloads),
                         true,
                         self.loads.open && !self.loads.items.is_empty(),
                         colors,
@@ -670,7 +680,7 @@ impl Main {
                     icon_button(
                         "ai-button",
                         IconName::Bot,
-                        "AI 連線",
+                        fm_core::t!(app_list::chrome::ai),
                         true,
                         self.settings.remote.enabled,
                         colors,
@@ -694,7 +704,10 @@ impl Main {
                 .when(self.files.menu.is_none(), |this| {
                     this.tooltip(|window, cx| {
                         Tooltip::element(|_, _| {
-                            div().id("help-tip").test_support().child("說明（F1）")
+                            div()
+                                .id("help-tip")
+                                .test_support()
+                                .child(fm_core::t!(app_list::chrome::help))
                         })
                         .build(window, cx)
                     })
@@ -759,9 +772,9 @@ impl Main {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let label = match self.search_scope(self.active_id()) {
-            SearchScope::Folder => "資料夾",
-            SearchScope::Under => "子資料夾",
-            SearchScope::Computer => "整台",
+            SearchScope::Folder => fm_core::t!(app_list::chrome::scope_folder_short),
+            SearchScope::Under => fm_core::t!(app_list::chrome::scope_under_short),
+            SearchScope::Computer => fm_core::t!(app_list::chrome::scope_computer_short),
         };
         tabbable(text_button("scope-menu", label, false, colors), colors)
             .flex_shrink_0()
@@ -770,7 +783,7 @@ impl Main {
             .child(icon(IconName::ChevronDown, 12., colors.muted))
             // 清單開著的時候不浮提示，免得蓋住清單。
             .when(self.popup.is_none(), |this| {
-                this.tooltip(super::tip("搜尋範圍"))
+                this.tooltip(super::tip(fm_core::t!(app_list::chrome::scope_tip)))
             })
             .on_click(cx.listener(|m, event: &ClickEvent, _, cx| {
                 let at = event.position() + point(px(-40.), px(16.));
@@ -786,9 +799,9 @@ impl Main {
         // 「本機」、伺服器清單這類地方沒有「子資料夾」可以搜。
         let folder = !remote && path::folder(&self.ws.pane().location).is_some();
         let tip = match (remote, folder) {
-            (true, _) => UNDER_REMOTE,
-            (false, false) => UNDER_NOWHERE,
-            (false, true) => "搜尋這個資料夾和子資料夾",
+            (true, _) => under_remote(),
+            (false, false) => under_nowhere(),
+            (false, true) => fm_core::t!(app_list::chrome::search_under_tip),
         };
         let pick = |id: &'static str, label: &'static str, value: SearchScope| {
             tabbable(text_button(id, label, scope == value, colors), colors)
@@ -825,10 +838,22 @@ impl Main {
             .when(colors.high_contrast, |this| {
                 this.border_1().border_color(colors.outline)
             })
-            .child(pick("scope-folder", "這個資料夾", SearchScope::Folder))
-            .child(pick("scope-under", "含子資料夾", SearchScope::Under))
+            .child(pick(
+                "scope-folder",
+                fm_core::t!(app_list::chrome::scope_folder),
+                SearchScope::Folder,
+            ))
+            .child(pick(
+                "scope-under",
+                fm_core::t!(app_list::chrome::scope_under),
+                SearchScope::Under,
+            ))
             .when(self.can_search(), |this| {
-                this.child(pick("scope-computer", "整台電腦", SearchScope::Computer))
+                this.child(pick(
+                    "scope-computer",
+                    fm_core::t!(app_list::chrome::scope_computer),
+                    SearchScope::Computer,
+                ))
             })
     }
 
@@ -836,9 +861,9 @@ impl Main {
         let remote = self.remote_folder(self.active_id()).is_some();
         let folder = path::folder(&self.ws.pane().location).is_some();
         let tip = if self.can_change_files() || remote {
-            "新增資料夾 (Ctrl+Shift+N)"
+            fm_core::t!(app_list::chrome::new_folder_tip)
         } else {
-            UNAVAILABLE
+            unavailable()
         };
         let enabled = self.can_change_files() && folder || remote;
         icon_button(
@@ -859,9 +884,9 @@ impl Main {
     fn undo_button(&self, colors: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let next = self.next_undo();
         let tip: SharedString = match (self.can_change_files(), next) {
-            (false, _) => UNAVAILABLE.into(),
-            (true, Some(token)) => format!("復原：{} (Ctrl+Z)", token.label).into(),
-            (true, None) => "沒有可以復原的動作".into(),
+            (false, _) => unavailable().into(),
+            (true, Some(token)) => fm_core::t!(app_list::chrome::undo_tip(&token.label)).into(),
+            (true, None) => fm_core::t!(app_list::chrome::nothing_to_undo).into(),
         };
         let enabled = self.can_change_files() && next.is_some();
         icon_button("undo", IconName::Undo2, tip, enabled, false, colors)
@@ -1228,12 +1253,12 @@ impl Main {
             .flex_col()
             .gap(px(1.))
             .pb_2()
-            .child(header("常用位置"));
+            .child(header(fm_core::t!(app_list::chrome::quick_access)));
         track.header();
         let recent = item(
             "recent".into(),
             IconName::Clock,
-            path::RECENT.into(),
+            path::recent().into(),
             Location::Recent,
             0.,
             cx,
@@ -1261,20 +1286,24 @@ impl Main {
                 .invisible()
                 .group_hover(group.clone(), |s| s.visible())
                 .child(
-                    small("pin-up", IconName::ChevronUp, "往上移", index > 0).on_click(
-                        cx.listener(move |m, _, _, cx| {
-                            cx.stop_propagation();
-                            m.settings.move_pin(index, -1);
-                            m.save_soon(cx);
-                            cx.notify();
-                        }),
-                    ),
+                    small(
+                        "pin-up",
+                        IconName::ChevronUp,
+                        fm_core::t!(app_list::chrome::move_up),
+                        index > 0,
+                    )
+                    .on_click(cx.listener(move |m, _, _, cx| {
+                        cx.stop_propagation();
+                        m.settings.move_pin(index, -1);
+                        m.save_soon(cx);
+                        cx.notify();
+                    })),
                 )
                 .child(
                     small(
                         "pin-down",
                         IconName::ChevronDown,
-                        "往下移",
+                        fm_core::t!(app_list::chrome::move_down),
                         index + 1 < pins,
                     )
                     .on_click(cx.listener(move |m, _, _, cx| {
@@ -1285,7 +1314,13 @@ impl Main {
                     })),
                 )
                 .child(
-                    small("unpin", IconName::PinOff, "取消釘選", true).on_click(cx.listener({
+                    small(
+                        "unpin",
+                        IconName::PinOff,
+                        fm_core::t!(app_list::chrome::unpin),
+                        true,
+                    )
+                    .on_click(cx.listener({
                         let location = location.clone();
                         move |m, _, _, cx| {
                             cx.stop_propagation();
@@ -1320,8 +1355,11 @@ impl Main {
 
         let sections = [
             (PlaceKind::Known, ""),
-            (PlaceKind::Drive, "本機磁碟"),
-            (PlaceKind::Network, "網路位置"),
+            (PlaceKind::Drive, fm_core::t!(app_list::chrome::local_disks)),
+            (
+                PlaceKind::Network,
+                fm_core::t!(app_list::chrome::network_places),
+            ),
         ];
         for (kind, title) in sections {
             if kind == PlaceKind::Network {
@@ -1337,7 +1375,7 @@ impl Main {
                                 icon_button(
                                     "connect-drive",
                                     IconName::Plus,
-                                    "連線網路磁碟機",
+                                    fm_core::t!(app_list::chrome::map_drive),
                                     true,
                                     false,
                                     colors,
@@ -1358,7 +1396,7 @@ impl Main {
                 let row = item(
                     "this-pc".into(),
                     IconName::Monitor,
-                    path::THIS_PC.into(),
+                    path::this_pc().into(),
                     Location::ThisPc,
                     0.,
                     cx,
@@ -1421,7 +1459,7 @@ impl Main {
                 let row = item(
                     "recycle-bin".into(),
                     IconName::Trash,
-                    path::RECYCLE_BIN.into(),
+                    path::recycle_bin().into(),
                     Location::RecycleBin,
                     0.,
                     cx,
@@ -1441,7 +1479,7 @@ impl Main {
                         .py(px(2.))
                         .text_size(px(SMALL))
                         .text_color(colors.muted)
-                        .child(r"在網址列輸入 \\伺服器 再按圖釘"),
+                        .child(fm_core::t!(app_list::chrome::server_hint)),
                 );
                 track.children += 1;
             }
@@ -1543,9 +1581,9 @@ impl Main {
                 }
                 TreeContent::Loading { slow } => {
                     let text = if slow {
-                        "等待回應…"
+                        fm_core::t!(app_list::chrome::waiting)
                     } else {
-                        "讀取中…"
+                        fm_core::t!(app_list::chrome::reading)
                     };
                     note(
                         format!("tree-loading-{}", track.children).into(),
@@ -1553,16 +1591,22 @@ impl Main {
                     )
                 }
                 TreeContent::Failed { key, message } => {
-                    let text: SharedString = format!("讀不到：{message}").into();
+                    let text: SharedString =
+                        fm_core::t!(app_list::chrome::unreadable(message.as_ref())).into();
                     let id: SharedString = format!("tree-failed-{}", track.children).into();
                     let tip = text.clone();
                     note(id, text)
                         .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                         .child(
-                            text_button(("tree-retry", track.children), "重試", false, colors)
-                                .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
-                                .on_click(cx.listener(move |m, _, _, cx| m.retry_node(&key, cx)))
-                                .test_support(),
+                            text_button(
+                                ("tree-retry", track.children),
+                                fm_core::t!(app_list::chrome::retry),
+                                false,
+                                colors,
+                            )
+                            .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
+                            .on_click(cx.listener(move |m, _, _, cx| m.retry_node(&key, cx)))
+                            .test_support(),
                         )
                 }
             };
@@ -1581,26 +1625,35 @@ impl Main {
         let listing = &pane.listing;
         if let Some(mut text) = self.results_text(pane.id, listing.matched()) {
             if listing.selected_count() > 0 {
-                text.push_str(&format!("，選取 {} 個", listing.selected_count()));
+                text.push_str(&fm_core::t!(app_list::chrome::selected_count(
+                    listing.selected_count()
+                )));
             }
             return text;
         }
         let mut text = if listing.filter().is_empty() {
-            format!("{} 個項目", listing.matched())
+            fm_core::t!(app_list::chrome::items(listing.matched()))
         } else {
-            format!("顯示 {}／{} 個項目", listing.matched(), listing.total())
+            fm_core::t!(app_list::chrome::shown_of(
+                listing.matched(),
+                listing.total()
+            ))
         };
         let selected = listing.selected_count();
         if selected > 0 {
-            text.push_str(&format!("，選取 {selected} 個"));
+            text.push_str(&fm_core::t!(app_list::chrome::selected_count(selected)));
             if listing.selected_size() > 0 {
-                text.push_str(&format!("（{}）", size_text(listing.selected_size())));
+                text.push_str(&fm_core::t!(app_list::chrome::selected_size(&size_text(
+                    listing.selected_size()
+                ))));
             }
         }
         match &pane.state {
-            LoadState::Loading => text.push_str("　載入中…"),
-            LoadState::Slow => text.push_str("　等待回應…"),
-            LoadState::Failed(_) if listing.total() > 0 => text.push_str("　清單不完整"),
+            LoadState::Loading => text.push_str(fm_core::t!(app_list::chrome::status_loading)),
+            LoadState::Slow => text.push_str(fm_core::t!(app_list::chrome::status_waiting)),
+            LoadState::Failed(_) if listing.total() > 0 => {
+                text.push_str(fm_core::t!(app_list::chrome::status_incomplete))
+            }
             _ => {}
         }
         text
@@ -1615,9 +1668,12 @@ impl Main {
         let pane = self.ws.pane();
         let thumbs = pane.view == ViewMode::Thumbnails;
         let sizes = [
-            (ThumbSize::Small, "小"),
-            (ThumbSize::Medium, "中"),
-            (ThumbSize::Large, "大"),
+            (ThumbSize::Small, fm_core::t!(app_list::chrome::thumb_small)),
+            (
+                ThumbSize::Medium,
+                fm_core::t!(app_list::chrome::thumb_medium),
+            ),
+            (ThumbSize::Large, fm_core::t!(app_list::chrome::thumb_large)),
         ];
         let git = self.git_text(pane.id);
         let ai = self.can_connect_ai() && self.settings.remote.enabled;
@@ -1640,7 +1696,7 @@ impl Main {
         let available = path::folder(&pane.location)
             .filter(|_| card >= room)
             .and_then(|folder| self.disk_of(folder))
-            .map(|disk| format!("可用 {}", size_text(disk.free)));
+            .map(|disk| fm_core::t!(app_list::chrome::free(&size_text(disk.free))));
         div()
             .h(px(theme::STATUS_HEIGHT))
             .flex_shrink_0()
@@ -1682,8 +1738,8 @@ impl Main {
             .when(ai, |this| {
                 let label = match (tight, self.ai.clients > 0) {
                     (true, _) => "AI",
-                    (false, true) => "AI 已連線",
-                    (false, false) => "AI 可連線",
+                    (false, true) => fm_core::t!(app_list::chrome::ai_connected),
+                    (false, false) => fm_core::t!(app_list::chrome::ai_ready),
                 };
                 this.child(
                     text_button("ai-status", label, self.ai.clients > 0, colors)
@@ -1709,20 +1765,44 @@ impl Main {
             })
             .child(
                 segments(colors).child(
-                    segment("show-hidden", "隱藏檔", self.ws.show_hidden(), colors)
-                        .when(tight, |this| this.px(px(5.)))
-                        .tooltip(|window, cx| Tooltip::new("顯示隱藏檔 (Ctrl+H)").build(window, cx))
-                        .test_support()
-                        .on_click(cx.listener(|m, _, _, cx| m.toggle_hidden(cx))),
+                    segment(
+                        "show-hidden",
+                        fm_core::t!(app_list::chrome::hidden_files),
+                        self.ws.show_hidden(),
+                        colors,
+                    )
+                    .when(tight, |this| this.px(px(5.)))
+                    .tooltip(|window, cx| {
+                        Tooltip::new(fm_core::t!(app_list::chrome::show_hidden_tip))
+                            .build(window, cx)
+                    })
+                    .test_support()
+                    .on_click(cx.listener(|m, _, _, cx| m.toggle_hidden(cx))),
                 ),
             )
             .child(
                 segments(colors).children(
                     [
-                        ("view-details", "詳細", ViewMode::Details),
-                        ("view-compact", "精簡", ViewMode::Compact),
-                        ("view-list", "清單", ViewMode::List),
-                        ("view-thumbs", "縮圖", ViewMode::Thumbnails),
+                        (
+                            "view-details",
+                            fm_core::t!(app_list::chrome::view_details),
+                            ViewMode::Details,
+                        ),
+                        (
+                            "view-compact",
+                            fm_core::t!(app_list::chrome::view_compact),
+                            ViewMode::Compact,
+                        ),
+                        (
+                            "view-list",
+                            fm_core::t!(app_list::chrome::view_list),
+                            ViewMode::List,
+                        ),
+                        (
+                            "view-thumbs",
+                            fm_core::t!(app_list::chrome::view_thumbs),
+                            ViewMode::Thumbnails,
+                        ),
                     ]
                     .map(|(id, label, view)| {
                         segment(id, label, pane.view == view, colors)

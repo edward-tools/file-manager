@@ -457,7 +457,7 @@ impl Main {
         let allowed = place.and_then(|p| drag::decide(&drag.what, p, keys, &self.mapped_drives()));
         let mut text = drag::label(&drag.what, place, allowed);
         if allowed.is_some() && place.is_some_and(|p| drag::cannot_copy(&drag.what, p, keys)) {
-            text.push_str("（主機內不能複製）");
+            text.push_str(fm_core::t!(app_list::drag::no_copy_in_host));
         }
         Some(DragView {
             at,

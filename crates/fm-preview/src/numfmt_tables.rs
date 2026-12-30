@@ -107,6 +107,7 @@ fn formats_match_the_reference_tables() {
         .map(|l| l.rsplit_once('\t').unwrap().0.to_owned())
         .collect();
     let all = cases();
+    // i18n-ok: 只在測試裡
     assert!(all.len() > 2000, "只讀到 {} 筆", all.len());
     let mut failed = BTreeSet::new();
     let mut shown = Vec::new();
@@ -115,12 +116,15 @@ fn formats_match_the_reference_tables() {
         if ours.trim() != case.wanted.trim() {
             let key = format!("{}\t{}\t{}", case.table, case.code, case.value);
             if !excluded.contains(&key) {
+                // i18n-ok: 只在測試裡
                 shown.push(format!("{key}\t顯示 |{ours}|，應該是 |{}|", case.wanted));
             }
             failed.insert(key);
         }
     }
+    // i18n-ok: 只在測試裡
     assert!(shown.is_empty(), "對不上：\n{}", shown.join("\n"));
     let stale: Vec<_> = excluded.difference(&failed).collect();
+    // i18n-ok: 只在測試裡
     assert!(stale.is_empty(), "清單裡多的：{stale:?}");
 }

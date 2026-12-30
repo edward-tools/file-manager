@@ -15,16 +15,16 @@ impl Url {
         let text = text.trim();
         let (scheme, rest) = text
             .split_once("://")
-            .ok_or("網址要以 http:// 或 https:// 開頭。")?;
+            .ok_or_else(|| fm_core::download::Note::NeedScheme.code())?;
         let secure = match scheme.to_ascii_lowercase().as_str() {
             "http" => false,
             "https" => true,
-            _ => return Err("只支援 http 與 https 網址。".into()),
+            _ => return Err(fm_core::download::Note::HttpOnly.code()),
         };
         let cut = rest.find(['/', '?', '#']).unwrap_or(rest.len());
         let (authority, tail) = rest.split_at(cut);
         if authority.contains('@') {
-            return Err("網址裡帶有帳號密碼，不下載。".into());
+            return Err(fm_core::download::Note::UrlHasLogin.code());
         }
         let (host, port) = split_port(authority, if secure { 443 } else { 80 })?;
         Ok(Url {
@@ -74,7 +74,7 @@ fn has_scheme(location: &str) -> bool {
 }
 
 fn split_port(authority: &str, default: u16) -> Result<(String, u16), String> {
-    let bad = || "網址的主機名稱或埠號不對。".to_string();
+    let bad = || fm_core::download::Note::BadHost.code();
     let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
         let (host, after) = rest.split_once(']').ok_or_else(bad)?;
         (host, after.strip_prefix(':'))

@@ -76,6 +76,18 @@ fn added(answer: Answer) -> SiteAdded {
     }
 }
 
+/// 加一筆，並當作使用者已經看過（第一次使用的詢問另外測）。
+fn allowed(app: &mut App, ask: Ask) -> SiteAdded {
+    let added = added(app.ask(ask));
+    let id = added.site.id.clone();
+    other_window(app, |sites| {
+        for site in sites.iter_mut().filter(|s| s.id == id) {
+            site.ai_added = false;
+        }
+    });
+    added
+}
+
 fn sites(app: &mut App) -> Vec<SiteView> {
     match app.ask(Ask::RemoteSites) {
         Answer::Sites(list) => list.sites,
@@ -109,6 +121,7 @@ fn result(info: JobInfo) -> Answer {
 }
 
 fn ask_dialog(app: &mut App) -> Option<bool> {
+    app.surface();
     app.main.read_with(&app.cx, |m, _| match &m.files.dialog {
         Some(Dialog::Ask(form)) => Some(form.ai),
         _ => None,
@@ -116,6 +129,7 @@ fn ask_dialog(app: &mut App) -> Option<bool> {
 }
 
 fn click(app: &mut App, id: &'static str) {
+    app.arm();
     app.cx.update(|window, cx| window.click(id, cx));
     app.step();
 }
@@ -181,7 +195,7 @@ fn decisions(servers: &DemoServers) -> Vec<Vec<Decision>> {
 fn a_connection_is_added_once_and_the_user_confirms_the_host(cx: &mut TestAppContext) {
     let (mut app, _servers) = open(cx, "remote-add", true);
     assert!(sites(&mut app).is_empty());
-    let first = added(app.ask(add_agent("NAS", "new.example")));
+    let first = allowed(&mut app, add_agent("NAS", "new.example"));
     assert!(!first.existed);
     assert_eq!((first.site.port, first.site.login.as_str()), (22, "agent"));
     let before = location(&mut app);
@@ -212,17 +226,20 @@ fn a_connection_is_added_once_and_the_user_confirms_the_host(cx: &mut TestAppCon
     assert_eq!(location(&mut app), before, "使用者的分頁沒有被切走");
 
     // 主機、埠、帳號、類型都一樣再加一次（名稱不同）：回原本那筆。
-    let again = added(app.ask(Ask::RemoteAdd {
-        name: "另一個名字".into(),
-        host: "NEW.example".into(),
-        user: "demo".into(),
-        port: None,
-        protocol: Some("sftp".into()),
-        key: None,
-        agent: true,
-        start: None,
-        direct: false,
-    }));
+    let again = allowed(
+        &mut app,
+        Ask::RemoteAdd {
+            name: "另一個名字".into(),
+            host: "NEW.example".into(),
+            user: "demo".into(),
+            port: None,
+            protocol: Some("sftp".into()),
+            key: None,
+            agent: true,
+            start: None,
+            direct: false,
+        },
+    );
     assert!(again.existed);
     assert_eq!(again.site.id, first.site.id);
     let all = sites(&mut app);
@@ -239,7 +256,7 @@ fn a_connection_is_added_once_and_the_user_confirms_the_host(cx: &mut TestAppCon
     assert_eq!(refused(&missing), Refusal::BadRequest);
     assert!(message(&missing).contains("remote_sites"));
     // 兩筆同名：請改用 id。
-    added(app.ask(add_agent("NAS", "other.example")));
+    allowed(&mut app, add_agent("NAS", "other.example"));
     let twice = app.ask(list("NAS"));
     assert!(message(&twice).contains("id"), "{twice:?}");
     assert_eq!(page(app.ask(list(&first.site.id))).site.id, first.site.id);
@@ -249,10 +266,11 @@ fn a_connection_is_added_once_and_the_user_confirms_the_host(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn a_password_is_typed_in_the_window_and_cancel_ends_the_job(cx: &mut TestAppContext) {
     let (mut app, _servers) = open(cx, "remote-password", true);
-    let site = added(app.ask(add("密碼", "pass.example"))).site;
+    let site = allowed(&mut app, add("密碼", "pass.example")).site;
     assert_eq!(site.login, "password");
     let waiting = app.ask(list("密碼"));
     let id = job_of(&waiting).id;
+    app.surface();
     app.main.update_in(&mut app.cx, |m, window, cx| {
         let Some(Dialog::Ask(form)) = &m.files.dialog else {
             panic!("沒有詢問視窗");
@@ -270,7 +288,7 @@ fn a_password_is_typed_in_the_window_and_cancel_ends_the_job(cx: &mut TestAppCon
     app.no_password_anywhere();
 
     // 使用者按取消 → 工作取消。
-    added(app.ask(add("取消", "pass2.example")));
+    allowed(&mut app, add("取消", "pass2.example"));
     let waiting = app.ask(list("取消"));
     let id = job_of(&waiting).id;
     click(&mut app, "dialog-cancel");
@@ -284,17 +302,17 @@ fn a_password_is_typed_in_the_window_and_cancel_ends_the_job(cx: &mut TestAppCon
     app.until("詢問視窗收掉", |m| m.files.dialog.is_none());
 
     // 連不上、身分變了：工作有結果，不會一直在做。
-    added(app.ask(add_agent("離線", "offline.example")));
+    allowed(&mut app, add_agent("離線", "offline.example"));
     let offline = app.ask(list("離線"));
     assert_eq!(refused(&offline), Refusal::Failed);
     assert!(message(&offline).contains("連不上"));
-    added(app.ask(add_agent("換了", "changed.example")));
+    allowed(&mut app, add_agent("換了", "changed.example"));
     let changed = app.ask(list("換了"));
     assert!(message(&changed).contains("身分"), "{changed:?}");
     assert!(app.dialog(|d| matches!(d, Dialog::Identity { .. })));
 
     // 使用者開著別的視窗：AI 的列出照做。
-    added(app.ask(add_agent("開著", "open.example")));
+    allowed(&mut app, add_agent("開著", "open.example"));
     page(app.ask(list("開著")));
     assert!(app.dialog(|d| matches!(d, Dialog::Identity { .. })));
     app.close();
@@ -303,7 +321,7 @@ fn a_password_is_typed_in_the_window_and_cancel_ends_the_job(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn download_and_upload_stay_inside_the_allowed_folders(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "remote-transfer", true);
-    added(app.ask(add_agent("站", "open.example")));
+    allowed(&mut app, add_agent("站", "open.example"));
     let work = app.sandbox.text("work");
     let download = |into: String| Ask::RemoteDownload {
         connection: "站".into(),
@@ -367,7 +385,7 @@ fn download_and_upload_stay_inside_the_allowed_folders(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn a_transfer_shows_progress_and_can_be_cancelled(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "remote-cancel", false);
-    added(app.ask(add_agent("站", "open.example")));
+    allowed(&mut app, add_agent("站", "open.example"));
     let before = location(&mut app);
     let big = |app: &App| Ask::RemoteDownload {
         connection: "站".into(),
@@ -415,8 +433,8 @@ fn a_transfer_shows_progress_and_can_be_cancelled(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn state_describes_a_remote_tab(cx: &mut TestAppContext) {
     let (mut app, _servers) = open(cx, "remote-state", true);
-    let open_one = added(app.ask(add_agent("站", "open.example"))).site;
-    let slow = added(app.ask(add_agent("慢", "slow.example"))).site;
+    let open_one = allowed(&mut app, add_agent("站", "open.example")).site;
+    let slow = allowed(&mut app, add_agent("慢", "slow.example")).site;
     let state = |app: &mut App| match app.ask(Ask::State) {
         Answer::State(state) => state,
         other => panic!("{other:?}"),
@@ -526,6 +544,12 @@ fn changed(answer: Answer) -> Transferred {
 
 /// 確認視窗上寫的全部文字；沒有視窗是 `None`。
 fn card(app: &mut App) -> Option<String> {
+    app.surface();
+    on_screen(app)
+}
+
+/// 現在畫面上的確認視窗（不等）。
+fn on_screen(app: &mut App) -> Option<String> {
     app.main.read_with(&app.cx, |m, _| match &m.files.dialog {
         Some(Dialog::AiConfirm(c)) => Some(format!(
             "{}\n{}\n{}\n[{}]",
@@ -563,7 +587,7 @@ fn starts(servers: &DemoServers) -> usize {
 #[gpui_kit::test]
 fn changes_on_the_server_happen_only_after_the_window_says_yes(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "remote-confirm", true);
-    let site = added(app.ask(add_agent("站", "open.example"))).site;
+    let site = allowed(&mut app, add_agent("站", "open.example")).site;
     let id = site.id.clone();
     app.main
         .update_in(&mut app.cx, |m, window, cx| m.open_site(&id, window, cx));
@@ -619,6 +643,7 @@ fn changes_on_the_server_happen_only_after_the_window_says_yes(cx: &mut TestAppC
             if way == "dialog-cancel" {
                 click(&mut app, way);
             } else {
+                app.arm();
                 app.cx.simulate_keystrokes(way);
                 app.step();
             }
@@ -660,7 +685,7 @@ fn changes_on_the_server_happen_only_after_the_window_says_yes(cx: &mut TestAppC
 #[gpui_kit::test]
 fn what_changed_while_asking_is_not_touched(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "remote-changed", true);
-    let site = added(app.ask(add_agent("站", "open.example"))).site;
+    let site = allowed(&mut app, add_agent("站", "open.example")).site;
     let before = starts(&servers);
     let stale = |app: &mut App, ask: Ask, change: &dyn Fn()| {
         let (id, _) = asked(app, ask);
@@ -709,7 +734,7 @@ fn what_changed_while_asking_is_not_touched(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn moving_and_overwriting_are_confirmed_too(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "remote-replace", true);
-    let site = added(app.ask(add_agent("站", "open.example"))).site;
+    let site = allowed(&mut app, add_agent("站", "open.example")).site;
     let has = |at: &str| servers.has(&site.id, at);
 
     let (text, done) = confirmed(
@@ -786,17 +811,20 @@ fn no_permission_is_said_plainly(cx: &mut TestAppContext) {
     ));
     let mut app = App::open_with(cx, sandbox, Some(servers));
     app.allow();
-    added(app.ask(Ask::RemoteAdd {
-        name: "站".into(),
-        host: "127.0.0.1".into(),
-        user: "demo".into(),
-        port: Some(43222),
-        protocol: Some("sftp".into()),
-        key: Some(key.to_str().unwrap().into()),
-        agent: false,
-        start: Some("/home/demo/data".into()),
-        direct: false,
-    }));
+    allowed(
+        &mut app,
+        Ask::RemoteAdd {
+            name: "站".into(),
+            host: "127.0.0.1".into(),
+            user: "demo".into(),
+            port: Some(43222),
+            protocol: Some("sftp".into()),
+            key: Some(key.to_str().unwrap().into()),
+            agent: false,
+            start: Some("/home/demo/data".into()),
+            direct: false,
+        },
+    );
     let waiting = app.ask(list("站"));
     let id = job_of(&waiting).id;
     app.until("主機指紋", |m| {
@@ -858,6 +886,7 @@ fn typed(name: &str, host: &str, protocol: Option<&str>, agent: bool) -> Ask {
 }
 
 fn type_password(app: &mut App) {
+    app.arm();
     app.main.update_in(&mut app.cx, |m, window, cx| {
         let Some(Dialog::Ask(form)) = &m.files.dialog else {
             panic!("沒有詢問視窗");
@@ -872,7 +901,7 @@ fn type_password(app: &mut App) {
 #[gpui_kit::test]
 fn ftp_is_added_and_the_user_is_warned_when_it_first_connects(cx: &mut TestAppContext) {
     let (mut app, _servers) = open(cx, "remote-ftp", true);
-    let ftp = added(app.ask(typed("舊主機", "ftp.example", Some("ftp"), false)));
+    let ftp = allowed(&mut app, typed("舊主機", "ftp.example", Some("ftp"), false));
     assert!(!ftp.existed);
     assert_eq!((ftp.site.protocol, ftp.site.port), (Protocol::Ftp, 21));
     let waiting = app.ask(list("舊主機"));
@@ -887,20 +916,20 @@ fn ftp_is_added_and_the_user_is_warned_when_it_first_connects(cx: &mut TestAppCo
     assert!(accepted, "同意過就記下來");
 
     // 「自動」只跟「自動」或自動認出來的比；手動選的類型另外加。
-    let auto = added(app.ask(typed("自動", "ftp.example", None, false)));
+    let auto = allowed(&mut app, typed("自動", "ftp.example", None, false));
     assert!(!auto.existed);
     // 明確指定的類型照類型比；登入方式不同不算另一筆。
-    let again = added(app.ask(typed("x", "FTP.example", Some("ftp"), false)));
+    let again = allowed(&mut app, typed("x", "FTP.example", Some("ftp"), false));
     assert!(again.existed);
-    let sftp = added(app.ask(typed("金鑰", "open.example", Some("sftp"), true)));
-    let password = added(app.ask(typed("密碼", "open.example", Some("sftp"), false)));
+    let sftp = allowed(&mut app, typed("金鑰", "open.example", Some("sftp"), true));
+    let password = allowed(&mut app, typed("密碼", "open.example", Some("sftp"), false));
     assert!(password.existed);
     assert_eq!(password.site.id, sftp.site.id);
 
     // 自動認出來的那一筆：之後不給類型再加，回同一筆。
-    let found = added(app.ask(typed("認", "found.example", None, true)));
+    let found = allowed(&mut app, typed("認", "found.example", None, true));
     page(app.ask(list("認")));
-    let same = added(app.ask(typed("認二", "found.example", None, true)));
+    let same = allowed(&mut app, typed("認二", "found.example", None, true));
     assert!(same.existed);
     assert_eq!(same.site.id, found.site.id);
     assert_eq!(same.site.protocol, Protocol::Sftp);
@@ -910,7 +939,7 @@ fn ftp_is_added_and_the_user_is_warned_when_it_first_connects(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn a_connection_repointed_while_asking_is_not_touched(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "remote-repoint", true);
-    let site = added(app.ask(add_agent("站", "open.example"))).site;
+    let site = allowed(&mut app, add_agent("站", "open.example")).site;
     let before = starts(&servers);
     for field in ["host", "port", "user", "protocol"] {
         let (id, text) = asked(&mut app, delete(&["/home/demo/readme.txt"]));
@@ -944,7 +973,7 @@ fn a_connection_repointed_while_asking_is_not_touched(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_window_says_exactly_what_will_happen(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "remote-card", true);
-    let site = added(app.ask(add_agent("站", "open.example"))).site;
+    let site = allowed(&mut app, add_agent("站", "open.example")).site;
 
     // 深處的檔案改了、件數沒變：不做。
     let inner = "/home/demo/文件/合約.docx";
@@ -960,6 +989,7 @@ fn the_window_says_exactly_what_will_happen(cx: &mut TestAppContext) {
     let (id, _) = asked(&mut app, delete(&["/home/demo/readme.txt"]));
     // 按下去和取消在同一拍：引擎核對的結果回來之前工作已經取消。
     let main = app.main.clone();
+    app.arm();
     app.cx.update(|window, cx| {
         window.click("ai-confirm-ok", cx);
         main.read(cx).ai_remote_jobs()[0].cancel();
@@ -968,6 +998,7 @@ fn the_window_says_exactly_what_will_happen(cx: &mut TestAppContext) {
     assert_eq!(app.finished(id).status, JobStatus::Cancelled);
     let (id, _) = asked(&mut app, delete(&["/home/demo/readme.txt"]));
     let main = app.main.clone();
+    app.arm();
     app.cx.update(|window, cx| {
         window.click("ai-confirm-ok", cx);
         main.update(cx, |m, cx| m.set_ai_enabled(false, cx));
@@ -1057,7 +1088,7 @@ fn told_hosts(servers: &DemoServers) -> Vec<String> {
 #[gpui_kit::test]
 fn another_window_repointing_the_connection_stops_the_request(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "remote-windows", true);
-    added(app.ask(add_agent("站", "open.example")));
+    allowed(&mut app, add_agent("站", "open.example"));
     let before = starts(&servers);
     let repoint = |app: &App, host: &str| {
         other_window(app, |sites| sites[0].host = host.into());
@@ -1101,7 +1132,7 @@ fn another_window_repointing_the_connection_stops_the_request(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn another_window_detecting_the_type_does_not_stop_the_request(cx: &mut TestAppContext) {
     let (mut app, _servers) = open(cx, "remote-windows-auto", true);
-    added(app.ask(typed("站", "plain.example", None, false)));
+    allowed(&mut app, typed("站", "plain.example", None, false));
     // 這個視窗還是「自動」、正在問使用者。
     let waiting = app.ask(list("站"));
     let id = job_of(&waiting).id;
@@ -1123,7 +1154,7 @@ fn another_window_detecting_the_type_does_not_stop_the_request(cx: &mut TestAppC
 #[gpui_kit::test]
 fn editing_the_host_here_drops_a_confirmation_not_yet_shown(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "remote-edit-queued", true);
-    let site = added(app.ask(add_agent("站", "open.example"))).site;
+    let site = allowed(&mut app, add_agent("站", "open.example")).site;
     let before = starts(&servers);
     // 使用者正在改這筆連線：確認視窗排在後面。
     app.main.update_in(&mut app.cx, |m, window, cx| {
@@ -1153,7 +1184,7 @@ fn editing_the_host_here_drops_a_confirmation_not_yet_shown(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn a_new_file_changed_while_asking_is_not_uploaded(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "remote-newfile", true);
-    added(app.ask(add_agent("站", "open.example")));
+    allowed(&mut app, add_agent("站", "open.example"));
     app.sandbox.file("work/dir/a.txt", "old");
     let before = starts(&servers);
     let sources = [app.sandbox.text("work/b.txt"), app.sandbox.text("work/dir")];
@@ -1177,7 +1208,7 @@ fn a_new_file_changed_while_asking_is_not_uploaded(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn what_is_left_is_listed_and_details_stay_in_the_window(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "remote-left", true);
-    added(app.ask(add_agent("站", "open.example")));
+    allowed(&mut app, add_agent("站", "open.example"));
     servers.hold();
     let (id, _) = asked(&mut app, delete(&["/home/demo/文件"]));
     click(&mut app, "ai-confirm-ok");
@@ -1218,7 +1249,7 @@ fn what_is_left_is_listed_and_details_stay_in_the_window(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn closing_cancels_queued_confirmations_and_says_what_is_unsure(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "remote-closing", true);
-    added(app.ask(add_agent("站", "open.example")));
+    allowed(&mut app, add_agent("站", "open.example"));
     servers.hold();
     let (running, _) = asked(&mut app, delete(&["/home/demo/readme.txt"]));
     click(&mut app, "ai-confirm-ok");
@@ -1245,7 +1276,7 @@ fn closing_cancels_queued_confirmations_and_says_what_is_unsure(cx: &mut TestApp
 #[gpui_kit::test]
 fn a_type_found_again_stays_marked_as_found(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "remote-detected", true);
-    let site = added(app.ask(typed("認", "open.example", None, false))).site;
+    let site = allowed(&mut app, typed("認", "open.example", None, false)).site;
     // 認出 SSH，沒開 SFTP 再退到 FTPS。
     for (protocol, port) in [(Protocol::Sftp, 22), (Protocol::FtpsExplicit, 21)] {
         servers.emit(Event::SiteChanged {
@@ -1259,7 +1290,7 @@ fn a_type_found_again_stays_marked_as_found(cx: &mut TestAppContext) {
         });
         app.step();
     }
-    let again = added(app.ask(typed("認二", "open.example", None, false)));
+    let again = allowed(&mut app, typed("認二", "open.example", None, false));
     assert!(again.existed);
     assert_eq!(again.site.protocol, Protocol::FtpsExplicit);
     app.close();
@@ -1283,12 +1314,12 @@ fn a_direct_connection_is_added_as_asked_and_said_in_the_confirm_window(cx: &mut
             m.settings.sites.iter().map(|s| s.direct).collect()
         })
     };
-    added(app.ask(asking("直", "open.example", true)));
-    added(app.ask(asking("一般", "other.example", false)));
+    allowed(&mut app, asking("直", "open.example", true));
+    allowed(&mut app, asking("一般", "other.example", false));
     assert_eq!(saved(&mut app), [true, false]);
     // 已經有的照原樣回，這次的 `direct` 不改它。
-    assert!(added(app.ask(asking("又直", "open.example", false))).existed);
-    assert!(added(app.ask(asking("又一般", "other.example", true))).existed);
+    assert!(allowed(&mut app, asking("又直", "open.example", false)).existed);
+    assert!(allowed(&mut app, asking("又一般", "other.example", true)).existed);
     assert_eq!(saved(&mut app), [true, false]);
 
     for (name, said) in [("直", true), ("一般", false)] {
@@ -1315,7 +1346,7 @@ fn a_direct_connection_is_added_as_asked_and_said_in_the_confirm_window(cx: &mut
 #[gpui_kit::test]
 fn a_tab_follows_what_the_ai_renamed_or_moved_and_lists_it(cx: &mut TestAppContext) {
     let (mut app, _servers) = open(cx, "remote-follow", true);
-    let site = added(app.ask(add_agent("站", "open.example"))).site;
+    let site = allowed(&mut app, add_agent("站", "open.example")).site;
     let id = site.id.clone();
     app.main
         .update_in(&mut app.cx, |m, window, cx| m.open_site(&id, window, cx));
@@ -1368,7 +1399,7 @@ fn a_tab_follows_what_the_ai_renamed_or_moved_and_lists_it(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn waiting_and_running_ai_work_is_counted_and_described(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "remote-busy", true);
-    let site = added(app.ask(add_agent("站", "open.example"))).site;
+    let site = allowed(&mut app, add_agent("站", "open.example")).site;
     servers.add(&site.id, "/home/demo/a.txt", 1);
     let work = app.sandbox.path("work");
     let other = app.sandbox.path("outside");
@@ -1411,7 +1442,7 @@ fn waiting_and_running_ai_work_is_counted_and_described(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn ai_work_behind_a_mapped_drive_is_counted(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "remote-mapped", true);
-    added(app.ask(add_agent("站", "open.example")));
+    allowed(&mut app, add_agent("站", "open.example"));
     let share = app.sandbox.path("work");
     let other = app.sandbox.path("outside");
     let using = |app: &App| {
@@ -1460,7 +1491,7 @@ fn ai_work_behind_a_mapped_drive_is_counted(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_skipped_item_is_listed_once_when_cancelled(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "remote-skip-cancel", true);
-    let site = added(app.ask(add_agent("站", "open.example"))).site;
+    let site = allowed(&mut app, add_agent("站", "open.example")).site;
     // 目的地同名的是資料夾：取代不了，只能略過。先搬一個資料夾過去，原處再放同名檔。
     confirmed(&mut app, moved("/home/demo/照片", "/home/demo/備份", false));
     servers.add(&site.id, "/home/demo/照片", 1);
@@ -1508,7 +1539,7 @@ fn a_skipped_item_is_listed_once_when_cancelled(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_backup_that_stays_is_still_done_for_the_ai(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "remote-backup", true);
-    added(app.ask(add_agent("站", "open.example")));
+    allowed(&mut app, add_agent("站", "open.example"));
     // 取消整批時已經就位的那一項一樣算做好了。
     for (upload, cancelled) in [(false, false), (true, false), (true, true), (false, true)] {
         let ask = if upload {
@@ -1541,13 +1572,13 @@ fn a_backup_that_stays_is_still_done_for_the_ai(cx: &mut TestAppContext) {
             .unwrap();
         let (but, source, new) = if upload {
             (
-                fm_core::net::UPLOADED_BUT,
+                fm_core::net::uploaded_but(),
                 app.sandbox.text("work/a.txt"),
                 "/home/demo/備份/a.txt",
             )
         } else {
             (
-                fm_core::net::MOVED_BUT,
+                fm_core::net::moved_but(),
                 "/home/demo/readme.txt".to_owned(),
                 "/home/demo/備份/readme.txt",
             )
@@ -1831,7 +1862,7 @@ fn files_saved_by_1_4_1_keep_every_tool_working(cx: &mut TestAppContext) {
 fn each_switch_stops_its_own_tools_and_nothing_else(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "ai-switches", true);
     prepare_files(&app);
-    added(app.ask(add_agent("站", "open.example")));
+    allowed(&mut app, add_agent("站", "open.example"));
     for which in AiSwitch::ALL {
         set_switch(&mut app, which);
         let sent = servers.commands().len();
@@ -1867,7 +1898,7 @@ fn each_switch_stops_its_own_tools_and_nothing_else(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn switching_off_while_the_user_is_asked_does_nothing(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "ai-switch-waiting", true);
-    let site = added(app.ask(add_agent("站", "open.example"))).site;
+    let site = allowed(&mut app, add_agent("站", "open.example")).site;
     let before = starts(&servers);
     let (id, _) = asked(&mut app, delete(&["/home/demo/報告.pdf"]));
     set_switch(&mut app, AiSwitch::Upload);
@@ -1911,7 +1942,7 @@ fn list_at(folder: &str) -> Ask {
 #[gpui_kit::test]
 fn a_connection_limited_to_a_folder_keeps_ai_inside(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "ai-root", true);
-    let site = added(app.ask(add_agent("站", "open.example"))).site;
+    let site = allowed(&mut app, add_agent("站", "open.example")).site;
     let work = app.sandbox.text("work");
     let download = |path: &str| Ask::RemoteDownload {
         connection: "站".into(),
@@ -2003,7 +2034,7 @@ fn a_connection_limited_to_a_folder_keeps_ai_inside(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_connection_closed_to_ai_is_not_listed_or_used(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "ai-closed", true);
-    added(app.ask(add_agent("站", "open.example")));
+    allowed(&mut app, add_agent("站", "open.example"));
     let id = sites(&mut app)[0].id.clone();
     app.main
         .update_in(&mut app.cx, |m, window, cx| m.open_site(&id, window, cx));
@@ -2059,7 +2090,7 @@ fn other_window_switches(app: &App, change: impl FnOnce(&mut fm_core::remote::Ai
 #[gpui_kit::test]
 fn confirming_after_another_window_closed_it_does_nothing(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "ai-stale-confirm", true);
-    let site = added(app.ask(add_agent("站", "open.example"))).site;
+    let site = allowed(&mut app, add_agent("站", "open.example")).site;
     let before = starts(&servers);
     type Change = fn(&App);
     let changes: [(Change, &str, bool); 2] = [
@@ -2076,6 +2107,7 @@ fn confirming_after_another_window_closed_it_does_nothing(cx: &mut TestAppContex
     ];
     for (change, why, switch) in changes {
         let (id, _) = asked(&mut app, delete(&["/home/demo/報告.pdf"]));
+        app.arm();
         change(&app);
         // 這個視窗還沒自己重讀就按了確認。
         click(&mut app, "ai-confirm-ok");
@@ -2100,7 +2132,7 @@ fn confirming_after_another_window_closed_it_does_nothing(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn switching_off_stops_work_already_running(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "ai-stop-running", true);
-    added(app.ask(add_agent("站", "open.example")));
+    allowed(&mut app, add_agent("站", "open.example"));
     servers.hold();
     let (id, _) = asked(&mut app, delete(&["/home/demo/readme.txt"]));
     click(&mut app, "ai-confirm-ok");
@@ -2121,7 +2153,7 @@ fn switching_off_stops_work_already_running(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_broken_folder_limit_refuses_everything(cx: &mut TestAppContext) {
     let (mut app, servers) = open(cx, "ai-broken-root", true);
-    added(app.ask(add_agent("站", "open.example")));
+    allowed(&mut app, add_agent("站", "open.example"));
     restrict(&app, true, "home/demo");
     for ask in [
         list("站"),
@@ -2140,7 +2172,7 @@ fn a_broken_folder_limit_refuses_everything(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_limit_set_while_waiting_for_the_password_applies(cx: &mut TestAppContext) {
     let (mut app, _servers) = open(cx, "ai-limit-password", true);
-    added(app.ask(add("密碼", "pass.example")));
+    allowed(&mut app, add("密碼", "pass.example"));
     let waiting = app.ask(list("密碼"));
     let id = job_of(&waiting).id;
     restrict(&app, true, "/home/demo/文件");
@@ -2180,7 +2212,7 @@ fn an_add_still_queued_when_upload_is_switched_off_saves_nothing(cx: &mut TestAp
 #[gpui_kit::test]
 fn with_download_off_state_gives_no_remote_location(cx: &mut TestAppContext) {
     let (mut app, _servers) = open(cx, "ai-state-download", true);
-    added(app.ask(add_agent("站", "open.example")));
+    allowed(&mut app, add_agent("站", "open.example"));
     let id = sites(&mut app)[0].id.clone();
     app.main
         .update_in(&mut app.cx, |m, window, cx| m.open_site(&id, window, cx));
@@ -2201,7 +2233,7 @@ fn with_download_off_state_gives_no_remote_location(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn state_says_nothing_about_a_deleted_connection(cx: &mut TestAppContext) {
     let (mut app, _servers) = open(cx, "ai-state-deleted", true);
-    added(app.ask(add_agent("站", "open.example")));
+    allowed(&mut app, add_agent("站", "open.example"));
     let id = sites(&mut app)[0].id.clone();
     app.main
         .update_in(&mut app.cx, |m, window, cx| m.open_site(&id, window, cx));
@@ -2218,5 +2250,237 @@ fn state_says_nothing_about_a_deleted_connection(cx: &mut TestAppContext) {
     let pane = &state.tabs[state.active_tab].panes[0];
     assert_eq!(pane.remote, None);
     assert!(pane.selected.is_empty());
+    app.close();
+}
+
+/// 送到伺服器的要求（會連線的）有幾個。
+fn connects(servers: &DemoServers) -> usize {
+    let reaches = |c: &Net| {
+        matches!(
+            c,
+            Net::List { .. } | Net::Prepare { .. } | Net::Start { .. }
+        )
+    };
+    servers.commands().iter().filter(|c| reaches(c)).count()
+}
+
+/// 開著與排隊的確認視窗有幾個。
+fn confirms(app: &mut App) -> usize {
+    app.main.read_with(&app.cx, |m, _| m.ai_confirms())
+}
+
+fn stored_ai_added(app: &App) -> Vec<bool> {
+    let store = Store::new(app.sandbox.root.join(".config"));
+    let sites = store.read_sites().unwrap().unwrap();
+    sites.iter().map(|s| s.ai_added).collect()
+}
+
+fn upload(app: &App, connection: &str) -> Ask {
+    Ask::RemoteUpload {
+        connection: connection.into(),
+        sources: vec![app.sandbox.text("work/a.txt")],
+        into: "/home/demo/備份".into(),
+        replace: false,
+    }
+}
+
+fn waiting_job(app: &mut App, ask: Ask) -> u64 {
+    let answer = app.ask(ask);
+    let job = job_of(&answer);
+    assert_eq!(job.status, JobStatus::WaitingUser, "{job:?}");
+    job.id
+}
+
+#[gpui_kit::test]
+fn a_connection_added_by_ai_is_asked_about_once_before_connecting(cx: &mut TestAppContext) {
+    let (mut app, servers) = open(cx, "ai-first-use", true);
+    assert!(
+        added(app.ask(add_agent("站", "open.example")))
+            .site
+            .first_use_asks
+    );
+    assert!(sites(&mut app)[0].first_use_asks);
+
+    // 取消：沒有連線、旗標留著，下次照樣問。
+    let id = waiting_job(&mut app, list("站"));
+    let text = card(&mut app).expect("沒有確認視窗");
+    assert!(text.starts_with("AI 新增的連線，第一次使用\n"), "{text}");
+    assert!(
+        text.contains("連線：站（SFTP　demo@open.example:22）"),
+        "{text}"
+    );
+    assert!(text.ends_with("[允許]"), "{text}");
+    click(&mut app, "dialog-cancel");
+    assert_eq!(app.finished(id).status, JobStatus::Cancelled);
+    assert_eq!(connects(&servers), 0);
+    assert_eq!(stored_ai_added(&app), [true]);
+
+    // 上傳也先問；允許後接著做，之後不再問。
+    let ask = upload(&app, "站");
+    let id = waiting_job(&mut app, ask);
+    assert_eq!(connects(&servers), 0);
+    click(&mut app, "ai-confirm-ok");
+    let done = app.finished(id);
+    assert_eq!(done.status, JobStatus::Done, "{done:?}");
+    assert!(connects(&servers) > 0);
+    assert_eq!(stored_ai_added(&app), [false]);
+    page(app.ask(list("站")));
+    assert_eq!(confirms(&mut app), 0);
+    assert!(!sites(&mut app)[0].first_use_asks);
+    app.close();
+}
+
+#[gpui_kit::test]
+fn requests_waiting_for_the_same_new_connection_share_one_window(cx: &mut TestAppContext) {
+    let (mut app, servers) = open(cx, "ai-first-use-two", true);
+    added(app.ask(add_agent("站", "open.example")));
+    let first = waiting_job(&mut app, list("站"));
+    let ask = upload(&app, "站");
+    let second = waiting_job(&mut app, ask);
+    assert_eq!(confirms(&mut app), 1);
+    click(&mut app, "dialog-cancel");
+    assert_eq!(app.finished(first).status, JobStatus::Cancelled);
+    assert_eq!(app.finished(second).status, JobStatus::Cancelled);
+    assert_eq!((confirms(&mut app), connects(&servers)), (0, 0));
+
+    // 開著視窗的那一件被 AI 取消：另一件自己問。
+    let first = waiting_job(&mut app, list("站"));
+    let ask = upload(&app, "站");
+    let second = waiting_job(&mut app, ask);
+    assert_eq!(app.job(first, true).status, JobStatus::Cancelled);
+    app.until(
+        "換另一件問",
+        |m| matches!(&m.files.dialog, Some(Dialog::AiConfirm(c)) if c.job == second),
+    );
+    let third = waiting_job(&mut app, list("站"));
+    assert_eq!((confirms(&mut app), connects(&servers)), (1, 0));
+    click(&mut app, "ai-confirm-ok");
+    for id in [second, third] {
+        let done = app.finished(id);
+        assert_eq!(done.status, JobStatus::Done, "{done:?}");
+    }
+    assert_eq!(confirms(&mut app), 0);
+    app.close();
+}
+
+#[gpui_kit::test]
+fn a_connection_the_user_opened_is_not_asked_about(cx: &mut TestAppContext) {
+    let (mut app, _servers) = open(cx, "ai-first-use-opened", true);
+    let site = added(app.ask(add_agent("站", "open.example"))).site;
+    let id = site.id.clone();
+    app.main
+        .update_in(&mut app.cx, |m, window, cx| m.open_site(&id, window, cx));
+    app.until("清單", |m| m.ws.pane().listing.len() > 5);
+    assert_eq!(stored_ai_added(&app), [false]);
+    page(app.ask(list("站")));
+    assert_eq!(confirms(&mut app), 0);
+    app.close();
+}
+
+/// 不用密碼、憑證受信任的匿名 FTPS 本來整路不問：AI 加的照樣先問。
+#[gpui_kit::test]
+fn an_anonymous_ftps_connection_added_by_ai_is_asked_about(cx: &mut TestAppContext) {
+    let (mut app, servers) = open(cx, "ai-first-use-anonymous", true);
+    let mut ask = add("公開", "open.example");
+    if let Ask::RemoteAdd { user, protocol, .. } = &mut ask {
+        *user = "anonymous".into();
+        *protocol = Some("ftps_explicit".into());
+    }
+    added(app.ask(ask));
+    let ask = upload(&app, "公開");
+    waiting_job(&mut app, ask);
+    let text = card(&mut app).expect("沒有確認視窗");
+    assert!(text.contains("FTPS　anonymous@open.example:21"), "{text}");
+    assert_eq!(connects(&servers), 0);
+    click(&mut app, "dialog-cancel");
+    app.close();
+}
+
+/// 不等時間、直接按下去。
+fn click_now(app: &mut App, id: &'static str) {
+    app.cx.update(|window, cx| window.click(id, cx));
+    app.cx.run_until_parked();
+}
+
+fn unarmed(app: &mut App) -> bool {
+    app.main.read_with(&app.cx, |m, cx| m.ai_unarmed(cx))
+}
+
+#[gpui_kit::test]
+fn an_ai_window_ignores_clicks_and_keys_when_it_has_just_appeared(cx: &mut TestAppContext) {
+    let (mut app, servers) = open(cx, "ai-arm", true);
+    allowed(&mut app, add_agent("站", "open.example"));
+    let (id, _) = asked(&mut app, delete(&["/home/demo/readme.txt"]));
+    let before = starts(&servers);
+    app.arm();
+    // 切到別的視窗再回來：重新起算。
+    app.cx.deactivate_window();
+    app.cx.run_until_parked();
+    app.cx.executor().advance_clock(Duration::from_secs(5));
+    assert!(unarmed(&mut app), "不在前景不計時");
+    app.cx.update(|window, _| window.activate_window());
+    app.cx.run_until_parked();
+    app.cx.executor().advance_clock(Duration::from_millis(700));
+    assert!(unarmed(&mut app));
+    click_now(&mut app, "ai-confirm-ok");
+    click_now(&mut app, "dialog-cancel");
+    for key in ["enter", "escape", "tab", "space"] {
+        app.cx.simulate_keystrokes(key);
+    }
+    assert!(card(&mut app).is_some());
+    assert_eq!(starts(&servers), before);
+
+    app.cx.executor().advance_clock(Duration::from_millis(100));
+    assert!(!unarmed(&mut app));
+    click_now(&mut app, "ai-confirm-ok");
+    assert_eq!(app.finished(id).status, JobStatus::Done);
+    app.close();
+}
+
+#[gpui_kit::test]
+fn a_double_click_does_not_approve_the_next_ai_window(cx: &mut TestAppContext) {
+    let (mut app, servers) = open(cx, "ai-arm-twice", true);
+    let site = allowed(&mut app, add_agent("站", "open.example")).site;
+    let (first, _) = asked(&mut app, delete(&["/home/demo/readme.txt"]));
+    let second = job_of(&app.ask(delete(&["/home/demo/報告.pdf"]))).id;
+    app.until("兩個都在等", |m| m.ai_confirms() == 2);
+    app.arm();
+    click_now(&mut app, "ai-confirm-ok");
+    // 第二下：下一個視窗還沒跳出來。
+    assert_eq!(on_screen(&mut app), None);
+    app.cx.executor().advance_clock(Duration::from_millis(900));
+    app.cx.run_until_parked();
+    assert_eq!(on_screen(&mut app), None);
+    app.cx.executor().advance_clock(Duration::from_millis(100));
+    app.cx.run_until_parked();
+    assert!(on_screen(&mut app).is_some(), "一秒後要跳下一個");
+    click_now(&mut app, "ai-confirm-ok");
+    assert!(on_screen(&mut app).is_some());
+    assert_eq!(app.finished(first).status, JobStatus::Done);
+    assert!(servers.has(&site.id, "/home/demo/報告.pdf"));
+    click(&mut app, "dialog-cancel");
+    assert_eq!(app.finished(second).status, JobStatus::Cancelled);
+    app.close();
+}
+
+#[gpui_kit::test]
+fn the_users_own_windows_are_not_delayed(cx: &mut TestAppContext) {
+    let (mut app, _servers) = open(cx, "ai-arm-user", true);
+    allowed(&mut app, add_agent("站", "open.example"));
+    asked(&mut app, delete(&["/home/demo/readme.txt"]));
+    click(&mut app, "dialog-cancel");
+    // 剛關掉 AI 的視窗，使用者自己開的照樣馬上出現、馬上能按。
+    app.main
+        .update_in(&mut app.cx, |m, w, cx| m.show_ai_settings(w, cx));
+    app.cx.run_until_parked();
+    let open = |app: &mut App| {
+        app.main
+            .read_with(&app.cx, |m, _| matches!(m.files.dialog, Some(Dialog::Ai)))
+    };
+    assert!(open(&mut app));
+    assert!(!unarmed(&mut app));
+    app.cx.simulate_keystrokes("escape");
+    app.cx.run_until_parked();
+    assert!(!open(&mut app));
     app.close();
 }

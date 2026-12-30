@@ -372,35 +372,40 @@ pub(crate) fn perform(
 /// 複製引擎的錯誤碼 → 給使用者看的說明。
 pub(crate) fn explain(result: Option<HRESULT>) -> FmError {
     let Some(code) = result else {
-        return error::new(ErrorKind::Other, "Windows 沒有完成這個動作，也沒有說原因。");
+        return error::new(ErrorKind::Other, fm_core::t!(win::shell::no_reason));
     };
     let (kind, text) = match code {
         COPYENGINE_E_ACCESS_DENIED_SRC | COPYENGINE_E_ACCESS_DENIED_DEST => {
-            (ErrorKind::AccessDenied, "沒有權限")
+            (ErrorKind::AccessDenied, fm_core::t!(win::shell::denied))
         }
-        COPYENGINE_E_ACCESSDENIED_READONLY => (ErrorKind::AccessDenied, "唯讀，沒有權限"),
+        COPYENGINE_E_ACCESSDENIED_READONLY => {
+            (ErrorKind::AccessDenied, fm_core::t!(win::shell::read_only))
+        }
         COPYENGINE_E_REQUIRES_ELEVATION => (
             ErrorKind::AccessDenied,
-            "需要系統管理員權限，這個程式不提升權限",
+            fm_core::t!(win::shell::needs_admin),
         ),
         COPYENGINE_E_SHARING_VIOLATION_SRC | COPYENGINE_E_SHARING_VIOLATION_DEST => {
-            (ErrorKind::InUse, "別的程式正在使用")
+            (ErrorKind::InUse, fm_core::t!(win::shell::in_use))
         }
         COPYENGINE_E_DISK_FULL | COPYENGINE_E_DISK_FULL_CLEAN => {
-            (ErrorKind::NoSpace, "磁碟空間不夠")
+            (ErrorKind::NoSpace, fm_core::t!(win::shell::no_space))
         }
         COPYENGINE_E_PATH_NOT_FOUND_SRC | COPYENGINE_E_PATH_NOT_FOUND_DEST => {
-            (ErrorKind::NotFound, "找不到路徑")
+            (ErrorKind::NotFound, fm_core::t!(win::error::path_not_found))
         }
         COPYENGINE_E_RECYCLE_SIZE_TOO_BIG
         | COPYENGINE_E_RECYCLE_PATH_TOO_LONG
         | COPYENGINE_E_RECYCLE_FORCE_NUKE
-        | COPYENGINE_E_RECYCLE_BIN_NOT_FOUND => (ErrorKind::NotRecyclable, "進不了資源回收筒"),
+        | COPYENGINE_E_RECYCLE_BIN_NOT_FOUND => (
+            ErrorKind::NotRecyclable,
+            fm_core::t!(win::shell::not_recyclable),
+        ),
         _ => return error::from_windows(&windows::core::Error::from_hresult(code)),
     };
     FmError {
         kind,
-        message: format!("{text}（0x{:08X}）", code.0),
+        message: fm_core::t!(win::shell::with_code(&text, code.0)),
         code: Some(code.0 as u32),
     }
 }

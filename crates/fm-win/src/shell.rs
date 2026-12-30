@@ -61,7 +61,7 @@ impl WindowsShell {
         job: impl FnOnce(&Path) -> Result<(), FmError> + Send + 'static,
     ) -> Reply<()> {
         let Some(pending) = self.sending.start(target) else {
-            return already_running("這個傳送目標還在處理");
+            return already_running(fm_core::t!(win::shell::target_busy));
         };
         with_ole(move || job(pending.path()))
     }
@@ -115,11 +115,10 @@ fn unsupported(text: &str) -> FmError {
 
 /// 給 Shell 的一般寫法。名稱結尾有空白或點的，Shell 會指到別的檔案，一律不做。
 pub(crate) fn plain(file: &Path) -> Result<PathBuf, FmError> {
-    let absolute = path::absolute(file).ok_or_else(|| unsupported("不支援這種路徑。"))?;
+    let absolute =
+        path::absolute(file).ok_or_else(|| unsupported(fm_core::t!(win::unsupported_path)))?;
     if absolute.shell_would_rename() {
-        return Err(unsupported(
-            "名稱結尾有空白或點，一般程式會指到別的檔案，所以不做。",
-        ));
+        return Err(unsupported(fm_core::t!(win::shell::trailing_space)));
     }
     // 先確認存在，不存在就不要讓 Shell 去猜別的名稱。
     std::fs::symlink_metadata(absolute.verbatim()).map_err(|e| error::from_io(&e))?;
@@ -469,7 +468,7 @@ fn run_as_admin(file: &Path) -> Result<(), FmError> {
 
 fn properties(items: &[PathBuf]) -> Result<(), FmError> {
     match items {
-        [] => Err(unsupported("沒有項目。")),
+        [] => Err(unsupported(fm_core::t!(win::shell::no_items))),
         [one] => {
             let name = wide(plain(one)?);
             // SAFETY: name 以 0 結尾且活到呼叫結束。
@@ -479,7 +478,10 @@ fn properties(items: &[PathBuf]) -> Result<(), FmError> {
             if shown.as_bool() {
                 Ok(())
             } else {
-                Err(error::new(ErrorKind::Other, "Windows 沒有打開內容視窗。"))
+                Err(error::new(
+                    ErrorKind::Other,
+                    fm_core::t!(win::shell::no_properties),
+                ))
             }
         }
         _ => {
@@ -607,7 +609,7 @@ impl Shell for WindowsShell {
 
     fn holders(&self, file: &Path) -> Reply<Vec<Holder>> {
         let Some(pending) = self.checking_holders.start(file.to_path_buf()) else {
-            return already_running("這個檔案還在查詢，請稍後重試。");
+            return already_running(fm_core::t!(win::shell::still_checking));
         };
         holders::start(pending)
     }

@@ -54,9 +54,9 @@ enum Heard {
 impl Heard {
     fn describe(&self) -> String {
         match self {
-            Self::Ssh => "是 SSH".into(),
-            Self::Ftp(_) => "是 FTP".into(),
-            Self::Silent => "連得上但沒有回應".into(),
+            Self::Ssh => fm_core::t!(net::heard_ssh).into(),
+            Self::Ftp(_) => fm_core::t!(net::heard_ftp).into(),
+            Self::Silent => fm_core::t!(net::heard_silent).into(),
             Self::Other(why) => why.clone(),
         }
     }
@@ -105,13 +105,13 @@ async fn rest_of_reply(from: &mut Lines, first: &[u8], left: &mut u64) -> Option
 /// 連上一個埠，聽對方第一句。
 async fn hear(host: &str, port: u16) -> Heard {
     let Some(stream) = open(host, port).await else {
-        return Heard::Other("連不上".into());
+        return Heard::Other(fm_core::t!(net::heard_unreachable).into());
     };
     let mut from = BufReader::new(stream);
     match timeout(REPLY, from.fill_buf()).await {
         Err(_) => return Heard::Silent,
         Ok(Ok(bytes)) if !bytes.is_empty() => {}
-        Ok(_) => return Heard::Other("連上就斷了".into()),
+        Ok(_) => return Heard::Other(fm_core::t!(net::heard_dropped).into()),
     }
     let mut left = LONGEST;
     let reading = async {
@@ -124,8 +124,8 @@ async fn hear(host: &str, port: u16) -> Heard {
     match timeout(REPLY, reading).await {
         Ok(Some(None)) => Heard::Ssh,
         Ok(Some(Some(220))) => Heard::Ftp(from),
-        Ok(Some(Some(other))) => Heard::Other(format!("回了代碼 {other}")),
-        _ => Heard::Other("回的內容看不懂".into()),
+        Ok(Some(Some(other))) => Heard::Other(fm_core::t!(net::heard_code(&other))),
+        _ => Heard::Other(fm_core::t!(net::heard_garbled).into()),
     }
 }
 
@@ -135,21 +135,21 @@ async fn auth_tls(mut from: Lines) -> std::result::Result<bool, String> {
         from.get_mut()
             .write_all(b"AUTH TLS\r\n")
             .await
-            .map_err(|_| "斷線了".to_owned())?;
+            .map_err(|_| fm_core::t!(net::line_dropped).to_owned())?;
         let mut left = LONGEST;
         let first = line(&mut from, &mut left)
             .await
-            .ok_or("斷線了或回的內容看不懂")?;
+            .ok_or(fm_core::t!(net::dropped_or_garbled))?;
         match rest_of_reply(&mut from, &first, &mut left).await {
             Some(234) => Ok(true),
             Some(500..=599) => Ok(false),
-            Some(other) => Err(format!("回了代碼 {other}")),
-            None => Err("回的內容看不懂".to_owned()),
+            Some(other) => Err(fm_core::t!(net::heard_code(&other))),
+            None => Err(fm_core::t!(net::heard_garbled).to_owned()),
         }
     };
     timeout(REPLY, asking)
         .await
-        .unwrap_or_else(|_| Err("太久沒有回應".into()))
+        .unwrap_or_else(|_| Err(fm_core::t!(net::no_answer).into()))
 }
 
 async fn speaks_tls(host: &str, port: u16) -> bool {
@@ -165,32 +165,25 @@ async fn speaks_tls(host: &str, port: u16) -> bool {
 fn not_sftp(port: u16) -> Fail {
     Fail::new(
         FailKind::Unsupported,
-        format!(
-            "金鑰與 SSH 代理程式只能用在 SFTP，但這台的埠 {port} 開的是 FTP。請改用密碼登入，或在主機上打開 SFTP。"
-        ),
+        fm_core::t!(net::ssh_only_login(&port)),
     )
 }
 
 fn unsure(why: &str) -> Fail {
     Fail::new(
         FailKind::Encryption,
-        format!(
-            "要求加密（AUTH TLS）的時候伺服器{why}，不能確定它有沒有加密，所以停下來。不會改用沒有加密的方式。"
-        ),
+        fm_core::t!(net::auth_tls_failed(&why)),
     )
 }
 
 fn nothing(tried: &[(u16, String)]) -> Fail {
     let tried: Vec<String> = tried
         .iter()
-        .map(|(port, why)| format!("埠 {port} {why}"))
+        .map(|(port, why)| fm_core::t!(net::port_heard(&port, &why)))
         .collect();
     Fail::new(
         FailKind::Unreachable,
-        format!(
-            "自動判斷找不到能用的服務。試過：{}。可以到連線設定自己選類型與埠。",
-            tried.join("、")
-        ),
+        fm_core::t!(net::detect_failed(tried.join(fm_core::t!(net::tried_gap)))),
     )
 }
 
@@ -256,7 +249,7 @@ pub(crate) async fn detect(
         }
         return Ok((Protocol::FtpsImplicit, ports.implicit));
     }
-    tried.push((ports.implicit, "沒有回應加密連線".into()));
+    tried.push((ports.implicit, fm_core::t!(net::no_encrypted_answer).into()));
     match broken {
         Some(why) => Err(unsure(&why)),
         None if plain => Ok((Protocol::Ftp, ports.explicit)),

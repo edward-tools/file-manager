@@ -245,7 +245,11 @@ pub(crate) fn launch(
     startup.StartupInfo.hStdOutput = handles[1];
     startup.lpAttributeList = list.pointer();
     let application: Vec<u16> = program.as_os_str().encode_wide().chain([0]).collect();
-    let mut line = command_line(program, arguments);
+    // 子行程用跟這裡一樣的語言。
+    let language = fm_core::i18n::screen().code();
+    let mut all = arguments.to_vec();
+    all.extend([OsStr::new("--lang"), OsStr::new(language)]);
+    let mut line = command_line(program, &all);
     let mut info = PROCESS_INFORMATION::default();
     // SAFETY: 所有字串以 0 結尾並在呼叫期間有效；startup 帶著有效的屬性清單。
     unsafe {

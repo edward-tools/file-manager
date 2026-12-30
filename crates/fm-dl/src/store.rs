@@ -61,6 +61,7 @@ pub struct Record {
 }
 
 impl Record {
+    /// 給畫面的一項：說明照目前語言。
     pub fn item(&self, bytes_per_second: u64, connections: u8) -> Item {
         Item {
             id: self.id.clone(),
@@ -79,6 +80,7 @@ impl Record {
             // 網址驗不過的紀錄不留網址。
             retryable: !self.url.is_empty(),
         }
+        .render()
     }
 }
 
@@ -88,16 +90,24 @@ pub fn load(state_dir: &Path) -> (Vec<Record>, Option<String>) {
     let text = match fs::read(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return (Vec::new(), None),
-        Err(e) => return (Vec::new(), Some(format!("讀不到下載紀錄：{e}"))),
+        Err(e) => return (Vec::new(), Some(fm_core::t!(dl::cant_read_records(e)))),
     };
-    match serde_json::from_slice::<Vec<Record>>(&text) {
+    let parsed = serde_json::from_slice::<Vec<serde_json::Value>>(&text).and_then(|all| {
+        all.into_iter()
+            .map(|mut value| {
+                fm_core::download::coded(&mut value);
+                serde_json::from_value::<Record>(value)
+            })
+            .collect::<Result<Vec<_>, _>>()
+    });
+    match parsed {
         Ok(mut records) => {
             records.iter_mut().for_each(settle);
             (records, None)
         }
         Err(_) => {
             let kept = keep_aside(state_dir, &text);
-            let message = format!("下載紀錄壞了，舊的另存為 {kept}。");
+            let message = fm_core::t!(dl::records_broken(kept));
             (Vec::new(), Some(message))
         }
     }
@@ -129,15 +139,60 @@ fn keep_aside(state_dir: &Path, text: &[u8]) -> String {
             return name;
         }
     }
-    "（沒有存成）".into()
+    fm_core::t!(dl::not_kept).into()
 }
 
 /// 先寫暫存檔再改名，中途中斷不會留下半份紀錄。
 pub fn save(state_dir: &Path, records: &[Record]) -> io::Result<()> {
+    let mut stored = Vec::with_capacity(records.len());
+    for record in records {
+        let mut value = serde_json::to_value(record)?;
+        fm_core::download::readable(&mut value);
+        stored.push(value);
+    }
     let temp = state_dir.join("downloads.json.tmp");
     let mut file = fs::File::create(&temp)?;
-    io::Write::write_all(&mut file, &serde_json::to_vec(records)?)?;
+    io::Write::write_all(&mut file, &serde_json::to_vec(&stored)?)?;
     file.sync_all()?;
     drop(file);
     fs::rename(temp, state_dir.join("downloads.json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fm_core::download::Note;
+    use fm_core::i18n::{Lang, pin};
+
+    /// 舊版看得到的是寫下時的字；新版照代號用目前語言。
+    #[test]
+    fn saved_records_keep_readable_text_beside_the_codes() {
+        let dir = std::env::temp_dir().join(format!("fm-dl-store-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let record: Record = serde_json::from_value(serde_json::json!({
+            "id": "a", "url": "http://127.0.0.1/f", "folder": "C:\\x", "connections": "auto",
+            "sha256": null, "files": null, "name": "f", "host": "127.0.0.1", "file": null,
+            "state": {"failed": {"message": Note::BadSha.code()}}, "done": 0, "total": null,
+            "single": false, "plain": true, "note": Note::DiskFull.code(),
+        }))
+        .unwrap();
+        save(&dir, std::slice::from_ref(&record)).unwrap();
+        let text = fs::read(dir.join("downloads.json")).unwrap();
+        let stored: serde_json::Value = serde_json::from_slice(&text).unwrap();
+        let words = fm_core::download::render(&Note::DiskFull.code());
+        assert_eq!(stored[0]["note"], words.as_str());
+        let words = fm_core::download::render(&Note::BadSha.code());
+        assert_eq!(stored[0]["state"]["failed"]["message"], words.as_str());
+
+        let (loaded, trouble) = load(&dir);
+        assert_eq!(trouble, None);
+        assert_eq!(loaded[0].note, record.note);
+        assert_eq!(loaded[0].state, record.state);
+        let _en = pin(Lang::En);
+        assert_eq!(
+            loaded[0].item(0, 0).note.unwrap(),
+            fm_core::download::render(&Note::DiskFull.code())
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

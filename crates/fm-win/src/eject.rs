@@ -34,8 +34,6 @@ use windows::core::PCWSTR;
 use crate::path::wide;
 use crate::reply;
 
-pub(crate) const IN_USE: &str = "還有程式在用這個裝置，關掉開著上面檔案的程式後再試一次。";
-
 /// 一個磁碟代號背後是什麼。
 #[derive(Clone, Copy, Debug)]
 struct Volume {
@@ -115,7 +113,10 @@ fn error(kind: ErrorKind, message: &str) -> FmError {
 }
 
 fn not_ejectable() -> FmError {
-    error(ErrorKind::Unsupported, "這不是可以退出的裝置。")
+    error(
+        ErrorKind::Unsupported,
+        fm_core::t!(win::device::not_ejectable),
+    )
 }
 
 fn letter(root: &Path) -> Option<char> {
@@ -194,8 +195,8 @@ fn eject(letter: char) -> Result<(), FmError> {
     match way {
         Way::Device => match disk {
             Some(disk) if remove(disk.parent) => Ok(()),
-            Some(_) => Err(error(ErrorKind::InUse, IN_USE)),
-            None => Err(error(ErrorKind::Other, "找不到這個裝置，沒有退出。")),
+            Some(_) => Err(error(ErrorKind::InUse, fm_core::t!(win::device::in_use))),
+            None => Err(error(ErrorKind::Other, fm_core::t!(win::device::not_found))),
         },
         Way::Card => {
             let letters: Vec<char> = group.iter().map(|v| v.letter).collect();

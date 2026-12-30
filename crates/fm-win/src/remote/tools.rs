@@ -5,6 +5,7 @@
 
 #![allow(clippy::result_large_err)] // 錯誤就是要回給 AI 的那一則
 
+use fm_core::t;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek};
@@ -21,7 +22,7 @@ use fm_core::remote::{
 };
 use fm_core::shell::HashEvent;
 
-use super::answer::{NO_APP, Request, not_allowed, refuse};
+use super::answer::{Request, no_app, not_allowed, refuse, writable};
 use super::guard::{self, Allowed};
 use super::server::Shared;
 
@@ -36,8 +37,6 @@ const DIFF_TIME: Duration = Duration::from_secs(5);
 pub(super) const POLL: Duration = Duration::from_millis(10);
 /// 叫工作停下來之後，回覆前最多等它這麼久。
 const CANCEL_WAIT: Duration = Duration::from_secs(5);
-
-const TOO_MANY_JOBS: &str = "還沒做完的工作太多，請等一下。";
 
 /// 最後一次看過的清單：翻頁不用重讀，有密碼的也不用再問一次。只留一份。
 pub(super) struct Listed {
@@ -88,7 +87,7 @@ impl Request<'_> {
     pub(super) fn file(&self, allowed: &Allowed, text: &str) -> Result<PathBuf, Answer> {
         let real = allowed.check(text).ok_or_else(not_allowed)?;
         if real.folder {
-            return Err(refuse(Refusal::BadRequest, "這是資料夾，需要的是檔案。"));
+            return Err(refuse(Refusal::BadRequest, t!(win_ai::need_file)));
         }
         Ok(real.path)
     }
@@ -107,7 +106,7 @@ impl Request<'_> {
             .shared
             .jobs
             .create(tool, title, paths)
-            .ok_or_else(|| refuse(Refusal::Busy, TOO_MANY_JOBS))?;
+            .ok_or_else(|| refuse(Refusal::Busy, t!(win_ai::too_many_jobs)))?;
         // 設定先換版、再掃工作清單：掃的時候還沒在清單裡的，這裡看得到換版。
         if !self.shared.current(self.generation) {
             job.cancel();
@@ -149,8 +148,8 @@ impl Request<'_> {
             .try_send(AppCall::Watch(job.clone()))
             .is_err()
         {
-            job.finish(failed(NO_APP));
-            return failed(NO_APP);
+            job.finish(failed(no_app()));
+            return failed(no_app());
         }
         let ticket = AiTicket(job.clone());
         let spawned = thread::Builder::new()
@@ -160,7 +159,7 @@ impl Request<'_> {
                 _ => ticket.finish_cancelled(None),
             });
         if spawned.is_err() {
-            job.finish(failed("開不了執行緒。"));
+            job.finish(failed(t!(win_ai::no_thread)));
         }
         self.outcome(&job)
     }
@@ -170,9 +169,9 @@ impl Request<'_> {
         let call = AppCall::Run(AiTicket(job.clone()), work);
         if let Err(back) = self.shared.calls.try_send(call) {
             if let AppCall::Run(ticket, _) = back.into_inner() {
-                ticket.finish(failed(NO_APP));
+                ticket.finish(failed(no_app()));
             }
-            return failed(NO_APP);
+            return failed(no_app());
         }
         self.outcome(&job)
     }
@@ -199,7 +198,7 @@ impl Request<'_> {
         if let Some(listing) = cached {
             return page(&path, &listing, offset);
         }
-        let title = format!("看「{}」的內容", name(&path));
+        let title = t!(win_ai::title_archive_list(&name(&path)));
         let job = match self.create("archive_list", title, vec![path.clone()]) {
             Ok(job) => job,
             Err(refused) => return refused,
@@ -231,7 +230,7 @@ impl Request<'_> {
             Ok(path) => path,
             Err(refused) => return refused,
         };
-        let title = format!("SHA-256「{}」", name(&path));
+        let title = t!(win_ai::title_hash(&name(&path)));
         let job = match self.create("hash", title, vec![path.clone()]) {
             Ok(job) => job,
             Err(refused) => return refused,
@@ -263,7 +262,7 @@ impl Request<'_> {
                     }
                     Ok(HashEvent::Failed(failure)) => return Some(failed(failure.message)),
                     Err(TryRecvError::Empty) => thread::sleep(POLL),
-                    Err(TryRecvError::Closed) => return Some(failed("雜湊中斷了。")),
+                    Err(TryRecvError::Closed) => return Some(failed(t!(win_ai::hash_interrupted))),
                 }
             }
         })
@@ -281,13 +280,13 @@ impl Request<'_> {
             return not_allowed();
         };
         if first.folder != second.folder {
-            return refuse(Refusal::BadRequest, "兩個都要是檔案，或兩個都要是資料夾。");
+            return refuse(Refusal::BadRequest, t!(win_ai::same_kind));
         }
         if first.folder {
             return self.compare_folders(first.path, second.path, by_content, offset);
         }
         let (first, second) = (first.path, second.path);
-        let title = format!("比對「{}」與「{}」", name(&first), name(&second));
+        let title = t!(win_ai::title_compare(&name(&first), &name(&second)));
         let job = match self.create("compare", title, vec![first.clone(), second.clone()]) {
             Ok(job) => job,
             Err(refused) => return refused,
@@ -326,7 +325,11 @@ impl Request<'_> {
         let Some(into) = into else {
             return not_allowed();
         };
-        let title = format!("解壓縮「{}」", name(&archive));
+        // 壓縮檔裡每個項目的落點，解壓時再一個一個查。
+        if let Err(refused) = writable([into.as_path()]) {
+            return refused;
+        }
+        let title = t!(win_ai::title_extract(&name(&archive)));
         match self.create("extract", title, vec![archive.clone(), into.clone()]) {
             Ok(job) => self.run(
                 job,
@@ -356,13 +359,13 @@ impl Request<'_> {
             return not_allowed();
         };
         let Some(format) = pack_format(&file.to_string_lossy()) else {
-            return refuse(
-                Refusal::BadRequest,
-                "輸出檔名要以 .zip、.7z、.tar.gz、.tgz 或 .rar 結尾。",
-            );
+            return refuse(Refusal::BadRequest, t!(win_ai::bad_output_name));
         };
+        if let Err(refused) = writable([into.join(&file).as_path()]) {
+            return refused;
+        }
         if sources.is_empty() {
-            return refuse(Refusal::BadRequest, "沒有要壓縮的項目。");
+            return refuse(Refusal::BadRequest, t!(win_ai::nothing_to_compress));
         }
         let mut real = Vec::new();
         for source in sources {
@@ -371,7 +374,7 @@ impl Request<'_> {
             };
             real.push(found.path);
         }
-        let title = format!("壓縮成「{}」", file.to_string_lossy());
+        let title = t!(win_ai::title_compress(&file.to_string_lossy()));
         let mut paths = real.clone();
         paths.push(into.clone());
         match self.create("compress", title, paths) {
@@ -401,12 +404,8 @@ impl Request<'_> {
                 Err(refused) => return refused,
             },
         };
-        let (tool, verb) = if eject {
-            ("unmount", "退出")
-        } else {
-            ("mount", "掛載")
-        };
-        let title = format!("{verb}「{}」", name(&iso));
+        let tool = if eject { "unmount" } else { "mount" };
+        let title = t!(win_ai::title_disc(eject, &name(&iso)));
         let job = match self.create(tool, title, paths) {
             Ok(job) => job,
             Err(refused) => return refused,
@@ -421,10 +420,7 @@ impl Request<'_> {
 
     pub(super) fn job(&self, allowed: &Allowed, id: u64, cancel: bool) -> Answer {
         let Some(job) = self.shared.jobs.get(id) else {
-            return refuse(
-                Refusal::BadRequest,
-                "沒有這個工作編號（可能太舊，或檔案總管重開過）。",
-            );
+            return refuse(Refusal::BadRequest, t!(win_ai::no_such_job));
         };
         // 開這件工作的工具現在關掉了：不給結果；要取消還是照做。
         if let Some(why) = self.allow.refusal(job.tool) {
@@ -463,7 +459,9 @@ fn list(shared: &Shared, job: &AiJob, path: &Path) -> Option<Result<Listing, Ans
                 Ok(Ok(listing)) => break listing,
                 Ok(Err(failure)) => return Some(Err(failed(failure.message))),
                 Err(TryRecvError::Empty) => thread::sleep(POLL),
-                Err(TryRecvError::Closed) => return Some(Err(failed("讀清單中斷了。"))),
+                Err(TryRecvError::Closed) => {
+                    return Some(Err(failed(t!(win_ai::listing_interrupted))));
+                }
             }
         };
         let Some(Need::Password { wrong }) = listing.need else {
@@ -478,7 +476,7 @@ fn list(shared: &Shared, job: &AiJob, path: &Path) -> Option<Result<Listing, Ans
             reply: answer,
         };
         if shared.calls.try_send(call).is_err() {
-            return Some(Err(failed(NO_APP)));
+            return Some(Err(failed(no_app())));
         }
         loop {
             if job.cancelled() {
@@ -525,12 +523,8 @@ fn page(path: &Path, listing: &Listing, offset: u64) -> Answer {
     let next_offset = (end < listing.entries.len()).then_some(end as u64);
     // 項目太多的整份清單不送回來；解開太大的列得出一部分或全部。
     let note = match listing.need {
-        Some(Need::TooMany { .. }) => {
-            Some("裡面超過 10 萬個項目，清單沒有列出來；解壓時檔案總管會問使用者。")
-        }
-        Some(Need::HighRatio { .. }) => {
-            Some("解開後特別大，清單可能沒有列完；解壓時檔案總管會問使用者。")
-        }
+        Some(Need::TooMany { .. }) => Some(t!(win_ai::too_many_items)),
+        Some(Need::HighRatio { .. }) => Some(t!(win_ai::very_large)),
         _ => None,
     };
     Answer::Archive(ArchivePage {
@@ -607,13 +601,13 @@ fn compare(
     };
     if !identical {
         if first_size.max(second_size) > DIFF_FILE {
-            done.note = Some("檔案超過 2 MB，只比是否相同。".to_owned());
+            done.note = Some(t!(win_ai::diff_too_big).to_owned());
         } else {
             a.rewind()?;
             b.rewind()?;
             match (text_of(a)?, text_of(b)?) {
                 (Some(a), Some(b)) => difference(&mut done, &a, &b),
-                _ => done.note = Some("不是文字檔，只比是否相同。".to_owned()),
+                _ => done.note = Some(t!(win_ai::diff_not_text).to_owned()),
             }
         }
     }
@@ -662,12 +656,12 @@ fn difference(done: &mut Compared, a: &str, b: &str) {
         .header("first", "second")
         .to_string();
     if text.is_empty() {
-        done.note = Some("文字內容相同，只有編碼或換行以外的位元組不同。".to_owned());
+        done.note = Some(t!(win_ai::diff_same_text).to_owned());
         return;
     }
     let cut: String = text.chars().take(DIFF_CHARS).collect();
     if cut.len() < text.len() {
-        done.note = Some("差異太長，只列出前面的部分。".to_owned());
+        done.note = Some(t!(win_ai::diff_too_long).to_owned());
     }
     done.diff = Some(cut);
 }

@@ -254,18 +254,19 @@ fn unsupported(text: &str) -> FmError {
 }
 
 fn plan(file: &Path) -> Result<Plan, FmError> {
-    let absolute = path::absolute(file).ok_or_else(|| unsupported("不支援這種路徑。"))?;
+    let absolute =
+        path::absolute(file).ok_or_else(|| unsupported(fm_core::t!(win::unsupported_path)))?;
     if absolute.shell_would_rename() {
-        return Err(unsupported("名稱結尾有空白或點。"));
+        return Err(unsupported(fm_core::t!(win::trailing_space)));
     }
     let stat = thumbnail::stat(file)?;
     if stat.directory {
-        return Err(unsupported("資料夾不在這裡取圖示。"));
+        return Err(unsupported(fm_core::t!(win::icon::folder)));
     }
     if stat.cloud_only {
         return Err(error::new(
             ErrorKind::CloudOnly,
-            "檔案只在雲端，不為了圖示下載。",
+            fm_core::t!(win::icon::cloud_only),
         ));
     }
     link::refuse(&absolute.verbatim())?;
@@ -427,7 +428,7 @@ fn extracted(file: &Path, index: i32, pixels: u32) -> Result<Bitmap, FmError> {
     .ok()
     .map_err(|e| error::from_windows(&e))?;
     if large.is_invalid() {
-        return Err(unsupported("這個檔案裡沒有圖示。"));
+        return Err(unsupported(fm_core::t!(win::icon::none_in_file)));
     }
     let large = icons::OwnedIcon(large);
     bitmap::from_icon(large.0, pixels)
@@ -436,7 +437,10 @@ fn extracted(file: &Path, index: i32, pixels: u32) -> Result<Bitmap, FmError> {
 fn item_icon(target: &Path, pixels: u32) -> Result<Bitmap, FmError> {
     let stat = thumbnail::stat(target)?;
     if stat.cloud_only {
-        return Err(error::new(ErrorKind::CloudOnly, "目標只在雲端。"));
+        return Err(error::new(
+            ErrorKind::CloudOnly,
+            fm_core::t!(win::icon::target_cloud_only),
+        ));
     }
     let index = icons::file_info(&wide(target), FILE_ATTRIBUTE_NORMAL, SHGFI_SYSICONINDEX)?;
     icons::draw_index(index, pixels)
@@ -452,7 +456,7 @@ fn draw(plan: &Plan, pixels: u32) -> Result<Bitmap, FmError> {
             SHGFI_SYSICONINDEX | SHGFI_PIDL,
         )
         .and_then(|index| icons::draw_index(index, pixels)),
-        Source::Generic => Err(unsupported("沒有自己的圖示。")),
+        Source::Generic => Err(unsupported(fm_core::t!(win::icon::no_own))),
     };
     // 目標不見了、圖示檔不見了：用通用圖示，不去找。
     let mut icon = match found {

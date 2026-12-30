@@ -85,6 +85,7 @@ pub fn site(protocol: Protocol, port: u16, user: &str) -> Site {
         plain_accepted: protocol == Protocol::Ftp,
         direct: false,
         detected: false,
+        ai_added: false,
         ai: Default::default(),
     }
 }

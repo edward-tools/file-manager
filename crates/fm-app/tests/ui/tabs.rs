@@ -160,7 +160,7 @@ fn a_usb_stick_is_ejected_from_the_sidebar_and_its_tabs_move_away(cx: &mut TestA
 
     eject(&mut app);
     assert!(app.notice().contains("可以拔掉"), "{}", app.notice());
-    assert_eq!(app.location(), fm_core::path::THIS_PC);
+    assert_eq!(app.location(), fm_core::path::this_pc());
     assert_eq!(usb(&mut app), None);
 }
 

@@ -1002,7 +1002,7 @@ fn an_ai_cancel_reaches_the_mount_and_the_result_stays_truthful(cx: &mut TestApp
     };
     let stopped = fm_core::api::FmError {
         kind: fm_core::api::ErrorKind::Other,
-        message: fm_core::archive::DISC_STOPPED.into(),
+        message: fm_core::archive::disc_stopped().into(),
         code: None,
     };
     assert_eq!(run(&mut app, 1, Err(stopped)), JobStatus::Cancelled);

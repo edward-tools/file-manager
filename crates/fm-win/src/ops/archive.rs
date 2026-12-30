@@ -4,6 +4,7 @@
 //! 解壓遇到同名資料夾選「取代」是合併（跟 Windows、7-Zip 一樣）：只有同名的檔案
 //! 換成新的，資料夾裡其他東西不動。
 
+use fm_core::t;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -37,10 +38,13 @@ use super::step::{Draft, Known, PerVolume};
 use super::undo::Undo;
 use super::{Shared, Tools, prepare, tree};
 use crate::archive_worker::{Next, Session};
+use crate::keep_out::KeepOut;
 use crate::{archives, error};
 
 const POLL: Duration = Duration::from_millis(50);
-const NETWORK: &str = "網路位置上不可以取代。";
+fn network_no_replace() -> &'static str {
+    t!(archive::network_no_replace)
+}
 
 #[derive(Debug)]
 pub(crate) enum Task {
@@ -150,14 +154,13 @@ pub(crate) fn prepare_extract(
     let (entries, listed) = archives::list(tools.worker.clone(), job, cancelled, |pid| {
         announce(&tools, pid)
     })?;
-    let label = format!(
-        "解壓縮「{}」",
-        request
+    let label = t!(archive::extract_label(
+        &request
             .archive
             .file_name()
             .unwrap_or_default()
             .to_string_lossy()
-    );
+    ));
     if let Some(need) = &listed.need {
         if matches!(need, fm_core::archive::Need::Password { .. }) {
             request.passwords.clear();
@@ -188,7 +191,7 @@ pub(crate) fn prepare_extract(
         ..Draft::default()
     };
     for (name, reason) in &layout.rejected {
-        let kind = if reason == plan::UNSUPPORTED {
+        let kind = if fm_core::either!(archive::unsupported_method).contains(&reason.as_str()) {
             ErrorKind::Unsupported
         } else {
             ErrorKind::InvalidName
@@ -249,9 +252,7 @@ fn arrange(
         draft.conflicts.push(Conflict {
             incoming: shown(clash.index),
             existing: shown(clash.first),
-            cannot_replace: Some(
-                "壓縮檔裡有只差大小寫的同名項目，Windows 上放不進同一個位置。".to_string(),
-            ),
+            cannot_replace: Some(t!(archive::case_clash).to_string()),
         });
     }
 
@@ -286,11 +287,11 @@ fn arrange(
         };
         // 資料夾對資料夾是合併；檔案對檔案換掉舊的；其他不能取代。
         let reason = if stamp.folder && stamp.link && is_folder {
-            Some("目的地的是連結，不能併進去。".to_string())
+            Some(t!(archive::target_is_link).to_string())
         } else if stamp.folder != is_folder {
-            Some("一邊是檔案、一邊是資料夾，不能取代。".to_string())
+            Some(t!(archive::file_folder_clash).to_string())
         } else if is_folder {
-            network.then(|| NETWORK.to_string())
+            network.then(|| network_no_replace().to_string())
         } else {
             prepare::cannot_replace(&archive, &old, network, cancelled)
         };
@@ -330,17 +331,11 @@ fn arrange(
     {
         return Err(error::new(
             ErrorKind::NoSpace,
-            format!(
-                "空間不夠：需要 {} MB，只剩 {} MB。",
-                needed.div_ceil(1 << 20),
-                free >> 20
-            ),
+            t!(archive::no_room(needed.div_ceil(1 << 20), free >> 20)),
         ));
     }
     if zone::read(&task.archive.path).is_some() && !check::keeps_streams(&task.into.path) {
-        draft
-            .warnings
-            .push("目的磁碟存不了「來自網際網路」的標記，解出來的檔案不會帶著它。".to_string());
+        draft.warnings.push(t!(archive::zone_warning).to_string());
     }
     purge_warning(&task, draft, cancelled);
     Ok(task)
@@ -374,9 +369,9 @@ fn purge_warning(task: &Extraction, draft: &mut Draft, cancelled: Cancelled) {
         }
     }
     if !draft.warned.is_empty() {
-        draft.warnings.push(
-            "資源回收筒快滿了：如果選「取代」，Windows 會永久清掉回收筒裡最舊的項目。".to_string(),
-        );
+        draft
+            .warnings
+            .push(t!(archive::recycle_nearly_full).to_string());
     }
 }
 
@@ -407,16 +402,16 @@ pub(crate) fn prepare_compress(
     let into = check::folder(&request.into)?;
     super::names::check(&request.name)?;
     if request.password.is_some() && !request.format.takes_password() {
-        return Err(refused("只有 ZIP 與 7z 可以設密碼。"));
+        return Err(refused(t!(archive::only_zip_7z_password)));
     }
     let rar = if request.format == PackFormat::Rar {
         let found = tools(shared).rar.or_else(archives::rar_exe);
-        Some(found.ok_or_else(|| refused("這台電腦沒有安裝 WinRAR，不能壓成 RAR。"))?)
+        Some(found.ok_or_else(|| refused(t!(archive::no_winrar_for_rar)))?)
     } else {
         None
     };
     let mut draft = Draft {
-        label: format!("壓縮成「{}」", request.name.to_string_lossy()),
+        label: t!(archive::compress_label(&request.name.to_string_lossy())),
         ..Draft::default()
     };
     if request.replace {
@@ -477,7 +472,7 @@ pub(crate) fn run(
             items: Vec::new(),
             cancelled: false,
             undo: None,
-            notes: vec!["還有問題沒回答，什麼都沒有做。".to_string()],
+            notes: vec![t!(archive::unanswered).to_string()],
         },
     };
     outcome
@@ -540,7 +535,7 @@ fn clear_staging(
         }
         Err(error) => outcome
             .notes
-            .push(format!("暫存檔清不掉，下次開啟時會再試：{error}")),
+            .push(t!(archive::leftovers(&error.to_string()))),
     }
 }
 
@@ -623,18 +618,35 @@ fn extract(
         Ok(opened) => opened,
         Err(failure) => return failed_outcome(archive, failure),
     };
-    let (items, skipped) = chosen_items(task, choices);
-    let skipped: Vec<ItemOutcome> = skipped
+    let (mut items, skipped) = chosen_items(task, choices);
+    let mut skipped: Vec<ItemOutcome> = skipped
         .iter()
         .map(|name| ItemOutcome {
             source: inside(archive, name),
             result: ItemResult::Skipped,
         })
         .collect();
+    let all_skipped = !skipped.is_empty();
+    // AI 的解壓：落在不能寫的位置的項目一個一個擋掉。
+    if draft.by_ai {
+        let keep = KeepOut::new();
+        items.retain(|item| {
+            let mut target = task.into.path.clone();
+            target.extend(&item.parts);
+            let blocked = keep.blocks(&target);
+            if blocked {
+                skipped.push(ItemOutcome {
+                    source: inside(archive, &item.parts.join("/")),
+                    result: ItemResult::Failed(refused(t!(win_ai::keep_out))),
+                });
+            }
+            !blocked
+        });
+    }
     if items.is_empty() {
         return Outcome {
-            notes: (!skipped.is_empty())
-                .then(|| "沒有解開任何檔案（全部略過）".into())
+            notes: all_skipped
+                .then(|| t!(archive::all_skipped).into())
                 .into_iter()
                 .collect(),
             items: skipped,
@@ -822,12 +834,12 @@ fn settle(
             result: ItemResult::Failed(refused(reason.clone())),
         });
     }
-    let mut notes = vec![format!("解開了 {} 個檔案", report.files)];
+    let mut notes = vec![t!(archive::extracted(report.files))];
     match &report.stopped {
         Some(Stop::Cancelled) | None => {}
         Some(stop) => {
             let failure = archives::explain(stop.clone());
-            notes.push(format!("停下來的原因：{}", failure.message));
+            notes.push(t!(archive::stopped_because(&failure.message)));
             items.push(ItemOutcome {
                 source: archive.clone(),
                 result: ItemResult::Failed(failure),
@@ -835,24 +847,22 @@ fn settle(
         }
     }
     if report.zone_lost {
-        notes.push("目的磁碟存不了「來自網際網路」的標記".to_string());
+        notes.push(t!(archive::zone_lost).to_string());
     }
     if not_replaced {
-        notes.push("沒有解完整，所以舊的沒有被取代，新的另外取名".to_string());
+        notes.push(t!(archive::not_replaced_partial).to_string());
     }
     if replacing.stopped.get() > 0 {
-        notes.push(format!(
-            "已取消：取代了 {} 個，{} 個沒有取代（舊檔沒有動）",
-            replacing.done.get(),
-            replacing.stopped.get()
-        ));
+        notes.push(t!(archive::cancelled_replacing(
+            replacing.done.get() as u64,
+            replacing.stopped.get() as u64
+        )));
     }
     let cancelled =
         live.cancelled().load(Ordering::Acquire) || report.stopped == Some(Stop::Cancelled);
-    let label = format!(
-        "解壓縮 {}",
-        archive.file_name().unwrap_or_default().to_string_lossy()
-    );
+    let label = t!(archive::extract_done_label(
+        &archive.file_name().unwrap_or_default().to_string_lossy()
+    ));
     Outcome {
         items,
         cancelled,
@@ -1028,9 +1038,9 @@ impl Merge<'_, '_> {
             path: old,
         };
         let why = if source.stamp.folder != old.stamp.folder {
-            Some("一邊是檔案、一邊是資料夾".to_string())
+            Some(t!(archive::one_file_one_folder).to_string())
         } else if old.stamp.folder && old.stamp.link {
-            Some("目的地的是連結".to_string())
+            Some(t!(archive::target_link).to_string())
         } else if old.stamp.folder {
             return self.folder(&source.path, &old, shown);
         } else {
@@ -1048,9 +1058,9 @@ impl Merge<'_, '_> {
                 let mut did = move_in(&source, target, name);
                 if let ItemResult::Done { now: Some(now) } = &did.result {
                     let other = now.file_name().unwrap_or_default().to_string_lossy();
-                    did.result = ItemResult::Failed(refused(format!(
-                        "沒有取代（{why}），新的另存為「{other}」"
-                    )));
+                    did.result = ItemResult::Failed(refused(t!(archive::not_replaced_saved_as(
+                        &why, &other
+                    ))));
                 }
                 self.take(did, shown);
             }
@@ -1081,12 +1091,9 @@ fn list_names(folder: &Path) -> Result<Vec<OsString>, FmError> {
 
 /// 舊的先進回收筒，確認進去了才放新的。
 fn replace_with(source: &Known, into: &Known, old: &Known, context: &Context) -> Did {
-    if let Err(failure) = identity::expect(&old.path, &old.stamp).and_then(|()| {
-        context.note(&format!(
-            "取代：準備把舊的 {} 丟到資源回收筒",
-            old.path.display()
-        ))
-    }) {
+    if let Err(failure) = identity::expect(&old.path, &old.stamp)
+        .and_then(|()| context.note(&t!(archive::replace_note(&old.path.display().to_string()))))
+    {
         return Did::failed(failure);
     }
     let bin = match act::recycle(old, context) {
@@ -1115,17 +1122,16 @@ fn place_after_recycle(source: &Known, into: &Known, old: &Known, bin: Known) ->
                 Ok(aside) => {
                     let placed = move_in(source, into, &name);
                     let new = match &placed.result {
-                        ItemResult::Done { now: Some(now) } => format!(
-                            "，新的另存為「{}」",
-                            now.file_name().unwrap_or_default().to_string_lossy()
-                        ),
-                        _ => "，新的沒有放進去".to_string(),
+                        ItemResult::Done { now: Some(now) } => t!(archive::new_saved_as(
+                            &now.file_name().unwrap_or_default().to_string_lossy()
+                        )),
+                        _ => t!(archive::new_not_placed).to_string(),
                     };
                     return Did {
-                        result: ItemResult::Failed(refused(format!(
-                            "取代途中目的地出現了同名檔，沒有動它；舊檔放回為「{}」{new}。",
-                            aside.to_string_lossy()
-                        ))),
+                        result: ItemResult::Failed(refused(t!(archive::appeared_while_replacing(
+                            &aside.to_string_lossy(),
+                            &new
+                        )))),
                         undo: placed.undo,
                     };
                 }
@@ -1145,7 +1151,7 @@ fn changed_items(changed: &[OsString]) -> Vec<ItemOutcome> {
         .iter()
         .map(|path| ItemOutcome {
             source: PathBuf::from(path),
-            result: ItemResult::Failed(refused("壓的途中內容改了，壓縮檔裡的那一份可能不完整。")),
+            result: ItemResult::Failed(refused(t!(archive::changed_while_packing))),
         })
         .collect()
 }
@@ -1218,7 +1224,7 @@ fn replace_output(
         path: output,
     };
     if old.stamp.folder || old.stamp.link {
-        return Err(refused("同名的是資料夾或連結。"));
+        return Err(refused(t!(archive::same_name_folder)));
     }
     for source in &task.sources {
         if let Some(why) = prepare::cannot_replace(source, &old, false, &|| false) {
@@ -1273,11 +1279,14 @@ fn name_output(
             Err(failure) => return Err(failure),
         }
     }
-    Err(refused("找不到可以用的名稱。"))
+    Err(refused(t!(archive::no_free_name)))
 }
 
 fn pack(shared: &Shared, task: &Packing, draft: &Draft, live: &Rc<Live>) -> Outcome {
     let output = task.into.path.join(&task.name);
+    if draft.by_ai && crate::keep_out::blocks(&output) {
+        return failed_outcome(&output, refused(t!(win_ai::keep_out)));
+    }
     let planned: Vec<_> = task
         .sources
         .iter()
@@ -1362,7 +1371,7 @@ fn pack(shared: &Shared, task: &Packing, draft: &Draft, live: &Rc<Live>) -> Outc
                 kept = Some(match did.result {
                     ItemResult::Failed(failure) => failure.message,
                     ItemResult::Uncertain(text) => text,
-                    _ => "舊的沒有進回收筒".to_string(),
+                    _ => t!(archive::old_not_recycled).to_string(),
                 });
             }
             Ok(None) => {}
@@ -1385,14 +1394,14 @@ fn pack(shared: &Shared, task: &Packing, draft: &Draft, live: &Rc<Live>) -> Outc
         // 要取代卻沒有取代：不算完全成功。
         outcome.items.push(ItemOutcome {
             source: output.clone(),
-            result: ItemResult::Failed(refused(format!("沒有取代舊檔：{why}"))),
+            result: ItemResult::Failed(refused(t!(archive::old_not_replaced(&why)))),
         });
-        outcome.notes.push(format!("沒有取代舊檔：{why}"));
+        outcome.notes.push(t!(archive::old_not_replaced(&why)));
     }
     for (index, item) in outcome.items.iter().take(task.sources.len()).enumerate() {
         let text = match &item.result {
-            ItemResult::Done { .. } => "完成",
-            _ => "沒有完成",
+            ItemResult::Done { .. } => t!(archive::item_done),
+            _ => t!(archive::item_not_done),
         };
         let _ = shared.journal.item(op, index, text);
     }
@@ -1435,11 +1444,10 @@ fn packed(
             items.extend(changed_items(&report.changed));
             list_output(&mut items, &target);
             undo = back;
-            notes.push(format!(
-                "壓好了「{}」（{} 個檔案）",
-                target.file_name().unwrap_or_default().to_string_lossy(),
+            notes.push(t!(archive::packed(
+                &target.file_name().unwrap_or_default().to_string_lossy(),
                 report.files
-            ));
+            )));
         }
         None => match &report.stopped {
             Some(Stop::Cancelled) | None => {
@@ -1457,20 +1465,17 @@ fn packed(
     for (path, why) in &report.skipped {
         items.push(ItemOutcome {
             source: PathBuf::from(path),
-            result: ItemResult::Failed(refused(format!("沒有壓進去：{why}"))),
+            result: ItemResult::Failed(refused(t!(archive::not_packed(&why.to_string())))),
         });
     }
     if !report.skipped.is_empty() {
-        notes.push(format!("有 {} 個項目沒壓進去", report.skipped.len()));
+        notes.push(t!(archive::skipped_count(report.skipped.len())));
     }
     if !report.changed.is_empty() {
         let first = Path::new(&report.changed[0]).display().to_string();
-        notes.push(format!(
-            "壓的途中有 {} 個來源改了（例如 {first}）",
-            report.changed.len()
-        ));
+        notes.push(t!(archive::changed_count(report.changed.len(), &first)));
     }
-    let label = format!("壓縮 {}", task.name.to_string_lossy());
+    let label = t!(archive::compress_done_label(&task.name.to_string_lossy()));
     Outcome {
         items,
         cancelled,

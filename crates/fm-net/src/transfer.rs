@@ -11,8 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fm_core::net::{
-    CHECK_SERVER, Decision, Event, FailKind, ItemReport, ItemState, LEFT_PARTIAL, ORIGINAL_GONE,
-    Protocol, RemoteKind, RemotePath, UPLOADED_BUT, WorkProgress, ai_text, valid_name,
+    Decision, Event, FailKind, ItemReport, ItemState, Protocol, RemoteKind, RemotePath,
+    WorkProgress, ai_text, check_server, left_partial, original_gone, starts_uploaded_but,
+    uploaded_but, valid_name,
 };
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::task::JoinSet;
@@ -25,11 +26,18 @@ use crate::plan::{Node, Origin, Plan, Task, Top};
 use crate::pool::{Host, TRANSFER_LINES, TransferLane, lock};
 use crate::resume::{Claim, Record, copies_of, copy_key, key, tag};
 use crate::run::{Left, Problem, as_seen, free_name, numbered, put_in_place, sure};
-use crate::session::{Fail, Result, Session, Writer};
+use crate::session::{Fail, Result, Session, Stat, Writer};
 
 /// 事前沒警告過、所以沒蓋掉原檔時的說法。
-const AGAIN: &str = "這台伺服器不能改名，要直接蓋掉原檔請再上傳一次。";
-const AGAIN_ONE: &str = "伺服器不准用改名取代這個檔案，原檔沒有動；要直接蓋掉原檔請再上傳一次。";
+/// 接字前去掉句號（兩種語言）。
+// i18n-ok: 比對用的標點，不顯示
+const STOPS: [char; 2] = ['。', '.'];
+fn again() -> &'static str {
+    fm_core::t!(net::again)
+}
+fn again_one() -> &'static str {
+    fm_core::t!(net::again_one)
+}
 /// 一次讀寫的大小。
 const CHUNK: usize = 256 * 1024;
 /// 這個大小以下算小檔，同一條線同時傳好幾個。
@@ -145,20 +153,20 @@ impl Outcome {
         let notices = self.brief.join(" ");
         Some(match &self.first {
             None => format!("{}{notices}", self.unfinished()),
-            Some((kind, first)) => format!(
-                "有 {} 個項目沒有成功。第一個原因：{} 另外：{notices}",
+            Some((kind, first)) => fm_core::t!(net::failed_with_notices(
                 self.failed,
-                ai_text(*kind, first)
-            ),
+                ai_text(*kind, first),
+                &notices
+            )),
         })
     }
 
     /// 取消時還有沒輪到的檔：整則不能用「已經傳好了」開頭，會被當成整個都傳好。
     fn unfinished(&self) -> &'static str {
-        let notices_only = !self.uncertain.is_empty()
-            && self.uncertain.iter().all(|m| m.starts_with(UPLOADED_BUT));
+        let notices_only =
+            !self.uncertain.is_empty() && self.uncertain.iter().all(|m| starts_uploaded_but(m));
         if self.pending > 0 && self.first.is_none() && notices_only {
-            "已取消，只完成一部分。"
+            fm_core::t!(net::cancelled_partly)
         } else {
             ""
         }
@@ -174,18 +182,15 @@ impl Outcome {
         if !self.uncertain.is_empty() {
             // 寫出舊檔名稱的排前面；「已經傳好了」的排最後，整則才不會被當成都傳好了。
             let mut all: Vec<&str> = self.uncertain.iter().map(String::as_str).collect();
-            all.sort_by_key(|m| (m.starts_with(UPLOADED_BUT), !m.contains(".fmold")));
+            all.sort_by_key(|m| (starts_uploaded_but(m), !m.contains(".fmold")));
             let (first, rest) = all.split_at(all.len().min(UNCERTAIN_SHOWN));
             let mut message = first.join(" ");
             if !rest.is_empty() {
-                message.push_str(&format!(" 還有 {} 個：{}", rest.len(), rest.join(" ")));
+                message.push_str(&fm_core::t!(net::and_more(rest.len(), rest.join(" "))));
             }
             // 同一個資料夾裡還有失敗的：失敗與原因不能被蓋掉。
             if let Some((kind, first)) = &self.first {
-                let message = format!(
-                    "有 {} 個項目沒有成功。第一個原因：{first} 另外：{message}",
-                    self.failed
-                );
+                let message = fm_core::t!(net::failed_with_message(self.failed, &first, &message));
                 return ItemState::Failed {
                     message,
                     kind: *kind,
@@ -203,7 +208,7 @@ impl Outcome {
         }
         if let Some((kind, first)) = &self.first {
             let message = if self.folder {
-                format!("有 {} 個項目沒有成功。第一個原因：{first}", self.failed)
+                fm_core::t!(net::failed_first(self.failed, &first))
             } else {
                 first.clone()
             };
@@ -215,7 +220,7 @@ impl Outcome {
         if self.pending > 0 {
             return if self.done > 0 {
                 ItemState::Failed {
-                    message: "已取消，只完成一部分。".into(),
+                    message: fm_core::t!(net::cancelled_partly).into(),
                     kind: FailKind::Cancelled,
                 }
             } else {
@@ -253,6 +258,8 @@ struct Job {
     note: Mutex<Option<String>>,
     /// 事前警告過「取代會直接蓋掉」的資料夾。
     warned: HashSet<RemotePath>,
+    /// AI 的下載：每一個要寫的本機位置都查。
+    keep_out: Option<Mutex<fm_win::keep_out::KeepOut>>,
     /// 這次有直接上傳的。
     direct_used: AtomicBool,
     /// 正在直接蓋掉原檔的有幾個。
@@ -312,7 +319,7 @@ fn open_part(part: &Path, resume: Option<u64>) -> Result<(std::fs::File, u64)> {
     const BUSY: i32 = 32;
     match std::fs::symlink_metadata(part) {
         Ok(meta) if meta.is_dir() => {
-            return Err(Fail::other("暫存檔的名稱被一個資料夾占住了。"));
+            return Err(Fail::other(fm_core::t!(net::temp_is_folder)));
         }
         // 連結只刪掉它本身，不寫進它指的地方。
         Ok(meta) if !meta.is_file() => std::fs::remove_file(part).map_err(local_fail)?,
@@ -326,7 +333,7 @@ fn open_part(part: &Path, resume: Option<u64>) -> Result<(std::fs::File, u64)> {
         .open(part)
         .map_err(|e| {
             if e.raw_os_error() == Some(BUSY) {
-                Fail::other("另一個視窗或程式正在寫這個檔案的暫存檔，沒有動它。")
+                Fail::other(fm_core::t!(net::temp_in_use))
             } else {
                 local_fail(e)
             }
@@ -407,7 +414,7 @@ impl Job {
         self.shared
             .resume
             .claim(&[self.direction(), server, dest])
-            .ok_or_else(|| Fail::other("另一個傳輸正在寫這個目的地，等它做完再按「繼續」。"))
+            .ok_or_else(|| Fail::other(fm_core::t!(net::dest_busy)))
     }
 
     /// 半檔名：來源換版本、換主機、換目的地都是另一個名稱，不會接到別人的。
@@ -453,7 +460,7 @@ impl Job {
             .await
             .map_err(local_fail)?;
         if !meta.is_file() {
-            return Err(Fail::other("本機的來源已經不是一般檔案了。").into());
+            return Err(Fail::other(fm_core::t!(net::source_not_file)).into());
         }
         let size = meta.len();
         let modified = meta.modified().ok().and_then(local::seconds);
@@ -461,10 +468,10 @@ impl Job {
         let name = self.part_name(&shown, size, modified, dest.as_str());
         let parent = dest
             .parent()
-            .ok_or_else(|| Fail::other("這個名稱不能用。"))?;
+            .ok_or_else(|| Fail::other(fm_core::t!(net::name_unusable)))?;
         let part = parent
             .join(&name)
-            .ok_or_else(|| Fail::other("這個名稱不能用。"))?;
+            .ok_or_else(|| Fail::other(fm_core::t!(net::name_unusable)))?;
         let _claim = self.claim(dest.as_str())?;
         let record_key = self.part_key(&shown, dest.as_str());
         let record = Record {
@@ -490,7 +497,7 @@ impl Job {
                     true if matches!(session.stat(&part).await, Ok(Some(_))) => Some(&part),
                     _ => None,
                 };
-                let why = if direct { AGAIN } else { AGAIN_ONE };
+                let why = if direct { again() } else { again_one() };
                 return Err(self.not_replaced(session, part, &record_key, why).await);
             }
             return self
@@ -522,7 +529,7 @@ impl Job {
             };
             match there.as_ref().map(|s| s.kind) {
                 Some(RemoteKind::Folder) => {
-                    return Err(Fail::other("暫存檔的名稱被一個資料夾占住了。").into());
+                    return Err(Fail::other(fm_core::t!(net::temp_is_folder)).into());
                 }
                 Some(RemoteKind::File) if ours => {
                     let have = there.and_then(|s| s.size).filter(|&s| s <= size);
@@ -556,7 +563,7 @@ impl Job {
                 Ok(Some(why)) => {
                     return Err(Problem::left(
                         None,
-                        format!("檔案傳完了，但{why}，沒有換成正式名稱：{part}"),
+                        fm_core::t!(net::sent_not_renamed(&why, &part)),
                     ));
                 }
                 // FTP 接不上（伺服器不准 APPE、大小對不起來）：刪掉自己的半檔，從頭傳一次。
@@ -576,7 +583,7 @@ impl Job {
                 Ok(()) => self.shared.resume.remove(&record_key),
                 Err(_) => self.shared.resume.put(record_key, record),
             }
-            return Err(Fail::other("上傳途中本機的檔案改變了，沒有換掉伺服器上的檔案。").into());
+            return Err(Fail::other(fm_core::t!(net::source_changed_not_replaced)).into());
         }
         if let Some(modified) = modified {
             cancellable(cancel, session.set_modified(&part, modified)).await?;
@@ -599,7 +606,7 @@ impl Job {
                     None => Ok(()),
                     Some(kept) => Err(Problem::left(
                         None,
-                        format!("{UPLOADED_BUT}但舊檔的備份刪不掉，伺服器上還留著：{kept}"),
+                        fm_core::t!(net::backup_stays(uploaded_but(), &kept)),
                     )),
                 };
             }
@@ -614,7 +621,7 @@ impl Job {
         }
         // 改名被拒之後任何一步做不下去，都要寫出暫存檔在哪。
         let may_be_left = |why: Fail, at: String| {
-            Problem::left(Some(&why), format!("伺服器上可能還留著暫存檔：{at}"))
+            Problem::left(Some(&why), fm_core::t!(net::temp_may_remain(&at)))
         };
         let rename_refused = async {
             if file.replace.is_none() && cancellable(cancel, session.stat(dest)).await?.is_some() {
@@ -639,11 +646,14 @@ impl Job {
                 Ok(()) => {
                     self.host.found_no_replace(dest);
                     return Err(self
-                        .not_replaced(session, Some(&other), &record_key, AGAIN_ONE)
+                        .not_replaced(session, Some(&other), &record_key, again_one())
                         .await);
                 }
                 Err(fail) if fail.lost || cancel.is_cancelled() => {
-                    return Err(may_be_left(fail, format!("{part} 或 {other}")));
+                    return Err(may_be_left(
+                        fail,
+                        fm_core::t!(net::part_or_other(&part, &other)),
+                    ));
                 }
                 Err(_) => {}
             }
@@ -652,7 +662,7 @@ impl Job {
         self.direct_used.store(true, Ordering::Relaxed);
         if file.replace.is_some() && !self.warned.contains(&parent) {
             return Err(self
-                .not_replaced(session, Some(&part), &record_key, AGAIN)
+                .not_replaced(session, Some(&part), &record_key, again())
                 .await);
         }
         let cleared = self.clear(session, &part, true).await == Some(true);
@@ -666,9 +676,9 @@ impl Job {
         if cleared {
             return again;
         }
-        let left = format!("暫存檔刪不掉，伺服器上還留著：{part}");
+        let left = fm_core::t!(net::temp_stays(&part));
         Err(match again {
-            Ok(()) => Problem::left(None, format!("{UPLOADED_BUT}但{left}")),
+            Ok(()) => Problem::left(None, fm_core::t!(net::uploaded_left(uploaded_but(), &left))),
             Err(Problem::Failed(fail)) => Problem::left(Some(&fail), left),
             Err(Problem::Uncertain(message)) => Problem::left(None, format!("{message} {left}")),
             Err(Problem::Left(first)) => Problem::Left(Left {
@@ -695,7 +705,7 @@ impl Job {
         if cleared {
             Fail::other(why).into()
         } else {
-            Problem::left(None, format!("{why}暫存檔刪不掉，伺服器上還留著：{part}"))
+            Problem::left(None, fm_core::t!(net::why_temp_stays(&why, &part)))
         }
     }
 
@@ -719,14 +729,12 @@ impl Job {
                 as_seen(&there, seen)?;
                 // 寫進連結會改到它指的那個檔。
                 if there.kind == RemoteKind::Link {
-                    return Err(
-                        Fail::other("要取代的是捷徑連結，這台伺服器不能改名，沒有取代。").into(),
-                    );
+                    return Err(Fail::other(fm_core::t!(net::link_no_replace)).into());
                 }
                 true
             }
             (Some(_), None) => {
-                return Err(Fail::other("目的地出現同名的項目，沒有覆蓋。").into());
+                return Err(Fail::other(fm_core::t!(net::appeared_not_overwritten)).into());
             }
         };
         if cancel.is_cancelled() {
@@ -758,14 +766,12 @@ impl Job {
                 }
                 // 取消的不重連。
                 if cancel.is_cancelled() || !self.arrived(session, dest, size).await {
-                    return Err(Stop::Unsure(
-                        "檔案已經傳完，但沒收到伺服器的完成回覆，還沒核對".to_owned(),
-                    ));
+                    return Err(Stop::Unsure(fm_core::t!(net::unconfirmed).to_owned()));
                 }
                 confirmed = true;
             }
             if written != size {
-                return Err(Fail::other("伺服器上的大小跟本機對不上。").into());
+                return Err(Fail::other(fm_core::t!(net::size_mismatch)).into());
             }
             // 到這裡整個檔伺服器都收下了：只有確定不對才清掉，查不到、取消都不刪。
             match tokio::fs::metadata(source).await {
@@ -773,34 +779,34 @@ impl Job {
                     if after.len() != size
                         || after.modified().ok().and_then(local::seconds) != modified =>
                 {
-                    return Err(Fail::other("上傳途中本機的檔案改變了。").into());
+                    return Err(Fail::other(fm_core::t!(net::source_changed)).into());
                 }
                 Ok(_) => {}
                 Err(why) => {
-                    return Err(Stop::Unsure(format!(
-                        "檔案已經傳完，但本機的來源讀不到，沒辦法核對（{}）",
-                        local::explain(&why).trim_end_matches('。')
-                    )));
+                    return Err(Stop::Unsure(fm_core::t!(net::source_unreadable(
+                        local::explain(&why).trim_end_matches(STOPS)
+                    ))));
                 }
             }
             if confirmed {
                 return Ok(());
             }
             let unsure = match cancellable(cancel, session.stat(dest)).await {
-                Ok(None) => "檔案已經傳完，但在伺服器上看不到它，可能已經被收走".to_owned(),
+                Ok(None) => fm_core::t!(net::missing_on_server).to_owned(),
                 Ok(Some(there)) => match there.size {
                     Some(there) if there != size => {
-                        return Err(Fail::other("伺服器上的大小跟本機對不上。").into());
+                        return Err(Fail::other(fm_core::t!(net::size_mismatch)).into());
                     }
                     Some(_) => return Ok(()),
-                    None => "檔案已經傳完，但伺服器沒有回大小，沒辦法核對".to_owned(),
+                    None => fm_core::t!(net::no_size_reply).to_owned(),
                 },
-                Err(_) if cancel.is_cancelled() => "檔案已經傳完，還沒核對（已取消）".to_owned(),
+                Err(_) if cancel.is_cancelled() => {
+                    fm_core::t!(net::cancelled_unverified).to_owned()
+                }
                 // 只准上傳的伺服器常常不准查詢；斷線、逾時也一樣。
-                Err(why) => format!(
-                    "檔案已經傳完，但沒辦法在伺服器上核對（{}）",
-                    why.message.trim_end_matches('。')
-                ),
+                Err(why) => fm_core::t!(net::server_unverifiable(
+                    why.message.trim_end_matches(STOPS)
+                )),
             };
             Err(Stop::Unsure(unsure))
         }
@@ -816,7 +822,11 @@ impl Job {
             }
             // 伺服器可能已經收下整個檔：不能刪，也不能說成功或失敗。
             Err(Stop::Unsure(why)) => {
-                return Err(Problem::Uncertain(format!("{why}；{CHECK_SERVER}{dest}")));
+                return Err(Problem::Uncertain(fm_core::t!(net::why_check_server(
+                    &why,
+                    fm_core::net::check_server(),
+                    &dest
+                ))));
             }
             Err(Stop::Wrong(why)) => why,
         };
@@ -826,34 +836,39 @@ impl Job {
             }
             // 開檔的回覆沒收到：不確定是不是自己建的（或原檔清空了沒），不能動手刪。
             let unsure = if replace {
-                "不確定伺服器上的原檔有沒有被清空。"
+                fm_core::t!(net::unsure_emptied)
             } else {
-                "不確定伺服器上有沒有建立這個檔案，沒有刪任何東西。"
+                fm_core::t!(net::unsure_created)
             };
             return Err(Problem::left(
                 Some(&why),
-                format!("{unsure}{CHECK_SERVER}{dest}"),
+                format!("{unsure}{}{dest}", check_server()),
             ));
         }
         let _busy = self.shared.committing();
         let cleared = self.clear(session, dest, false).await;
         let original = if replace {
-            format!(" {ORIGINAL_GONE}{dest}")
+            format!(" {}{dest}", original_gone())
         } else {
             String::new()
         };
         match cleared {
-            Some(true) if replace => {
-                Err(Problem::left(Some(&why), format!("{ORIGINAL_GONE}{dest}")))
-            }
+            Some(true) if replace => Err(Problem::left(
+                Some(&why),
+                format!("{}{dest}", original_gone()),
+            )),
             Some(true) => Err(why.into()),
             Some(false) => Err(Problem::left(
                 Some(&why),
-                format!("{LEFT_PARTIAL}{dest}{original}"),
+                format!("{}{dest}{original}", left_partial()),
             )),
             None => Err(Problem::left(
                 Some(&why),
-                format!("不確定有沒有清掉，{CHECK_SERVER}{dest}{original}"),
+                fm_core::t!(net::unsure_cleared(
+                    fm_core::net::check_server(),
+                    &dest,
+                    &original
+                )),
             )),
         }
     }
@@ -974,22 +989,26 @@ impl Job {
                 return Err(why);
             }
         }
+        // 寫之前已經確認過半檔名稱不是捷徑：大小直接問得到而且對，就不必列資料夾。
+        match cancellable(cancel, session.confirm(part)).await {
+            Ok(Some(there)) if written == size && there.size == Some(size) => return Ok(None),
+            Err(why) if why.lost || cancel.is_cancelled() => return Err(why),
+            _ => {}
+        }
         let there = match cancellable(cancel, session.stat(part)).await {
             Ok(None) if written == size => {
-                return Ok(Some("在伺服器上看不到暫存檔".into()));
+                return Ok(Some(fm_core::t!(net::temp_invisible).into()));
             }
             Ok(there) => there,
             // 斷線照舊重連接著傳。
             Err(why) if why.lost || cancel.is_cancelled() => return Err(why),
             Err(why) => {
-                let why = why.message.trim_end_matches('。');
-                return Ok(Some(format!("沒辦法在伺服器上核對暫存檔（{why}）")));
+                let why = why.message.trim_end_matches(STOPS);
+                return Ok(Some(fm_core::t!(net::temp_unverifiable(&why))));
             }
         };
         if written != size || there.and_then(|s| s.size) != Some(size) {
-            return Err(Fail::other(
-                "伺服器上的大小跟本機對不上，沒有換掉原本的檔案。",
-            ));
+            return Err(Fail::other(fm_core::t!(net::size_mismatch_kept)));
         }
         Ok(None)
     }
@@ -1006,7 +1025,7 @@ impl Job {
         let there = cancellable(cancel, session.stat(source))
             .await?
             .filter(|s| s.kind == RemoteKind::File)
-            .ok_or_else(|| Fail::other("伺服器上的來源不見了或不是一般檔案了。"))?;
+            .ok_or_else(|| Fail::other(fm_core::t!(net::server_source_gone)))?;
         let size = there.size.unwrap_or(file.size);
         let shown = dest.display().to_string();
         let name = self.part_name(source.as_str(), size, there.modified, &shown);
@@ -1055,7 +1074,12 @@ impl Job {
         copied?;
         flushed?;
         cancellable(cancel, input.finish()).await?;
-        let after = cancellable(cancel, session.stat(source)).await?;
+        // 大小與時間直接問得到而且跟下載前一樣就好；其他情況照舊查。
+        let same = |s: &Stat| s.size == Some(size) && s.modified == there.modified;
+        let after = match cancellable(cancel, session.confirm(source)).await? {
+            Some(quick) if same(&quick) => Some(quick),
+            _ => cancellable(cancel, session.stat(source)).await?,
+        };
         let on_disk = output.metadata().await.map_err(local_fail)?.len();
         if written != size
             || on_disk != size
@@ -1064,7 +1088,7 @@ impl Job {
             drop(output);
             self.shared.resume.remove(&record_key);
             let _ = tokio::fs::remove_file(&part).await;
-            return Err(Fail::other("下載途中來源改變了，請重新下載。").into());
+            return Err(Fail::other(fm_core::t!(net::source_changed_redownload)).into());
         }
         let output = output.into_std().await;
         if let Some(time) = there.modified.and_then(local::time_of) {
@@ -1095,28 +1119,28 @@ impl Job {
         );
         tokio::task::spawn_blocking(move || {
             if std::fs::symlink_metadata(&part).map_err(local_fail)?.len() != size {
-                return Err(Fail::other("暫存檔被別的程式改過，沒有換掉原本的檔案。"));
+                return Err(Fail::other(fm_core::t!(net::temp_touched)));
             }
             if let Ok(there) = std::fs::symlink_metadata(&dest) {
                 let Some(seen) = replace else {
-                    return Err(Fail::other("目的地出現同名的項目，沒有覆蓋。"));
+                    return Err(Fail::other(fm_core::t!(net::appeared_not_overwritten)));
                 };
                 let now = (
                     Some(there.len()),
                     there.modified().ok().and_then(local::seconds),
                 );
                 if !there.is_file() || now != seen {
-                    return Err(Fail::other("要取代的檔案在詢問之後又變了，沒有取代。"));
+                    return Err(Fail::other(fm_core::t!(net::target_changed)));
                 }
                 bin.recycle(&dest).map_err(|why| {
-                    Fail::other(format!("舊檔進不了資源回收筒，所以沒有取代。{why}"))
+                    Fail::other(fm_core::t!(net::not_recycled_not_replaced(&why)))
                 })?;
             }
             // 不覆蓋的改名：這一瞬間多出同名檔就失敗。
             local::rename_keeping(&part, &dest).map_err(local_fail)
         })
         .await
-        .unwrap_or_else(|_| Err(Fail::other("改名時發生內部錯誤。")))
+        .unwrap_or_else(|_| Err(Fail::other(fm_core::t!(net::rename_internal))))
     }
 
     async fn one(
@@ -1133,7 +1157,7 @@ impl Job {
             (Origin::Remote(source), Place::Local(dest)) => {
                 self.download(session, file, source, dest, &mut sent).await
             }
-            _ => Err(Fail::other("傳輸方向不對。").into()),
+            _ => Err(Fail::other(fm_core::t!(net::wrong_direction)).into()),
         };
         result.map_err(|problem| (problem, sent))
     }
@@ -1158,7 +1182,7 @@ impl Job {
                 match problem {
                     Problem::Failed(fail) if fail.lost && !file.retried => {
                         file.retried = true;
-                        *lock(&self.note) = Some("連線中斷，正在重新連線…".into());
+                        *lock(&self.note) = Some(fm_core::t!(net::reconnecting).into());
                         self.queue(file, true);
                         return true;
                     }
@@ -1339,7 +1363,7 @@ impl Walk<'_> {
                 } else {
                     folder
                         .join(&node.name)
-                        .ok_or_else(|| Fail::other("這個名稱不能用。"))?
+                        .ok_or_else(|| Fail::other(fm_core::t!(net::name_unusable)))?
                 };
                 self.reserved.insert(path.to_string());
                 let name = path.name().unwrap_or_default().to_owned();
@@ -1361,15 +1385,20 @@ impl Walk<'_> {
                         }
                         n += 1;
                         if n > 999 {
-                            return Err(Fail::other("找不到可以用的新名稱。"));
+                            return Err(Fail::other(fm_core::t!(net::no_new_name)));
                         }
                     }
                 }
                 // 名稱裡有分隔字元的話 `join` 會跑出目的資料夾：最後再擋一次。
                 if local::windows_name(&name) != name {
-                    return Err(Fail::other("這個名稱不能用在本機。"));
+                    return Err(Fail::other(fm_core::t!(net::name_not_local)));
                 }
                 let path = folder.join(&name);
+                if let Some(keep) = &self.job.keep_out
+                    && lock(keep).blocks(&path)
+                {
+                    return Err(Fail::other(fm_core::t!(win_ai::keep_out)));
+                }
                 self.reserved
                     .insert(path.display().to_string().to_uppercase());
                 Ok((Place::Local(path), name))
@@ -1386,12 +1415,12 @@ impl Walk<'_> {
         match place {
             Place::Remote(path) => match session.stat_sure(path).await? {
                 Some(s) if merge && s.kind == RemoteKind::Folder => Ok(()),
-                Some(_) => Err(Fail::other("目的地出現同名的項目，沒有覆蓋。").into()),
+                Some(_) => Err(Fail::other(fm_core::t!(net::appeared_not_overwritten)).into()),
                 None => sure(session.make_folder(path).await),
             },
             Place::Local(path) => match tokio::fs::symlink_metadata(path).await {
                 Ok(m) if merge && m.is_dir() => Ok(()),
-                Ok(_) => Err(Fail::other("目的地出現同名的項目，沒有覆蓋。").into()),
+                Ok(_) => Err(Fail::other(fm_core::t!(net::appeared_not_overwritten)).into()),
                 Err(_) => Ok(tokio::fs::create_dir(path).await.map_err(local_fail)?),
             },
         }
@@ -1579,6 +1608,10 @@ pub async fn run(
         current: Default::default(),
         note: Default::default(),
         warned: plan.direct,
+        keep_out: plan
+            .by_ai
+            .then(fm_win::keep_out::KeepOut::new)
+            .map(Mutex::new),
         direct_used: AtomicBool::new(false),
         overwriting: AtomicUsize::new(0),
         copies: Default::default(),
@@ -1734,7 +1767,7 @@ mod tests {
     /// 取消時還有沒輪到的檔：不能讀成整個傳好了（AI 那邊靠開頭判斷）。
     #[test]
     fn a_partly_sent_folder_never_reads_as_uploaded() {
-        let notice = format!("{UPLOADED_BUT}但暫存檔刪不掉：/a/x.fmpart");
+        let notice = format!("{}但暫存檔刪不掉：/a/x.fmpart", uploaded_but());
         let mut outcome = Outcome {
             folder: true,
             uncertain: vec![notice.clone()],
@@ -1746,9 +1779,31 @@ mod tests {
             let ItemState::Failed { message, .. } = outcome.state() else {
                 panic!("應該是失敗");
             };
-            assert_eq!(message.starts_with(UPLOADED_BUT), whole, "{message}");
+            assert_eq!(message.starts_with(uploaded_but()), whole, "{message}");
             let brief = outcome.for_ai().unwrap();
-            assert_eq!(brief.starts_with(UPLOADED_BUT), whole, "{brief}");
+            assert_eq!(brief.starts_with(uploaded_but()), whole, "{brief}");
+        }
+    }
+
+    /// 傳到一半換語言：換之前組好的那句還是認得。
+    #[test]
+    fn changing_language_midway_keeps_the_uploaded_notice_recognised() {
+        use fm_core::i18n::{Lang, pin};
+        let notice = format!("{}但暫存檔刪不掉：/a/x.fmpart", uploaded_but());
+        let mut outcome = Outcome {
+            folder: true,
+            uncertain: vec![notice.clone()],
+            brief: vec![notice.clone()],
+            ..Outcome::default()
+        };
+        let _en = pin(Lang::En);
+        for (pending, whole) in [(0, true), (1, false)] {
+            outcome.pending = pending;
+            let ItemState::Failed { message, .. } = outcome.state() else {
+                panic!("應該是失敗");
+            };
+            assert_eq!(starts_uploaded_but(&message), whole, "{message}");
+            assert_eq!(starts_uploaded_but(&outcome.for_ai().unwrap()), whole);
         }
     }
 
@@ -1757,8 +1812,8 @@ mod tests {
         let mut outcome = Outcome {
             folder: true,
             uncertain: vec![
-                format!("{UPLOADED_BUT}但暫存檔刪不掉：/a/x.fmpart"),
-                format!("連線中斷。{LEFT_PARTIAL}/a/y"),
+                format!("{}但暫存檔刪不掉：/a/x.fmpart", uploaded_but()),
+                format!("連線中斷。{}/a/y", left_partial()),
             ],
             ..Outcome::default()
         };
@@ -1766,7 +1821,7 @@ mod tests {
         let ItemState::Failed { message, .. } = outcome.state() else {
             panic!("結果是確定的");
         };
-        assert!(!message.starts_with(UPLOADED_BUT), "{message}");
+        assert!(!message.starts_with(uploaded_but()), "{message}");
         outcome.fail(FailKind::Denied, "沒有權限。".into());
         let ItemState::Failed { message, .. } = outcome.state() else {
             panic!("要是失敗");

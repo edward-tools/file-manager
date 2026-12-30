@@ -2,6 +2,7 @@
 //!
 //! 一段一段檢查；任何一段不行，整個項目就不解。
 
+use fm_core::t;
 use std::ffi::OsStr;
 
 use fm_core::rename_many::name_problem;
@@ -10,29 +11,29 @@ use fm_core::rename_many::name_problem;
 pub fn segments(raw: &str) -> Result<Vec<String>, String> {
     let text = raw.replace('\\', "/");
     if text.starts_with("//") {
-        return Err("是網路路徑".into());
+        return Err(t!(archive::network_path).into());
     }
     if text.starts_with('/') {
-        return Err("是絕對路徑".into());
+        return Err(t!(archive::absolute_path).into());
     }
     let bytes = text.as_bytes();
     if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
-        return Err("帶磁碟代號".into());
+        return Err(t!(archive::drive_letter).into());
     }
     let mut parts = Vec::new();
     for part in text.split('/') {
         match part {
             "" | "." => continue,
-            ".." => return Err("含有「..」，會跑到目的資料夾外面".into()),
+            ".." => return Err(t!(archive::climbs_out).into()),
             _ => {}
         }
         if let Some(problem) = name_problem(OsStr::new(part)) {
-            return Err(format!("「{part}」不能用：{problem}"));
+            return Err(t!(archive::bad_part(part, &problem.to_string())));
         }
         parts.push(part.to_string());
     }
     if parts.is_empty() {
-        return Err("沒有名稱".into());
+        return Err(t!(archive::no_name).into());
     }
     Ok(parts)
 }

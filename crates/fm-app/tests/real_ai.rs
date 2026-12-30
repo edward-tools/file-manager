@@ -299,6 +299,25 @@ impl App {
         thread::sleep(Duration::from_millis(10));
     }
 
+    /// 剛關掉一個 AI 視窗的話，下一個要等一下才跳出來。
+    fn surface(&mut self) {
+        let start = Instant::now();
+        while self.main.read_with(&self.cx, |m, _| m.ai_window_held()) {
+            assert!(start.elapsed() < Duration::from_secs(30), "AI 視窗沒跳出來");
+            self.step();
+        }
+    }
+
+    /// 等 AI 視窗解鎖（剛跳出來的那一下按什麼都不算）。
+    fn arm(&mut self) {
+        self.surface();
+        let start = Instant::now();
+        while self.main.read_with(&self.cx, |m, cx| m.ai_unarmed(cx)) {
+            assert!(start.elapsed() < Duration::from_secs(30), "AI 視窗沒解鎖");
+            self.step();
+        }
+    }
+
     /// 在視窗裡開「AI 連線」並允許 `work`。
     fn allow(&mut self) {
         self.main.update(&mut self.cx, |main, cx| {
@@ -971,11 +990,13 @@ fn passwords_are_asked_in_the_window_and_never_come_back(cx: &mut TestAppContext
     assert!(app.dialog(|d| matches!(d, Dialog::Password(_))));
     assert_eq!(app.job(info.id, false).status, JobStatus::WaitingUser);
     // 打錯一次再打對。
+    app.arm();
     app.cx.simulate_input("wrong-guess");
     app.cx.simulate_keystrokes("enter");
     app.until("再問一次", |m| {
         matches!(m.files.dialog, Some(Dialog::Password(_)))
     });
+    app.arm();
     app.cx.simulate_input(PASSWORD);
     app.cx.simulate_keystrokes("enter");
     let done = app.finished(info.id);
@@ -985,6 +1006,7 @@ fn passwords_are_asked_in_the_window_and_never_come_back(cx: &mut TestAppContext
     // 使用者在視窗按取消。
     let answer = app.extract("work/locked.zip", None, false);
     let id = job_of(&answer).id;
+    app.arm();
     app.cx.simulate_keystrokes("escape");
     assert_eq!(app.finished(id).status, JobStatus::Cancelled);
     // AI 取消：視窗跟著收掉。
@@ -1088,6 +1110,7 @@ fn a_destination_swapped_while_waiting_is_not_written(cx: &mut TestAppContext) {
         .output()
         .unwrap();
     assert!(made.status.success());
+    app.arm();
     app.cx.simulate_input(PASSWORD);
     app.cx.simulate_keystrokes("enter");
     assert_eq!(app.finished(id).status, JobStatus::Failed);
@@ -1267,6 +1290,7 @@ fn the_same_archive_twice_is_explained_and_a_half_typed_password_is_wiped(cx: &m
         message.contains("locked.zip") && message.contains("已經在處理"),
         "{message}"
     );
+    app.arm();
     app.cx.simulate_input("half-typed");
     let input = app.main.read_with(&app.cx, |m, _| match &m.files.dialog {
         Some(Dialog::Password(form)) => form.input.clone(),
@@ -1294,6 +1318,7 @@ fn undo_goes_to_the_users_own_action_not_the_ais(cx: &mut TestAppContext) {
     app.cx
         .update(|window, cx| main.update(cx, |m, cx| m.new_folder(window, cx)));
     app.until("建好資料夾", |m| m.next_undo().is_some());
+    app.arm();
     app.cx.simulate_keystrokes("escape");
     let mine = app
         .main

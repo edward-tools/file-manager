@@ -335,7 +335,14 @@ fn only_the_format_and_memory_limit_the_size() {
         height: None,
     };
     let jpg = run(ImageKind::Jpeg, past);
-    assert!(jpg.failed[0].why.contains("65535"), "{:?}", jpg.failed);
+    let said = "JPG 最大 65535×65535，這張是 70000×700，請同時指定縮小。";
+    assert!(jpg.failed[0].why.contains(said), "{:?}", jpg.failed);
+    {
+        let _en = fm_core::i18n::pin(fm_core::i18n::Lang::En);
+        let jpg = run(ImageKind::Jpeg, past);
+        let said = "JPG allows at most 65535×65535. This one is 70000×700, ";
+        assert!(jpg.failed[0].why.contains(said), "{:?}", jpg.failed);
+    }
     let webp = run(ImageKind::Webp, wide);
     assert!(webp.failed[0].why.contains("16383"), "{:?}", webp.failed);
     let memory = run(ImageKind::Png, Resize::Percent(u32::MAX));

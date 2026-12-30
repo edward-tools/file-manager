@@ -4,6 +4,7 @@
 //! - 第一個執行個體帶 `FILE_FLAG_FIRST_PIPE_INSTANCE`：名稱已經被別人開走就不啟動。
 //! - 開啟時一次建好 4 個、各一條執行緒，用完接下一個；關閉前名稱一直在自己手上。
 
+use fm_core::t;
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -203,7 +204,7 @@ fn claim(name: &str) -> Result<Option<Handle>, FmError> {
     let mutex = wire::pipe_path(&format!(r"Global\{short}"));
     // SAFETY: 名稱以 0 結尾；不取得擁有權，只看它在不在。
     let handle = unsafe { CreateMutexW(None, false, wire::pcwstr(&mutex)) }
-        .map_err(|_| failed("無法建立記號。"))?;
+        .map_err(|_| failed(t!(win_ai::no_mark)))?;
     // SAFETY: 緊接在 CreateMutexW 之後讀。
     let taken = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
     let handle = Handle(handle);
@@ -211,7 +212,7 @@ fn claim(name: &str) -> Result<Option<Handle>, FmError> {
 }
 
 fn failed(what: &str) -> FmError {
-    error::new(ErrorKind::Other, format!("AI 連線沒辦法啟動：{what}"))
+    error::new(ErrorKind::Other, t!(win_ai::cannot_start_because(what)))
 }
 
 impl Server {
@@ -219,8 +220,8 @@ impl Server {
     pub(super) fn start(shared: &Arc<Shared>, name: Option<&str>) -> Result<Option<Self>, FmError> {
         let name = match name {
             Some(name) if wire::is_pipe_name(name) => name.to_string(),
-            Some(_) => return Err(failed("管道名稱不對。")),
-            None => wire::pipe_name().map_err(|_| failed("查不到目前使用者。"))?,
+            Some(_) => return Err(failed(t!(win_ai::bad_pipe_name))),
+            None => wire::pipe_name().map_err(|_| failed(t!(win_ai::no_user)))?,
         };
         let Some(claim) = claim(&name)? else {
             return Ok(None);
@@ -228,7 +229,7 @@ impl Server {
         let pipes = (0..CONNECTIONS)
             .map(|index| create(&name, index == 0))
             .collect::<Result<Vec<_>, _>>()?;
-        let stop = Arc::new(wire::event().map_err(|_| failed("無法建立事件。"))?);
+        let stop = Arc::new(wire::event().map_err(|_| failed(t!(win_ai::no_event)))?);
         shared.stopping.store(false, Ordering::SeqCst);
         let mut server = Server {
             shared: shared.clone(),
@@ -241,7 +242,7 @@ impl Server {
             let worker = thread::Builder::new()
                 .name("fm-pipe".into())
                 .spawn(move || work(&shared, pipe, &stop))
-                .map_err(|_| failed("開不了執行緒。"))?;
+                .map_err(|_| failed(t!(win_ai::no_thread)))?;
             server.workers.push(worker);
         }
         Ok(Some(server))
@@ -260,7 +261,7 @@ impl Drop for Server {
 
 /// 只讓目前使用者開的一個管道執行個體。
 fn create(name: &str, first: bool) -> Result<Handle, FmError> {
-    let sid = wire::current_sid().map_err(|_| failed("查不到目前使用者。"))?;
+    let sid = wire::current_sid().map_err(|_| failed(t!(win_ai::no_user)))?;
     // `P`：不繼承任何東西；整個 DACL 只有這一條。
     let sddl = wire::pipe_path(&format!("O:{sid}D:P(A;;GA;;;{sid})"));
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
@@ -302,7 +303,7 @@ fn create(name: &str, first: bool) -> Result<Handle, FmError> {
     unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
     if pipe.is_invalid() {
         let reason = error::from_windows(&error).message;
-        return Err(failed(&format!("管道名稱可能已經被使用。{reason}")));
+        return Err(failed(&t!(win_ai::name_taken(&reason))));
     }
     Ok(Handle(pipe))
 }
@@ -359,8 +360,8 @@ fn converse(shared: &Arc<Shared>, channel: &mut Channel) {
                 idle = IDLE;
             }
             Err(Failure::TooLong) => {
-                let answer = bad("要求太大（超過 64 KB）。");
-                shared.log("太大的要求".to_string(), &answer);
+                let answer = bad(t!(win_ai::request_too_big));
+                shared.log(t!(win_ai::log_too_big).to_string(), &answer);
                 if send(channel, &answer).is_ok() {
                     channel.drain(Duration::from_secs(1));
                 }
@@ -446,13 +447,10 @@ fn respond(shared: &Arc<Shared>, line: &[u8]) -> Option<Answer> {
             };
             // 回覆前再核對一次：做的途中（這個或別的視窗）撤掉了就不給。
             let revoked = match applied(shared).1 {
-                None => Some(Answer::error(
-                    Refusal::AiOff,
-                    "「AI 連線」剛剛關掉了，沒有提供結果。",
-                )),
+                None => Some(Answer::error(Refusal::AiOff, t!(win_ai::just_turned_off))),
                 Some((now, _)) if folders.iter().any(|f| !now.contains(f)) => Some(Answer::error(
                     Refusal::NotAllowed,
-                    "允許的資料夾剛剛改過，沒有提供結果；請再試一次。",
+                    t!(win_ai::folders_changed),
                 )),
                 // 做的途中把這一類關掉了。
                 Some((_, now)) => now
@@ -468,8 +466,8 @@ fn respond(shared: &Arc<Shared>, line: &[u8]) -> Option<Answer> {
             (what, revoked.unwrap_or(answer))
         }
         Err(_) => (
-            "看不懂的要求".to_string(),
-            bad("看不懂這個要求，請重新開啟檔案總管。"),
+            t!(win_ai::log_unknown).to_string(),
+            bad(t!(win_ai::unknown_request)),
         ),
     };
     if shared.stopping() {
@@ -493,7 +491,7 @@ fn handle(
     };
     if shared.handlers.fetch_add(1, Ordering::SeqCst) >= HANDLERS {
         shared.handlers.fetch_sub(1, Ordering::SeqCst);
-        return busy("還有太多要求在等磁碟回應。");
+        return busy(t!(win_ai::disk_waiting));
     }
     // 要做事的等久一點：做得完就直接回結果，做不完由那一邊回工作編號。
     let long = ask.takes_long();
@@ -520,7 +518,7 @@ fn handle(
     });
     if spawned.is_err() {
         shared.handlers.fetch_sub(1, Ordering::SeqCst);
-        return busy("開不了執行緒。");
+        return busy(t!(win_ai::no_thread));
     }
     loop {
         match result.recv_timeout(Duration::from_millis(20)) {
@@ -528,12 +526,14 @@ fn handle(
                 created.set(job);
                 return answer;
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => return busy("處理中斷了。"),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return busy(t!(win_ai::processing_interrupted));
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
         // 要做事的不因為設定換版就丟下：回覆前另外核對。
         if Instant::now() >= limit || shared.stopping() || (!long && !shared.current(generation)) {
-            return busy("超過時間沒有完成。");
+            return busy(t!(win_ai::timed_out));
         }
     }
 }

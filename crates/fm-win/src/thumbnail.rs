@@ -29,7 +29,7 @@ pub(crate) struct Stat {
 /// 只查屬性，不開檔案內容，不會讓雲端檔案下載。
 pub(crate) fn stat(file: &Path) -> Result<Stat, FmError> {
     let absolute = path::absolute(file)
-        .ok_or_else(|| error::new(ErrorKind::Unsupported, "不支援這種路徑。"))?;
+        .ok_or_else(|| error::new(ErrorKind::Unsupported, fm_core::t!(win::unsupported_path)))?;
     let name = wide(absolute.verbatim());
     let mut data = WIN32_FILE_ATTRIBUTE_DATA::default();
     // SAFETY: name 以 0 結尾；data 是 GetFileExInfoStandard 要求的結構。
@@ -54,22 +54,22 @@ fn refuse(file: &Path, network: bool) -> Result<(), FmError> {
     let unsupported = |text: &str| Err(error::new(ErrorKind::Unsupported, text));
     let extension = file.file_name().map(meta::extension).unwrap_or_default();
     if extension == "lnk" || extension == "url" {
-        return unsupported("捷徑檔不取縮圖。");
+        return unsupported(fm_core::t!(win::thumbnail::shortcut));
     }
     let stat = stat(file)?;
     if stat.directory {
-        return unsupported("資料夾沒有縮圖。");
+        return unsupported(fm_core::t!(win::thumbnail::folder));
     }
     if stat.cloud_only {
         return Err(error::new(
             ErrorKind::CloudOnly,
-            "檔案只在雲端，不為了縮圖下載。",
+            fm_core::t!(win::thumbnail::cloud_only),
         ));
     }
     if network && stat.size > NETWORK_LIMIT {
         return Err(error::new(
             ErrorKind::TooLarge,
-            "網路上超過 50 MB 的檔案不取縮圖。",
+            fm_core::t!(win::thumbnail::network_large),
         ));
     }
     Ok(())
@@ -78,12 +78,12 @@ fn refuse(file: &Path, network: bool) -> Result<(), FmError> {
 pub(crate) fn load(file: &Path, pixels: u32, network: bool) -> Result<Bitmap, FmError> {
     refuse(file, network)?;
     let absolute = path::absolute(file)
-        .ok_or_else(|| error::new(ErrorKind::Unsupported, "不支援這種路徑。"))?;
+        .ok_or_else(|| error::new(ErrorKind::Unsupported, fm_core::t!(win::unsupported_path)))?;
     // Shell 會吃掉結尾的空白與點，可能拿到另一個檔案的縮圖。
     if absolute.shell_would_rename() {
         return Err(error::new(
             ErrorKind::Unsupported,
-            "名稱結尾有空白或點，Windows 無法產生縮圖。",
+            fm_core::t!(win::thumbnail::trailing_space),
         ));
     }
     link::refuse(&absolute.verbatim())?;
@@ -100,6 +100,6 @@ pub(crate) fn load(file: &Path, pixels: u32, network: bool) -> Result<Bitmap, Fm
             SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY,
         )
     }
-    .map_err(|_| error::new(ErrorKind::Unsupported, "這個檔案沒有縮圖。"))?;
+    .map_err(|_| error::new(ErrorKind::Unsupported, fm_core::t!(win::thumbnail::none)))?;
     bitmap::from_hbitmap(&bitmap::OwnedBitmap(image))
 }

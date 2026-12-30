@@ -52,30 +52,35 @@ impl Main {
                 filters.kind.label(),
                 filters.kind != Default::default(),
                 PopupKind::Kind,
-                "類型",
+                fm_core::t!(app_list::search_bar::kind),
             ))
             .child(drop(
                 "filter-date",
                 filters.date.label(),
                 filters.date != Default::default(),
                 PopupKind::Date,
-                "修改日期",
+                fm_core::t!(app_list::search_bar::modified),
             ))
             .child(drop(
                 "filter-size",
                 filters.size.label(),
                 filters.size != Default::default(),
                 PopupKind::Size,
-                "大小",
+                fm_core::t!(app_list::search_bar::size),
             ))
             .child(div().flex_1())
             .when(running, |this| {
                 this.child(
                     tabbable(
-                        text_button(("stop-search", index), "停止", false, colors),
+                        text_button(
+                            ("stop-search", index),
+                            fm_core::t!(app_list::search_bar::stop),
+                            false,
+                            colors,
+                        ),
                         colors,
                     )
-                    .tooltip(super::tip("停止搜尋，找到的留著"))
+                    .tooltip(super::tip(fm_core::t!(app_list::search_bar::stop_tip)))
                     .on_click(cx.listener(move |m, _, _, cx| m.stop_search(id, cx)))
                     .test_support(),
                 )
@@ -85,15 +90,23 @@ impl Main {
     }
 
     pub(super) fn clear_recent_card(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
-        card("清除「最近」？", colors)
-            .child("清掉最近開過的檔案與去過的資料夾紀錄。檔案本身不會動。")
-            .child(
-                buttons().child(self.cancel_button(colors, cx)).child(
-                    button("recent-clear-ok", "清除", true, colors)
-                        .on_click(cx.listener(|m, _, w, cx| m.confirm_clear_recent(w, cx)))
-                        .test_support(),
-                ),
-            )
+        card(
+            fm_core::t!(app_list::search_bar::clear_recent_title),
+            colors,
+        )
+        .child(fm_core::t!(app_list::search_bar::clear_recent_note))
+        .child(
+            buttons().child(self.cancel_button(colors, cx)).child(
+                button(
+                    "recent-clear-ok",
+                    fm_core::t!(app_list::search_bar::clear),
+                    true,
+                    colors,
+                )
+                .on_click(cx.listener(|m, _, w, cx| m.confirm_clear_recent(w, cx)))
+                .test_support(),
+            ),
+        )
     }
 
     /// 資源回收筒清單上方：還原、永久刪除、清空。
@@ -113,9 +126,9 @@ impl Main {
         let any = self.can_empty_bin(id);
         let count = pane.listing.total();
         let hint = if matches!(pane.state, LoadState::Done) && count == 0 {
-            "資源回收筒是空的"
+            fm_core::t!(app_list::search_bar::bin_empty)
         } else {
-            "刪掉的檔案在這裡，可以放回原位置"
+            fm_core::t!(app_list::search_bar::bin_hint)
         };
         type Act = fn(&mut Main, &mut Window, &mut Context<Main>);
         let act = |name: &'static str, label: &'static str, on: bool, run: Act| {
@@ -145,13 +158,32 @@ impl Main {
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    // 英文按鈕比較寬：說明至少留這麼寬，擠不下時按鈕換到下一行。中文版面不變。
+                    .min_w(px(match fm_core::i18n::lang() {
+                        fm_core::i18n::Lang::Zh => 0.,
+                        fm_core::i18n::Lang::En => 160.,
+                    }))
                     .text_color(colors.muted)
                     .child(hint),
             )
-            .child(act("bin-restore", "還原", some, Main::restore_selection))
-            .child(act("bin-purge", "永久刪除", some, Main::ask_purge))
-            .child(act("bin-empty", "清空資源回收筒", any, Main::ask_empty_bin))
+            .child(act(
+                "bin-restore",
+                fm_core::t!(app_list::search_bar::restore),
+                some,
+                Main::restore_selection,
+            ))
+            .child(act(
+                "bin-purge",
+                fm_core::t!(app_list::search_bar::purge),
+                some,
+                Main::ask_purge,
+            ))
+            .child(act(
+                "bin-empty",
+                fm_core::t!(app_list::search_bar::empty_bin),
+                any,
+                Main::ask_empty_bin,
+            ))
             .test_support();
         Some(bar.into_any_element())
     }
@@ -186,31 +218,41 @@ impl Main {
                     .flex_1()
                     .min_w_0()
                     .text_color(colors.muted)
-                    .child("最近開過的檔案與去過的資料夾，只存在這台電腦"),
+                    .child(fm_core::t!(app_list::search_bar::recent_note)),
             )
             .child(
                 tabbable(
-                    text_button(("recent-record", index), "記錄", on, colors),
+                    text_button(
+                        ("recent-record", index),
+                        fm_core::t!(app_list::search_bar::record),
+                        on,
+                        colors,
+                    ),
                     colors,
                 )
                 .gap(px(4.))
                 .when(on, |this| {
                     this.child(icon(IconName::Check, 12., colors.accent))
                 })
-                .tooltip(super::tip("要不要繼續記錄"))
+                .tooltip(super::tip(fm_core::t!(app_list::search_bar::record_tip)))
                 .on_click(cx.listener(|m, _, _, cx| m.toggle_recording(cx)))
                 .test_support(),
             )
             // 沒有東西可清：按不下去、Tab 也跳過。
             .child(
-                text_button(("recent-clear", index), "清除", false, colors)
-                    .map(|this| match empty {
-                        true => this.opacity(0.4),
-                        false => tabbable(this, colors)
-                            .on_click(cx.listener(|m, _, w, cx| m.ask_clear_recent(w, cx))),
-                    })
-                    .tooltip(super::tip("整個清除"))
-                    .test_support(),
+                text_button(
+                    ("recent-clear", index),
+                    fm_core::t!(app_list::search_bar::clear),
+                    false,
+                    colors,
+                )
+                .map(|this| match empty {
+                    true => this.opacity(0.4),
+                    false => tabbable(this, colors)
+                        .on_click(cx.listener(|m, _, w, cx| m.ask_clear_recent(w, cx))),
+                })
+                .tooltip(super::tip(fm_core::t!(app_list::search_bar::clear_all_tip)))
+                .test_support(),
             )
             .test_support();
         Some(bar.into_any_element())

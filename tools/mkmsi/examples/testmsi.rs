@@ -5,7 +5,9 @@
 
 use std::path::Path;
 
-use mkmsi::{DOCUMENTS, EXECUTABLES, Identity, Input, MANUALS, Source, build_as};
+use mkmsi::{
+    EXECUTABLES, Identity, Input, MANUALS, OPTIONAL_MANUALS, Source, build_as, document_names,
+};
 use uuid::Uuid;
 
 const TEST: Identity = Identity {
@@ -13,6 +15,7 @@ const TEST: Identity = Identity {
     product_name: "FM 安裝測試",
     folder: "FMTEST~1|FileManagerFmTest",
     shortcut: "FMTEST|FM 安裝測試",
+    shortcut_en: "FMTSEN|FM Install Test",
     shortcut_text: "FM 安裝測試",
     registry_key: "Software\\FileManagerFmTest",
 };
@@ -33,20 +36,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             })
             .collect()
     };
+    // 使用者說明在 `docs\` 裡的檔名跟裝好之後的不一樣。
+    let mut manuals: Vec<Source> = sources(docs_dir, &["安裝與使用說明.html", MANUALS[1]])?
+        .into_iter()
+        .zip(MANUALS)
+        .map(|(source, name)| Source {
+            name: name.to_string(),
+            ..source
+        })
+        .collect();
+    if Path::new(docs_dir).join(OPTIONAL_MANUALS[0]).is_file() {
+        manuals.extend(sources(docs_dir, &OPTIONAL_MANUALS)?);
+    }
     let msi = build_as(
         &Input {
             version: version.parse()?,
             files: &sources(exe_dir, &EXECUTABLES)?,
-            documents: &sources(agent_dir, &DOCUMENTS)?,
-            // 使用者說明在 `docs\` 裡的檔名跟裝好之後的不一樣。
-            manuals: &sources(docs_dir, &["安裝與使用說明.html", MANUALS[1]])?
-                .into_iter()
-                .zip(MANUALS)
-                .map(|(source, name)| Source {
-                    name: name.to_string(),
-                    ..source
-                })
-                .collect::<Vec<_>>(),
+            documents: &sources(agent_dir, &document_names(Path::new(agent_dir)))?,
+            manuals: &manuals,
             icon: &std::fs::read(icon)?,
         },
         &TEST,

@@ -62,7 +62,7 @@ jobs:
 
           # 免安裝版：內容跟安裝檔裝出來的一樣，多一份授權。
           $folder = New-Item -ItemType Directory -Force "target/portable/$base"
-          New-Item -ItemType Directory -Force "$folder/agent", "$folder/docs" | Out-Null
+          New-Item -ItemType Directory -Force "$folder/agent/en", "$folder/docs" | Out-Null
           foreach ($exe in $exes) {
               Copy-Item "target/package-stage/$exe" $folder
           }
@@ -73,8 +73,13 @@ jobs:
           if (Test-Path 'agent/install-for-ai-tools.md') {
               Copy-Item 'agent/install-for-ai-tools.md' "$folder/agent"
           }
-          $manual = @(Get-ChildItem 'docs' -Filter '*.html' | Where-Object Name -ne 'THIRD-PARTY-LICENSES.html')
-          Copy-Item -LiteralPath $manual[0].FullName "$folder/docs/使用說明.html"
+          foreach ($name in 'SKILL.md', 'AGENT-GUIDE.md') {
+              if (Test-Path "agent/en/$name") { Copy-Item "agent/en/$name" "$folder/agent/en" }
+          }
+          Copy-Item -LiteralPath 'docs/安裝與使用說明.html' "$folder/docs/使用說明.html"
+          Copy-Item 'docs/user-guide.html' "$folder/docs"
+          Copy-Item 'docs/IT-notes-en.md' "$folder/docs"
+          Copy-Item -LiteralPath 'docs/給IT的說明.md' "$folder/docs/IT-notes-zh-TW.md"
           Copy-Item 'docs/THIRD-PARTY-LICENSES.html' "$folder/docs"
           Copy-Item 'LICENSE' "$folder/LICENSE.txt"
           Compress-Archive -LiteralPath $folder.FullName -DestinationPath "$dist/$base-x64-portable.zip"
@@ -104,6 +109,7 @@ jobs:
           }
           [IO.File]::WriteAllText("$dist/SHA256SUMS.txt", (($sums -join "`n") + "`n"))
           Copy-Item -LiteralPath 'docs/給IT的說明.md' "$dist/IT-notes-zh-TW.md"
+          Copy-Item -LiteralPath 'docs/IT-notes-en.md' "$dist/IT-notes-en.md"
 
           # 更新內容：CHANGELOG.md 裡這一版那一段。
           $changes = @()
@@ -127,6 +133,7 @@ jobs:
           | `@@BASE@@-x64-portable.zip` | 免安裝版。整個資料夾解壓縮後執行 `fm.exe` |
           | `SHA256SUMS.txt` | 兩個檔案的 SHA-256 |
           | `IT-notes-zh-TW.md` | 給 IT 的說明：公司的資安軟體詢問或擋下時，交給 IT 看 |
+          | `IT-notes-en.md` | 給 IT 的說明（英文版） |
 
           需要 Windows 10 或 11（x64）。檔案**沒有數位簽章**，Windows 可能顯示「已保護您的電腦」；安裝前請先核對 SHA-256：
 
@@ -147,6 +154,8 @@ jobs:
           ```
 
           裝好或解開後的 `fm.exe`、`fm-ai.exe`、`fm-dl.exe`、`fm-net.exe` 也可以用同一個指令核對（把檔名換掉）。
+
+          **Which file:** the `.msi` installs for the current user without administrator rights and lets you pick English or Traditional Chinese. The `-portable.zip` needs no install: extract the whole folder into a folder of its own and run `fm.exe`. Windows 10 or 11, x64. `IT-notes-en.md` is the note for your IT team, for when company security software asks about or blocks the program. Changes are listed in [CHANGELOG.en.md](https://github.com/@@REPO@@/blob/v@@VERSION@@/CHANGELOG.en.md).
 
           *Built by GitHub Actions from tag `v@@VERSION@@`. Check a download with the command above.*
           '@
@@ -196,4 +205,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
             --title "檔案總管 FM ${GITHUB_REF_NAME#v}" --notes-file NOTES.md \
-            *.msi *.zip SHA256SUMS.txt IT-notes-zh-TW.md
+            *.msi *.zip SHA256SUMS.txt IT-notes-zh-TW.md IT-notes-en.md

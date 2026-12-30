@@ -3,12 +3,13 @@
 use fm_core::ai_job::{AiJob, JobStatus};
 use fm_core::fileops::{self, Report};
 use fm_core::ops::Progress;
+use fm_core::t;
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{icon, line, progress_bar, text_button};
-use crate::main_view::ai_jobs::PREFIX;
+use crate::main_view::ai_jobs::prefix;
 use crate::main_view::{JobState, Main, Running};
 use crate::theme::{self, Palette, SMALL};
 
@@ -28,21 +29,22 @@ fn fraction_of(progress: &Progress) -> Option<f32> {
 fn received(progress: &Progress) -> String {
     match fraction_of(progress) {
         Some(fraction) => format!("{}%", (fraction * 100.) as u32),
-        None => "接收中".into(),
+        None => t!(app_archive::receiving).into(),
     }
 }
 
 /// 一個工作現在的狀況。
 pub fn job_status(running: &Running) -> String {
     match running.state {
-        JobState::Stalled => "沒有回應，還不確定有沒有做完".into(),
-        _ if running.cancelling => "正在停止…".into(),
-        JobState::Queued => "排隊中".into(),
+        JobState::Stalled => t!(app_archive::stalled).into(),
+        _ if running.cancelling => t!(app_archive::stopping).into(),
+        JobState::Queued => t!(app_archive::queued).into(),
         JobState::Running => {
             let p = &running.progress;
-            let mut text = percent(running).map_or_else(|| "進行中".into(), |n| format!("{n}%"));
+            let mut text = percent(running)
+                .map_or_else(|| t!(app_archive::working).into(), |n| format!("{n}%"));
             if p.items_total > 1 {
-                text.push_str(&format!("（{}／{}）", p.items_done, p.items_total));
+                text.push_str(&t!(app_archive::items_done(p.items_done, p.items_total)));
             }
             text
         }
@@ -53,13 +55,13 @@ pub fn job_status(running: &Running) -> String {
 fn ai_status(job: &AiJob) -> String {
     let info = job.info();
     if job.cancelled() {
-        return "正在停止…".into();
+        return t!(app_archive::stopping).into();
     }
     if info.status == JobStatus::WaitingUser {
-        return "等你回答".into();
+        return t!(app_archive::waiting_you).into();
     }
     info.progress.filter(|p| p.bytes_total > 0).map_or_else(
-        || "進行中".into(),
+        || t!(app_archive::working).into(),
         |p| format!("{}%", p.bytes_done.min(p.bytes_total) * 100 / p.bytes_total),
     )
 }
@@ -103,13 +105,20 @@ impl Main {
             .find(|r| r.state != JobState::Queued)
             .or(shown.first());
         let text = match (first, receiving, preparing, ai) {
-            (Some(job), ..) => format!("正在{}：{}", job.title, job_status(job)),
+            (Some(job), ..) => t!(app_archive::band_doing(&job.title, &job_status(job))),
             (None, Some(receiving), ..) => {
-                format!("正在{}：{}", receiving.title, received(&receiving.progress))
+                t!(app_archive::band_doing(
+                    &receiving.title,
+                    &received(&receiving.progress)
+                ))
             }
-            (None, None, Some(check), _) => format!("正在檢查：{}", check.title),
+            (None, None, Some(check), _) => t!(app_archive::band_checking(&check.title)),
             (None, None, None, Some(row)) => {
-                format!("{PREFIX}{}：{}", row.job.title, ai_status(&row.job))
+                t!(app_archive::band_ai(
+                    prefix(),
+                    &row.job.title,
+                    &ai_status(&row.job)
+                ))
             }
             (None, None, None, None) => return None,
         };
@@ -118,10 +127,10 @@ impl Main {
             + self.files.preparing.len()
             + self.ai.rows.iter().filter(|row| row.shown()).count();
         let label = match (self.files.jobs_open, more) {
-            (true, _) => "收起".to_owned(),
+            (true, _) => t!(app_archive::collapse).to_owned(),
             // 窄的時候省掉件數。
-            (false, n) if n > 1 && !tight => format!("展開（{n}）"),
-            (false, _) => "展開".to_owned(),
+            (false, n) if n > 1 && !tight => t!(app_archive::expand_more(n)),
+            (false, _) => t!(app_archive::expand).to_owned(),
         };
         Some(
             div()
@@ -160,7 +169,7 @@ impl Main {
                 .child(line(toast.text.clone()))
                 .when_some(undo, |this, id| {
                     this.child(
-                        text_button("toast-undo", "復原", false, colors)
+                        text_button("toast-undo", t!(app_archive::undo), false, colors)
                             .on_click(cx.listener(move |m, _, w, cx| m.undo(id, w, cx)))
                             .test_support(),
                     )
@@ -194,9 +203,14 @@ impl Main {
                     })
                     .child(div().flex_shrink_0().child(job_status(running)))
                     .child(
-                        text_button(("cancel-job", key as usize), "取消", false, colors)
-                            .on_click(cx.listener(move |m, _, _, cx| m.cancel_job(key, cx)))
-                            .test_support(),
+                        text_button(
+                            ("cancel-job", key as usize),
+                            t!(app_archive::cancel),
+                            false,
+                            colors,
+                        )
+                        .on_click(cx.listener(move |m, _, _, cx| m.cancel_job(key, cx)))
+                        .test_support(),
                     ),
             );
         }
@@ -213,11 +227,14 @@ impl Main {
                     })
                     .child(div().flex_shrink_0().child(received(progress)))
                     .child(
-                        text_button(("cancel-receive", key as usize), "取消", false, colors)
-                            .on_click(
-                                cx.listener(move |m, _, w, cx| m.cancel_receiving(key, w, cx)),
-                            )
-                            .test_support(),
+                        text_button(
+                            ("cancel-receive", key as usize),
+                            t!(app_archive::cancel),
+                            false,
+                            colors,
+                        )
+                        .on_click(cx.listener(move |m, _, w, cx| m.cancel_receiving(key, w, cx)))
+                        .test_support(),
                     ),
             );
         }
@@ -226,13 +243,16 @@ impl Main {
             list = list.child(
                 row()
                     .child(line(check.title.clone()).flex_1())
-                    .child(div().flex_shrink_0().child("正在檢查"))
+                    .child(div().flex_shrink_0().child(t!(app_archive::checking)))
                     .child(
-                        text_button(("cancel-check", key as usize), "取消", false, colors)
-                            .on_click(
-                                cx.listener(move |m, _, w, cx| m.cancel_preparing(key, w, cx)),
-                            )
-                            .test_support(),
+                        text_button(
+                            ("cancel-check", key as usize),
+                            t!(app_archive::cancel),
+                            false,
+                            colors,
+                        )
+                        .on_click(cx.listener(move |m, _, w, cx| m.cancel_preparing(key, w, cx)))
+                        .test_support(),
                     ),
             );
         }
@@ -240,12 +260,17 @@ impl Main {
             let id = row_of.job.id;
             list = list.child(
                 row()
-                    .child(line(format!("{PREFIX}{}", row_of.job.title)).flex_1())
+                    .child(line(format!("{}{}", prefix(), row_of.job.title)).flex_1())
                     .child(div().flex_shrink_0().child(ai_status(&row_of.job)))
                     .child(
-                        text_button(("cancel-ai", id as usize), "取消", false, colors)
-                            .on_click(cx.listener(move |m, _, _, cx| m.cancel_ai_job(id, cx)))
-                            .test_support(),
+                        text_button(
+                            ("cancel-ai", id as usize),
+                            t!(app_archive::cancel),
+                            false,
+                            colors,
+                        )
+                        .on_click(cx.listener(move |m, _, _, cx| m.cancel_ai_job(id, cx)))
+                        .test_support(),
                     ),
             );
         }
@@ -270,7 +295,7 @@ fn report_panel(
         let text = if name.is_empty() {
             item.text.clone()
         } else {
-            format!("{name}：{}", item.text)
+            t!(app_archive::report_line(&name, &item.text))
         };
         lines = lines.child(
             div()
@@ -288,9 +313,14 @@ fn report_panel(
                 .child(icon(IconName::TriangleAlert, 14., colors.warning))
                 .child(div().flex_1().min_w_0().child(report.title.clone()))
                 .child(
-                    text_button(("report-close", index), "關閉", false, colors)
-                        .on_click(cx.listener(move |m, _, _, cx| m.close_report(index, cx)))
-                        .test_support(),
+                    text_button(
+                        ("report-close", index),
+                        t!(app_archive::close),
+                        false,
+                        colors,
+                    )
+                    .on_click(cx.listener(move |m, _, _, cx| m.close_report(index, cx)))
+                    .test_support(),
                 ),
         )
         .child(lines)

@@ -1,5 +1,6 @@
 //! 工作行程本體（`fm.exe --archive-worker`）。訊息格式見 [`crate::protocol`]。
 
+use fm_core::t;
 use std::io::{self, BufRead, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -116,7 +117,9 @@ pub fn run() -> i32 {
             }
         }
         ToWorker::Answer { .. } | ToWorker::Cancel => {
-            send(&FromWorker::Error(Stop::Failed("沒有工作".into())));
+            send(&FromWorker::Error(Stop::Failed(
+                t!(archive::no_work).into(),
+            )));
             return 2;
         }
     }

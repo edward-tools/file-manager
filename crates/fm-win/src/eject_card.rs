@@ -13,7 +13,7 @@ use windows::Win32::System::Ioctl::{
     IOCTL_STORAGE_MEDIA_REMOVAL, PREVENT_MEDIA_REMOVAL,
 };
 
-use crate::eject::{Device, IN_USE};
+use crate::eject::Device;
 
 fn error(kind: ErrorKind, message: &str) -> FmError {
     FmError {
@@ -24,7 +24,7 @@ fn error(kind: ErrorKind, message: &str) -> FmError {
 }
 
 pub(crate) fn eject(letters: &[char]) -> Result<(), FmError> {
-    let in_use = || error(ErrorKind::InUse, IN_USE);
+    let in_use = || error(ErrorKind::InUse, fm_core::t!(win::device::in_use));
     // 中途回傳時 `volumes` 收掉，已經鎖住的跟著放開。
     let mut volumes = Vec::new();
     for letter in letters {
@@ -43,10 +43,16 @@ pub(crate) fn eject(letters: &[char]) -> Result<(), FmError> {
         volumes.push(volume);
     }
     if !volumes.iter().all(|v| v.control(FSCTL_DISMOUNT_VOLUME)) {
-        return Err(error(ErrorKind::Other, "卸下磁碟區失敗。"));
+        return Err(error(
+            ErrorKind::Other,
+            fm_core::t!(win::device::dismount_failed),
+        ));
     }
     let Some(volume) = volumes.first() else {
-        return Err(error(ErrorKind::Unsupported, "這不是可以退出的裝置。"));
+        return Err(error(
+            ErrorKind::Unsupported,
+            fm_core::t!(win::device::not_ejectable),
+        ));
     };
     let allow = PREVENT_MEDIA_REMOVAL {
         PreventMediaRemoval: false,
@@ -55,6 +61,9 @@ pub(crate) fn eject(letters: &[char]) -> Result<(), FmError> {
     if volume.control(IOCTL_STORAGE_EJECT_MEDIA) {
         Ok(())
     } else {
-        Err(error(ErrorKind::Other, "裝置沒有退出。"))
+        Err(error(
+            ErrorKind::Other,
+            fm_core::t!(win::device::not_ejected),
+        ))
     }
 }

@@ -36,9 +36,14 @@ impl Sort {
     }
 }
 
+/// [`group::key`] 的結果。
+type GroupKey = (u8, String);
+
 /// 分組後的一段：看得到的是 `rows[start..start + len]`，收合的項目在 `hidden`。
 pub struct Group {
     pub title: String,
+    /// 是哪一組（不隨語言改）。收合狀態照它記。
+    key: GroupKey,
     pub start: usize,
     pub len: usize,
     hidden: Vec<u32>,
@@ -81,8 +86,8 @@ pub struct Listing {
     names_version: u64,
     group: Option<GroupBy>,
     cuts: DateCuts,
-    /// 收合的組（照標題記）。
-    collapsed: BTreeSet<String>,
+    /// 收合的組（照代號記）。
+    collapsed: BTreeSet<GroupKey>,
     groups: Vec<Group>,
 }
 
@@ -298,8 +303,9 @@ impl Listing {
                 len: 0,
                 hidden: Vec::new(),
                 title,
+                key: (here.0, here.1.to_owned()),
             };
-            if self.collapsed.contains(&group.title) {
+            if self.collapsed.contains(&group.key) {
                 group.hidden = all[at..end].to_vec();
             } else {
                 group.len = end - at;
@@ -319,6 +325,13 @@ impl Listing {
 
     pub fn group_by(&self) -> Option<GroupBy> {
         self.group
+    }
+
+    /// 換了語言：組標題重取，收合的組照舊。
+    pub fn relabel_groups(&mut self) {
+        if self.group.is_some() {
+            self.regrouped();
+        }
     }
 
     /// 分好的段；沒分組（或搜尋結果照相關度）時是空的。
@@ -354,10 +367,10 @@ impl Listing {
         let Some(group) = self.groups.get(index) else {
             return;
         };
-        let title = group.title.clone();
+        let key = group.key.clone();
         let changed = match collapsed {
-            true => self.collapsed.insert(title),
-            false => self.collapsed.remove(&title),
+            true => self.collapsed.insert(key),
+            false => self.collapsed.remove(&key),
         };
         if changed {
             self.regrouped();
@@ -366,7 +379,7 @@ impl Listing {
 
     pub fn set_all_collapsed(&mut self, collapsed: bool) {
         self.collapsed = match collapsed {
-            true => self.groups.iter().map(|g| g.title.clone()).collect(),
+            true => self.groups.iter().map(|g| g.key.clone()).collect(),
             false => BTreeSet::new(),
         };
         self.regrouped();
@@ -391,11 +404,11 @@ impl Listing {
     }
 
     /// 重新列出同一個資料夾時，收合的組要留著。
-    pub(crate) fn take_collapsed(&mut self) -> BTreeSet<String> {
+    pub(crate) fn take_collapsed(&mut self) -> BTreeSet<GroupKey> {
         std::mem::take(&mut self.collapsed)
     }
 
-    pub(crate) fn keep_collapsed(&mut self, collapsed: BTreeSet<String>) {
+    pub(crate) fn keep_collapsed(&mut self, collapsed: BTreeSet<GroupKey>) {
         self.collapsed = collapsed;
     }
 
@@ -677,7 +690,7 @@ impl Listing {
         let wanted: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
         // 要選的項目在收合的組裡：先展開那一組。
         let entries = &self.entries;
-        let folded: Vec<String> = self
+        let folded: Vec<GroupKey> = self
             .groups
             .iter()
             .filter(|g| {
@@ -685,11 +698,11 @@ impl Listing {
                     .iter()
                     .any(|&id| wanted.contains(entries[id as usize].location.as_path()))
             })
-            .map(|g| g.title.clone())
+            .map(|g| g.key.clone())
             .collect();
         if !folded.is_empty() {
-            for title in folded {
-                self.collapsed.remove(&title);
+            for key in folded {
+                self.collapsed.remove(&key);
             }
             self.renamed();
             self.stale = true;

@@ -197,7 +197,9 @@ pub struct DocumentRequest {
 }
 
 /// 網頁預覽畫不出來是因為這台電腦沒有 WebView2 或它被關掉。
-pub const NO_WEB_VIEW: &str = "這台電腦不能畫網頁（沒有 WebView2 或被關掉）";
+pub fn no_web_view() -> &'static str {
+    crate::t!(shared::no_web_view)
+}
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum DocumentBody {

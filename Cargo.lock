@@ -2504,7 +2504,7 @@ dependencies = [
 
 [[package]]
 name = "fm-ai"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "async-channel",
  "fm-core",
@@ -2517,7 +2517,7 @@ dependencies = [
 
 [[package]]
 name = "fm-app"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "async-channel",
  "cfb",
@@ -2542,11 +2542,10 @@ dependencies = [
 
 [[package]]
 name = "fm-archive"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "bzip2",
  "chrono",
- "crc32fast",
  "encoding_rs",
  "flate2",
  "fm-core",
@@ -2566,7 +2565,7 @@ dependencies = [
 
 [[package]]
 name = "fm-core"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "async-channel",
  "pulldown-cmark",
@@ -2577,7 +2576,7 @@ dependencies = [
 
 [[package]]
 name = "fm-dl"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "encoding_rs",
  "flate2",
@@ -2595,7 +2594,7 @@ dependencies = [
 
 [[package]]
 name = "fm-index"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "crc32fast",
  "memchr",
@@ -2603,7 +2602,7 @@ dependencies = [
 
 [[package]]
 name = "fm-net"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "async-channel",
  "async-trait",
@@ -2630,7 +2629,7 @@ dependencies = [
 
 [[package]]
 name = "fm-preview"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "calamine",
  "cfb",
@@ -2648,7 +2647,7 @@ dependencies = [
 
 [[package]]
 name = "fm-tools"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "async-channel",
  "encoding_rs",
@@ -2663,7 +2662,7 @@ dependencies = [
 
 [[package]]
 name = "fm-win"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "async-channel",
  "base64 0.22.1",

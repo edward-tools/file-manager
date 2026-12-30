@@ -11,6 +11,7 @@
 //! 給 AI 的文字由錯誤種類決定（`fm_core::net::ai_text`），不帶金鑰檔路徑與指紋；
 //! 視窗上的訊息照舊完整。
 
+use fm_core::t;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -19,8 +20,8 @@ use fm_core::ai_job::{AiJob, AiTicket, JobProgress, JobStatus};
 use fm_core::format::{size_text, visible};
 use fm_core::net::{
     Answer as Reply, Clash, Command, Decision, Event, Facts, FailKind, Inside, ItemReport,
-    ItemState, Login, MOVED_BUT, Protocol, Refused, RemoteEntry, RemoteKind, RemotePath,
-    RemoteTarget, Site, UPLOADED_BUT, Work, WorkProgress, ai_text,
+    ItemState, Login, Protocol, Refused, RemoteEntry, RemoteKind, RemotePath, RemoteTarget, Site,
+    Work, WorkProgress, ai_text, starts_moved_but, starts_uploaded_but,
 };
 use fm_core::remote::{
     AiWork, Answer, FailedPath, NewSite, Refusal, RemoteItem, RemotePage, SiteAdded, SiteList,
@@ -29,7 +30,7 @@ use fm_core::remote::{
 use fm_core::site;
 use gpui_kit::*;
 
-use super::ai_jobs::{MOST, MOST_NOTES, MOVED, in_place};
+use super::ai_jobs::{MOST, MOST_NOTES, in_place, moved};
 use super::files::Dialog;
 use super::net_work::describe;
 use super::{Main, local_time_text};
@@ -39,13 +40,6 @@ const PAGE_ITEMS: usize = 200;
 const PAGE_CHARS: usize = 20_000;
 /// 列清單超過這麼久才列在傳輸清單。
 const SHOW_AFTER: Duration = Duration::from_secs(1);
-const NO_SERVICE: &str = "這個版本沒有遠端連線。";
-const CHANGED_AFTER: &str =
-    "確認之後伺服器或電腦上的內容變了，沒有做任何事。請重新列出再要求一次。";
-const SITE_CHANGED: &str = "連線設定變了，沒有做任何事。請重新要求一次。";
-const STOPPED_BY_CHANGE: &str =
-    "這條連線的設定改了，做到一半停下來。不確定做到哪裡，請重新列出再要求一次。";
-const UNSURE: &str = "不確定做到哪裡，請重新列出。";
 
 /// 沒有種類可以看的文字（注意事項、不確定的原因）。
 fn plain(message: &str) -> String {
@@ -59,9 +53,9 @@ fn lost_text(kind: FailKind) -> String {
         | FailKind::Certificate
         | FailKind::KeyFile
         | FailKind::Encryption => ai_text(kind, ""),
-        _ => "可以再試一次；還是不行請使用者在檔案總管查看原因。".to_owned(),
+        _ => t!(app_ai::try_again).to_owned(),
     };
-    format!("連線中斷了。{why}")
+    t!(app_ai::connection_lost(&why))
 }
 
 /// 確認視窗上寫的是哪一台：類型、主機、埠、帳號。
@@ -81,11 +75,11 @@ impl Destination {
     fn shown(&self) -> String {
         let Self(protocol, host, port, user) = self;
         let protocol = match protocol {
-            Protocol::Auto => "自動",
+            Protocol::Auto => t!(app_ai::protocol_auto),
             Protocol::Sftp => "SFTP",
             Protocol::FtpsExplicit => "FTPS",
-            Protocol::FtpsImplicit => "FTPS（隱含式）",
-            Protocol::Ftp => "FTP，沒有加密",
+            Protocol::FtpsImplicit => t!(app_ai::protocol_ftps_implicit),
+            Protocol::Ftp => t!(app_ai::protocol_ftp),
         };
         // IPv6 位址自己就有冒號。
         let host = if host.contains(':') {
@@ -93,7 +87,10 @@ impl Destination {
         } else {
             host.clone()
         };
-        format!("{protocol}　{user}@{host}:{port}")
+        if *port == 0 {
+            return t!(app_ai::server_line_auto(protocol, user, &host));
+        }
+        t!(app_ai::server_line(protocol, user, &host, *port))
     }
 }
 
@@ -115,6 +112,8 @@ pub struct AiTransfer {
     /// AI 原本要求的；確認之後照它重新列、重新查。
     want: AiWork,
     approval: Approval,
+    /// 在等使用者確認第一次使用 AI 新增的連線：視窗上寫的是哪一台。確認前不連線。
+    first_use: Option<Destination>,
     /// 這一步是照哪一個限定資料夾排的（清單交出去之前比對）。
     limit: String,
 }
@@ -230,10 +229,10 @@ impl AiTransfer {
     /// 改動伺服器上原有東西的動詞；列出、下載、不覆蓋的上傳沒有。
     fn verb(&self) -> Option<&'static str> {
         match &self.want {
-            AiWork::RemoteRename { .. } => Some("改名"),
-            AiWork::RemoteDelete { .. } => Some("刪除"),
-            AiWork::RemoteMove { .. } => Some("搬移"),
-            AiWork::RemoteUpload { replace: true, .. } => Some("覆蓋"),
+            AiWork::RemoteRename { .. } => Some(t!(app_ai::verb_rename)),
+            AiWork::RemoteDelete { .. } => Some(t!(app_ai::verb_delete)),
+            AiWork::RemoteMove { .. } => Some(t!(app_ai::verb_move)),
+            AiWork::RemoteUpload { replace: true, .. } => Some(t!(app_ai::verb_overwrite)),
             _ => None,
         }
     }
@@ -288,8 +287,7 @@ fn note_why(out: &mut Transferred, clash: &Clash, moving: bool) {
     };
     // 只有資料夾撞資料夾才有「改傳裡面的項目」這條路。
     let why = if clash.existing.folder && clash.incoming.folder {
-        let verb = if moving { "搬到" } else { "上傳到" };
-        format!("已經有同名資料夾，不能取代；可以改成把裡面的項目{verb}那個資料夾")
+        t!(app_ai::same_folder(moving))
     } else {
         why.clone()
     };
@@ -311,10 +309,7 @@ fn without_nested(items: Vec<RemoteTarget>, notes: &mut Vec<String>) -> Vec<Remo
             .iter()
             .find(|f| **f != item.path && item.path.is_under(f))
         {
-            notes.push(format!(
-                "「{}」在要刪的資料夾「{parent}」裡，跟著那個資料夾一起處理。",
-                item.path
-            ));
+            notes.push(t!(app_ai::goes_with_folder(&item.path, parent)));
         } else if !kept.iter().any(|k| k.path == item.path) {
             kept.push(item);
         }
@@ -354,15 +349,15 @@ fn page(site: SiteRef, folder: String, mut entries: Vec<RemoteEntry>, offset: u6
         total,
         offset,
         next_offset: (end < total).then_some(end),
-        note: (unreadable > 0).then(|| format!("有 {unreadable} 個名稱讀不出來的項目沒有列出。")),
+        note: (unreadable > 0).then(|| t!(app_ai::unreadable_names(unreadable as u64))),
     }
 }
 
 /// 傳輸清單上的字與第一步。
 fn first_step(want: &AiWork, name: &str) -> Option<(String, Step)> {
     let many = |paths: &[RemotePath]| match paths {
-        [one] => format!("「{}」", one.name().unwrap_or("/")),
-        _ => format!(" {} 個項目", paths.len()),
+        [one] => t!(app_ai::one_item(one.name().unwrap_or("/"))),
+        _ => t!(app_ai::many_items(paths.len())),
     };
     let find = |then: Then, paths: &[RemotePath]| {
         let mut parents = VecDeque::new();
@@ -381,7 +376,7 @@ fn first_step(want: &AiWork, name: &str) -> Option<(String, Step)> {
     };
     Some(match want {
         AiWork::RemoteList { folder, offset, .. } => (
-            format!("列出「{name}」的資料夾"),
+            t!(app_ai::title_list(name)),
             Step::List {
                 folder: folder.clone(),
                 offset: *offset,
@@ -389,7 +384,10 @@ fn first_step(want: &AiWork, name: &str) -> Option<(String, Step)> {
             },
         ),
         AiWork::RemoteDownload { paths, into, .. } => (
-            format!("下載{}到 {}", many(paths), into.to_string_lossy()),
+            t!(app_ai::title_download(
+                &many(paths),
+                &into.to_string_lossy()
+            )),
             find(Then::Download(into.clone()), paths),
         ),
         AiWork::RemoteUpload { sources, into, .. } => {
@@ -400,14 +398,15 @@ fn first_step(want: &AiWork, name: &str) -> Option<(String, Step)> {
             (describe(&work), Step::Check(work))
         }
         AiWork::RemoteRename { path, name, .. } => (
-            format!("把「{}」改名為「{name}」", path.name().unwrap_or("/")),
+            t!(app_ai::title_rename(path.name().unwrap_or("/"), name)),
             find(Then::Rename(name.clone()), std::slice::from_ref(path)),
         ),
-        AiWork::RemoteDelete { paths, .. } => {
-            (format!("刪除{}", many(paths)), find(Then::Delete, paths))
-        }
+        AiWork::RemoteDelete { paths, .. } => (
+            t!(app_ai::title_delete(&many(paths))),
+            find(Then::Delete, paths),
+        ),
         AiWork::RemoteMove { paths, into, .. } => (
-            format!("搬移{}到 {into}", many(paths)),
+            t!(app_ai::title_move(&many(paths), into)),
             find(Then::Move(into.clone()), paths),
         ),
         _ => return None,
@@ -456,10 +455,7 @@ fn tool_of(want: &AiWork) -> &'static str {
 }
 
 fn site_closed(site: &Site) -> String {
-    format!(
-        "使用者沒有開放「{}」這個連線給 AI，沒有做任何事。要用的話請使用者在側欄這個連線的編輯視窗打開「AI 可以用」；不要重試。",
-        site.name
-    )
+    t!(app_ai::site_closed(&site.name))
 }
 
 /// 這個連線現在不准做這件事的話，回要告訴 AI 的話。
@@ -468,20 +464,12 @@ fn site_refusal(site: &Site, want: &AiWork) -> Option<String> {
         return Some(site_closed(site));
     }
     let Ok(root) = site.ai.folder() else {
-        return Some(format!(
-            "「{}」這個連線的「AI 只能用這個資料夾底下」寫的不是遠端路徑，沒有做任何事。請使用者到這個連線的編輯視窗改好；不要重試。",
-            site.name
-        ));
+        return Some(t!(app_ai::site_bad_folder(&site.name)));
     };
     let outside = touched(want).into_iter().find(|(path, how)| {
         !site.ai.covers(path) || (*how == Touch::Change && root.as_ref() == Some(*path))
     });
-    outside.map(|(path, _)| {
-        format!(
-            "「{path}」不在 AI 可以用的範圍：這個連線只開放「{}」底下。沒有做任何事；要改請使用者到這個連線的編輯視窗，不要重試。",
-            site.ai.root.trim()
-        )
-    })
+    outside.map(|(path, _)| t!(app_ai::outside_folder(&path, site.ai.root.trim())))
 }
 
 /// 限定資料夾以下、動手時會走過的每一層（由淺到深）。
@@ -524,12 +512,12 @@ fn guarded_step(want: &AiWork, site: &Site) -> Option<(String, Step)> {
 
 fn facts(facts: &Facts) -> String {
     let size = match (facts.folder, facts.size) {
-        (true, _) => "資料夾".to_owned(),
+        (true, _) => t!(app_ai::fact_folder).to_owned(),
         (false, Some(size)) => size_text(size),
-        (false, None) => "大小不明".to_owned(),
+        (false, None) => t!(app_ai::fact_size_unknown).to_owned(),
     };
     match facts.modified {
-        Some(at) => format!("{size}　{}", local_time_text(site::time(at))),
+        Some(at) => t!(app_ai::fact_line(&size, &local_time_text(site::time(at)))),
         None => size,
     }
 }
@@ -560,16 +548,19 @@ fn merged_with_nothing_new(clashes: &[Clash], inside: &[Inside], source: &str) -
 
 /// 確認視窗的內容。`direct`：這台伺服器不能改名，取代是直接蓋掉原檔。
 fn confirm_card(job: u64, site: &Site, seen: &Seen, replace: bool) -> AiConfirm {
-    let mut lines = vec![format!("連線：{}（{}）", site.name, seen.to.shown())];
+    let mut lines = vec![t!(app_ai::card_connection(&site.name, &seen.to.shown()))];
     let refused = |path: &str| seen.refused.iter().any(|r| r.path == path);
     let mut warnings = seen.warnings.clone();
     let (title, button) = match &seen.work {
         Work::Rename { item, name } => {
-            lines.push(format!("原本：{}", item.path));
+            lines.push(t!(app_ai::card_from_name(&item.path)));
             if let Some(to) = item.path.parent().and_then(|p| p.join(name)) {
-                lines.push(format!("改成：{to}"));
+                lines.push(t!(app_ai::card_to_name(&to)));
             }
-            ("AI 要求改名".to_owned(), "改名")
+            (
+                t!(app_ai::card_rename).to_owned(),
+                t!(app_ai::button_rename),
+            )
         }
         Work::Delete { items } => {
             let going: Vec<&RemoteTarget> =
@@ -578,22 +569,21 @@ fn confirm_card(job: u64, site: &Site, seen: &Seen, replace: bool) -> AiConfirm 
                 let what = match item.kind {
                     RemoteKind::Folder => {
                         match seen.inside.iter().find(|i| i.path == item.path.as_str()) {
-                            Some(i) => format!(
-                                "（資料夾，裡面有 {} 個檔案、{} 個資料夾，一起刪）",
-                                i.files, i.folders
-                            ),
-                            None => "（資料夾，裡面的東西一起刪）".to_owned(),
+                            Some(i) => {
+                                t!(app_ai::card_folder_counts(i.files, i.folders))
+                            }
+                            None => t!(app_ai::card_folder_contents).to_owned(),
                         }
                     }
-                    RemoteKind::Link => "（捷徑，只刪捷徑本身）".to_owned(),
+                    RemoteKind::Link => t!(app_ai::card_link_only).to_owned(),
                     _ => String::new(),
                 };
                 lines.push(format!("{}{what}", item.path));
             }
-            warnings.push("伺服器上沒有資源回收筒，刪掉救不回來。".into());
+            warnings.push(t!(app_ai::card_no_recycle).into());
             (
-                format!("AI 要求永久刪除 {} 個項目", going.len()),
-                "永久刪除",
+                t!(app_ai::card_delete(going.len())),
+                t!(app_ai::button_delete),
             )
         }
         Work::Move { items, into } => {
@@ -601,30 +591,33 @@ fn confirm_card(job: u64, site: &Site, seen: &Seen, replace: bool) -> AiConfirm 
             for item in items.iter().filter(|i| !refused(i.path.as_str())) {
                 let skip = skipping(&seen.clashes, item.path.as_str(), replace);
                 let note = if skip {
-                    "（目的地已經有同名的，略過）"
+                    t!(app_ai::card_skip_same)
                 } else {
                     going += 1;
                     ""
                 };
-                lines.push(format!("從：{}{note}", item.path));
+                lines.push(t!(app_ai::card_from(&item.path, note)));
             }
-            lines.push(format!("搬到：{into}"));
-            (format!("AI 要求搬移 {going} 個項目"), "搬移")
+            lines.push(t!(app_ai::card_move_to(into)));
+            (t!(app_ai::card_move(going)), t!(app_ai::button_move))
         }
         Work::Upload { items, into } => {
             for item in items {
-                lines.push(format!("上傳：{}", item.to_string_lossy()));
+                lines.push(t!(app_ai::card_upload(&item.to_string_lossy())));
             }
-            lines.push(format!("到：{into}"));
+            lines.push(t!(app_ai::card_upload_to(into)));
             if site.direct {
-                lines.push("上傳方式：直接用正式名稱上傳".into());
+                lines.push(t!(app_ai::card_direct).into());
             }
             if seen.clashes.is_empty() {
-                lines.push("遠端沒有同名的項目，不會蓋掉任何東西。".into());
+                lines.push(t!(app_ai::card_no_clash).into());
             }
-            ("AI 要求上傳並覆蓋".to_owned(), "覆蓋")
+            (
+                t!(app_ai::card_overwrite).to_owned(),
+                t!(app_ai::button_overwrite),
+            )
         }
-        _ => ("AI 要求".to_owned(), "確定"),
+        _ => (t!(app_ai::card_other).to_owned(), t!(app_ai::button_ok)),
     };
     if replace {
         let mut overwrites = false;
@@ -632,24 +625,22 @@ fn confirm_card(job: u64, site: &Site, seen: &Seen, replace: bool) -> AiConfirm 
             match &clash.cannot_replace {
                 None => {
                     overwrites = true;
-                    lines.push(format!("會蓋掉：{}", clash.existing.path));
-                    lines.push(format!("　現在的：{}", facts(&clash.existing)));
-                    lines.push(format!("　換成的：{}", facts(&clash.incoming)));
+                    lines.push(t!(app_ai::card_will_overwrite(&clash.existing.path)));
+                    lines.push(t!(app_ai::card_existing(&facts(&clash.existing))));
+                    lines.push(t!(app_ai::card_incoming(&facts(&clash.incoming))));
                 }
-                Some(why) => lines.push(format!("略過：{}（{why}）", clash.existing.path)),
+                Some(why) => lines.push(t!(app_ai::card_skip(&clash.existing.path, why))),
             }
         }
         if overwrites {
-            warnings.push("蓋掉的檔案不能復原。".into());
-            if site.direct && !warnings.iter().any(|w| w.contains("直接蓋掉")) {
-                warnings.push(
-                    "這台伺服器不能改名，取代時會直接蓋掉原檔，中途斷線原檔就不完整。".into(),
-                );
+            warnings.push(t!(app_ai::card_cannot_restore).into());
+            if site.direct && !warnings.iter().any(|w| fm_core::net::warns_direct(w)) {
+                warnings.push(fm_core::t!(shared::direct_overwrite).into());
             }
         }
     }
     for item in &seen.refused {
-        lines.push(format!("不能做：{}（{}）", item.path, item.message));
+        lines.push(t!(app_ai::card_refused(&item.path, &item.message)));
     }
     AiConfirm {
         job,
@@ -677,12 +668,28 @@ impl Main {
             .to_owned(),
             start: found.start.clone(),
             connected: self.net.live.contains(&found.id) || self.net.ai_live.contains(&found.id),
+            first_use_asks: found.ai_added,
         }
+    }
+
+    /// 使用者看過這筆連線了（按了允許，或自己打開連上）：AI 之後用它不用再問。
+    pub(crate) fn vouch_site(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.site(id).is_some_and(|s| s.ai_added) {
+            return;
+        }
+        self.change_sites(
+            |sites| {
+                if let Some(site) = sites.iter_mut().find(|s| s.id == id) {
+                    site.ai_added = false;
+                }
+            },
+            cx,
+        );
     }
 
     pub(crate) fn ai_sites(&mut self, cx: &mut Context<Self>) -> Answer {
         if !self.can_connect() {
-            return failure(NO_SERVICE);
+            return failure(t!(app_ai::no_service));
         }
         self.reload_sites(cx);
         let closed = self.settings.sites.iter().filter(|s| !s.ai.allowed);
@@ -695,25 +702,23 @@ impl Main {
                 .filter(|s| s.ai.allowed)
                 .map(|s| self.ai_view(s))
                 .collect(),
-            note: (closed > 0).then(|| {
-                format!("另有 {closed} 個連線使用者沒有開放給 AI（在連線的編輯視窗設定）。")
-            }),
+            note: (closed > 0).then(|| t!(app_ai::sites_closed(closed))),
         })
     }
 
     /// 檢查規則跟表單用同一份；主機、埠、帳號、類型都一樣的不重複加。
     pub(crate) fn ai_add_site(&mut self, new: NewSite, cx: &mut Context<Self>) -> Answer {
         if !self.can_connect() {
-            return failure(NO_SERVICE);
+            return failure(t!(app_ai::no_service));
         }
         let login = match (&new.key, new.agent) {
-            (Some(_), true) => return bad("key 與 agent 只能擇一。"),
+            (Some(_), true) => return bad(t!(app_ai::key_or_agent)),
             (Some(_), false) => Login::Key(PathBuf::new()),
             (None, true) => Login::Agent,
             (None, false) => Login::Password,
         };
         if login != Login::Password && !matches!(new.protocol, Protocol::Auto | Protocol::Sftp) {
-            return bad("FTP 與 FTPS 只能用密碼登入，不能給 key 或 agent。");
+            return bad(t!(app_ai::password_only));
         }
         let mut base = super::net_forms::blank();
         (base.protocol, base.login) = (new.protocol, login);
@@ -759,7 +764,7 @@ impl Main {
         // 排隊的時候使用者可能把開關關掉了：存之前重讀再看一次。
         self.reload_ai(cx);
         if !self.settings.remote.enabled {
-            return Answer::error(Refusal::AiOff, "「AI 連線」已經關掉，沒有做任何事。");
+            return Answer::error(Refusal::AiOff, t!(app_ai::ai_turned_off));
         }
         if let Some(why) = self.settings.remote.allow.refusal("remote_add") {
             return Answer::error(Refusal::NotAllowed, why);
@@ -787,6 +792,7 @@ impl Main {
         }
         found.ai = limit.unwrap_or_default();
         found.id = self.new_site_id();
+        found.ai_added = true;
         // 新的一筆名下沒有存任何密碼。
         found.remember = false;
         self.change_sites(
@@ -798,7 +804,7 @@ impl Main {
             cx,
         );
         let Some(now) = self.settings.sites.iter().find(|s| same(s)) else {
-            return failure("連線沒有加上。");
+            return failure(t!(app_ai::not_added));
         };
         Answer::Added(SiteAdded {
             existed: now.id != found.id,
@@ -814,7 +820,7 @@ impl Main {
         cx: &mut Context<Self>,
     ) -> Result<SiteRef, Answer> {
         if !self.can_connect() {
-            return Err(failure(NO_SERVICE));
+            return Err(failure(t!(app_ai::no_service)));
         }
         self.reload_sites(cx);
         let sites = &self.settings.sites;
@@ -825,14 +831,10 @@ impl Main {
                 match named[..] {
                     [one] => one,
                     [] => {
-                        return Err(bad(format!(
-                            "找不到連線「{connection}」。先用 remote_sites 查有哪些連線。"
-                        )));
+                        return Err(bad(t!(app_ai::no_connection(connection))));
                     }
                     _ => {
-                        return Err(bad(format!(
-                            "有兩個以上叫「{connection}」的連線，請改用 id（用 remote_sites 查）。"
-                        )));
+                        return Err(bad(t!(app_ai::ambiguous_connection(connection))));
                     }
                 }
             }
@@ -847,7 +849,13 @@ impl Main {
     }
 
     /// 列出、下載、上傳、改名、刪除、搬移。
-    pub(crate) fn ai_remote(&mut self, ticket: AiTicket, mut want: AiWork, cx: &mut Context<Self>) {
+    pub(crate) fn ai_remote(
+        &mut self,
+        ticket: AiTicket,
+        mut want: AiWork,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let connection = match &want {
             AiWork::RemoteList { connection, .. }
             | AiWork::RemoteDownload { connection, .. }
@@ -862,10 +870,10 @@ impl Main {
             Err(refused) => return ticket.finish(refused),
         };
         if !self.define(&found.id) {
-            return ticket.fail("這筆連線已經不在了。");
+            return ticket.fail(t!(app_ai::site_gone));
         }
         let Some(site) = self.site(&found.id).cloned() else {
-            return ticket.fail("這筆連線已經不在了。");
+            return ticket.fail(t!(app_ai::site_gone));
         };
         // 有限定資料夾、又沒指定要看哪裡：看限定的那一個。
         if let AiWork::RemoteList { folder, .. } = &mut want
@@ -887,6 +895,15 @@ impl Main {
             | AiWork::RemoteUpload { replace: true, .. } => Approval::Needed,
             _ => Approval::NotNeeded,
         };
+        let first_use = site.ai_added.then(|| Destination::of(&site));
+        let step = if first_use.is_some() {
+            if self.files.stopping || self.net.closing {
+                return ticket.finish_cancelled(None);
+            }
+            Step::Confirm
+        } else {
+            step
+        };
         let id = self.net.next_id();
         self.net.ai.push(AiTransfer {
             ticket,
@@ -903,10 +920,127 @@ impl Main {
             step,
             want,
             approval,
+            first_use,
             limit: site.ai.root.clone(),
         });
         self.ai_send(self.net.ai.len() - 1);
+        self.close_stale_confirms(window, cx);
         cx.notify();
+    }
+
+    /// AI 新增的連線第一次使用：每一筆只開一個視窗。
+    fn ai_ask_first_use(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open: Vec<u64> = self
+            .files
+            .dialog
+            .iter()
+            .chain(&self.files.waiting)
+            .filter_map(|d| match d {
+                Dialog::AiConfirm(card) => Some(card.job),
+                _ => None,
+            })
+            .collect();
+        let mut asked: std::collections::HashSet<String> = self
+            .net
+            .ai
+            .iter()
+            .filter(|j| open.contains(&j.ticket.id))
+            .map(|j| j.site.clone())
+            .collect();
+        let mut cards = Vec::new();
+        for job in &self.net.ai {
+            let Some(to) = &job.first_use else {
+                continue;
+            };
+            let Some(site) = self.site(&job.site) else {
+                continue;
+            };
+            if !asked.insert(job.site.clone()) {
+                continue;
+            }
+            job.ticket.set_status(JobStatus::WaitingUser);
+            let line = t!(app_ai::card_connection(&site.name, &to.shown()));
+            cards.push(AiConfirm {
+                job: job.ticket.id,
+                title: t!(app_ai::card_first_use).to_owned(),
+                button: t!(app_ai::button_allow),
+                lines: vec![visible(&line)],
+                warnings: Vec::new(),
+            });
+        }
+        for card in cards {
+            self.show_dialog(Dialog::AiConfirm(Box::new(card)), window, cx);
+        }
+    }
+
+    /// 這筆連線確認過了：等著的工作接著做。視窗開著時連線改指到別台、刪掉或限制收緊的不做。
+    fn ai_resume_first_use(&mut self, site: &str) {
+        let mut at = 0;
+        while at < self.net.ai.len() {
+            let job = &self.net.ai[at];
+            if job.site != site || job.first_use.is_none() {
+                at += 1;
+                continue;
+            }
+            if job.ticket.cancelled() {
+                self.ai_drop(at, None);
+                continue;
+            }
+            let found = self.define(site).then(|| self.site(site).cloned());
+            let Some(now) = found.flatten() else {
+                self.ai_drop(at, Some(t!(app_ai::site_gone).to_owned()));
+                continue;
+            };
+            let job = &self.net.ai[at];
+            if job.first_use.as_ref() != Some(&Destination::of(&now)) {
+                self.ai_drop(at, Some(t!(app_ai::site_changed).to_owned()));
+                continue;
+            }
+            if let Some(why) = self.ai_refusal(&now, &job.want) {
+                self.ai_drop(at, Some(why));
+                continue;
+            }
+            let next = self.net.next_id();
+            let job = &mut self.net.ai[at];
+            let Some((_, step)) = guarded_step(&job.want, &now) else {
+                at += 1;
+                continue;
+            };
+            job.first_use = None;
+            job.step = step;
+            job.id = next;
+            job.limit = now.ai.root.clone();
+            job.ticket.set_status(JobStatus::Running);
+            // 送出前的核對沒過的話，這件會當場結束。
+            let before = self.net.ai.len();
+            self.ai_send(at);
+            if self.net.ai.len() == before {
+                at += 1;
+            }
+        }
+    }
+
+    /// 第一次使用的視窗按了「允許」或「取消」：同一筆連線上等著的一起處理。
+    fn answer_first_use(&mut self, at: usize, yes: bool, cx: &mut Context<Self>) {
+        let site = self.net.ai[at].site.clone();
+        if !yes {
+            while let Some(at) = self
+                .net
+                .ai
+                .iter()
+                .position(|j| j.site == site && j.first_use.is_some())
+            {
+                self.net.ai[at].ticket.cancel();
+                self.ai_drop(at, None);
+            }
+            return;
+        }
+        // 視窗上寫的那一台才算確認過。
+        let shown = self.net.ai[at].first_use.clone();
+        if self.site(&site).map(Destination::of) == shown {
+            self.vouch_site(&site, cx);
+        }
+        self.ai_resume_first_use(&site);
     }
 
     /// 動手或交出結果前重讀別的視窗改過的開關與連線；讀不到就用手上的。
@@ -918,7 +1052,7 @@ impl Main {
     /// 開關或連線的限制現在不准這件事的話，回原因。
     fn ai_refusal(&self, site: &Site, want: &AiWork) -> Option<String> {
         if !self.settings.remote.enabled {
-            return Some("「AI 連線」已經關掉，沒有做任何事。".to_owned());
+            return Some(t!(app_ai::ai_turned_off).to_owned());
         }
         let switched_off = self.settings.remote.allow.refusal(tool_of(want));
         switched_off.or_else(|| site_refusal(site, want))
@@ -991,12 +1125,8 @@ impl Main {
         entries.clear();
         let why = match kind {
             Some(RemoteKind::Folder) => None,
-            Some(RemoteKind::Link) => Some(format!(
-                "「{folder}」是捷徑連結，可能指到開放範圍以外；這個連線限定了資料夾，沒有做任何事。"
-            )),
-            _ => Some(format!(
-                "伺服器的清單裡沒有「{folder}」這個資料夾（不存在，或清單不列它），沒有做任何事。"
-            )),
+            Some(RemoteKind::Link) => Some(t!(app_ai::folder_is_link(&folder))),
+            _ => Some(t!(app_ai::folder_not_listed(&folder))),
         };
         if let Some(why) = why {
             return self.ai_drop(at, Some(why));
@@ -1032,12 +1162,13 @@ impl Main {
             Step::Check(work) => {
                 // 開始傳之前再核對一次位置沒有被換成連結。
                 if !local_in_place(work) {
-                    return self.ai_drop(at, Some(MOVED.to_owned()));
+                    return self.ai_drop(at, Some(moved().to_owned()));
                 }
                 Command::Prepare {
                     id,
                     site,
                     work: work.clone(),
+                    by_ai: true,
                 }
             }
             Step::Confirm | Step::Run(_) => return,
@@ -1150,7 +1281,7 @@ impl Main {
             .iter()
             .find(|s| s.id == self.net.ai[at].site);
         let Some(site) = found.cloned() else {
-            return self.ai_drop(at, Some("這筆連線已經不在了。".to_owned()));
+            return self.ai_drop(at, Some(t!(app_ai::site_gone).to_owned()));
         };
         if let Some(why) = self.ai_refusal(&site, &self.net.ai[at].want) {
             return self.ai_drop(at, Some(why));
@@ -1181,10 +1312,10 @@ impl Main {
         };
         if let Approval::Given(before) = &job.approval {
             if before.to != seen.to {
-                return self.ai_drop(at, Some(SITE_CHANGED.to_owned()));
+                return self.ai_drop(at, Some(t!(app_ai::site_changed).to_owned()));
             }
             if **before != seen {
-                return self.ai_drop(at, Some(CHANGED_AFTER.to_owned()));
+                return self.ai_drop(at, Some(t!(app_ai::changed_after).to_owned()));
             }
             return self.ai_start(at, seen, replace);
         }
@@ -1192,9 +1323,10 @@ impl Main {
         if let Work::Rename { item, .. } = &work
             && !seen.clashes.is_empty()
         {
-            job.out
-                .failed
-                .push(failed_path(item.path.as_str(), "已經有同名的項目。"));
+            job.out.failed.push(failed_path(
+                item.path.as_str(),
+                t!(app_ai::same_name_exists),
+            ));
             return self.ai_end_idle(at);
         }
         if ready == 0 && seen.clashes.is_empty() {
@@ -1264,7 +1396,7 @@ impl Main {
         }
         let job = &mut self.net.ai[at];
         if !local_in_place(&seen.work) {
-            return self.ai_drop(at, Some(MOVED.to_owned()));
+            return self.ai_drop(at, Some(moved().to_owned()));
         }
         let download = matches!(seen.work, Work::Download { .. });
         let mut decisions = Vec::new();
@@ -1313,6 +1445,9 @@ impl Main {
         else {
             return;
         };
+        if self.net.ai[at].first_use.is_some() {
+            return self.answer_first_use(at, yes, cx);
+        }
         if !yes {
             self.net.ai[at].ticket.cancel();
             return self.ai_drop(at, None);
@@ -1325,13 +1460,13 @@ impl Main {
             && let Some(now) = self.settings.sites.iter().find(|s| s.id == site)
             && Destination::of(now) != seen.to
         {
-            return self.ai_drop(at, Some(SITE_CHANGED.to_owned()));
+            return self.ai_drop(at, Some(t!(app_ai::site_changed).to_owned()));
         }
         if !self.define(&site) {
-            return self.ai_drop(at, Some("這筆連線已經不在了。".to_owned()));
+            return self.ai_drop(at, Some(t!(app_ai::site_gone).to_owned()));
         }
         let Some(now) = self.site(&site).cloned() else {
-            return self.ai_drop(at, Some("這筆連線已經不在了。".to_owned()));
+            return self.ai_drop(at, Some(t!(app_ai::site_gone).to_owned()));
         };
         if let Some(why) = self.ai_refusal(&now, &self.net.ai[at].want) {
             return self.ai_drop(at, Some(why));
@@ -1371,7 +1506,7 @@ impl Main {
             };
             at = found;
             let Some(site) = self.site(&self.net.ai[at].site).cloned() else {
-                return self.ai_drop(at, Some("這筆連線已經不在了。".to_owned()));
+                return self.ai_drop(at, Some(t!(app_ai::site_gone).to_owned()));
             };
             if site.ai.root != self.net.ai[at].limit {
                 return self.ai_relimit(at, &site);
@@ -1419,7 +1554,7 @@ impl Main {
                         None => job
                             .out
                             .failed
-                            .push(failed_path(wanted.as_str(), "伺服器上沒有這個項目。")),
+                            .push(failed_path(wanted.as_str(), t!(app_ai::not_on_server))),
                     }
                 }
                 entries.clear();
@@ -1446,7 +1581,7 @@ impl Main {
             if items.is_empty() {
                 // 確認過的東西不見了。
                 if matches!(job.approval, Approval::Given(_)) {
-                    return self.ai_drop(at, Some(CHANGED_AFTER.to_owned()));
+                    return self.ai_drop(at, Some(t!(app_ai::changed_after).to_owned()));
                 }
                 return self.ai_end_idle(at);
             }
@@ -1517,7 +1652,7 @@ impl Main {
             FailKind::Cancelled => job.ticket.finish_cancelled(None),
             FailKind::IdentityChanged => {
                 let why = ai_text(kind, &message);
-                job.ticket.fail(format!("{why}沒有連線，AI 不能接受。"));
+                job.ticket.fail(t!(app_ai::identity_not_accepted(&why)));
                 self.identity_changed(job.site.clone(), message, window, cx);
             }
             _ => job.ticket.fail(ai_text(kind, &message)),
@@ -1564,7 +1699,7 @@ impl Main {
                     if cancelled {
                         // 本來就列在略過的不再算一次沒做。
                         if verb.is_some() && !job.out.skipped.contains(&item.source) {
-                            let found = failed("已經取消，這一項沒有做。".to_owned());
+                            let found = failed(t!(app_ai::item_cancelled).to_owned());
                             job.out.failed.extend(found);
                         }
                     } else if !job.out.skipped.contains(&item.source) {
@@ -1576,34 +1711,34 @@ impl Main {
                     let said = item.brief.unwrap_or_else(|| ai_text(kind, &message));
                     // 搬好、傳好了，只是舊檔備份或暫存檔刪不掉：不算失敗，AI 才不會再做一次。
                     // 整則都是這種時引擎才用這兩句開頭。
-                    let whole = message.starts_with(MOVED_BUT) || message.starts_with(UPLOADED_BUT);
+                    let whole = starts_moved_but(&message) || starts_uploaded_but(&message);
                     if whole
                         && let Step::Run(work) = &job.step
                         && let Some(new) = placed_at(work, &item.source)
                     {
                         job.out.outputs.push(new.to_string());
-                        job.out.notes.push(format!("{said}　新位置：{new}"));
+                        job.out.notes.push(t!(app_ai::new_location(&said, &new)));
                         done.push((RemotePath::parse(&item.source), Some(new)));
                         continue;
                     }
                     let found = failed(match verb {
-                        Some(verb) if denied(&message) => format!("這個帳號不能{verb}。{said}"),
+                        Some(verb) if denied(&message) => t!(app_ai::account_cannot(verb, &said)),
                         _ => said,
                     });
                     job.out.failed.extend(found);
                 }
                 ItemState::Uncertain { message } => {
                     let said = item.brief.unwrap_or_else(|| plain(&message));
-                    let found = failed(format!("不確定有沒有完成：{said}"));
+                    let found = failed(t!(app_ai::maybe_not_done(&said)));
                     job.out.failed.extend(found);
                 }
             }
         }
         // 刪資料夾做到一半：還在的一項一項列出來（超過上限看 `failed_total`）。
         let why = if unsure {
-            "不確定有沒有刪掉。"
+            t!(app_ai::maybe_deleted)
         } else {
-            "還在，沒有刪掉。"
+            t!(app_ai::still_there)
         };
         let listed: std::collections::HashSet<String> =
             job.out.failed.iter().map(|f| f.path.clone()).collect();
@@ -1613,12 +1748,12 @@ impl Main {
                 .map(|path| failed_path(path, why)),
         );
         if lost_track {
-            job.out.notes.insert(0, UNSURE.to_owned());
+            job.out.notes.insert(0, t!(app_ai::unsure).to_owned());
         }
         if resumable {
-            let mut note = "有做到一半的檔案留著，再做一次同樣的要求會接著傳。".to_owned();
+            let mut note = t!(app_ai::resumable).to_owned();
             if from_start {
-                note.push_str("直接上傳的檔案要從頭傳。");
+                note.push_str(t!(app_ai::from_start));
             }
             job.out.notes.insert(0, note);
         }
@@ -1696,10 +1831,10 @@ impl Main {
             .iter()
             .position(|j| j.site == site && !j.running())
         {
-            self.ai_drop(at, Some(SITE_CHANGED.to_owned()));
+            self.ai_drop(at, Some(t!(app_ai::site_changed).to_owned()));
         }
         for job in self.net.ai.iter_mut().filter(|j| j.site == site) {
-            job.out.notes.push(STOPPED_BY_CHANGE.to_owned());
+            job.out.notes.push(t!(app_ai::stopped_by_change).to_owned());
         }
     }
 
@@ -1716,7 +1851,8 @@ impl Main {
     pub(crate) fn ai_close_unfinished(&mut self) {
         for job in std::mem::take(&mut self.net.ai) {
             if job.running() {
-                job.ticket.fail(format!("關閉檔案總管時還沒做完。{UNSURE}"));
+                job.ticket
+                    .fail(t!(app_ai::closed_unfinished(t!(app_ai::unsure))));
             } else {
                 job.ticket.finish_cancelled(None);
             }
@@ -1803,6 +1939,17 @@ impl Main {
 
     /// 工作已經沒了（AI 取消、「AI 連線」關掉）：它的確認視窗一起收掉。
     pub(crate) fn close_stale_confirms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 使用者自己或別的視窗已經確認過（或刪掉了）：等第一次使用的接著做。
+        let settled: Vec<String> = self
+            .net
+            .ai
+            .iter()
+            .filter(|j| j.first_use.is_some() && !self.site(&j.site).is_some_and(|s| s.ai_added))
+            .map(|j| j.site.clone())
+            .collect();
+        for site in settled {
+            self.ai_resume_first_use(&site);
+        }
         let waiting: Vec<u64> = self
             .net
             .ai
@@ -1815,6 +1962,8 @@ impl Main {
         if self.files.dialog.as_ref().is_some_and(stale) {
             self.end_dialog(window, cx);
         }
+        // 同一筆連線原本開著視窗的那件工作沒了，還有別件在等的話再問。
+        self.ai_ask_first_use(window, cx);
     }
 
     /// 傳輸清單上的「取消」。
@@ -1822,6 +1971,13 @@ impl Main {
         if let Some(job) = self.net.ai.iter().find(|j| j.ticket.id == id) {
             job.ticket.cancel();
         }
+    }
+
+    /// 開著與排隊的確認視窗有幾個（測試用）。
+    #[doc(hidden)]
+    pub fn ai_confirms(&self) -> usize {
+        let all = self.files.dialog.iter().chain(&self.files.waiting);
+        all.filter(|d| matches!(d, Dialog::AiConfirm(_))).count()
     }
 
     /// 讓測試看得到 AI 的遠端工作。
@@ -1834,7 +1990,10 @@ impl Main {
 /// 伺服器或引擎說的是「沒有權限」。
 fn denied(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
-    message.contains("沒有權限") || lower.contains("denied") || lower.contains("permission")
+    // 引擎的英文說法一定含下面兩個字之一。
+    message.contains("沒有權限") // i18n-ok: 認引擎的中文說法
+        || lower.contains("denied")
+        || lower.contains("permission")
 }
 
 /// 搬移、上傳的這一項現在在伺服器上的哪裡。

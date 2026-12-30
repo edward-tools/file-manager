@@ -3,6 +3,7 @@
 //! 解壓與壓縮走一般檔案動作那條路（`jobs.rs`）；這裡只管開頭（問密碼、問位置、問格式）
 //! 與引擎要使用者回答的事。掛載與退出不改任何檔案，不進工作列。
 
+use fm_core::t;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -12,8 +13,8 @@ use std::time::SystemTime;
 use fm_core::ai_job::AiTicket;
 use fm_core::api::{Location, Reply};
 use fm_core::archive::{
-    ARCHIVE_CHANGED, ArchiveStamp, Compress, Extract, ExtractMode, Level, Listing, NameEncoding,
-    Need, PackFormat, Release, Secret,
+    ArchiveStamp, Compress, Extract, ExtractMode, Level, Listing, NameEncoding, Need, PackFormat,
+    Release, Secret, archive_changed,
 };
 use fm_core::fileops::{self, file_name};
 use fm_core::format::error_text;
@@ -274,6 +275,8 @@ impl Dialog {
         match self {
             Dialog::Password(form) => Some(form.input.clone()),
             Dialog::AiPassword(form) => Some(form.input.clone()),
+            // 詢問可能排隊、晚一點才跳出來，跳出來時一樣先到第一個打字框。
+            Dialog::Ask(form) => form.inputs.first().cloned(),
             Dialog::Where(form) => Some(form.place.clone()),
             Dialog::Pack(form) => Some(form.name.clone()),
             Dialog::Tool(tool) => tool.first_input(),
@@ -423,7 +426,7 @@ impl Main {
         if let Some(chain) = chain
             && !chain.rest.is_empty()
         {
-            let text = format!("剩下 {} 個壓縮檔沒有解。", chain.rest.len());
+            let text = t!(app_archive::chain_left(chain.rest.len()));
             self.notice = Some(text.into());
         }
     }
@@ -442,7 +445,7 @@ impl Main {
         let dialog = match need {
             Need::Password { wrong } => {
                 let name = file_name(&extract.archive);
-                let input = self.secret_input("密碼", window, cx);
+                let input = self.secret_input(t!(app_archive::password), window, cx);
                 let typed = cx.subscribe_in(&input, window, |m, _, event, w, cx| {
                     if matches!(event, InputEvent::PressEnter { .. }) {
                         m.confirm_password(w, cx);
@@ -553,7 +556,7 @@ impl Main {
         }
         let start = folder.map(|f| f.to_string_lossy().into_owned());
         let start = start.unwrap_or_default();
-        let place = self.dialog_input("解到哪個資料夾", &start, window, cx);
+        let place = self.dialog_input(t!(app_archive::where_hint), &start, window, cx);
         let typed = cx.subscribe_in(&place, window, |m, _, event, w, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 m.confirm_where(w, cx);
@@ -583,7 +586,7 @@ impl Main {
         };
         let Some(into) = self.folder_typed(&form.place, cx) else {
             if let Some(Dialog::Where(form)) = &mut self.files.dialog {
-                form.error = Some("位置要填一個資料夾的完整路徑。".into());
+                form.error = Some(t!(app_archive::need_folder).into());
                 cx.notify();
             }
             return;
@@ -636,10 +639,20 @@ impl Main {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = self.dialog_input("檔名", &format!("{stem}.zip"), window, cx);
-        let place = self.dialog_input("放在哪個資料夾", &into.to_string_lossy(), window, cx);
-        let password = self.secret_input("不設密碼就留空", window, cx);
-        let confirm = self.secret_input("再輸入一次", window, cx);
+        let name = self.dialog_input(
+            t!(app_archive::file_name),
+            &format!("{stem}.zip"),
+            window,
+            cx,
+        );
+        let place = self.dialog_input(
+            t!(app_archive::put_hint),
+            &into.to_string_lossy(),
+            window,
+            cx,
+        );
+        let password = self.secret_input(t!(app_archive::no_password_hint), window, cx);
+        let confirm = self.secret_input(t!(app_archive::again_hint), window, cx);
         let typed = [&name, &place, &password, &confirm]
             .map(|input| {
                 cx.subscribe_in(input, window, |m, _, event, w, cx| match event {
@@ -728,10 +741,10 @@ impl Main {
         let typed = form.name.read(cx).value();
         let typed = typed.trim();
         if typed.is_empty() {
-            return Err("要填檔名。");
+            return Err(t!(app_archive::need_name));
         }
         if typed.contains(|c: char| c.is_control() || r#"\/:*?"<>|"#.contains(c)) {
-            return Err(r#"檔名不可以有這些字元：\ / : * ? " < > |"#);
+            return Err(t!(app_archive::bad_name_chars));
         }
         let suffix = format!(".{}", form.format.extension());
         let name: OsString = if typed.to_lowercase().ends_with(&suffix) {
@@ -741,13 +754,13 @@ impl Main {
         };
         let into = self
             .folder_typed(&form.place, cx)
-            .ok_or("位置要填一個資料夾的完整路徑。")?;
+            .ok_or(t!(app_archive::need_folder))?;
         let mut password = None;
         if form.format.takes_password() {
             let first = form.password.read(cx).value();
             let second = form.confirm.read(cx).value();
             if first != second {
-                return Err("兩次輸入的密碼不一樣。");
+                return Err(t!(app_archive::passwords_differ));
             }
             if !first.is_empty() {
                 password = Some(Secret::new(first.to_string()));
@@ -802,8 +815,8 @@ impl Main {
     ) {
         self.files.next_key += 1;
         let id = self.files.next_key;
-        let filter = self.dialog_input("過濾", "", window, cx);
-        let secret = self.secret_input("密碼", window, cx);
+        let filter = self.dialog_input(t!(app_archive::filter), "", window, cx);
+        let secret = self.secret_input(t!(app_archive::password), window, cx);
         let typed = vec![
             cx.subscribe_in(&filter, window, |m, input, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -904,7 +917,7 @@ impl Main {
                 Ok((tree, listing)) => {
                     if form.stamp.is_some() && form.stamp != listing.stamp {
                         form.password = None;
-                        form.state = BrowseState::Failed(ARCHIVE_CHANGED.into());
+                        form.state = BrowseState::Failed(archive_changed().into());
                         break;
                     }
                     form.stamp = listing.stamp;
@@ -1174,7 +1187,7 @@ impl Main {
         let reply = discs.mount(&iso);
         self.disc_pending += 1;
         let name = file_name(&iso);
-        self.say(format!("正在掛載「{name}」…"), cx);
+        self.say(t!(app_archive::mounting(&name)), cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = reply.recv().await;
             let _ = this.update_in(cx, |main, window, cx| {
@@ -1185,9 +1198,9 @@ impl Main {
                         main.open_disc(root, window, cx);
                     }
                     Ok(Err(error)) => {
-                        main.say(format!("沒有掛載「{name}」：{}", error_text(&error)), cx)
+                        main.say(t!(app_archive::not_mounted(&name, &error_text(&error))), cx)
                     }
-                    Err(_) => main.say("掛載沒有回應。", cx),
+                    Err(_) => main.say(t!(app_archive::mount_no_answer), cx),
                 }
                 main.disc_pending -= 1;
                 main.close_if_done(window, cx);
@@ -1304,7 +1317,7 @@ impl Main {
             None => discs.eject(&target, release),
         };
         self.disc_pending += 1;
-        self.say("正在退出…", cx);
+        self.say(t!(app_archive::ejecting), cx);
         cx.spawn_in(window, async move |this, cx| {
             let mut left = Vec::new();
             let mut drive = None;
@@ -1326,20 +1339,22 @@ impl Main {
                         main.drives_changed(0, cx);
                         let what = drive.unwrap_or(target);
                         let what = what.to_string_lossy();
-                        main.say(format!("已退出 {}", what.trim_end_matches('\\')), cx);
+                        main.say(t!(app_archive::ejected(what.trim_end_matches('\\'))), cx);
                     }
                     failure => {
                         let why = match failure {
                             Ok(Err(error)) => Some(error_text(&error)),
                             _ => None,
                         };
-                        let told = why.clone().unwrap_or_else(|| "退出沒有回應。".to_owned());
+                        let told = why
+                            .clone()
+                            .unwrap_or_else(|| t!(app_archive::eject_no_answer).to_owned());
                         main.ai_ejected(ticket, &target, drive.as_deref(), Some(told));
                         // 沒退成：回到原本的地方。
                         main.return_panes(left, window, cx);
                         match why {
-                            Some(why) => main.say(format!("沒有退出：{why}"), cx),
-                            None => main.say("退出沒有回應。", cx),
+                            Some(why) => main.say(t!(app_archive::not_ejected(&why)), cx),
+                            None => main.say(t!(app_archive::eject_no_answer), cx),
                         }
                     }
                 }

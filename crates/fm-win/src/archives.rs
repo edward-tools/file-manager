@@ -1,5 +1,6 @@
 //! 看壓縮檔內容（`fm_core::archive::Archives`），以及找電腦上的 WinRAR。
 
+use fm_core::t;
 use std::fs::{File, OpenOptions};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ use fm_archive::protocol::{FromWorker, ListJob, Listed, Stop, ToWorker};
 use fm_archive::{MANY_ITEMS, names};
 use fm_core::api::{ErrorKind, FmError, Reply};
 use fm_core::archive::{
-    ARCHIVE_CHANGED, ArchiveEntry, ArchiveStamp, Archives, Listing, NameEncoding, Secret,
+    ArchiveEntry, ArchiveStamp, Archives, Listing, NameEncoding, Secret, archive_changed,
 };
 use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows::core::w;
@@ -27,7 +28,7 @@ pub(crate) fn open_source(
     path: &Path,
     expected: Option<ArchiveStamp>,
 ) -> Result<(File, ArchiveStamp), FmError> {
-    let changed = || error::new(ErrorKind::Changed, ARCHIVE_CHANGED);
+    let changed = || error::new(ErrorKind::Changed, archive_changed());
     let opened = OpenOptions::new()
         .read(true)
         .share_mode(1)
@@ -45,7 +46,7 @@ pub(crate) fn open_source(
         return Err(if expected.is_some() {
             changed()
         } else {
-            error::new(ErrorKind::Unsupported, "這是資料夾，不是壓縮檔。")
+            error::new(ErrorKind::Unsupported, t!(archive::is_folder))
         });
     }
     let stamp = ArchiveStamp {
@@ -107,20 +108,14 @@ pub(crate) fn list(
         match session.next(POLL) {
             Next::Message(FromWorker::Entries(batch)) => {
                 if !accept(&mut entries, batch, most) {
-                    return Err(error::new(
-                        ErrorKind::Other,
-                        "處理壓縮檔的程式送回不合理的清單，已停止。",
-                    ));
+                    return Err(error::new(ErrorKind::Other, t!(archive::bad_list)));
                 }
             }
             Next::Message(FromWorker::Listed(listed)) => {
                 if !summary_matches(&entries, listed.items, listed.total)
                     || listed.password.is_some_and(|index| index >= passwords)
                 {
-                    return Err(error::new(
-                        ErrorKind::Other,
-                        "處理壓縮檔的程式送回不一致的清單摘要，已停止。",
-                    ));
+                    return Err(error::new(ErrorKind::Other, t!(archive::bad_summary)));
                 }
                 return Ok((entries, listed));
             }
@@ -132,17 +127,14 @@ pub(crate) fn list(
 }
 
 pub(crate) fn crashed() -> FmError {
-    error::new(
-        ErrorKind::Other,
-        "處理壓縮檔的程式意外結束了（檔案可能有問題，或需要的記憶體太多）。",
-    )
+    error::new(ErrorKind::Other, t!(archive::crashed))
 }
 
 pub(crate) fn explain(stop: Stop) -> FmError {
     match stop {
-        Stop::Cancelled => error::new(ErrorKind::Other, "已取消。"),
-        Stop::Password { wrong: true } => error::new(ErrorKind::Other, "密碼不對。"),
-        Stop::Password { wrong: false } => error::new(ErrorKind::Other, "需要密碼。"),
+        Stop::Cancelled => error::new(ErrorKind::Other, t!(archive::cancelled)),
+        Stop::Password { wrong: true } => error::new(ErrorKind::Other, t!(archive::wrong_password)),
+        Stop::Password { wrong: false } => error::new(ErrorKind::Other, t!(archive::need_password)),
         Stop::Failed(reason) => error::new(ErrorKind::Other, reason),
     }
 }

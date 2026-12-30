@@ -8,6 +8,8 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
+    // 系統元件只從 System32 載入，不理程式旁邊放的同名 DLL（打包時會檢查）。
+    println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
     // 版本號由 Cargo.toml 帶入。
     let mut resource = winresource::WindowsResource::new();
     resource

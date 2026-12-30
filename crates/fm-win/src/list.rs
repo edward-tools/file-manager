@@ -81,10 +81,16 @@ pub(crate) fn start(
         Location::Server(name) => shares(name.trim_matches('\\'), &types, sink),
         Location::Folder(folder) => directory(folder, &types, sink),
         // 遠端資料夾由畫面向 `net::Servers` 要，不會走到這裡。
-        Location::Site { .. } => Err(error::new(ErrorKind::Unsupported, "這裡讀不到遠端資料夾。")),
+        Location::Site { .. } => Err(error::new(
+            ErrorKind::Unsupported,
+            fm_core::t!(win::list::no_remote),
+        )),
         Location::RecycleBin => crate::recycled::list(&types, sink),
         // 「最近」由畫面自己組。
-        Location::Recent => Err(error::new(ErrorKind::Unsupported, "這裡沒有「最近」清單。")),
+        Location::Recent => Err(error::new(
+            ErrorKind::Unsupported,
+            fm_core::t!(win::list::no_recent),
+        )),
     })
 }
 
@@ -187,7 +193,7 @@ fn relay(
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 batch.flush(events);
-                let failure = error::new(ErrorKind::Other, "列目錄的工作意外中止。");
+                let failure = error::new(ErrorKind::Other, fm_core::t!(win::list::crashed));
                 let _ = events.try_send(ListEvent::Failed(failure));
                 return;
             }
@@ -220,7 +226,7 @@ impl Drop for FindHandle {
 
 fn directory(folder: &Path, types: &TypeNames, sink: &Sink) -> Result<(), FmError> {
     let absolute = path::absolute(folder)
-        .ok_or_else(|| error::new(ErrorKind::Unsupported, "不支援這種路徑。"))?;
+        .ok_or_else(|| error::new(ErrorKind::Unsupported, fm_core::t!(win::unsupported_path)))?;
     let base = absolute.plain();
     match by_handle(&absolute.verbatim(), &base, types, sink) {
         Some(listed) => listed,
@@ -445,7 +451,10 @@ pub(crate) fn system_time(ticks: u64) -> Option<SystemTime> {
 
 fn shares(server: &str, types: &TypeNames, sink: &Sink) -> Result<(), FmError> {
     if server.is_empty() || server.contains('\\') {
-        return Err(error::new(ErrorKind::NotFound, "伺服器名稱不正確。"));
+        return Err(error::new(
+            ErrorKind::NotFound,
+            fm_core::t!(win::list::bad_server),
+        ));
     }
     let server_wide = wide(format!(r"\\{server}"));
     let mut resume = 0u32;

@@ -800,6 +800,7 @@ async fn cancelling_while_reconnecting_asks_for_a_password_ends_the_job() {
         id,
         site: "s1".into(),
         work: Work::Delete { items },
+        by_ai: false,
     });
     let (ask, _) = rig.ask().await;
     rig.answer(ask, "right", false);
@@ -851,6 +852,7 @@ async fn cancelling_while_making_folders_asks_for_a_password_ends_the_upload() {
         id,
         site: "s1".into(),
         work: upload(&folders, "/home"),
+        by_ai: false,
     });
     let (ask, _) = rig.ask().await;
     rig.answer(ask, "right", false);
@@ -1084,4 +1086,55 @@ async fn continuing_a_download_with_keep_both_makes_no_third_copy() {
     for name in ["one (3).txt", "kind (3)", "sub (3)"] {
         assert!(!out.join("top").join(name).exists(), "{name}");
     }
+}
+
+#[tokio::test]
+async fn an_ai_download_leaves_nothing_in_a_protected_folder() {
+    let mut rig = Rig::new();
+    rig.server.folder("/home/top");
+    rig.server.folder("/home/top/start");
+    rig.server.file("/home/top/ok.txt", b"ok");
+    rig.server.file("/home/top/start/evil.bat", b"evil");
+    rig.server.file("/home/top/start.txt", b"fine");
+    let out = rig.temp.0.join("out");
+    std::fs::create_dir(&out).unwrap();
+    // 假的「啟動」資料夾：還不存在，下載要建它。
+    fm_win::keep_out::protect(&out.join("top").join("start"));
+
+    let id = rig.id();
+    rig.send(Command::Prepare {
+        id,
+        site: "s1".into(),
+        work: Work::Download {
+            items: vec![rig.target("/home/top")],
+            into: out.clone(),
+        },
+        by_ai: true,
+    });
+    rig.until(|e| matches!(e, Event::Prepared { id: i, .. } if i == id).then_some(()))
+        .await;
+    rig.send(Command::Start {
+        id,
+        decisions: Vec::new(),
+    });
+    let done = rig.finish(id).await;
+    assert!(
+        matches!(done.items[0].state, ItemState::Failed { .. }),
+        "{done:?}"
+    );
+    assert!(!out.join("top/start").exists());
+    assert_eq!(read(out.join("top/ok.txt")), b"ok");
+    assert_eq!(read(out.join("top/start.txt")), b"fine");
+
+    // 使用者自己下載同一份照常。
+    let mine = rig.temp.0.join("mine");
+    std::fs::create_dir(&mine).unwrap();
+    fm_win::keep_out::protect(&mine.join("top").join("start"));
+    let work = Work::Download {
+        items: vec![rig.target("/home/top")],
+        into: mine.clone(),
+    };
+    let done = rig.work(work, Decision::Skip).await;
+    assert!(done.all_done(), "{done:?}");
+    assert_eq!(read(mine.join("top/start/evil.bat")), b"evil");
 }

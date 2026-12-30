@@ -121,7 +121,10 @@ impl Main {
                 }
                 // 清不掉要講；畫面上的照舊留著。
                 Err(error) if clearing => {
-                    main.say(format!("清除「最近」失敗：{error}"), cx);
+                    main.say(
+                        fm_core::t!(app_list::recent::clear_failed(&error.to_string())),
+                        cx,
+                    );
                 }
                 Err(_) => {}
             });
@@ -274,7 +277,11 @@ impl Main {
                     };
                     let key = site::key(id, path);
                     self.recent.remote.insert(key.clone(), location.clone());
-                    (key, name.into(), format!("{}：{text}", connection.name))
+                    (
+                        key,
+                        name.into(),
+                        fm_core::t!(app_list::recent::remote_entry(&connection.name, &text)),
+                    )
                 }
                 _ => continue,
             };

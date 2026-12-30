@@ -13,7 +13,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
 use super::Main;
-use super::download_url::{URL_HINT, check_sha256, check_url, looks_like_url};
+use super::download_url::{check_sha256, check_url, looks_like_url, url_hint};
 use super::files::Dialog;
 
 /// 四個輸入框在 `Form::inputs` 裡的位置。
@@ -141,7 +141,7 @@ impl Main {
             Command::Start(_) | Command::Resume { .. } | Command::Restart { .. }
         );
         if begins && self.closing_started() {
-            return self.say(super::files::CLOSING, cx);
+            return self.say(super::files::closing(), cx);
         }
         self.loads.asking = None;
         if let Some(downloads) = &self.loads.backend {
@@ -223,7 +223,7 @@ impl Main {
             return;
         }
         if self.closing_started() {
-            return self.say(super::files::CLOSING, cx);
+            return self.say(super::files::closing(), cx);
         }
         let clip = cx.read_from_clipboard().and_then(|c| c.text());
         let url = clip
@@ -234,10 +234,20 @@ impl Main {
             .map(|f| f.to_string_lossy().into_owned())
             .unwrap_or_default();
         let inputs = vec![
-            self.dialog_input(URL_HINT, &url, window, cx),
-            self.dialog_input("例如 D:\\下載", &folder, window, cx),
-            self.dialog_input("1～32", "8", window, cx),
-            self.dialog_input("可以不填", "", window, cx),
+            self.dialog_input(url_hint(), &url, window, cx),
+            self.dialog_input(
+                fm_core::t!(app_downloads::folder_example),
+                &folder,
+                window,
+                cx,
+            ),
+            self.dialog_input(
+                fm_core::t!(app_downloads::connections_range),
+                "8",
+                window,
+                cx,
+            ),
+            self.dialog_input(fm_core::t!(app_downloads::optional), "", window, cx),
         ];
         let subscriptions = inputs
             .iter()
@@ -280,15 +290,15 @@ impl Main {
         check_url(&url)?;
         let folder = match path::parse(&text(FOLDER), |name| std::env::var(name).ok()) {
             Ok(Location::Folder(folder)) => folder,
-            _ => return Err("請填要存到哪個資料夾。".into()),
+            _ => return Err(fm_core::t!(app_downloads::need_folder).into()),
         };
         if folder.to_string_lossy().starts_with(r"\\") {
-            return Err("只能下載到這台電腦的磁碟，請先下載到本機再複製過去。".into());
+            return Err(fm_core::t!(app_downloads::local_only).into());
         }
         let connections = if form.fixed {
             match text(COUNT).parse::<u8>() {
                 Ok(n) if (1..=MAX_CONNECTIONS).contains(&n) => Connections::Fixed(n),
-                _ => return Err("連線數要填 1～32。".into()),
+                _ => return Err(fm_core::t!(app_downloads::connections_invalid).into()),
             }
         } else {
             Connections::Auto
@@ -392,8 +402,8 @@ impl Main {
                 Dialog::Confirm { .. } | Dialog::Conflicts { .. } | Dialog::Extension
             )
         });
-        if let Some(next) = self.files.waiting.pop_front() {
-            self.show_dialog(next, window, cx);
+        if !self.files.waiting.is_empty() {
+            self.next_dialog(window, cx);
         }
         self.save_now(Some(window), cx);
         let done = downloads.shut_down();

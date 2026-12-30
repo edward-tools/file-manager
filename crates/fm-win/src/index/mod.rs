@@ -82,7 +82,10 @@ impl Search for WindowsSearch {
                 .spawn(move || find::run(&shared, &types, &query, &worker))
                 .is_ok();
         if !spawned {
-            once.send(Err(error::new(ErrorKind::Other, "無法開始搜尋。")));
+            once.send(Err(error::new(
+                ErrorKind::Other,
+                fm_core::t!(win::search::cannot_start),
+            )));
         }
         receiver
     }

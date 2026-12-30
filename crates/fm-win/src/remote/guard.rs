@@ -22,7 +22,7 @@ const SHARE_KEEP: u32 = 0x1 | 0x2;
 
 /// 存在的位置。
 #[derive(Debug)]
-pub(super) struct Real {
+pub(crate) struct Real {
     /// 一般寫法的真正路徑。
     pub path: PathBuf,
     pub folder: bool,
@@ -75,7 +75,7 @@ fn clean(part: &str) -> bool {
 }
 
 /// 開起來問系統它真正在哪。問不到就當不存在，絕不退回用原本的文字。
-pub(super) fn resolve(path: &Path) -> Option<Real> {
+pub(crate) fn resolve(path: &Path) -> Option<Real> {
     let file = OpenOptions::new()
         .access_mode(READ_ATTRIBUTES)
         .share_mode(identity::SHARE_ALL)
@@ -136,7 +136,7 @@ pub(super) fn within(path: &Path, root: &Path) -> bool {
 }
 
 /// 還沒碰網路之前的粗篩：只看文字，不分大小寫。
-fn looks_within(path: &Path, root: &Path) -> bool {
+pub(crate) fn looks_within(path: &Path, root: &Path) -> bool {
     let mut inside = path.components();
     root.components().all(|wanted| {
         inside

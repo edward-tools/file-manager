@@ -1,0 +1,405 @@
+//! 多語系的兩個把關：程式裡沒有寫死的中文字，`zh`、`en` 兩邊的函式一一對應。
+//!
+//! 一行要留中文（檔名、比對系統給的原文…）：同一行或上一行寫 `// i18n-ok: 理由`。
+//! 還沒抽完的檔列在 `i18n_pending/` 的四份清單（一人一份），抽完一個檔就拿掉那一行。
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// 暫時放行的檔，相對於 `crates/`。
+const PENDING: [(&str, &str); 4] = [
+    ("a.txt", include_str!("i18n_pending/a.txt")),
+    ("b.txt", include_str!("i18n_pending/b.txt")),
+    ("c.txt", include_str!("i18n_pending/c.txt")),
+    ("d.txt", include_str!("i18n_pending/d.txt")),
+];
+
+/// 整個不掃：語言檔、示範假資料、測試。
+fn skipped(name: &str) -> bool {
+    name.starts_with("fm-core/src/i18n/")
+        || name
+            .split('/')
+            .skip(2)
+            .any(|part| matches!(part, "demo" | "demo.rs" | "tests" | "tests.rs"))
+}
+
+fn crates() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("fm-core 在 crates 底下")
+        .to_path_buf()
+}
+
+fn rust_files(folder: &Path, found: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(folder).expect("讀得到原始碼資料夾") {
+        let path = entry.expect("讀得到原始碼資料夾").path();
+        if path.is_dir() {
+            rust_files(&path, found);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            found.push(path);
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Token {
+    /// 字串或字元字面值（跳脫的 `\u{…}` 已還原），第幾行。
+    Text(String, usize),
+    Word(String),
+    Mark(char),
+}
+
+/// 只分得出掃描需要的東西；註解丟掉。
+fn tokens(source: &str) -> Vec<Token> {
+    let chars: Vec<char> = source.chars().collect();
+    let at = |i: usize| chars.get(i).copied().unwrap_or('\0');
+    let (mut out, mut i, mut line) = (Vec::new(), 0, 1);
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\n' {
+            line += 1;
+            i += 1;
+        } else if c == '/' && at(i + 1) == '/' {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+        } else if c == '/' && at(i + 1) == '*' {
+            let mut depth = 0;
+            while i < chars.len() {
+                if chars[i] == '\n' {
+                    line += 1;
+                }
+                if chars[i] == '/' && at(i + 1) == '*' {
+                    depth += 1;
+                    i += 2;
+                } else if chars[i] == '*' && at(i + 1) == '/' {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        } else if c.is_alphanumeric() || c == '_' {
+            let start = i;
+            while at(i).is_alphanumeric() || at(i) == '_' {
+                i += 1;
+            }
+            let word: String = chars[start..i].iter().collect();
+            // 原始字串：r"…"、r#"…"#、br"…"。
+            let mut hashes = 0;
+            while at(i + hashes) == '#' {
+                hashes += 1;
+            }
+            if (word == "r" || word == "br" || word == "cr") && at(i + hashes) == '"' {
+                i += hashes + 1;
+                let (begin, started) = (i, line);
+                while i < chars.len()
+                    && !(chars[i] == '"' && (1..=hashes).all(|n| at(i + n) == '#'))
+                {
+                    if chars[i] == '\n' {
+                        line += 1;
+                    }
+                    i += 1;
+                }
+                out.push(Token::Text(chars[begin..i].iter().collect(), started));
+                i += hashes + 1;
+            } else {
+                out.push(Token::Word(word));
+            }
+        } else if c == '"' || (c == '\'' && (at(i + 1) == '\\' || at(i + 2) == '\'')) {
+            let (mut text, started) = (String::new(), line);
+            i += 1;
+            while i < chars.len() && chars[i] != c {
+                if chars[i] == '\\' {
+                    if at(i + 1) == 'u' && at(i + 2) == '{' {
+                        let digits: String =
+                            chars[i + 3..].iter().take_while(|d| **d != '}').collect();
+                        text.extend(
+                            u32::from_str_radix(&digits, 16)
+                                .ok()
+                                .and_then(char::from_u32),
+                        );
+                        i += 4 + digits.len();
+                    } else {
+                        if at(i + 1) == '\n' {
+                            line += 1;
+                        }
+                        text.push('\\');
+                        text.push(at(i + 1));
+                        i += 2;
+                    }
+                } else {
+                    if chars[i] == '\n' {
+                        line += 1;
+                    }
+                    text.push(chars[i]);
+                    i += 1;
+                }
+            }
+            i += 1;
+            out.push(Token::Text(text, started));
+        } else {
+            if !c.is_whitespace() {
+                out.push(Token::Mark(c));
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
+/// 去掉 `#[cfg(test)]` 底下的那一項。
+fn without_tests(tokens: Vec<Token>) -> Vec<Token> {
+    let word = |w: &str| Token::Word(w.to_owned());
+    let marker = [
+        Token::Mark('#'),
+        Token::Mark('['),
+        word("cfg"),
+        Token::Mark('('),
+        word("test"),
+        Token::Mark(')'),
+        Token::Mark(']'),
+    ];
+    let mut out = Vec::new();
+    let mut rest = tokens.into_iter().peekable();
+    while let Some(token) = rest.next() {
+        out.push(token);
+        if !out.ends_with(&marker) {
+            continue;
+        }
+        let mut depth = 0;
+        for token in rest.by_ref() {
+            match token {
+                Token::Mark('{') => depth += 1,
+                Token::Mark('}') => {
+                    depth -= 1;
+                    if depth <= 0 {
+                        break;
+                    }
+                }
+                Token::Mark(';') if depth == 0 => break,
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// 中文字與全形標點。
+fn chinese(text: &str) -> bool {
+    text.chars()
+        .any(|c| matches!(c, '\u{2E80}'..='\u{9FFF}' | '\u{FF00}'..='\u{FFEF}'))
+}
+
+fn literals(path: &Path) -> Vec<(String, usize)> {
+    let source = fs::read_to_string(path).expect("讀得到原始碼");
+    without_tests(tokens(&source))
+        .into_iter()
+        .filter_map(|t| match t {
+            Token::Text(text, line) if chinese(&text) => Some((text, line)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn no_chinese_outside_the_language_files() {
+    let root = crates();
+    let mut files = Vec::new();
+    for member in fs::read_dir(&root).expect("讀得到 crates") {
+        let source = member.expect("讀得到 crates").path().join("src");
+        if source.is_dir() {
+            rust_files(&source, &mut files);
+        }
+    }
+    let mut pending: BTreeSet<&str> = PENDING
+        .iter()
+        .flat_map(|(_, list)| list.lines())
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    let mut left = Vec::new();
+    files.sort();
+    for path in files {
+        let name = path
+            .strip_prefix(&root)
+            .expect("在 crates 底下")
+            .to_string_lossy()
+            .replace('\\', "/");
+        if skipped(&name) {
+            continue;
+        }
+        let source = fs::read_to_string(&path).expect("讀得到原始碼");
+        let lines: Vec<&str> = source.lines().collect();
+        let allowed = |line: usize| {
+            lines[line.saturating_sub(2)..line]
+                .iter()
+                .any(|text| text.contains("// i18n-ok:"))
+        };
+        let found: Vec<_> = literals(&path)
+            .into_iter()
+            .filter(|(_, line)| !allowed(*line))
+            .collect();
+        // 清單上的檔一定要還有字可抽，抽完的要拿掉。
+        if pending.contains(name.as_str()) && !found.is_empty() {
+            pending.remove(name.as_str());
+            continue;
+        }
+        for (text, line) in found {
+            left.push(format!("{name}:{line}: {text}"));
+        }
+    }
+    assert!(
+        left.is_empty(),
+        "這些字沒有放進語言檔（或要在那一行寫 `// i18n-ok: 理由`）：\n{}",
+        left.join("\n")
+    );
+    assert!(
+        pending.is_empty(),
+        "這些檔已經沒有要抽的字（或不存在），請從 i18n_pending 的清單拿掉：{pending:?}"
+    );
+}
+
+/// `模組::函式(參數) -> 型別` 的清單。
+fn functions(path: &Path) -> BTreeSet<String> {
+    let source = fs::read_to_string(path).expect("讀得到語言檔");
+    let tokens = tokens(&source);
+    let mut out = BTreeSet::new();
+    let (mut modules, mut depth) = (Vec::<(String, i32)>::new(), 0);
+    let mut i = 0;
+    while i < tokens.len() {
+        match &tokens[i] {
+            Token::Word(w) if w == "mod" => {
+                if let Some(Token::Word(name)) = tokens.get(i + 1) {
+                    modules.push((name.clone(), depth));
+                }
+            }
+            Token::Word(w) if w == "fn" => {
+                let mut signature = modules
+                    .iter()
+                    .map(|(name, _)| format!("{name}::"))
+                    .collect::<String>();
+                for token in &tokens[i + 1..] {
+                    match token {
+                        Token::Mark('{') => break,
+                        Token::Word(w) => signature.push_str(&format!("{w} ")),
+                        Token::Mark(c) => signature.push(*c),
+                        Token::Text(..) => {}
+                    }
+                }
+                out.insert(signature);
+            }
+            Token::Mark('{') => depth += 1,
+            Token::Mark('}') => {
+                depth -= 1;
+                if modules.last().is_some_and(|(_, at)| *at == depth) {
+                    modules.pop();
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
+/// 英文檔裡可以有中文的函式：語言名稱照原文、第一次開啟的詢問兩種語言並列。
+const BOTH_LANGUAGES: [&str; 4] = ["chinese", "ask_title", "ask_body", "system_both"];
+
+/// 全形空白與全形標點（U+3000、U+3001–303F、U+FF00–FF65）。
+fn full_width(c: char) -> bool {
+    matches!(c, '\u{3000}'..='\u{303f}' | '\u{ff00}'..='\u{ff65}')
+}
+
+/// 英文語言檔與英文輸出都不可以有全形空白或全形標點。
+#[test]
+fn english_has_no_full_width_space_or_punctuation() {
+    let mut files = Vec::new();
+    rust_files(&crates().join("fm-core/src/i18n/en"), &mut files);
+    for path in files {
+        let text = fs::read_to_string(&path).expect("讀得到");
+        for (at, line) in text.lines().enumerate() {
+            // 第一次開啟的詢問兩種語言並列，裡面的中文句子本來就用全形標點。
+            if line.trim_start().starts_with("//") || line.contains("選擇畫面語言") {
+                continue;
+            }
+            assert!(
+                !line.contains(full_width),
+                "{}:{}：{line}",
+                path.display(),
+                at + 1
+            );
+        }
+    }
+}
+
+#[test]
+fn both_languages_have_the_same_functions_and_english_has_no_chinese() {
+    let folder = crates().join("fm-core/src/i18n");
+    let mut files = Vec::new();
+    rust_files(&folder.join("zh"), &mut files);
+    assert!(!files.is_empty());
+    let mut english = Vec::new();
+    rust_files(&folder.join("en"), &mut english);
+    assert_eq!(files.len(), english.len(), "zh 與 en 的檔案數不同");
+    for path in files {
+        let other = folder.join("en").join(path.file_name().expect("是檔案"));
+        let (zh, en) = (functions(&path), functions(&other));
+        assert_eq!(
+            zh.difference(&en).collect::<Vec<_>>(),
+            Vec::<&String>::new(),
+            "{} 只有中文有",
+            path.display()
+        );
+        assert_eq!(
+            en.difference(&zh).collect::<Vec<_>>(),
+            Vec::<&String>::new(),
+            "{} 只有英文有",
+            other.display()
+        );
+        let source = fs::read_to_string(&other).expect("讀得到語言檔");
+        let mut current = String::new();
+        let mut rest = tokens(&source).into_iter();
+        while let Some(token) = rest.next() {
+            match token {
+                Token::Word(w) if w == "fn" => {
+                    if let Some(Token::Word(name)) = rest.next() {
+                        current = name;
+                    }
+                }
+                Token::Text(text, line) => assert!(
+                    // 全形空格是清單的縮排，不算字。
+                    !chinese(&text.replace('\u{3000}', ""))
+                        || BOTH_LANGUAGES.contains(&current.as_str()),
+                    "{}:{line}: 英文裡有中文字：{text}",
+                    other.display()
+                ),
+                _ => {}
+            }
+        }
+    }
+}
+
+#[test]
+fn the_scanner_skips_comments_and_test_blocks() {
+    let source = r##"
+        // "註解"
+        /* "區塊" */
+        fn a() -> &'static str { '中'; r#"原始"# }
+        #[cfg(test)]
+        mod tests { fn b() { "測試{}"; } }
+        fn c() { "\u{3000}" }
+    "##;
+    let found: Vec<String> = without_tests(tokens(source))
+        .into_iter()
+        .filter_map(|t| match t {
+            Token::Text(text, _) if chinese(&text) => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(found, ["中", "原始", "\u{3000}"]);
+}

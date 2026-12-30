@@ -44,7 +44,7 @@ fn failed(e: &windows::core::Error) -> FmError {
 }
 
 pub(super) fn unreadable(why: &str) -> FmError {
-    error::new(ErrorKind::Other, format!("拿不到拖進來的內容：{why}"))
+    error::new(ErrorKind::Other, fm_core::t!(win::drop::unreadable(&why)))
 }
 
 fn descriptor_format(wide: bool) -> u16 {
@@ -97,7 +97,7 @@ impl Medium {
     /// `HGLOBAL` 裡的位元組。
     fn bytes(&self) -> Result<Vec<u8>, FmError> {
         if !self.is(TYMED_HGLOBAL.0) {
-            return Err(unreadable("資料格式不對。"));
+            return Err(unreadable(fm_core::t!(win::drop::bad_format)));
         }
         // SAFETY: tymed 是 HGLOBAL；鎖住期間照它回報的大小讀。
         unsafe {
@@ -105,7 +105,7 @@ impl Medium {
             let size = GlobalSize(memory);
             let at = GlobalLock(memory);
             if at.is_null() {
-                return Err(unreadable("讀不到記憶體。"));
+                return Err(unreadable(fm_core::t!(win::drop::no_memory)));
             }
             let out = std::slice::from_raw_parts(at.cast::<u8>(), size).to_vec();
             let _ = GlobalUnlock(memory);
@@ -133,6 +133,7 @@ pub(super) struct Described {
 }
 
 fn number(bytes: &[u8], at: usize) -> u32 {
+    // i18n-ok: 不會發生的斷言
     u32::from_le_bytes(bytes[at..at + 4].try_into().expect("長度剛核對過"))
 }
 
@@ -188,7 +189,7 @@ fn safe_part(part: &[u16]) -> OsString {
     }
     match names::check(&name) {
         Ok(()) => name,
-        Err(_) => "附件".into(),
+        Err(_) => fm_core::t!(win::drop::attachment).into(),
     }
 }
 
@@ -202,14 +203,14 @@ fn safe_name(raw: &[u16]) -> Result<(Vec<OsString>, Vec<String>), FmError> {
             continue;
         }
         if part == [u16::from(b'.'), u16::from(b'.')] {
-            return Err(unreadable("名稱不對（想寫到別的資料夾）。"));
+            return Err(unreadable(fm_core::t!(win::drop::escaping_name)));
         }
         parts.push(safe_part(part));
         key.push(String::from_utf16_lossy(part).to_lowercase());
     }
     if parts.is_empty() {
-        parts.push("附件".into());
-        key.push("附件".into());
+        parts.push(fm_core::t!(win::drop::attachment).into());
+        key.push(fm_core::t!(win::drop::attachment).into());
     }
     Ok((parts, key))
 }
@@ -217,7 +218,7 @@ fn safe_name(raw: &[u16]) -> Result<(Vec<OsString>, Vec<String>), FmError> {
 /// `FILEGROUPDESCRIPTORW`（或 ANSI 版）：數量後面接固定大小的每一筆。
 pub(super) fn parse(bytes: &[u8], wide: bool) -> Result<Vec<Described>, FmError> {
     let record = 72 + if wide { 520 } else { 260 };
-    let short = || unreadable("清單不完整。");
+    let short = || unreadable(fm_core::t!(win::drop::short_list));
     if bytes.len() < 4 {
         return Err(short());
     }
@@ -338,7 +339,7 @@ fn write_contents(
         // SAFETY: tymed 是 IStorage。
         let source = unsafe { medium.0.u.pstg.as_ref() }
             .cloned()
-            .ok_or_else(|| unreadable("內容是空的。"))?;
+            .ok_or_else(|| unreadable(fm_core::t!(win::drop::empty)))?;
         let path: Vec<u16> = to.as_os_str().encode_wide().chain(Some(0)).collect();
         // SAFETY: path 以 0 結尾、呼叫期間有效；目標是剛建立的那一個。
         unsafe {
@@ -358,7 +359,7 @@ fn write_contents(
         // SAFETY: tymed 是 IStream。
         let stream: IStream = unsafe { medium.0.u.pstm.as_ref() }
             .cloned()
-            .ok_or_else(|| unreadable("內容是空的。"))?;
+            .ok_or_else(|| unreadable(fm_core::t!(win::drop::empty)))?;
         let mut buffer = vec![0u8; 256 * 1024];
         let mut total = 0u64;
         loop {
@@ -383,7 +384,7 @@ fn write_contents(
                 .map_err(io_failed)?;
         }
         if item.size.is_some_and(|size| total < size) {
-            return Err(unreadable("內容不完整。"));
+            return Err(unreadable(fm_core::t!(win::drop::incomplete)));
         }
     } else {
         let bytes = medium.bytes()?;
@@ -392,7 +393,7 @@ fn write_contents(
         let length = usize::try_from(length)
             .ok()
             .filter(|&n| n <= bytes.len())
-            .ok_or_else(|| unreadable("內容不完整。"))?;
+            .ok_or_else(|| unreadable(fm_core::t!(win::drop::incomplete)))?;
         for part in bytes[..length].chunks(256 * 1024) {
             report.add(part.len() as u64)?;
             file.write_all(part).map_err(io_failed)?;
@@ -410,7 +411,7 @@ fn fits(total: u64, room: Option<u64>) -> Result<(), FmError> {
     match room {
         Some(room) if total > room => Err(error::new(
             ErrorKind::NoSpace,
-            "附件比暫存磁碟剩下的空間大，沒有放進來。",
+            fm_core::t!(win::drop::too_big),
         )),
         _ => Ok(()),
     }
@@ -450,6 +451,7 @@ pub(super) fn write_all(
     let mut top = Vec::new();
     let mut made = HashMap::new();
     for (index, item) in items.iter().enumerate() {
+        // i18n-ok: 不會發生的斷言
         let (leaf, parents) = item.name.split_last().expect("至少一段");
         let at = if item.folder {
             folder_for(&mut made, into, &item.name, &item.key)?
@@ -474,6 +476,7 @@ pub(super) fn write_all(
 
 /// 建一個暫存資料夾，並記在操作紀錄裡：中途當掉的話下次啟動清掉。
 fn new_staging(shared: &Shared) -> Result<(PathBuf, u64, journal::Temp), FmError> {
+    // i18n-ok: 安靜的紀錄，不顯示
     let op = shared.journal.begin_quiet("接收拖放的內容")?;
     let name = fm_archive::staging::folder_name(&fm_archive::staging::token());
     let dir = std::env::temp_dir().join(name);
@@ -543,7 +546,7 @@ pub(super) fn receive(shared: &Shared, data: &IDataObject) -> Result<Incoming, F
             sequence: 0,
         });
     }
-    let items = described(data).ok_or_else(|| unreadable("沒有檔案。"))??;
+    let items = described(data).ok_or_else(|| unreadable(fm_core::t!(win::drop::no_files)))??;
     let mut report = arrive::Report::silent();
     staged(shared, |dir| write_all(data, &items, dir, &mut report))
 }

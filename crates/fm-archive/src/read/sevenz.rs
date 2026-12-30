@@ -1,3 +1,4 @@
+use fm_core::t;
 use std::fs::File;
 use std::io::{self, BufReader};
 
@@ -18,9 +19,9 @@ fn fault(source: &Source, error: Error) -> Fault {
         Error::PasswordRequired => Fault::NeedPassword,
         Error::MaybeBadPassword(_) => Fault::BadPassword,
         Error::UnsupportedCompressionMethod(method) => {
-            Fault::Unsupported(format!("7z 裡用了不支援的壓縮法（{method}）"))
+            Fault::Unsupported(t!(archive::sevenz_method(&method.to_string())))
         }
-        Error::MaxMemLimited { .. } => Fault::Unsupported("解開需要的記憶體太多".into()),
+        Error::MaxMemLimited { .. } => Fault::Unsupported(t!(archive::too_much_memory).into()),
         // 給了密碼之後的檢查碼錯，多半是密碼不對。
         Error::ChecksumVerificationFailed | Error::NextHeaderCrcMismatch if had_password => {
             Fault::BadPassword
@@ -102,7 +103,7 @@ pub(super) fn read(source: &Source, sink: &mut dyn Sink) -> Result<(), Fault> {
         let size = size_of_val(entry);
         let index = (std::ptr::from_ref(entry) as usize).wrapping_sub(base) / size;
         if index >= encrypted.len() {
-            stopped = Some(damaged("清單對不起來"));
+            stopped = Some(damaged(t!(archive::list_mismatch)));
             return Ok(EntryDecision::Stop);
         }
         let mut one = || -> Result<bool, Fault> {

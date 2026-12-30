@@ -16,7 +16,8 @@ mod cli {
     use std::process::ExitCode;
 
     use fm_ai::client::{self, Client};
-    use fm_ai::docs;
+    use fm_ai::{docs, language};
+    use fm_core::i18n;
     use fm_core::remote::{Answer, Ask};
 
     /// 測試用（只有偵錯版看）：改連別的本機管道。只收 `\\.\pipe\` 開頭的名稱。
@@ -34,10 +35,10 @@ mod cli {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let ask = match args.as_slice() {
             ["mcp"] => return Some(Command::Mcp),
-            ["help" | "--help" | "-h"] => return Some(Command::Text(docs::HELP)),
+            ["help" | "--help" | "-h"] => return Some(Command::Text(docs::help())),
             ["version" | "--version"] => return Some(Command::Text(docs::VERSION)),
-            ["guide"] => return Some(Command::Text(docs::GUIDE)),
-            ["skill"] => return Some(Command::Text(docs::SKILL)),
+            ["guide"] => return Some(Command::Text(docs::guide())),
+            ["skill"] => return Some(Command::Text(docs::skill())),
             ["state"] => Ask::State,
             ["list", folder] => Ask::List {
                 folder: (*folder).into(),
@@ -340,12 +341,14 @@ mod cli {
     }
 
     pub fn run() -> ExitCode {
-        let args: Vec<String> = std::env::args_os()
+        let mut args: Vec<String> = std::env::args_os()
             .skip(1)
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
+        let forced = language::take(&mut args);
+        i18n::set(language::resolve(forced));
         let Some(command) = parse(&args) else {
-            eprintln!("{}", docs::USAGE);
+            eprintln!("{}", docs::usage());
             return ExitCode::from(2);
         };
         if let Command::Text(text) = command {
@@ -370,7 +373,11 @@ mod cli {
             Command::Ask(ask) => print(&client.ask(&ask)),
             Command::Mcp => {
                 let input = BufReader::new(io::stdin().lock());
-                let served = fm_ai::mcp::serve(input, io::stdout().lock(), |a| client.ask(a));
+                let served = fm_ai::mcp::serve(input, io::stdout().lock(), |a| {
+                    // 使用者切換語言後，下一次呼叫就換。
+                    i18n::set(language::resolve(forced));
+                    client.ask(a)
+                });
                 match served {
                     Ok(()) => ExitCode::SUCCESS,
                     Err(error) => {

@@ -79,18 +79,19 @@ pub(crate) fn who(file: &Path, cancelled: impl Fn() -> bool) -> Result<Vec<Holde
     };
     check_cancelled()?;
     let unsupported = |text: &str| error::new(ErrorKind::Unsupported, text);
-    let absolute = path::absolute(file).ok_or_else(|| unsupported("不支援這種路徑。"))?;
+    let absolute =
+        path::absolute(file).ok_or_else(|| unsupported(fm_core::t!(win::unsupported_path)))?;
     // 不存在的檔 Restart Manager 會回「沒有人」。
     let found = std::fs::metadata(absolute.verbatim()).map_err(|e| error::from_io(&e))?;
     if found.is_dir() {
-        return Err(unsupported("資料夾查不到占用的程式，只能查檔案。"));
+        return Err(unsupported(fm_core::t!(win::holders::folder)));
     }
     let mut plain = absolute.plain();
     if too_long(&plain) {
         // Restart Manager 只吃 260 字元以內的寫法（`\\?\` 也不行），只能靠短檔名。
         plain = short_name(&absolute.verbatim())
             .filter(|short| !too_long(short))
-            .ok_or_else(|| unsupported("路徑超過 260 個字元，Windows 查不出占用的程式。"))?;
+            .ok_or_else(|| unsupported(fm_core::t!(win::holders::path_too_long)))?;
     }
     let name = path::wide(plain);
 
@@ -132,7 +133,7 @@ pub(crate) fn who(file: &Path, cancelled: impl Fn() -> bool) -> Result<Vec<Holde
     }
     Err(error::new(
         ErrorKind::Other,
-        "占用的程式一直在變動，這次查不出來。",
+        fm_core::t!(win::holders::unsettled),
     ))
 }
 

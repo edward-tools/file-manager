@@ -34,10 +34,14 @@ use super::rename::{NewFolder, Rename};
 use super::toolbox::{ToolDialog, ToolItem, is_part, maybe_text};
 use super::tools::{HashForm, HoldersForm};
 
-pub(crate) const CLOSING: &str = "正在關閉，不開始新的動作。";
+pub(crate) fn closing() -> &'static str {
+    fm_core::t!(shared::closing)
+}
 /// 關視窗時等接收清乾淨最久多久。
 const RECEIVE_CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
-pub const UNAVAILABLE: &str = "這個版本還不能改動檔案，沒有做任何事。";
+pub fn unavailable() -> &'static str {
+    fm_core::t!(app_list::files::unavailable)
+}
 
 /// 擋在畫面中間、要使用者回答的事。
 pub enum Dialog {
@@ -61,6 +65,9 @@ pub enum Dialog {
     Ai,
     /// 版本、安裝位置、套件授權。
     About,
+    Settings,
+    /// 第一次開啟問語言。
+    AskLanguage,
     Download(Box<Form>),
     /// 還有下載中的就要關程式。
     ClosingDownloads,
@@ -174,11 +181,10 @@ pub struct DisconnectAsk {
 impl DisconnectAsk {
     /// 確認視窗裡名稱下面那幾句。
     pub fn warnings(&self) -> Vec<String> {
-        let jobs = (self.jobs > 0)
-            .then(|| format!("還有 {} 個工作正在用這個位置，中斷後會失敗。", self.jobs));
+        let jobs = (self.jobs > 0).then(|| fm_core::t!(app_list::files::jobs_using(self.jobs)));
         let files = match self.open_files {
-            true => "還有檔案開著，強制中斷可能遺失還沒存的內容。",
-            false => "如果有程式正開著這裡的檔案，還沒存的內容可能會遺失。",
+            true => fm_core::t!(app_list::files::open_files),
+            false => fm_core::t!(app_list::files::maybe_open),
         };
         jobs.into_iter().chain([files.to_owned()]).collect()
     }
@@ -193,10 +199,11 @@ pub struct RemoteMenu {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuCommand {
-    /// 「說明」選單的三項。
+    /// 「說明」選單的四項。
     Manual,
     WhatsNew,
     About,
+    Settings,
     /// 「排序方式」。
     SortBy(SortColumn),
     SortDirection(bool),
@@ -300,6 +307,7 @@ pub struct Files {
     pub(crate) ops: Option<Arc<dyn FileOps>>,
     pub dialog: Option<Dialog>,
     pub(crate) waiting: VecDeque<Dialog>,
+    pub(crate) ai_guard: super::ai_guard::AiGuard,
     /// 對話框打斷前使用者在打字的地方。
     pub(crate) typing_in: Option<TypingIn>,
     pub menu: Option<Menu>,
@@ -349,6 +357,7 @@ impl Files {
             ops,
             dialog: None,
             waiting: VecDeque::new(),
+            ai_guard: Default::default(),
             typing_in: None,
             menu: None,
             rename: None,
@@ -426,15 +435,15 @@ impl Main {
             return None;
         }
         if self.files.stopping {
-            self.say("正在停止並關閉，不開始新的動作。", cx);
+            self.say(fm_core::t!(app_list::files::stopping), cx);
             return None;
         }
         if self.closing_started() {
-            self.say(CLOSING, cx);
+            self.say(closing(), cx);
             return None;
         }
         if self.files.ops.is_none() {
-            self.say(UNAVAILABLE, cx);
+            self.say(unavailable(), cx);
         }
         self.files.ops.clone()
     }
@@ -493,7 +502,10 @@ impl Main {
             };
             let _ = this.update(cx, |main, cx| match result {
                 Ok(clip) => main.clipboard_holds(clip, cx),
-                Err(error) => main.say(format!("放不進剪貼簿：{}", error_text(&error)), cx),
+                Err(error) => main.say(
+                    fm_core::t!(app_list::files::clipboard_failed(&error_text(&error))),
+                    cx,
+                ),
             });
         }));
     }
@@ -505,9 +517,9 @@ impl Main {
             (paths, clip.sequence)
         });
         let text = if clip.cut {
-            format!("已剪下 {count} 個，貼上後才會搬移")
+            fm_core::t!(app_list::files::cut_count(count))
         } else {
-            format!("已複製 {count} 個")
+            fm_core::t!(app_list::files::copied_count(count))
         };
         self.say(text, cx);
     }
@@ -582,7 +594,7 @@ impl Main {
             let _ = this.update_in(cx, |main, window, cx| match result {
                 Err(_) => {
                     main.files.pasting -= 1;
-                    main.say("讀不到剪貼簿，沒有貼上。", cx);
+                    main.say(fm_core::t!(app_list::files::clipboard_unreadable), cx);
                 }
                 Ok(Ok(Some(clip))) if !clip.items.is_empty() => {
                     main.files.pasting -= 1;
@@ -607,7 +619,10 @@ impl Main {
                 }
                 Ok(Err(error)) => {
                     main.files.pasting -= 1;
-                    main.say(format!("沒有貼上：{}", error_text(&error)), cx);
+                    main.say(
+                        fm_core::t!(app_list::files::not_pasted(&error_text(&error))),
+                        cx,
+                    );
                 }
             });
             let _ = this.update_in(cx, |main, window, cx| main.close_if_done(window, cx));
@@ -654,7 +669,7 @@ impl Main {
         if self.active_remote().is_some() {
             return self.delete_remote(cx);
         }
-        self.say("這個程式不會永久刪除檔案", cx);
+        self.say(fm_core::t!(app_list::files::no_permanent_delete), cx);
     }
 
     /// Ctrl+Shift+N。
@@ -690,7 +705,11 @@ impl Main {
             return;
         };
         let (kind, extension, template) = match index.checked_sub(1) {
-            None => ("文字文件".to_owned(), ".txt".to_owned(), NewTemplate::Empty),
+            None => (
+                fm_core::t!(app_list::files::text_document).to_owned(),
+                ".txt".to_owned(),
+                NewTemplate::Empty,
+            ),
             Some(at) => match self.new_types.get(at) {
                 Some(t) => (t.label.clone(), t.extension.clone(), t.template.clone()),
                 None => return,
@@ -757,7 +776,7 @@ impl Main {
         };
         if self.must_wait_before_undo(order) {
             self.files.undo.push(order, token);
-            self.say("還有動作在做，做完再復原。", cx);
+            self.say(fm_core::t!(app_list::files::wait_before_undo), cx);
             return;
         }
         if self
@@ -956,7 +975,8 @@ impl Main {
             };
         }
         match command {
-            Download | Manual | WhatsNew | About | ExpandToCurrent | Restore | EmptyBin => false,
+            Download | Manual | WhatsNew | About | Settings | ExpandToCurrent | Restore
+            | EmptyBin => false,
             DuplicateTab | CloseTab | CloseOtherTabs | CloseTabsRight => false,
             SortBy(_) | SortDirection(_) | Group(_) | CollapseGroup(_) | ExpandGroup(_)
             | CollapseAll | ExpandAll | ViewEverywhere => true,
@@ -1126,7 +1146,10 @@ impl Main {
             MenuCommand::ViewEverywhere => self.use_view_everywhere(cx),
             MenuCommand::NewFile(index) => self.new_file(index, window, cx),
             // 只在「說明」選單上，走 `run_side_menu`。
-            MenuCommand::Manual | MenuCommand::WhatsNew | MenuCommand::About => {}
+            MenuCommand::Manual
+            | MenuCommand::WhatsNew
+            | MenuCommand::About
+            | MenuCommand::Settings => {}
             MenuCommand::ExpandToCurrent => {}
             MenuCommand::Restore => self.restore_selection(window, cx),
             MenuCommand::EmptyBin => self.ask_empty_bin(window, cx),
@@ -1335,7 +1358,10 @@ impl Main {
                     main.show_dialog(Dialog::Unfinished(list), window, cx);
                 }
                 Ok(_) => {}
-                Err(error) => main.say(format!("讀不到上次的操作紀錄：{}", error_text(&error)), cx),
+                Err(error) => main.say(
+                    fm_core::t!(app_list::files::journal_unreadable(&error_text(&error))),
+                    cx,
+                ),
             });
         }));
     }
@@ -1363,6 +1389,12 @@ impl Main {
             self.files.waiting.push_back(dialog);
             return;
         }
+        let ai = self.by_ai(&dialog);
+        if ai && self.ai_quiet(cx).is_some() {
+            self.files.waiting.push_back(dialog);
+            self.show_held_later(window, cx);
+            return;
+        }
         self.note_typing(window, cx);
         self.drop_menu();
         let input = dialog.first_input();
@@ -1370,6 +1402,9 @@ impl Main {
         self.files.dialog_focus.focus(window, cx);
         if let Some(input) = input {
             input.update(cx, |input, cx| input.focus(window, cx));
+        }
+        if ai {
+            self.restart_arming(window, cx);
         }
         cx.notify();
     }
@@ -1392,12 +1427,29 @@ impl Main {
         cx: &mut Context<Self>,
     ) -> Option<Dialog> {
         let ended = self.files.dialog.take();
-        match self.files.waiting.pop_front() {
-            Some(next) => self.show_dialog(next, window, cx),
-            None => self.focus_back(window, cx),
+        if ended.as_ref().is_some_and(|d| self.by_ai(d)) {
+            self.quiet_after_ai(cx);
         }
+        self.next_dialog(window, cx);
         cx.notify();
         ended
+    }
+
+    /// 換下一個排著的對話框。AI 的視窗要停一下才輪到，使用者自己的不用等。
+    pub(crate) fn next_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let quiet = self.ai_quiet(cx).is_some();
+        let at = self
+            .files
+            .waiting
+            .iter()
+            .position(|d| !(quiet && self.by_ai(d)));
+        match at.and_then(|at| self.files.waiting.remove(at)) {
+            Some(next) => self.show_dialog(next, window, cx),
+            None => {
+                self.focus_back(window, cx);
+                self.show_held_later(window, cx);
+            }
+        }
     }
 
     /// 最後一個對話框收掉了：回到原本輸入的地方。
@@ -1443,6 +1495,10 @@ impl Main {
             }
             Some(Dialog::JobAsk(_)) => self.answer_job(false, window, cx),
             Some(Dialog::AiConfirm(_)) => self.confirm_ai(false, window, cx),
+            // 沒挑就照 Windows，之後不再問。
+            Some(Dialog::AskLanguage) => {
+                self.choose_language(fm_core::i18n::Language::System, window, cx);
+            }
             Some(_) => {
                 let mut closed = self.end_dialog(window, cx);
                 if let Some(dialog) = &mut closed {

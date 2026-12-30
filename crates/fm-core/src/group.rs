@@ -41,38 +41,53 @@ impl Default for DateCuts {
     }
 }
 
-const DATES: [&str; 9] = [
-    "今天",
-    "昨天",
-    "本週稍早",
-    "上週",
-    "本月稍早",
-    "上個月",
-    "今年稍早",
-    "很久以前",
-    "沒有日期",
+fn date_name(rank: usize) -> &'static str {
+    match rank {
+        0 => crate::t!(core::group::today),
+        1 => crate::t!(core::group::yesterday),
+        2 => crate::t!(core::group::this_week),
+        3 => crate::t!(core::group::last_week),
+        4 => crate::t!(core::group::this_month),
+        5 => crate::t!(core::group::last_month),
+        6 => crate::t!(core::group::this_year),
+        7 => crate::t!(core::group::long_ago),
+        _ => crate::t!(core::group::no_date),
+    }
+}
+
+/// 大小級距：各級的下限，照 Windows 11 檔案總管的分組
+/// （`System.Size` 的屬性說明）。分組與搜尋篩選共用這一份。
+pub(crate) const SIZE_BANDS: [u64; 7] = [
+    0,
+    1,
+    16_383,
+    1_048_577,
+    134_217_729,
+    1_073_741_825,
+    4_294_967_297,
 ];
 
-/// 大小級距：各級的下限與名稱，照 Windows 11 檔案總管（繁體中文）的分組
-/// （`System.Size` 的屬性說明）。分組與搜尋篩選共用這一份。
-pub(crate) const SIZE_BANDS: [(u64, &str); 7] = [
-    (0, "空 (0 KB)"),
-    (1, "極小 (0-16KB)"),
-    (16_383, "小 (16 KB-1 MB)"),
-    (1_048_577, "中 (1-128 MB)"),
-    (134_217_729, "大 (128 MB-1 GB)"),
-    (1_073_741_825, "超大 (1-4 GB)"),
-    (4_294_967_297, "非常大 (>4 GB)"),
-];
-const NO_SIZE: &str = "未指定";
+/// 第 `band` 級的名稱。
+pub(crate) fn size_name(band: usize) -> &'static str {
+    match band {
+        0 => crate::t!(core::group::empty),
+        1 => crate::t!(core::group::tiny),
+        2 => crate::t!(core::group::small),
+        3 => crate::t!(core::group::medium),
+        4 => crate::t!(core::group::large),
+        5 => crate::t!(core::group::huge),
+        _ => crate::t!(core::group::gigantic),
+    }
+}
 
 /// 落在第幾級。
 pub(crate) fn size_band(size: u64) -> usize {
-    SIZE_BANDS.partition_point(|&(min, _)| min <= size) - 1
+    SIZE_BANDS.partition_point(|&min| min <= size) - 1
 }
 
 /// 中文、日文漢字。
 fn is_han(c: char) -> bool {
+    // i18n-ok: 字元範圍，不是畫面文字
     matches!(c, '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3FFFF}')
 }
 
@@ -118,20 +133,20 @@ pub(crate) fn key<'a>(entry: &'a Entry, by: GroupBy, cuts: &DateCuts) -> (u8, &'
     }
 }
 
-/// 組的標題。同一種分組裡標題不重複，收合狀態照它記。
+/// 組的標題，照目前的語言。
 pub(crate) fn title(by: GroupBy, (rank, kind): (u8, &str)) -> String {
     match by {
         GroupBy::Name => match rank {
             0 => "0–9".into(),
             1..=26 => char::from(b'A' + rank - 1).to_string(),
-            27 => "中文".into(),
-            _ => "其他".into(),
+            27 => crate::t!(core::group::han).into(),
+            _ => crate::t!(core::group::other).into(),
         },
-        GroupBy::Modified => DATES[usize::from(rank).min(DATES.len() - 1)].into(),
+        GroupBy::Modified => date_name(usize::from(rank)).into(),
         GroupBy::Kind => kind.to_owned(),
         GroupBy::Size => match usize::from(rank) {
-            0 => NO_SIZE.into(),
-            at => SIZE_BANDS[at - 1].1.into(),
+            0 => crate::t!(core::group::unspecified).into(),
+            at => size_name(at - 1).into(),
         },
     }
 }
@@ -142,7 +157,7 @@ mod band_tests {
 
     #[test]
     fn size_bands_start_where_explorer_starts_them() {
-        for (at, &(min, _)) in SIZE_BANDS.iter().enumerate() {
+        for (at, &min) in SIZE_BANDS.iter().enumerate() {
             assert_eq!(size_band(min), at);
             if at > 0 {
                 assert_eq!(size_band(min - 1), at - 1);

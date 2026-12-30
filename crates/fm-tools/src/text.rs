@@ -22,8 +22,6 @@ const PREVIEW: usize = 16 * 1024;
 const PLACES: usize = 50;
 const CHUNK: usize = 64 * 1024;
 
-const BINARY: &str = "這不是文字檔。";
-
 /// 判斷編碼。回傳 `None` 表示是二進位檔。
 pub fn detect(sample: &[u8]) -> Option<TextEncoding> {
     if sample.starts_with(&[0xEF, 0xBB, 0xBF]) {
@@ -415,11 +413,11 @@ pub fn preview(
     let size = util::metadata(path)
         .map_err(|e| util::failed(path, &e))?
         .len();
-    meter.phase("讀取中", 0, size)?;
+    meter.phase(fm_core::t!(tools::reading), 0, size)?;
     let detected = detect_file(path, &mut meter)?;
     let from = from
         .or(detected)
-        .ok_or_else(|| ToolError::Failed(BINARY.into()))?;
+        .ok_or_else(|| ToolError::Failed(fm_core::t!(tools::not_text).into()))?;
     let found = pump(path, from, to, newline, &mut meter, |_| Ok(()))?;
     Ok(TextPreview {
         detected: detected.unwrap_or(from),
@@ -447,7 +445,7 @@ pub(crate) fn convert(
     let found = pump(path, from, to, newline, meter, |bytes| {
         output
             .write(bytes)
-            .map_err(|e| ToolError::Failed(format!("寫不進去：{}", util::why(&e))))
+            .map_err(|e| ToolError::Failed(fm_core::t!(tools::cant_write(util::why(&e)))))
     })?;
     Ok((found.unreadable, found.unmappable))
 }

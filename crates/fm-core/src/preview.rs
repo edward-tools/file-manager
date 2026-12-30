@@ -182,12 +182,12 @@ pub fn wrap(text: &str, columns: usize, max_lines: usize) -> (Vec<Line>, bool) {
 fn char_width(c: char) -> usize {
     match c {
         '\u{1100}'..='\u{115f}'
-        | '\u{2e80}'..='\u{a4cf}'
+        | '\u{2e80}'..='\u{a4cf}' // i18n-ok: 字元範圍
         | '\u{ac00}'..='\u{d7a3}'
         | '\u{f900}'..='\u{faff}'
         | '\u{fe30}'..='\u{fe4f}'
-        | '\u{ff00}'..='\u{ff60}'
-        | '\u{ffe0}'..='\u{ffe6}'
+        | '\u{ff00}'..='\u{ff60}' // i18n-ok: 字元範圍
+        | '\u{ffe0}'..='\u{ffe6}' // i18n-ok: 字元範圍
         | '\u{1f300}'..='\u{1faff}'
         | '\u{20000}'..='\u{3fffd}' => 2,
         _ => 1,

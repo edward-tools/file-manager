@@ -16,6 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fm_core::api::{ErrorKind, FileId, FmError};
 use fm_core::ops::Unfinished;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Storage::FileSystem::{
@@ -29,6 +30,127 @@ const KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const EXTENSION: &str = "jsonl";
 const SHARE_READ: u32 = 0x1;
 const SHARE_READ_WRITE: u32 = 0x3;
+
+/// 寫進紀錄的操作名稱與說明：代號加參數，讀出來時才照目前語言組字。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "code", rename_all = "snake_case")]
+pub(crate) enum Code {
+    NewFolder {
+        name: String,
+    },
+    NewFile {
+        name: String,
+    },
+    Rename {
+        name: String,
+    },
+    RenameMany {
+        count: usize,
+    },
+    Restore {
+        count: usize,
+    },
+    Purge {
+        count: usize,
+    },
+    Recycle {
+        count: usize,
+    },
+    Transfer {
+        moving: bool,
+        count: usize,
+        into: String,
+    },
+    Undo {
+        of: String,
+    },
+    ReplacePrepare {
+        old: String,
+    },
+    ReplaceInBin {
+        old: String,
+        bin: String,
+    },
+    UndoReplaceInBin {
+        old: String,
+        bin: String,
+    },
+}
+
+impl Code {
+    pub(crate) fn text(&self) -> String {
+        match self {
+            Self::NewFolder { name } => fm_core::t!(win::journal::new_folder(name)),
+            Self::NewFile { name } => fm_core::t!(win::journal::new_file(name)),
+            Self::Rename { name } => fm_core::t!(win::journal::rename(name)),
+            Self::RenameMany { count } => fm_core::t!(win::journal::rename_many(*count)),
+            Self::Restore { count } => fm_core::t!(win::undo::restore(*count)),
+            Self::Purge { count } => fm_core::t!(win::undo::purge(*count)),
+            Self::Recycle { count } => fm_core::t!(win::undo::recycle(*count)),
+            Self::Transfer {
+                moving,
+                count,
+                into,
+            } => fm_core::t!(win::journal::transfer(*moving, *count, into)),
+            Self::Undo { of } => fm_core::t!(win::journal::undo(of)),
+            Self::ReplacePrepare { old } => fm_core::t!(win::journal::replace_prepare(old)),
+            Self::ReplaceInBin { old, bin } => fm_core::t!(win::journal::replace_in_bin(old, bin)),
+            Self::UndoReplaceInBin { old, bin } => {
+                fm_core::t!(win::journal::undo_replace_in_bin(old, bin))
+            }
+        }
+    }
+}
+
+/// 紀錄裡的一段字：代號，或一整句（舊版寫的、別處組好的）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Said {
+    Code(Code),
+    Text(String),
+}
+
+impl Said {
+    fn text(&self) -> String {
+        match self {
+            Self::Code(code) => code.text(),
+            Self::Text(text) => text.clone(),
+        }
+    }
+
+    /// `key` 照舊是讀得懂的字（舊版視窗也看得到），代號另放 `key_code`。
+    fn put(self, line: &mut Value, key: &str) {
+        line[key] = self.text().into();
+        if let Self::Code(code) = self {
+            line[format!("{key}_code")] = json!(code);
+        }
+    }
+
+    /// 代號認得就照目前語言組字，不然用寫下的那句。
+    fn read(line: &Value, key: &str) -> String {
+        match Code::deserialize(&line[format!("{key}_code")]) {
+            Ok(code) => code.text(),
+            Err(_) => line[key].as_str().unwrap_or("").to_owned(),
+        }
+    }
+}
+
+impl From<Code> for Said {
+    fn from(code: Code) -> Self {
+        Self::Code(code)
+    }
+}
+
+impl From<&str> for Said {
+    fn from(text: &str) -> Self {
+        Self::Text(text.to_owned())
+    }
+}
+
+impl From<&String> for Said {
+    fn from(text: &String) -> Self {
+        Self::Text(text.clone())
+    }
+}
 
 pub(crate) type Planned = (PathBuf, Option<PathBuf>);
 
@@ -75,7 +197,7 @@ impl Temp {
     }
 
     fn record(path: &Path) -> io::Result<Self> {
-        let no_id = || io::Error::other("無法確認暫存項目的檔案代號");
+        let no_id = || io::Error::other(fm_core::t!(win::journal::no_file_id));
         let parent = path.parent().ok_or_else(no_id)?;
         let parent = identity::archive_id(&open_temp(parent, false, true)?).ok_or_else(no_id)?;
         let file = open_temp(path, false, false)?;
@@ -132,7 +254,7 @@ impl Temp {
     fn remove(&self, file: File) -> io::Result<()> {
         if self.folder {
             let real = identity::final_of(&file)
-                .ok_or_else(|| io::Error::other("查不到暫存資料夾的真正位置"))?;
+                .ok_or_else(|| io::Error::other(fm_core::t!(win::journal::no_real_path)))?;
             fm_archive::staging::clear_contents(&real)?;
         }
         let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
@@ -166,7 +288,7 @@ fn text(path: &Path) -> String {
 fn failed(cause: &io::Error) -> FmError {
     error::new(
         ErrorKind::Other,
-        format!("寫不進操作紀錄，所以不動手：{cause}"),
+        fm_core::t!(win::journal::cannot_write(cause)),
     )
 }
 
@@ -195,7 +317,8 @@ impl Journal {
         Ok((path, file))
     }
 
-    /// 寫一行並確定到磁碟。
+    /// 寫一行。逐項結果（`item`）只交給作業系統，不每筆等磁碟（程式當掉不受影響；整台斷電
+    /// 最多少最後幾筆結果）；其他行確定到磁碟，`end` 會把前面的一起寫進去。
     fn write(&self, line: &Value) -> Result<(), FmError> {
         let mut slot = self.file.lock().unwrap_or_else(PoisonError::into_inner);
         if slot.is_none() {
@@ -205,21 +328,28 @@ impl Journal {
             return Ok(());
         };
         file.write_all(format!("{line}\n").as_bytes())
-            .and_then(|()| file.sync_data())
+            .and_then(|()| {
+                if line["kind"] == "item" {
+                    Ok(())
+                } else {
+                    file.sync_data()
+                }
+            })
             .map_err(|e| failed(&e))
     }
 
     /// 動手前寫下要做什麼；回傳這件動作的編號。
-    pub(crate) fn begin(&self, label: &str, items: &[Planned]) -> Result<u64, FmError> {
+    pub(crate) fn begin(&self, label: impl Into<Said>, items: &[Planned]) -> Result<u64, FmError> {
         let op = self.next.fetch_add(1, Ordering::Relaxed);
         let items: Vec<Value> = items
             .iter()
             .map(|(from, to)| json!([text(from), to.as_deref().map(text)]))
             .collect();
-        self.write(&json!({
-            "kind": "begin", "op": op, "time": seconds(SystemTime::now()),
-            "label": label, "items": items,
-        }))?;
+        let mut line = json!({
+            "kind": "begin", "op": op, "time": seconds(SystemTime::now()), "items": items,
+        });
+        label.into().put(&mut line, "label");
+        self.write(&line)?;
         Ok(op)
     }
 
@@ -234,8 +364,10 @@ impl Journal {
     }
 
     /// 單一項目中途的重要狀況（例如舊檔現在在回收筒的哪裡）。
-    pub(crate) fn note(&self, op: u64, index: usize, note: &str) -> Result<(), FmError> {
-        self.write(&json!({"kind": "note", "op": op, "item": index, "note": note}))
+    pub(crate) fn note(&self, op: u64, index: usize, note: impl Into<Said>) -> Result<(), FmError> {
+        let mut line = json!({"kind": "note", "op": op, "item": index});
+        note.into().put(&mut line, "note");
+        self.write(&line)
     }
 
     /// 這件動作用的暫存檔或暫存資料夾。整個程式突然不見時，下次啟動照這筆清掉。
@@ -296,7 +428,12 @@ impl Journal {
 
     /// `id` 是 `unfinished` 給的「檔名#編號」。
     pub(crate) fn dismiss(&self, id: &str) -> Result<(), FmError> {
-        let unknown = || error::new(ErrorKind::NotFound, "找不到這筆操作紀錄。");
+        let unknown = || {
+            error::new(
+                ErrorKind::NotFound,
+                fm_core::t!(win::journal::unknown_record),
+            )
+        };
         let (name, op) = id.rsplit_once('#').ok_or_else(unknown)?;
         let op: u64 = op.parse().map_err(|_| unknown())?;
         let path = self
@@ -357,7 +494,9 @@ fn clear_temps(content: &str) -> BTreeMap<u64, Vec<String>> {
             pending
                 .entry(op)
                 .or_default()
-                .push(format!("暫存檔清不掉：{}", Path::new(&temp.path).display()));
+                .push(fm_core::t!(win::journal::temp_stuck(
+                    Path::new(&temp.path).display()
+                )));
         }
     }
     pending
@@ -402,8 +541,7 @@ fn open_operations(
             }
             Some("note") => {
                 let item = value["item"].as_u64().unwrap_or(u64::MAX);
-                let note = value["note"].as_str().unwrap_or("");
-                notes.insert((op, item), note.to_string());
+                notes.insert((op, item), Said::read(&value, "note"));
             }
             // 按過「知道了」的不再跳出來；清不掉的暫存 `clear_temps` 照樣每次再試。
             Some("end" | "dismiss") => {
@@ -418,7 +556,7 @@ fn open_operations(
         .map(|(op, value)| Unfinished {
             id: format!("{name}#{op}"),
             started: UNIX_EPOCH + Duration::from_secs(value["time"].as_u64().unwrap_or(0)),
-            label: value["label"].as_str().unwrap_or("").to_string(),
+            label: Said::read(&value, "label"),
             items: value["items"]
                 .as_array()
                 .into_iter()
@@ -642,5 +780,49 @@ mod tests {
         );
         let open = open_operations(Path::new("j.jsonl"), content, &BTreeMap::new());
         assert_eq!(open[0].notes, ["old one is in the bin"]);
+    }
+
+    /// 代號照讀的時候的語言組字；舊版寫的整句原樣顯示。
+    #[test]
+    fn codes_follow_the_language_and_old_sentences_stay() {
+        use fm_core::i18n::{Lang, pin};
+        let content = concat!(
+            r#"{"kind":"begin","op":1,"time":5,"label":"寫下的字","label_code":{"code":"recycle","count":1},"items":[["x",null]]}"#,
+            "\n",
+            r#"{"kind":"note","op":1,"item":0,"note":"寫下的字","note_code":{"code":"replace_prepare","old":"a.txt"}}"#,
+            "\n",
+            r#"{"kind":"begin","op":2,"time":6,"label":"複製 2 個項目到 D:\\b","items":[]}"#,
+        );
+        let listed = || open_operations(Path::new("j.jsonl"), content, &BTreeMap::new());
+        let open = listed();
+        assert_eq!(open[0].label, "丟到資源回收筒 1 個項目");
+        assert_eq!(open[0].notes, ["取代：準備把舊的 a.txt 丟到資源回收筒"]);
+        assert_eq!(open[1].label, r"複製 2 個項目到 D:\b");
+        let _en = pin(Lang::En);
+        let open = listed();
+        assert_eq!(open[0].label, "Delete 1 item");
+        assert_eq!(
+            open[0].notes,
+            ["Replace: about to move the old a.txt to the Recycle Bin"]
+        );
+        assert_eq!(open[1].label, r"複製 2 個項目到 D:\b");
+        let many = Code::Transfer {
+            moving: true,
+            count: 2,
+            into: "D".into(),
+        };
+        assert_eq!(many.text(), "Move 2 items to D");
+    }
+
+    /// 舊版視窗只認字串：寫下去的 `label`、`note` 是讀得懂的字。
+    #[test]
+    fn written_lines_keep_readable_text_beside_the_code() {
+        let mut line = json!({});
+        Said::from(Code::Recycle { count: 1 }).put(&mut line, "label");
+        assert_eq!(line["label"].as_str(), Some("丟到資源回收筒 1 個項目"));
+        assert_eq!(line["label_code"]["code"], "recycle");
+        Said::from("一整句").put(&mut line, "note");
+        assert_eq!(line["note"], "一整句");
+        assert!(line.get("note_code").is_none());
     }
 }

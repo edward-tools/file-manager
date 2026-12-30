@@ -60,7 +60,7 @@ fn cancel(root: &Path, force: bool) -> Result<(), FmError> {
             status @ (ERROR_OPEN_FILES | ERROR_DEVICE_IN_USE) => {
                 return Err(FmError {
                     kind: ErrorKind::InUse,
-                    message: format!("還有檔案開著（錯誤 {}）", status.0),
+                    message: fm_core::t!(win::files_still_open(status.0)),
                     code: Some(status.0),
                 });
             }

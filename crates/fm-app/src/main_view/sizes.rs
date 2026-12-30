@@ -31,15 +31,17 @@ pub struct Measured {
 impl Measured {
     pub fn text(&self) -> String {
         let at_least = if self.size.unreadable > 0 {
-            "至少 "
+            fm_core::t!(app_list::sizes::at_least)
         } else {
             ""
         };
         match self.state {
-            SizeState::Running if self.size.bytes == 0 => "計算中…".into(),
+            SizeState::Running if self.size.bytes == 0 => {
+                fm_core::t!(app_list::sizes::calculating).into()
+            }
             SizeState::Running => format!("{}…", size_text(self.size.bytes)),
             SizeState::Done => format!("{at_least}{}", size_text(self.size.bytes)),
-            SizeState::Failed => "算不出來".into(),
+            SizeState::Failed => fm_core::t!(app_list::sizes::failed).into(),
         }
     }
 }
@@ -140,11 +142,10 @@ impl Main {
             SizeEvent::Failed(error) => {
                 measured.state = SizeState::Failed;
                 self.notice = Some(
-                    format!(
-                        "算不出「{}」的大小：{}",
-                        fm_core::fileops::file_name(folder),
-                        fm_core::format::error_text(&error)
-                    )
+                    fm_core::t!(app_list::sizes::cannot(
+                        &fm_core::fileops::file_name(folder),
+                        &fm_core::format::error_text(&error)
+                    ))
                     .into(),
                 );
             }

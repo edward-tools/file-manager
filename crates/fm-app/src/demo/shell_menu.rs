@@ -1,5 +1,6 @@
 //! 假的「其他程式的項目」：不載入任何外掛，只記下被要求做什麼。給 `--demo` 與測試用。
 
+use super::words::d;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
@@ -71,40 +72,43 @@ fn line() -> ShellItem {
 /// 示範的項目。
 pub fn demo_entries() -> Vec<ShellItem> {
     let pack = vec![
-        item(11, "加入壓縮檔…"),
-        item(12, "加入到「示範.rar」"),
+        item(11, d("加入壓縮檔…", "Add to archive…")),
+        item(12, d("加入到「示範.rar」", "Add to \"Demo.rar\"")),
         line(),
         ShellItem {
-            children: Some(vec![item(21, "快速"), item(22, "最好")]),
-            ..item(u32::MAX, "壓縮並寄出")
+            children: Some(vec![
+                item(21, d("快速", "Fast")),
+                item(22, d("最好", "Best")),
+            ]),
+            ..item(u32::MAX, d("壓縮並寄出", "Compress and email"))
         },
     ];
     vec![
         ShellItem {
             icon: square(200, 120, 0),
-            ..item(1, "用示範編輯器開啟")
+            ..item(1, d("用示範編輯器開啟", "Open with Demo Editor"))
         },
         ShellItem {
             icon: square(40, 140, 40),
             children: Some(pack),
-            ..item(u32::MAX, "示範壓縮工具")
+            ..item(u32::MAX, d("示範壓縮工具", "Demo archiver"))
         },
         line(),
         ShellItem {
             checked: true,
-            ..item(2, "一律保留在此裝置上")
+            ..item(2, d("一律保留在此裝置上", "Always keep on this device"))
         },
         ShellItem {
             checked: true,
             radio: true,
-            ..item(3, "只在線上時可用")
+            ..item(3, d("只在線上時可用", "Free up space"))
         },
         ShellItem {
             enabled: false,
-            ..item(4, "還原舊版(V)")
+            ..item(4, d("還原舊版(V)", "Restore previous versions"))
         },
         line(),
-        item(5, "掃描這個檔案"),
+        item(5, d("掃描這個檔案", "Scan this file")),
     ]
 }
 

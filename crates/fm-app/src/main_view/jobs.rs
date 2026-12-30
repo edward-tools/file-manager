@@ -1,5 +1,6 @@
 //! 一個動作的一生：檢查 → 問使用者 → 動手 → 結果。
 
+use fm_core::t;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,7 +16,7 @@ use fm_core::path;
 use gpui_kit::*;
 
 use super::Main;
-use super::ai_jobs::{self, AiNext, AiOp, PREFIX};
+use super::ai_jobs::{self, AiNext, AiOp, prefix};
 use super::archive::{Chain, JobAsk};
 use super::files::{Dialog, Toast};
 use super::rename::NewFolder;
@@ -227,7 +228,7 @@ impl Main {
         let left = self.drop_in_flight(&mut op.request);
         // 剪下貼上不能只搬一部分：做完會清掉整份剪貼簿。
         if op.paste.is_some() && taken_away(&op.request).len() < wanted {
-            return self.say("有項目還在處理中，等它做完再貼上。", cx);
+            return self.say(t!(app_archive::still_busy_paste), cx);
         }
         if !left {
             let archive = match &op.request {
@@ -236,13 +237,12 @@ impl Main {
                 _ => return,
             };
             if let Some(ai) = &op.ai {
-                ai.ticket
-                    .fail(format!("「{archive}」已經在處理中，等它做完再試。"));
+                ai.ticket.fail(t!(app_archive::archive_busy(&archive)));
                 return;
             }
             // 一批裡的其他檔案照樣做。
             self.extract_next(op.chain.take(), window, cx);
-            return self.say(format!("「{archive}」已經在處理中，這次略過。"), cx);
+            return self.say(t!(app_archive::archive_busy_skipped(&archive)), cx);
         }
         self.notice = None;
         let key = op.key;
@@ -268,7 +268,7 @@ impl Main {
                 match result {
                     Ok(result) => main.planned(op, result, window, cx),
                     Err(_) => {
-                        main.say("檢查沒有完成，沒有動任何檔案。", cx);
+                        main.say(t!(app_archive::check_failed), cx);
                         // 後面的也不做了。
                         main.abandon(op);
                     }
@@ -416,8 +416,9 @@ impl Main {
         if op.is_rename() {
             // 改名不提供取代：同名就留在框裡讓使用者改。
             let why = plan.blocked.first().map(|b| error_text(&b.error));
-            let why = why
-                .or_else(|| (!plan.conflicts.is_empty()).then(|| "已經有同名的項目。".to_owned()));
+            let why = why.or_else(|| {
+                (!plan.conflicts.is_empty()).then(|| t!(app_archive::same_name).to_owned())
+            });
             if let Some(why) = why {
                 return self.refused(op, why, cx);
             }
@@ -450,7 +451,7 @@ impl Main {
         if let Some((order, token)) = op.undo.take() {
             self.files.undo.push(order, token);
         }
-        let title = format!("沒有做任何事：{}", fileops::describe(&op.request));
+        let title = t!(app_archive::did_nothing(&fileops::describe(&op.request)));
         self.push_report(fileops::Report {
             title,
             lines: vec![fileops::ReportLine {
@@ -479,11 +480,11 @@ impl Main {
             op.undo = None;
             lines.push(fileops::ReportLine {
                 path: PathBuf::new(),
-                text: "這一步不能復原了，再按 Ctrl+Z 會復原更早的動作。".to_owned(),
+                text: t!(app_archive::cannot_undo_step).to_owned(),
                 uncertain: false,
             });
         }
-        let title = format!("沒有做任何事：{}", fileops::describe(&op.request));
+        let title = t!(app_archive::did_nothing(&fileops::describe(&op.request)));
         self.push_report(fileops::Report { title, lines });
         // 其他原因被擋下的復原，標記留著，改好之後還能再按。
         self.abandon(op);
@@ -726,10 +727,10 @@ impl Main {
                     .iter()
                     .all(|item| matches!(item.result, ItemResult::Skipped))
             {
-                summary = Summary::Done("沒有解開任何檔案（全部略過）".into());
+                summary = Summary::Done(t!(app_archive::all_skipped).into());
             } else if outcome.items.is_empty() {
                 let name = fileops::file_name(&extract.archive);
-                summary = Summary::Done(format!("「{name}」裡面沒有可以解的項目"));
+                summary = Summary::Done(t!(app_archive::nothing_inside(&name)));
             }
         }
         for item in &outcome.items {
@@ -746,7 +747,7 @@ impl Main {
         self.reload_all(cx);
         self.settle_clipboard(&op, &outcome, cx);
         let undo = self.remember_undo(&op, by_ai.is_some(), &outcome, held);
-        let from = if by_ai.is_some() { PREFIX } else { "" };
+        let from = if by_ai.is_some() { prefix() } else { "" };
         match summary {
             Summary::Done(text) => self.show_toast(format!("{from}{text}"), undo, cx),
             Summary::Problems(mut report) => {
@@ -1000,7 +1001,7 @@ impl Main {
 fn job_title(op: &Op) -> SharedString {
     let title = fileops::describe(&op.request);
     match op.ai {
-        Some(_) => format!("{PREFIX}{title}").into(),
+        Some(_) => format!("{}{title}", prefix()).into(),
         None => title.into(),
     }
 }

@@ -30,13 +30,13 @@ pub(crate) struct Package {
 }
 
 pub(crate) fn broken() -> String {
-    "這個檔案壞了，看不了".into()
+    fm_core::t!(preview::damaged).into()
 }
 
 impl Package {
     pub(crate) fn open(data: Vec<u8>) -> Result<Package, String> {
         if has_password(&data) {
-            return Err("這個檔案有密碼".into());
+            return Err(fm_core::t!(preview::password).into());
         }
         let zip = ZipArchive::new(Cursor::new(data)).map_err(|_| broken())?;
         Ok(Package { zip, used: 0 })
@@ -52,7 +52,7 @@ impl Package {
                 .map_err(|_| broken())?;
             total += size;
             if size > PART_LIMIT || total > TOTAL_LIMIT {
-                return Err("檔案解開後太大，不預覽".into());
+                return Err(fm_core::t!(preview::too_large_unpacked).into());
             }
         }
         Ok(())
@@ -69,7 +69,7 @@ impl Package {
             .map_err(|_| broken())?;
         self.used += data.len() as u64;
         if data.len() as u64 > PART_LIMIT || self.used > TOTAL_LIMIT {
-            return Err("檔案解開後太大，不預覽".into());
+            return Err(fm_core::t!(preview::too_large_unpacked).into());
         }
         Ok(Some(data))
     }
@@ -177,7 +177,7 @@ fn tree(data: &[u8]) -> Result<(Node, bool), String> {
         match reader.read_event().map_err(|_| broken())? {
             Event::Start(e) => {
                 if open.len() > DEEPEST {
-                    return Err("檔案的結構太深，不預覽".into());
+                    return Err(fm_core::t!(preview::too_deep).into());
                 }
                 count += 1;
                 open.push(start(&e));
@@ -193,7 +193,9 @@ fn tree(data: &[u8]) -> Result<(Node, bool), String> {
                 if open.len() < 2 {
                     return Err(broken());
                 }
+                // i18n-ok: 不會發生的斷言
                 let node = open.pop().expect("剛檢查過");
+                // i18n-ok: 不會發生的斷言
                 open.last_mut().expect("剛檢查過").children.push(node);
             }
             Event::Text(t) => add_text(&mut open, &t.decode().map_err(|_| broken())?),
@@ -216,9 +218,12 @@ fn tree(data: &[u8]) -> Result<(Node, bool), String> {
         }
     }
     while open.len() > 1 {
+        // i18n-ok: 不會發生的斷言
         let node = open.pop().expect("剛檢查過");
+        // i18n-ok: 不會發生的斷言
         open.last_mut().expect("剛檢查過").children.push(node);
     }
+    // i18n-ok: 不會發生的斷言
     let root = open.pop().expect("一定有最外層").children.pop();
     Ok((root.ok_or_else(broken)?, truncated))
 }
@@ -313,7 +318,7 @@ impl Output {
                 self.pictures.push(bitmap);
                 self.push(Block::Image(self.pictures.len() - 1));
             }
-            None => self.push(Block::Paragraph("［圖片］".into())),
+            None => self.push(Block::Paragraph(fm_core::t!(preview::picture).into())),
         }
     }
 }

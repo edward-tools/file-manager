@@ -93,6 +93,10 @@ pub struct App {
     pub held: Mutex<Vec<AiTicket>>,
     /// 伺服器自己做的工作掛的工具名稱。
     pub watched: Mutex<Vec<&'static str>>,
+    /// 工作列上看到的標題。
+    pub titles: Mutex<Vec<String>>,
+    /// `hold` 時把工作標成在問使用者。
+    pub ask_user: AtomicBool,
 }
 
 pub struct Fixture {
@@ -250,11 +254,18 @@ fn serve_app(remote: &WindowsRemote, app: Arc<App>) {
                 }
                 // 做事的部分在檔案總管的畫面裡，另有測試。
                 AppCall::Run(ticket, _) => {
+                    app.titles.lock().unwrap().push(ticket.title.clone());
                     if app.hold.load(Ordering::SeqCst) {
+                        if app.ask_user.load(Ordering::SeqCst) {
+                            ticket.set_status(fm_core::ai_job::JobStatus::WaitingUser);
+                        }
                         app.held.lock().unwrap().push(ticket);
                     }
                 }
-                AppCall::Watch(job) => app.watched.lock().unwrap().push(job.tool),
+                AppCall::Watch(job) => {
+                    app.titles.lock().unwrap().push(job.title.clone());
+                    app.watched.lock().unwrap().push(job.tool);
+                }
                 AppCall::Password { .. } => {}
                 // 遠端連線清單在畫面那一側，另有測試。
                 AppCall::Sites(_) | AppCall::AddSite(..) => {}

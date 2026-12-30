@@ -43,7 +43,6 @@ const PATIENCE: Duration = Duration::from_secs(10);
 const SLOTS: usize = 8;
 /// 網路上的檔案這麼久沒有任何進度就不等了。
 const STALLED: Duration = Duration::from_secs(10);
-const STALLED_MESSAGE: &str = "網路上的檔案太久沒有回應，換個檔案再回來就會再試一次";
 /// 讀網路檔的執行緒最多同時幾個（卡住的那些放不掉時不再增加）。
 const MOST_READERS: usize = 4;
 
@@ -203,7 +202,7 @@ impl Setup {
         match read {
             Watched::Done(result) => result,
             Watched::Cancelled => Ok(None),
-            Watched::Stalled => Err(failed(STALLED_MESSAGE)),
+            Watched::Stalled => Err(failed(fm_core::t!(win::preview::stalled))),
         }
     }
 
@@ -218,9 +217,9 @@ impl Setup {
     ) -> Result<Option<Arc<Vec<u8>>>, FmError> {
         let stat = thumbnail::stat(file)?;
         if stat.cloud_only {
-            return Err(failed("這個檔案只在雲端，預覽不會下載它。"));
+            return Err(failed(fm_core::t!(win::preview::cloud_only_session)));
         }
-        let too_large = || failed("檔案超過 256 MB，不預覽");
+        let too_large = || failed(fm_core::t!(win::preview::too_large));
         if stat.size > fm_preview::FILE_LIMIT {
             return Err(too_large());
         }
@@ -233,10 +232,13 @@ impl Setup {
         }
         // 跟縮圖同一個規矩；使用者按了「載入預覽」才讀。
         if network && stat.size > thumbnail::NETWORK_LIMIT && !request.load_large {
-            return Err(error::new(ErrorKind::TooLarge, "檔案在網路上，比較大"));
+            return Err(error::new(
+                ErrorKind::TooLarge,
+                fm_core::t!(win::preview::network_large),
+            ));
         }
         let absolute = path::absolute(file).filter(|_| !stat.directory);
-        let absolute = absolute.ok_or_else(|| failed("這種檔案沒有預覽。"))?;
+        let absolute = absolute.ok_or_else(|| failed(fm_core::t!(win::preview::unsupported)))?;
         // 連結在這裡被拒絕；三種分享模式全開，讀完就關，不擋別人改名、刪除。
         let mut opened = link::open(&absolute.verbatim())?;
         let mut data = Vec::with_capacity(usize::try_from(stat.size).unwrap_or_default());
@@ -249,7 +251,7 @@ impl Setup {
             }
             let got = opened
                 .read(&mut part)
-                .map_err(|_| failed("讀不到這個檔案"))?;
+                .map_err(|_| failed(fm_core::t!(win::preview::unreadable)))?;
             data.extend_from_slice(&part[..got]);
             if data.len() as u64 > fm_preview::FILE_LIMIT {
                 return Err(too_large());
@@ -365,7 +367,7 @@ fn run(
     let mut slot = None;
     if kind == RichKind::Html {
         let Some(folder) = setup.data_dir.as_deref() else {
-            let _ = reply.try_send(Err(failed("網頁畫不出來")));
+            let _ = reply.try_send(Err(failed(fm_core::t!(win::preview::web_failed))));
             return;
         };
         slot = Slot::take(setup, reply);
@@ -377,7 +379,7 @@ fn run(
     match Worker::start(setup.program.clone(), &task, data) {
         Ok(worker) => worker.wait(setup, reply),
         Err(_) => {
-            let _ = reply.try_send(Err(failed("無法啟動預覽")));
+            let _ = reply.try_send(Err(failed(fm_core::t!(win::preview::cannot_start))));
         }
     }
     // 工作行程與它開的行程都結束了才放掉資料夾。
@@ -480,7 +482,7 @@ impl Worker {
                 return;
             }
             if started.elapsed() > PATIENCE {
-                break Err("預覽太久（超過 10 秒），已停止".to_owned());
+                break Err(fm_core::t!(win::preview::timed_out).to_owned());
             }
             match self.answers.recv_timeout(POLL) {
                 Ok(Some(answer)) => {
@@ -491,7 +493,7 @@ impl Worker {
                     return;
                 }
                 Ok(None) | Err(RecvTimeoutError::Disconnected) => {
-                    break Err("這個檔案看不了".to_owned());
+                    break Err(fm_core::t!(win::preview::cannot_show).to_owned());
                 }
                 Err(RecvTimeoutError::Timeout) => {}
             }

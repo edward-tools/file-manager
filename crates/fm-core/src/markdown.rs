@@ -92,7 +92,7 @@ impl Builder {
                 };
                 self.marker = Some(marker);
             }
-            Tag::Image { .. } => self.text.push_str("［圖片："),
+            Tag::Image { .. } => self.text.push_str(crate::t!(core::misc::image_open)),
             _ => {}
         }
     }
@@ -124,7 +124,7 @@ impl Builder {
                 self.lists.pop();
             }
             TagEnd::Item if self.marker.is_some() => self.flush(),
-            TagEnd::Image => self.text.push('］'),
+            TagEnd::Image => self.text.push_str(crate::t!(core::misc::image_close)),
             TagEnd::TableCell => self.cells.push(std::mem::take(&mut self.text)),
             TagEnd::TableHead => {
                 let cells = std::mem::take(&mut self.cells);

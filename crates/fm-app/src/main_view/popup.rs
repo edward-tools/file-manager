@@ -14,7 +14,9 @@ use super::search::{DateChoice, SearchScope};
 
 /// 清單最多同時看得到幾列，多的用捲的。
 pub(crate) const VISIBLE: usize = 12;
-const REMOTE_NOTE: &str = "遠端（SFTP、FTP）資料夾不支援自動完成";
+fn remote_note() -> &'static str {
+    fm_core::t!(app_menu::popup::no_remote_complete)
+}
 
 /// 目前開著哪一種清單。
 #[derive(Clone, Debug, PartialEq)]
@@ -211,7 +213,7 @@ impl Main {
             popup.source = None;
             popup.folders.clear();
             popup.task = None;
-            popup.note = Some(REMOTE_NOTE.into());
+            popup.note = Some(remote_note().into());
             self.popup = Some(popup);
             cx.notify();
             return;
@@ -298,9 +300,18 @@ impl Main {
             PopupKind::Scope => {
                 let now = self.search_scope(self.active_id());
                 [
-                    (SearchScope::Folder, "這個資料夾"),
-                    (SearchScope::Under, "含子資料夾"),
-                    (SearchScope::Computer, "整台電腦"),
+                    (
+                        SearchScope::Folder,
+                        fm_core::t!(app_menu::popup::scope_folder),
+                    ),
+                    (
+                        SearchScope::Under,
+                        fm_core::t!(app_menu::popup::scope_under),
+                    ),
+                    (
+                        SearchScope::Computer,
+                        fm_core::t!(app_menu::popup::scope_computer),
+                    ),
                 ]
                 .into_iter()
                 .filter(|&(scope, _)| scope != SearchScope::Computer || self.can_search())
@@ -323,7 +334,7 @@ impl Main {
             receive_folders(this, cx, receiver, location, show_hidden).await;
         });
         if let Some(popup) = &mut self.popup {
-            popup.note = Some("讀取中…".into());
+            popup.note = Some(fm_core::t!(app_menu::popup::reading).into());
             popup.task = Some(task);
         }
     }
@@ -352,10 +363,11 @@ impl Main {
                                 || !(e.flags.hidden || e.flags.system)
                         }))
                 }
-                ListEvent::Slow => popup.note = Some("等待回應…".into()),
+                ListEvent::Slow => popup.note = Some(fm_core::t!(app_menu::popup::waiting).into()),
                 ListEvent::Done => popup.note = None,
                 ListEvent::Failed(error) => {
-                    popup.note = Some(format!("讀不到：{}", error_text(&error)).into());
+                    popup.note =
+                        Some(fm_core::t!(app_menu::popup::unreadable(&error_text(&error))).into());
                 }
             }
         }

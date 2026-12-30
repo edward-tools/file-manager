@@ -1,5 +1,6 @@
 //! 假的 `Shell`：什麼都不開、什麼都不改，只記下被要求做什麼。給 `--demo` 與測試用。
 
+use super::words::d;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -51,7 +52,7 @@ impl Default for DemoShell {
             hashes: Mutex::default(),
             holders: Mutex::new(Ok(vec![Holder {
                 pid: 4321,
-                name: "示範記事本".into(),
+                name: d("示範記事本", "Demo Notepad").into(),
             }])),
             holder_reply: Mutex::default(),
             hold_targets: AtomicBool::new(false),
@@ -129,10 +130,10 @@ impl Shell for DemoShell {
         self.done(
             ShellCall::Targets,
             vec![
-                target("Bluetooth 裝置"),
-                target("文件"),
-                target("壓縮的 (zipped) 資料夾"),
-                target("桌面 (建立捷徑)"),
+                target(d("Bluetooth 裝置", "Bluetooth device")),
+                target(d("文件", "Documents")),
+                target(d("壓縮的 (zipped) 資料夾", "Compressed (zipped) folder")),
+                target(d("桌面 (建立捷徑)", "Desktop (create shortcut)")),
             ],
         )
     }

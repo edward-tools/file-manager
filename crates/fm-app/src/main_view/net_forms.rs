@@ -14,7 +14,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
 use super::Main;
-use super::files::{CLOSING, Dialog};
+use super::files::{Dialog, closing};
 use super::net::remote_site;
 
 /// 連線設定視窗的打字框。
@@ -36,7 +36,7 @@ fn port_text(port: u16) -> String {
 
 fn port_hint(protocol: Protocol) -> &'static str {
     match protocol {
-        Protocol::Auto => "不填就自動找",
+        Protocol::Auto => fm_core::t!(app_remote::port_hint),
         _ => "",
     }
 }
@@ -83,6 +83,7 @@ pub(crate) fn blank() -> SiteConfig {
         plain_accepted: false,
         direct: false,
         detected: false,
+        ai_added: false,
         ai: Default::default(),
     }
 }
@@ -117,7 +118,7 @@ impl Main {
         self.reload_sites(cx);
         if let Some(mut found) = self.site(id).cloned() {
             found.id = String::new();
-            found.name = format!("{} 的副本", found.name);
+            found.name = fm_core::t!(app_remote::copy_of(&found.name));
             self.site_form(true, found, window, cx);
         }
     }
@@ -133,20 +134,20 @@ impl Main {
             return;
         }
         if self.closing_started() {
-            return self.say(CLOSING, cx);
+            return self.say(closing(), cx);
         }
         let key = match &base.login {
             Login::Key(path) => path.to_string_lossy().into_owned(),
             _ => String::new(),
         };
         let fields = [
-            ("例如：家裡的 NAS", base.name.clone()),
-            ("名稱或 IP", base.host.clone()),
+            (fm_core::t!(app_remote::example_nas), base.name.clone()),
+            (fm_core::t!(app_remote::name_or_ip), base.host.clone()),
             (port_hint(base.protocol), port_text(base.port)),
-            ("帳號", base.user.clone()),
-            ("金鑰檔的完整路徑", key),
-            ("不填就開伺服器給的位置", base.start.clone()),
-            ("例如 /srv/share", base.ai.root.clone()),
+            (fm_core::t!(app_remote::user_name), base.user.clone()),
+            (fm_core::t!(app_remote::key_path), key),
+            (fm_core::t!(app_remote::start_hint), base.start.clone()),
+            (fm_core::t!(app_remote::example_root), base.ai.root.clone()),
         ];
         let inputs: Vec<Entity<InputState>> = fields
             .iter()
@@ -330,9 +331,7 @@ impl Main {
                 Some(_) => String::new(),
                 None if root.is_empty() => String::new(),
                 None => {
-                    form.error = Some(
-                        "「AI 只能用這個資料夾底下」要用 / 開頭，不能有「..」；不限就留空。".into(),
-                    );
+                    form.error = Some(fm_core::t!(app_remote::bad_ai_root).into());
                     return cx.notify();
                 }
             };
@@ -349,7 +348,7 @@ impl Main {
             let id = found.id.clone();
             self.reload_sites(cx);
             let Some(old) = self.site(&id).cloned() else {
-                return self.say("這個連線已經刪掉了，沒有儲存。", cx);
+                return self.say(fm_core::t!(app_remote::gone_not_saved), cx);
             };
             self.change_sites(
                 |sites| {
@@ -391,7 +390,7 @@ impl Main {
                 });
                 if self.net.live.contains(&id) {
                     self.disconnect(&id, cx);
-                    self.say("連線設定改過了，按「重新連線」。", cx);
+                    self.say(fm_core::t!(app_remote::settings_changed), cx);
                 }
             }
         }
@@ -405,7 +404,7 @@ impl Main {
             return;
         }
         if self.net.busy(id) {
-            return self.say("這個連線還有傳輸沒做完，做完或取消後再刪。", cx);
+            return self.say(fm_core::t!(app_remote::delete_busy), cx);
         }
         self.show_dialog(Dialog::RemoveSite(id.to_owned()), window, cx);
     }
@@ -517,7 +516,7 @@ impl Main {
             remember,
             _subscriptions: subscriptions,
         };
-        let shown = self.files.dialog.is_none();
+        let shown = self.files.dialog.is_none() && !form.ai;
         self.show_dialog(Dialog::Ask(Box::new(form)), window, cx);
         if shown && let Some(first) = first {
             first.update(cx, |input, cx| input.focus(window, cx));
@@ -685,31 +684,27 @@ impl Main {
         let others = running
             .clone()
             .any(|(upload, p)| !p.direct && !unsure(upload, p));
-        const KEPT: &str = "傳到一半的檔案會留著，下次可以接著傳。";
         let mut what = String::new();
         if direct {
-            what.push_str("直接上傳的會刪掉傳到一半的檔案");
+            what.push_str(fm_core::t!(app_remote::close_direct));
             if overwriting {
-                what.push_str("；正在直接蓋掉的原檔會不完整或不見");
+                what.push_str(fm_core::t!(app_remote::close_overwriting));
             }
-            what.push('。');
+            what.push_str(fm_core::t!(app_remote::sentence_end));
         }
         if early {
-            what.push_str("剛開始上傳的還不確定能不能接著傳。");
+            what.push_str(fm_core::t!(app_remote::close_early));
         }
         if others && !what.is_empty() {
-            what.push_str("其他");
+            what.push_str(fm_core::t!(app_remote::close_other));
         }
         if others || (what.is_empty() && !changing) {
-            what.push_str(KEPT);
+            what.push_str(fm_core::t!(app_remote::close_kept(others)));
         }
         if changing {
-            what.push_str("正在刪除（搬移、改名）的會停在一半，已經做完的不會復原。");
+            what.push_str(fm_core::t!(app_remote::close_changing));
         }
-        format!(
-            "還有 {} 個在做。停下來的話，{what}",
-            self.transfers_running()
-        )
+        fm_core::t!(app_remote::close_body(self.transfers_running(), &what))
     }
 
     /// 「停止並關閉」。

@@ -175,7 +175,7 @@ impl Host {
         }
         match &self.current.lock().await.link {
             Some((_, link)) if !link.is_closed() => link.open().await,
-            _ => Err(Fail::lost("連線已經中斷。")),
+            _ => Err(Fail::lost(fm_core::t!(net::connection_dropped))),
         }
     }
 
@@ -267,7 +267,7 @@ impl Host {
                 .clone()
                 .acquire_owned()
                 .await
-                .map_err(|_| Fail::other("連線已經關閉。"))?;
+                .map_err(|_| Fail::other(fm_core::t!(net::connection_closed)))?;
             let mut lane = Lane::default();
             match lane.session(self, shared).await.map(|_| ()) {
                 Ok(()) => {
@@ -310,7 +310,7 @@ impl Lane {
         }
         self.session
             .as_mut()
-            .ok_or_else(|| Fail::other("連線已經關閉。"))
+            .ok_or_else(|| Fail::other(fm_core::t!(net::connection_closed)))
     }
 
     /// 傳輸取消或出錯之後，這條線不再用。
@@ -446,6 +446,7 @@ mod tests {
             plain_accepted: false,
             direct,
             detected: false,
+            ai_added: false,
             ai: Default::default(),
         })
     }

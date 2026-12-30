@@ -1,5 +1,6 @@
 //! 「關於」視窗。
 
+use fm_core::t;
 use gpui_kit::*;
 
 use super::chrome::app_icon;
@@ -16,7 +17,7 @@ impl Main {
                 .min_w_0()
                 .child(SharedString::from(line))
         });
-        card("關於檔案總管 FM", colors)
+        card(t!(app_settings::about_title), colors)
             .child(
                 div()
                     .flex()
@@ -37,17 +38,22 @@ impl Main {
                 buttons()
                     .flex_wrap()
                     .child(
-                        button("about-licenses", "看套件授權", false, colors)
-                            .on_click(cx.listener(|m, _, w, cx| m.open_licenses(w, cx)))
-                            .test_support(),
+                        button(
+                            "about-licenses",
+                            t!(app_settings::see_licenses),
+                            false,
+                            colors,
+                        )
+                        .on_click(cx.listener(|m, _, w, cx| m.open_licenses(w, cx)))
+                        .test_support(),
                     )
                     .child(
-                        button("about-copy", "複製版本資訊", false, colors)
+                        button("about-copy", t!(app_settings::copy_version), false, colors)
                             .on_click(cx.listener(|m, _, _, cx| m.copy_version(cx)))
                             .test_support(),
                     )
                     .child(
-                        button("about-close", "關閉", true, colors)
+                        button("about-close", t!(app_settings::close), true, colors)
                             .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
                             .test_support(),
                     ),

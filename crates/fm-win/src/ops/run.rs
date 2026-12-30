@@ -200,17 +200,17 @@ fn act_on(step: &Step, choices: &[Choice], context: &Context) -> Did {
 fn summary(result: &ItemResult) -> String {
     match result {
         ItemResult::Done { now } => match now {
-            Some(path) => format!("完成：{}", path.display()),
-            None => "完成".to_string(),
+            Some(path) => fm_core::t!(win::summary::done_at(&path.display())),
+            None => fm_core::t!(win::summary::done).to_string(),
         },
-        ItemResult::Skipped => "略過".to_string(),
-        ItemResult::Failed(failure) => format!("沒有完成：{}", failure.message),
-        ItemResult::Uncertain(text) => format!("不確定：{text}"),
+        ItemResult::Skipped => fm_core::t!(win::summary::skipped).to_string(),
+        ItemResult::Failed(failure) => fm_core::t!(win::summary::failed(&failure.message)),
+        ItemResult::Uncertain(text) => fm_core::t!(win::summary::uncertain(&text)),
     }
 }
 
 fn not_done() -> FmError {
-    error::new(ErrorKind::Other, "沒有動。")
+    error::new(ErrorKind::Other, fm_core::t!(win::ops::not_touched))
 }
 
 /// 批次改名停下來之後，後面每一項的說明。
@@ -218,7 +218,7 @@ fn stopped_at(path: &Path, done: usize) -> FmError {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     error::new(
         ErrorKind::Other,
-        format!("「{name}」沒有改成，所以停在那裡（已改好 {done} 個），這一個沒有動。"),
+        fm_core::t!(win::ops::stopped(&name, done)),
     )
 }
 
@@ -233,7 +233,7 @@ struct Ran {
 /// 先寫下要做什麼，寫不進去就整件不做。
 fn run_steps(shared: &Shared, draft: &Draft, choices: &[Choice], live: &Rc<Live>) -> Ran {
     let planned: Vec<_> = draft.steps.iter().map(Step::planned).collect();
-    let op = shared.journal.begin(&draft.label, &planned);
+    let op = shared.journal.begin(draft.said(), &planned);
     let mut ran = Ran {
         items: Vec::new(),
         undos: Vec::new(),
@@ -306,17 +306,16 @@ fn run_steps(shared: &Shared, draft: &Draft, choices: &[Choice], live: &Rc<Live>
 }
 
 fn label(draft: &Draft, done: usize) -> String {
-    let verb = match draft.steps.first() {
-        Some(Step::CreateFolder { .. }) => "新增資料夾",
-        Some(Step::CreateFile { .. }) => "新增檔案",
-        Some(Step::Rename { .. }) => "改名",
-        Some(Step::Recycle { .. }) => "丟到資源回收筒",
-        Some(Step::Restore { .. }) => "還原",
-        Some(Step::Purge { .. }) => "永久刪除",
-        Some(Step::Transfer(t)) if t.moving => "搬移",
-        _ => "複製",
-    };
-    format!("{verb} {done} 個項目")
+    match draft.steps.first() {
+        Some(Step::CreateFolder { .. }) => fm_core::t!(win::undo::new_folder(done)),
+        Some(Step::CreateFile { .. }) => fm_core::t!(win::undo::new_file(done)),
+        Some(Step::Rename { .. }) => fm_core::t!(win::undo::rename(done)),
+        Some(Step::Recycle { .. }) => fm_core::t!(win::undo::recycle(done)),
+        Some(Step::Restore { .. }) => fm_core::t!(win::undo::restore(done)),
+        Some(Step::Purge { .. }) => fm_core::t!(win::undo::purge(done)),
+        Some(Step::Transfer(t)) if t.moving => fm_core::t!(win::undo::moving(done)),
+        _ => fm_core::t!(win::undo::copying(done)),
+    }
 }
 
 pub(crate) fn run(
@@ -415,7 +414,10 @@ pub(crate) fn not_started(events: &Sender<OpEvent>, undo: Option<UndoToken>) {
     let _ = events.try_send(OpEvent::Finished(Outcome {
         items: vec![ItemOutcome {
             source: Default::default(),
-            result: ItemResult::Failed(error::new(ErrorKind::Other, "沒有開始動作。")),
+            result: ItemResult::Failed(error::new(
+                ErrorKind::Other,
+                fm_core::t!(win::ops::not_started),
+            )),
         }],
         cancelled: false,
         undo,

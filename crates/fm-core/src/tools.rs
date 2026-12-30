@@ -28,7 +28,7 @@ pub enum ToolError {
 impl ToolError {
     pub fn message(&self) -> String {
         match self {
-            ToolError::Cancelled => "已取消。".into(),
+            ToolError::Cancelled => crate::t!(core_tools::cancelled).into(),
             ToolError::Failed(why) => why.clone(),
         }
     }
@@ -155,13 +155,13 @@ impl TextEncoding {
     pub fn label(self) -> &'static str {
         match self {
             TextEncoding::Utf8 => "UTF-8",
-            TextEncoding::Utf8Bom => "UTF-8（含 BOM）",
+            TextEncoding::Utf8Bom => crate::t!(core_tools::encoding::utf8_bom),
             TextEncoding::Utf16Le => "UTF-16 LE",
             TextEncoding::Utf16Be => "UTF-16 BE",
-            TextEncoding::Big5 => "Big5（繁中）",
-            TextEncoding::Gbk => "GBK（簡中）",
-            TextEncoding::ShiftJis => "Shift-JIS（日文）",
-            TextEncoding::Western => "西歐（1252）",
+            TextEncoding::Big5 => crate::t!(core_tools::encoding::big5),
+            TextEncoding::Gbk => crate::t!(core_tools::encoding::gbk),
+            TextEncoding::ShiftJis => crate::t!(core_tools::encoding::shift_jis),
+            TextEncoding::Western => crate::t!(core_tools::encoding::western),
         }
     }
 }
@@ -179,9 +179,9 @@ pub enum Newline {
 impl Newline {
     pub fn label(self) -> &'static str {
         match self {
-            Newline::Keep => "不變",
-            Newline::CrLf => "CRLF（Windows）",
-            Newline::Lf => "LF（Unix）",
+            Newline::Keep => crate::t!(core_tools::newline::keep),
+            Newline::CrLf => crate::t!(core_tools::newline::crlf),
+            Newline::Lf => crate::t!(core_tools::newline::lf),
             Newline::Cr => "CR",
         }
     }
@@ -198,11 +198,11 @@ pub struct NewlineCounts {
 impl NewlineCounts {
     pub fn label(self) -> &'static str {
         match (self.crlf > 0, self.lf > 0, self.cr > 0) {
-            (false, false, false) => "沒有換行",
+            (false, false, false) => crate::t!(core_tools::newline::none),
             (true, false, false) => "CRLF",
             (false, true, false) => "LF",
             (false, false, true) => "CR",
-            _ => "混用",
+            _ => crate::t!(core_tools::newline::mixed),
         }
     }
 }
@@ -423,7 +423,9 @@ pub struct JoinPlan {
 }
 
 /// 合併做完、校驗值相符時的那一句；其他情況一律是沒有核對。
-pub const JOIN_VERIFIED: &str = "SHA-256 核對相符";
+pub fn join_verified() -> &'static str {
+    crate::t!(shared::join_verified)
+}
 
 /// `名稱.012` → (名稱, 12)。
 pub fn parse_part(file_name: &str) -> Option<(&str, u32)> {
@@ -468,10 +470,10 @@ impl Make {
 
     pub fn verb(&self) -> &'static str {
         match self {
-            Make::Images { .. } => "轉換圖片",
-            Make::Text { .. } => "轉換編碼",
-            Make::Split { .. } => "分割",
-            Make::Join { .. } => "合併",
+            Make::Images { .. } => crate::t!(core_tools::make::images),
+            Make::Text { .. } => crate::t!(core_tools::make::text),
+            Make::Split { .. } => crate::t!(core_tools::make::split),
+            Make::Join { .. } => crate::t!(core_tools::make::join),
         }
     }
 }
@@ -492,10 +494,10 @@ pub enum GitMark {
 impl GitMark {
     pub fn label(self) -> &'static str {
         match self {
-            GitMark::Changed => "改",
-            GitMark::Added => "新",
-            GitMark::Untracked => "未追蹤",
-            GitMark::Inside => "內有改動",
+            GitMark::Changed => crate::t!(core_tools::git::changed),
+            GitMark::Added => crate::t!(core_tools::git::added),
+            GitMark::Untracked => crate::t!(core_tools::git::untracked),
+            GitMark::Inside => crate::t!(core_tools::git::inside),
         }
     }
 }

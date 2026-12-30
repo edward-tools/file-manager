@@ -12,6 +12,8 @@ use msi::{Category, CodePage, Column, ColumnBuilder, Insert, Package, PackageTyp
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+mod ui;
+
 /// 所有 GUID 的命名空間。**不可以改**：改了升級與移除就認不得舊版。
 const NAMESPACE: Uuid = Uuid::from_u128(0x6f1c_9a3e_5b27_4d80_9c4e_2a7d_81f0_b5c6);
 
@@ -26,6 +28,8 @@ pub struct Identity {
     pub folder: &'static str,
     /// `短名|長名`。
     pub shortcut: &'static str,
+    /// 英文安裝的捷徑名稱，`短名|長名`。一定要跟 `shortcut` 不同名。
+    pub shortcut_en: &'static str,
     /// 捷徑的說明文字。
     pub shortcut_text: &'static str,
     pub registry_key: &'static str,
@@ -36,6 +40,7 @@ pub const RELEASE: Identity = Identity {
     product_name: PRODUCT_NAME,
     folder: FOLDER,
     shortcut: SHORTCUT_NAME,
+    shortcut_en: SHORTCUT_NAME_EN,
     shortcut_text: SHORTCUT_TEXT,
     registry_key: "Software\\FileManagerFm",
 };
@@ -43,6 +48,7 @@ const MANUFACTURER: &str = "Edward";
 const LANGUAGE: &str = "1028";
 const FOLDER: &str = "FILEMA~1|FileManagerFm";
 const SHORTCUT_NAME: &str = "FMFM|檔案總管 FM";
+const SHORTCUT_NAME_EN: &str = "FMEN|File Manager FM";
 const SHORTCUT_TEXT: &str = "檔案總管 FM";
 const ICON_NAME: &str = "fm.ico";
 /// `RemoveFiles` 的條件：有人會把檔案複製回來才移走。三種情況：移除；沒有指定
@@ -53,6 +59,9 @@ const REMOVE_FILES_WHEN: &str = r#"REMOVE~="ALL" OR NOT REINSTALLMODE OR REINSTA
 const CAB_NAME: &str = "product.cab";
 const NEWER_MESSAGE: &str = "已經安裝了比較新的版本的檔案總管 FM，不能用舊版蓋過去。\
      如果一定要換回舊版，請先移除目前的版本，再安裝舊版。";
+const NEWER_MESSAGE_EN: &str = "A newer version of File Manager FM is already installed, \
+     so this older one can't be installed over it. To go back, remove the current version \
+     first, then install the older one.";
 /// 摘要資訊、資料庫時間戳記與 CAB 裡的檔案時間：固定 2026-01-01 00:00 UTC。
 const FIXED_UNIX_SECONDS: u64 = 1_767_225_600;
 
@@ -66,8 +75,26 @@ pub const EXECUTABLES: [&str; 4] = ["fm.exe", "fm-ai.exe", "fm-dl.exe", "fm-net.
 /// 給 AI 工具看的說明，裝在 `agent\` 子資料夾。
 pub const DOCUMENTS: [&str; 3] = ["SKILL.md", "AGENT-GUIDE.md", "安裝到AI工具.md"];
 
+/// `agent\` 裡有才裝的說明（英文版），照這個順序排在 [`DOCUMENTS`] 後面。
+pub const OPTIONAL_DOCUMENTS: [&str; 3] = [
+    "install-for-ai-tools.md",
+    "en\\SKILL.md",
+    "en\\AGENT-GUIDE.md",
+];
+
+/// 這個 `agent` 資料夾要打包的說明檔。
+pub fn document_names(agent_dir: &std::path::Path) -> Vec<&'static str> {
+    let present = OPTIONAL_DOCUMENTS
+        .into_iter()
+        .filter(|name| agent_dir.join(name).is_file());
+    DOCUMENTS.into_iter().chain(present).collect()
+}
+
 /// 給使用者看的說明，裝在 `docs\` 子資料夾。
 pub const MANUALS: [&str; 2] = ["使用說明.html", "THIRD-PARTY-LICENSES.html"];
+
+/// 有才裝的英文手冊，排在 [`MANUALS`] 後面。
+pub const OPTIONAL_MANUALS: [&str; 1] = ["user-guide.html"];
 
 pub fn file_name(version: Version) -> String {
     format!("檔案總管FM-{version}-x64.msi")
@@ -90,6 +117,16 @@ impl Identity {
     /// 元件 GUID 跨版本不變。
     pub fn component_id(&self) -> String {
         self.guid("component:user:main")
+    }
+
+    /// 中、英捷徑各一個元件（同時寫登錄值 `Language`），安裝時擇一。
+    pub fn language_component_id(&self, language: &str) -> String {
+        self.guid(&format!("component:user:lang-{language}"))
+    }
+
+    /// `agent\en\` 資料夾的元件。
+    pub fn agent_en_component_id(&self) -> String {
+        self.guid("component:user:agent-en")
     }
 
     /// `agent\` 資料夾的元件。
@@ -159,9 +196,9 @@ pub struct Input<'a> {
     pub version: Version,
     /// 順序與名稱要等於 [`EXECUTABLES`]。
     pub files: &'a [Source],
-    /// 順序與名稱要等於 [`DOCUMENTS`]。
+    /// 順序與名稱要等於 [`DOCUMENTS`]，後面可以接 [`OPTIONAL_DOCUMENTS`] 裡的幾個。
     pub documents: &'a [Source],
-    /// 順序與名稱要等於 [`MANUALS`]。
+    /// 順序與名稱要等於 [`MANUALS`]，後面可以接 [`OPTIONAL_MANUALS`]。
     pub manuals: &'a [Source],
     pub icon: &'a [u8],
 }
@@ -182,12 +219,14 @@ fn file_key(name: &str) -> String {
     match name {
         "安裝到AI工具.md" => "agent_install.md".to_string(),
         "使用說明.html" => "manual.html".to_string(),
-        other => other.replace('-', "_"),
+        other => other.replace(['-', '\\'], "_"),
     }
 }
 
 /// `短檔名|長檔名`。
 fn file_name_column(name: &str) -> String {
+    // `en\` 只決定放哪個資料夾。
+    let name = name.strip_prefix("en\\").unwrap_or(name);
     match name {
         "fm.exe" => name.to_string(),
         "fm-ai.exe" => "FM-AI.EXE|fm-ai.exe".to_string(),
@@ -196,7 +235,9 @@ fn file_name_column(name: &str) -> String {
         "AGENT-GUIDE.md" => "AGENTG~1.MD|AGENT-GUIDE.md".to_string(),
         // 短檔名只用 ASCII。
         "安裝到AI工具.md" => "AITOOLS.MD|安裝到AI工具.md".to_string(),
+        "install-for-ai-tools.md" => "AIINST~1.MD|install-for-ai-tools.md".to_string(),
         "使用說明.html" => "MANUAL.HTM|使用說明.html".to_string(),
+        "user-guide.html" => "USERGU~1.HTM|user-guide.html".to_string(),
         "THIRD-PARTY-LICENSES.html" => "LICENSES.HTM|THIRD-PARTY-LICENSES.html".to_string(),
         other => other.to_string(),
     }
@@ -220,13 +261,16 @@ pub fn build_as(input: &Input, identity: &Identity) -> io::Result<Vec<u8>> {
         )));
     }
     let names: Vec<&str> = input.documents.iter().map(|f| f.name.as_str()).collect();
-    if names != DOCUMENTS {
+    let (required, optional) = names.split_at(names.len().min(DOCUMENTS.len()));
+    let mut allowed = OPTIONAL_DOCUMENTS.iter();
+    if required != DOCUMENTS || !optional.iter().all(|name| allowed.any(|a| a == name)) {
         return Err(io::Error::other(format!(
             "要的說明檔是 {DOCUMENTS:?}，給的是 {names:?}"
         )));
     }
     let names: Vec<&str> = input.manuals.iter().map(|f| f.name.as_str()).collect();
-    if names != MANUALS {
+    let (required, optional) = names.split_at(names.len().min(MANUALS.len()));
+    if required != MANUALS || !(optional.is_empty() || optional == OPTIONAL_MANUALS) {
         return Err(io::Error::other(format!(
             "要的使用者說明是 {MANUALS:?}，給的是 {names:?}"
         )));
@@ -469,8 +513,10 @@ fn write_tables(package: &mut Msi, input: &Input, identity: &Identity) -> io::Re
         ("ARPNOMODIFY", "1".to_string()),
         (
             "SecureCustomProperties",
-            "NEWERVERSIONDETECTED;OLDERVERSIONFOUND".to_string(),
+            "NEWERVERSIONDETECTED;OLDERVERSIONFOUND;FMLANG;FMLANGSAVED".to_string(),
         ),
+        ("ErrorDialog", ui::ERROR_DIALOG.to_string()),
+        ("DefaultUIFont", ui::DEFAULT_FONT.to_string()),
         // 不關使用者開著的程式（可能正在複製或下載），也不自動重開機。
         ("MSIRESTARTMANAGERCONTROL", "DisableShutdown".to_string()),
         ("REBOOT", "ReallySuppress".to_string()),
@@ -485,7 +531,9 @@ fn write_tables(package: &mut Msi, input: &Input, identity: &Identity) -> io::Re
             .collect(),
     )?;
 
-    let directories = [
+    // 有英文版 AI 說明才多 `agent\en\` 那一個資料夾與元件。
+    let english_documents = input.documents.iter().any(|f| f.name.starts_with("en\\"));
+    let mut directories = vec![
         ("TARGETDIR", None, "SourceDir"),
         ("LocalAppDataFolder", Some("TARGETDIR"), "."),
         ("ProgramsDir", Some("LocalAppDataFolder"), "Programs"),
@@ -495,6 +543,9 @@ fn write_tables(package: &mut Msi, input: &Input, identity: &Identity) -> io::Re
         ("DOCSFOLDER", Some("INSTALLFOLDER"), "docs"),
         ("ProgramMenuFolder", Some("TARGETDIR"), "."),
     ];
+    if english_documents {
+        directories.push(("AGENTENFOLDER", Some("AGENTFOLDER"), "en"));
+    }
     table(
         package,
         "Directory",
@@ -515,8 +566,8 @@ fn write_tables(package: &mut Msi, input: &Input, identity: &Identity) -> io::Re
             .collect(),
     )?;
 
-    // 一個資料夾一個元件，KeyPath 是 HKCU 識別值。
-    let components = vec![
+    // 一個資料夾一個元件，KeyPath 是 HKCU 識別值。捷徑另外分中、英兩個元件。
+    let mut components = vec![
         vec![
             s("main"),
             s(identity.component_id()),
@@ -542,9 +593,34 @@ fn write_tables(package: &mut Msi, input: &Input, identity: &Identity) -> io::Re
             s("docs_installed"),
         ],
     ];
-    let feature_components = ["main", "agent", "docs"]
+    // 260 之外的 64（transitive）：重裝、修復時重新判斷條件，換語言才換得掉。
+    let chinese = ui::chinese();
+    for (language, condition) in [("zh", chinese.clone()), ("en", format!("NOT ({chinese})"))] {
+        components.push(vec![
+            s(format!("lang_{language}")),
+            s(identity.language_component_id(language)),
+            s("INSTALLFOLDER"),
+            n(324),
+            s(condition),
+            s(format!("language_{language}")),
+        ]);
+    }
+    let mut component_names = vec!["main", "agent", "docs", "lang_zh", "lang_en"];
+    if english_documents {
+        components.push(vec![
+            s("agent_en"),
+            s(identity.agent_en_component_id()),
+            s("AGENTENFOLDER"),
+            n(260),
+            NULL,
+            s("agent_en_installed"),
+        ]);
+        component_names.push("agent_en");
+    }
+    let feature_components = component_names
+        .into_iter()
         .map(|component| vec![s("Main"), s(component)])
-        .to_vec();
+        .collect();
     table(
         package,
         "Component",
@@ -640,9 +716,13 @@ fn write_tables(package: &mut Msi, input: &Input, identity: &Identity) -> io::Re
     // 一起換新；否則照無版本檔的規則，改過的檔會先判定不複製、再隨舊版移除而不見。
     for (sequence, file) in (files.len() as i32 + 1..).zip(input.documents) {
         let size = i32::try_from(file.data.len()).map_err(io::Error::other)?;
+        let component = match file.name.starts_with("en\\") {
+            true => "agent_en",
+            false => "agent",
+        };
         files.push(vec![
             s(file_key(&file.name)),
-            s("agent"),
+            s(component),
             s(file_name_column(&file.name)),
             n(size),
             s(file_key("fm.exe")),
@@ -731,32 +811,55 @@ fn write_tables(package: &mut Msi, input: &Input, identity: &Identity) -> io::Re
             col("Value").nullable().localizable().formatted_string(0),
             col("Component_").foreign_key("Component", 1).id_string(72),
         ],
-        vec![
-            vec![
-                s("installed"),
-                n(1),
-                s(identity.registry_key),
-                s("Installed"),
-                s("#1"),
-                s("main"),
-            ],
-            vec![
-                s("agent_installed"),
-                n(1),
-                s(identity.registry_key),
-                s("AgentInstalled"),
-                s("#1"),
-                s("agent"),
-            ],
-            vec![
-                s("docs_installed"),
-                n(1),
-                s(identity.registry_key),
-                s("DocsInstalled"),
-                s("#1"),
-                s("docs"),
-            ],
-        ],
+        {
+            let mut rows = vec![
+                vec![
+                    s("installed"),
+                    n(1),
+                    s(identity.registry_key),
+                    s("Installed"),
+                    s("#1"),
+                    s("main"),
+                ],
+                vec![
+                    s("agent_installed"),
+                    n(1),
+                    s(identity.registry_key),
+                    s("AgentInstalled"),
+                    s("#1"),
+                    s("agent"),
+                ],
+                vec![
+                    s("docs_installed"),
+                    n(1),
+                    s(identity.registry_key),
+                    s("DocsInstalled"),
+                    s("#1"),
+                    s("docs"),
+                ],
+            ];
+            for language in ["zh", "en"] {
+                rows.push(vec![
+                    s(format!("language_{language}")),
+                    n(1),
+                    s(identity.registry_key),
+                    s("Language"),
+                    s(language),
+                    s(format!("lang_{language}")),
+                ]);
+            }
+            if english_documents {
+                rows.push(vec![
+                    s("agent_en_installed"),
+                    n(1),
+                    s(identity.registry_key),
+                    s("AgentEnInstalled"),
+                    s("#1"),
+                    s("agent_en"),
+                ]);
+            }
+            rows
+        },
     )?;
     // 使用者設定檔裡的資料夾要列在這裡，移除時才會收掉（只收空的）。
     let mut removes = vec![
@@ -771,6 +874,15 @@ fn write_tables(package: &mut Msi, input: &Input, identity: &Identity) -> io::Re
             n(2),
         ],
     ];
+    if english_documents {
+        removes.push(vec![
+            s("agent_en_folder"),
+            s("agent_en"),
+            NULL,
+            s("AGENTENFOLDER"),
+            n(2),
+        ]);
+    }
     // 安裝時（1）先把舊的執行檔移走再複製：開著的 exe 安裝程式移得走（失敗會搬回來），
     // 直接覆寫卻會失敗（錯誤 1310）。
     removes.extend(input.files.iter().map(|file| {
@@ -782,6 +894,18 @@ fn write_tables(package: &mut Msi, input: &Input, identity: &Identity) -> io::Re
             n(1),
         ]
     }));
+    // 換語言（升級或重裝）時收掉另一個名稱的捷徑；只在安裝時（1）。
+    for (language, other) in [("zh", identity.shortcut_en), ("en", identity.shortcut)] {
+        for (place, directory) in SHORTCUT_PLACES {
+            removes.push(vec![
+                s(format!("other_{place}_{language}")),
+                s(format!("lang_{language}")),
+                s(link_name(other)),
+                s(directory),
+                n(1),
+            ]);
+        }
+    }
     table(
         package,
         "RemoveFile",
@@ -799,10 +923,6 @@ fn write_tables(package: &mut Msi, input: &Input, identity: &Identity) -> io::Re
         removes,
     )?;
 
-    let shortcuts = [
-        ("start_menu", "ProgramMenuFolder"),
-        ("desktop", "DesktopFolder"),
-    ];
     let target = format!("[#{}]", file_key("fm.exe"));
     table(
         package,
@@ -827,17 +947,21 @@ fn write_tables(package: &mut Msi, input: &Input, identity: &Identity) -> io::Re
                 .int16(),
             col("WkDir").nullable().id_string(72),
         ],
-        shortcuts
-            .into_iter()
-            .map(|(shortcut, directory)| {
+        [
+            ("zh", identity.shortcut, identity.shortcut_text),
+            ("en", identity.shortcut_en, long_name(identity.shortcut_en)),
+        ]
+        .into_iter()
+        .flat_map(|(language, name, description)| {
+            SHORTCUT_PLACES.map(|(place, directory)| {
                 vec![
-                    s(shortcut),
+                    s(format!("{place}_{language}")),
                     s(directory),
-                    s(identity.shortcut),
-                    s("main"),
+                    s(name),
+                    s(format!("lang_{language}")),
                     s(target.clone()),
                     NULL,
-                    s(identity.shortcut_text),
+                    s(description),
                     NULL,
                     NULL,
                     NULL,
@@ -845,7 +969,8 @@ fn write_tables(package: &mut Msi, input: &Input, identity: &Identity) -> io::Re
                     s("INSTALLFOLDER"),
                 ]
             })
-            .collect(),
+        })
+        .collect(),
     )?;
 
     // 「已安裝的應用程式」裡的圖示。內容另外寫成 `Icon.fm.ico` 串流。
@@ -912,10 +1037,15 @@ fn write_tables(package: &mut Msi, input: &Input, identity: &Identity) -> io::Re
                 .string(255),
             col("Description").localizable().formatted_string(255),
         ],
-        vec![vec![
-            s("Installed OR NOT NEWERVERSIONDETECTED"),
-            s(NEWER_MESSAGE),
-        ]],
+        // 訊息照語言：兩條各只在自己那個語言時擋。
+        {
+            let chinese = ui::chinese();
+            let blocked = "Installed OR NOT NEWERVERSIONDETECTED OR";
+            vec![
+                vec![s(format!("{blocked} NOT ({chinese})")), s(NEWER_MESSAGE)],
+                vec![s(format!("{blocked} ({chinese})")), s(NEWER_MESSAGE_EN)],
+            ]
+        },
     )?;
 
     for (name, actions) in sequences() {
@@ -933,17 +1063,38 @@ fn write_tables(package: &mut Msi, input: &Input, identity: &Identity) -> io::Re
             actions
                 .into_iter()
                 .map(|(action, sequence)| {
-                    let condition = if action == "RemoveFiles" {
-                        s(REMOVE_FILES_WHEN)
-                    } else {
-                        NULL
+                    let condition = match action {
+                        "RemoveFiles" => s(REMOVE_FILES_WHEN),
+                        "LanguageZhDlg" => s(format!("{} AND ({})", ui::ASK, ui::CHINESE_WINDOWS)),
+                        "LanguageEnDlg" => {
+                            s(format!("{} AND NOT ({})", ui::ASK, ui::CHINESE_WINDOWS))
+                        }
+                        // 移除照舊：跑完視窗自己關掉。
+                        "ExitDlg" => s("NOT REMOVE~=\"ALL\""),
+                        _ => NULL,
                     };
                     vec![s(action), condition, n(sequence)]
                 })
                 .collect(),
         )?;
     }
-    Ok(())
+    ui::write_tables(package, identity)
+}
+
+/// 捷徑放的兩個地方。
+const SHORTCUT_PLACES: [(&str, &str); 2] = [
+    ("start_menu", "ProgramMenuFolder"),
+    ("desktop", "DesktopFolder"),
+];
+
+fn long_name(name: &'static str) -> &'static str {
+    name.split_once('|').map_or(name, |(_, long)| long)
+}
+
+/// 捷徑檔在 RemoveFile 表裡的寫法：`短名.LNK|長名.lnk`。
+fn link_name(shortcut: &str) -> String {
+    let (short, long) = shortcut.split_once('|').unwrap_or((shortcut, shortcut));
+    format!("{short}.LNK|{long}.lnk")
 }
 
 type Sequence = Vec<(&'static str, i32)>;
@@ -951,6 +1102,7 @@ type Sequence = Vec<(&'static str, i32)>;
 fn sequences() -> [(&'static str, Sequence); 5] {
     let execute = vec![
         ("FindRelatedProducts", 25),
+        ("AppSearch", 50),
         ("LaunchConditions", 100),
         ("ValidateProductID", 700),
         ("CostInitialize", 800),
@@ -975,21 +1127,29 @@ fn sequences() -> [(&'static str, Sequence); 5] {
         ("RemoveExistingProducts", 6550),
         ("InstallFinalize", 6600),
         ("RemoveRegistryValues", 2600),
-        ("WriteRegistryValues", 5000),
+        // 一定要排在 RemoveExistingProducts 後面：舊版移除自己的語言元件時會一併刪掉
+        // 登錄值 `Language`，新版要在那之後寫。
+        ("WriteRegistryValues", 6560),
     ];
     let costing = [
         ("CostInitialize", 800),
         ("FileCost", 900),
         ("CostFinalize", 1000),
     ];
+    let end_dialogs = [("ExitDlg", -1), ("UserExitDlg", -2), ("FatalErrorDlg", -3)];
     let mut ui = vec![
         ("FindRelatedProducts", 25),
+        ("AppSearch", 50),
         ("LaunchConditions", 100),
         ("ValidateProductID", 700),
         ("MigrateFeatureStates", 1200),
+        ("LanguageZhDlg", 1250),
+        ("LanguageEnDlg", 1251),
+        ("ProgressDlg", 1280),
         ("ExecuteAction", 1300),
     ];
     ui.extend(costing);
+    ui.extend(end_dialogs);
     let mut admin = vec![
         ("InstallValidate", 1400),
         ("InstallInitialize", 1500),
@@ -1000,6 +1160,7 @@ fn sequences() -> [(&'static str, Sequence); 5] {
     admin.extend(costing);
     let mut admin_ui = vec![("ExecuteAction", 1300)];
     admin_ui.extend(costing);
+    admin_ui.extend(end_dialogs);
     let advertise = vec![
         ("CostInitialize", 800),
         ("CostFinalize", 1000),

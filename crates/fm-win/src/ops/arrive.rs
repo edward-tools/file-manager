@@ -95,7 +95,10 @@ impl Report {
             self.progress.bytes_total = self.progress.bytes_total.max(self.progress.bytes_done);
         }
         if self.unwanted() {
-            return Err(error::new(ErrorKind::Other, "已取消。"));
+            return Err(error::new(
+                ErrorKind::Other,
+                fm_core::t!(win::ops::cancelled_sentence),
+            ));
         }
         if self.last.elapsed() >= EVERY {
             self.send();
@@ -168,7 +171,7 @@ fn stream_of(path: &Path) -> PathBuf {
 fn list(path: &Path, keep_open: bool, bytes: &mut u64) -> io::Result<Node> {
     let found = path.symlink_metadata()?;
     if found.file_attributes() & REPARSE_POINT != 0 {
-        return Err(io::Error::other("裡面有連結，沒有放進來"));
+        return Err(io::Error::other(fm_core::t!(win::ops::contains_link)));
     }
     if found.is_dir() {
         let mut children = Vec::new();
@@ -319,7 +322,7 @@ fn keep_files(shared: &Arc<Shared>, paths: Vec<PathBuf>) -> Result<Arrived, FmEr
                 .map(|(from, node)| {
                     let name = from
                         .file_name()
-                        .ok_or_else(|| incoming::unreadable("名稱不對。"))?;
+                        .ok_or_else(|| incoming::unreadable(fm_core::t!(win::drop::bad_name)))?;
                     let to = incoming::free(dir, name, matches!(node, Node::Folder(_)));
                     // 按 Shift 搬移時要靠這份紀錄刪原檔：抄之前先記下樣子。
                     let mut origin = origin::Origin::at(&from);
@@ -455,7 +458,8 @@ fn read_later(
 /// 但 `Drop` 要等讀完才返回（返回後就不准再碰資料物件），期間畫面這條照常處理訊息。
 /// 來源的某一次 `Read` 卡住時沒辦法中斷它，取消要等那一次回來才生效。
 fn virtual_files(shared: &Arc<Shared>, data: &IDataObject) -> Result<Arrived, FmError> {
-    let items = incoming::described(data).ok_or_else(|| incoming::unreadable("沒有檔案。"))??;
+    let items = incoming::described(data)
+        .ok_or_else(|| incoming::unreadable(fm_core::t!(win::drop::no_files)))??;
     let coming = |receiving, wait| Arrived {
         arrival: Arrival::Coming(receiving),
         wait,

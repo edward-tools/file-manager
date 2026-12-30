@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use archive_support::*;
 use fm_core::api::{Backend as _, ErrorKind, FmError, Location, PlaceKind};
-use fm_core::archive::{DISC_STOPPED, Discs, Release};
+use fm_core::archive::{Discs, Release, disc_stopped};
 use fm_win::{WindowsBackend, WindowsDiscs};
 
 const CHILD: &str = "FM_TEST_MOUNT";
@@ -157,12 +157,12 @@ fn a_cancelled_request_neither_mounts_nor_ejects() {
     let _guard = Ejected(image.clone());
 
     let stopped = ready(discs.mount_unless(&image, Box::new(|| true))).unwrap_err();
-    assert_eq!(stopped.message, DISC_STOPPED);
+    assert_eq!(stopped.message, disc_stopped());
     assert_eq!(ready(discs.mounted(&image)).unwrap(), None);
 
     ready(discs.mount(&image)).unwrap();
     let stopped = ready(discs.eject_unless(&image, quiet(), Box::new(|| true))).unwrap_err();
-    assert_eq!(stopped.message, DISC_STOPPED);
+    assert_eq!(stopped.message, disc_stopped());
     assert!(
         ready(discs.mounted(&image)).unwrap().is_some(),
         "不可以退掉"

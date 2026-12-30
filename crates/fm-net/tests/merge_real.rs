@@ -168,9 +168,12 @@ impl Server {
     fn prepare(&mut self, work: Work) -> (u64, Vec<Clash>) {
         let id = self.client.id();
         let site = self.client.site.id.clone();
-        self.client
-            .servers
-            .send(Command::Prepare { id, site, work });
+        self.client.servers.send(Command::Prepare {
+            id,
+            site,
+            work,
+            by_ai: false,
+        });
         loop {
             match self.client.next() {
                 Event::Prepared { id: i, clashes, .. } if i == id => return (id, clashes),

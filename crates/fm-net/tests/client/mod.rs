@@ -49,6 +49,7 @@ pub fn site(id: &str, port: u16, user: &str) -> Site {
         plain_accepted: false,
         direct: false,
         detected: false,
+        ai_added: false,
         ai: Default::default(),
     }
 }
@@ -218,6 +219,7 @@ impl Client {
             id,
             site: self.site.id.clone(),
             work,
+            by_ai: false,
         });
         loop {
             match self.next() {

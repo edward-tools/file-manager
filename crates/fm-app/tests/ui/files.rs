@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use fm_app::demo::DemoOps;
-use fm_app::main_view::{Dialog, JobState, MenuCommand, UNAVAILABLE};
+use fm_app::main_view::{Dialog, JobState, MenuCommand, unavailable};
 use fm_core::api::Reply;
 use fm_core::external::{Arrival, Incoming};
 use fm_core::ops::*;
@@ -559,7 +559,7 @@ fn without_file_operations_nothing_is_pretended(cx: &mut TestAppContext) {
     app.pick("main.rs");
     for keys in ["delete", "ctrl-c", "ctrl-x", "ctrl-v", "f2", "ctrl-shift-n"] {
         app.keys(keys);
-        assert_eq!(app.notice(), UNAVAILABLE, "{keys}");
+        assert_eq!(app.notice(), unavailable(), "{keys}");
     }
     app.right_click_item("main.rs");
     assert!(!app.has("改名"), "不能用的項目不顯示");

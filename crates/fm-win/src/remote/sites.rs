@@ -9,18 +9,17 @@
 use async_channel::Sender;
 use fm_core::net::{Protocol, RemotePath};
 use fm_core::remote::{AiWork, Answer, AppCall, NewSite, Refusal};
+use fm_core::t;
 
-use super::answer::{NO_APP, Request, not_allowed, refuse};
+use super::answer::{Request, no_app, not_allowed, refuse, writable};
 use super::guard::Allowed;
-
-const BAD_REMOTE: &str = "遠端路徑要用 / 開頭，而且不能有「..」。";
 
 fn bad(message: impl Into<String>) -> Answer {
     refuse(Refusal::BadRequest, message)
 }
 
 fn remote_path(text: &str) -> Result<RemotePath, Answer> {
-    RemotePath::parse(text).ok_or_else(|| bad(BAD_REMOTE))
+    RemotePath::parse(text).ok_or_else(|| bad(t!(win_ai::bad_remote_path)))
 }
 
 fn protocol(text: Option<&str>) -> Result<Protocol, Answer> {
@@ -30,16 +29,14 @@ fn protocol(text: Option<&str>) -> Result<Protocol, Answer> {
         "ftps_explicit" => Ok(Protocol::FtpsExplicit),
         "ftps_implicit" => Ok(Protocol::FtpsImplicit),
         "ftp" => Ok(Protocol::Ftp),
-        _ => Err(bad(
-            "protocol 只能是 auto、sftp、ftps_explicit、ftps_implicit、ftp。",
-        )),
+        _ => Err(bad(t!(win_ai::bad_protocol))),
     }
 }
 
 fn connection(text: &str) -> Result<String, Answer> {
     let text = text.trim();
     if text.is_empty() {
-        return Err(bad("要給連線的名稱或 id；用 remote_sites 查。"));
+        return Err(bad(t!(win_ai::need_connection)));
     }
     Ok(text.to_owned())
 }
@@ -53,12 +50,12 @@ fn items(paths: &[String]) -> Result<Vec<RemotePath>, Answer> {
     for path in paths {
         let path = remote_path(path)?;
         if path.name().is_none() {
-            return Err(bad("不能整個處理根目錄，請指定裡面的項目。"));
+            return Err(bad(t!(win_ai::not_the_root)));
         }
         found.push(path);
     }
     if found.is_empty() {
-        return Err(bad("沒有要處理的項目。"));
+        return Err(bad(t!(win_ai::nothing_to_handle)));
     }
     Ok(found)
 }
@@ -84,10 +81,10 @@ impl Request<'_> {
         }
         let (reply, result) = async_channel::bounded(1);
         if self.shared.calls.try_send(call(reply)).is_err() {
-            return refuse(Refusal::Failed, NO_APP);
+            return refuse(Refusal::Failed, no_app());
         }
         self.receive(&result)
-            .unwrap_or_else(|| refuse(Refusal::Failed, NO_APP))
+            .unwrap_or_else(|| refuse(Refusal::Failed, no_app()))
     }
 
     pub(super) fn remote_sites(&self) -> Answer {
@@ -125,7 +122,7 @@ impl Request<'_> {
             Ok(found) => found,
             Err(refused) => return refused,
         };
-        let title = format!("列出遠端資料夾（{to}）");
+        let title = t!(win_ai::title_remote_list(&to));
         match self.create("remote_list", title, Vec::new()) {
             Ok(job) => self.run(
                 job,
@@ -153,18 +150,22 @@ impl Request<'_> {
         let Some(into) = allowed.folder(into) else {
             return not_allowed();
         };
+        // 下載下來的每一個檔案與資料夾，傳輸時再查。
+        if let Err(refused) = writable([into.as_path()]) {
+            return refused;
+        }
         let mut items = Vec::new();
         for path in paths {
             match remote_path(path) {
                 Ok(path) if path.name().is_some() => items.push(path),
-                Ok(_) => return bad("不能整個下載根目錄，請指定裡面的項目。"),
+                Ok(_) => return bad(t!(win_ai::no_root_download)),
                 Err(refused) => return refused,
             }
         }
         if items.is_empty() {
-            return bad("沒有要下載的項目。");
+            return bad(t!(win_ai::nothing_to_download));
         }
-        let title = format!("從遠端下載（{to}）");
+        let title = t!(win_ai::title_download(&to));
         match self.create("remote_download", title, vec![into.clone()]) {
             Ok(job) => self.run(
                 job,
@@ -199,13 +200,13 @@ impl Request<'_> {
             items.push(real.path);
         }
         if items.is_empty() {
-            return bad("沒有要上傳的項目。");
+            return bad(t!(win_ai::nothing_to_upload));
         }
         let into = match remote_path(into) {
             Ok(into) => into,
             Err(refused) => return refused,
         };
-        let title = format!("上傳到遠端（{to}）");
+        let title = t!(win_ai::title_upload(&to));
         match self.create("remote_upload", title, items.clone()) {
             Ok(job) => self.run(
                 job,
@@ -224,10 +225,10 @@ impl Request<'_> {
         let prepared = connection(to).and_then(|to| {
             let path = remote_path(path)?;
             if path.name().is_none() {
-                return Err(bad("根目錄不能改名。"));
+                return Err(bad(t!(win_ai::root_rename)));
             }
             if RemotePath::root().join(name).is_none() {
-                return Err(bad("新名稱不能是空白、「.」「..」，也不能有「/」。"));
+                return Err(bad(t!(win_ai::bad_new_name)));
             }
             Ok((to, path))
         });
@@ -240,12 +241,12 @@ impl Request<'_> {
             path,
             name: name.to_owned(),
         };
-        self.change("remote_rename", format!("遠端改名（{to}）"), work)
+        self.change("remote_rename", t!(win_ai::title_rename(&to)), work)
     }
 
     pub(super) fn remote_delete(&self, to: &str, paths: &[String]) -> Answer {
         if paths.len() > MOST_DELETE {
-            return bad(format!("一次最多刪 {MOST_DELETE} 項，請分次。"));
+            return bad(t!(win_ai::too_many_deletes(MOST_DELETE)));
         }
         let prepared = connection(to).and_then(|to| Ok((to, items(paths)?)));
         let (to, paths) = match prepared {
@@ -256,7 +257,7 @@ impl Request<'_> {
             connection: to.clone(),
             paths,
         };
-        self.change("remote_delete", format!("遠端刪除（{to}）"), work)
+        self.change("remote_delete", t!(win_ai::title_delete(&to)), work)
     }
 
     pub(super) fn remote_move(
@@ -277,7 +278,7 @@ impl Request<'_> {
             into,
             replace,
         };
-        self.change("remote_move", format!("遠端搬移（{to}）"), work)
+        self.change("remote_move", t!(win_ai::title_move(&to)), work)
     }
 
     /// 只動伺服器的工作：沒有本機路徑。

@@ -1,6 +1,8 @@
 //! 下載網址與核對碼的檢查。只比對字串，不連網。
 
-pub const URL_HINT: &str = "貼上 http:// 或 https:// 開頭的網址";
+pub fn url_hint() -> &'static str {
+    fm_core::t!(app_downloads::url_hint)
+}
 
 fn rest(url: &str) -> Option<&str> {
     let lower = url.to_ascii_lowercase();
@@ -28,13 +30,13 @@ pub fn host(url: &str) -> &str {
 
 pub fn check_url(url: &str) -> Result<(), &'static str> {
     if url.is_empty() {
-        Err("請貼上網址。")
+        Err(fm_core::t!(app_downloads::paste_url))
     } else if !looks_like_url(url) {
-        Err("只能下載 http:// 或 https:// 開頭的網址。")
+        Err(fm_core::t!(app_downloads::only_http))
     } else if host(url).contains('@') {
-        Err("網址裡不可以帶帳號密碼。")
+        Err(fm_core::t!(app_downloads::no_credentials))
     } else if host(url).is_empty() {
-        Err("網址不完整。")
+        Err(fm_core::t!(app_downloads::incomplete_url))
     } else {
         Ok(())
     }
@@ -47,7 +49,7 @@ pub fn check_sha256(text: &str) -> Result<Option<String>, &'static str> {
         return Ok(None);
     }
     if text.len() != 64 || !text.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("SHA-256 要剛好 64 個 0～9、a～f 的字。");
+        return Err(fm_core::t!(app_downloads::sha_digits));
     }
     Ok(Some(text.to_ascii_lowercase()))
 }

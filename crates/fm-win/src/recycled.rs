@@ -165,15 +165,16 @@ pub(crate) fn locate(item: &Path) -> Result<Info, FmError> {
     let no = |text: &str| error::new(ErrorKind::NotFound, text);
     let parent = item
         .parent()
-        .ok_or_else(|| no("這不是資源回收筒裡的項目。"))?;
+        .ok_or_else(|| no(fm_core::t!(win::bin::not_in_bin)))?;
     let inside = folders()
         .iter()
         .any(|folder| folder.as_os_str().eq_ignore_ascii_case(parent.as_os_str()));
     let record = info_path(item)
         .filter(|_| inside)
-        .ok_or_else(|| no("這不是資源回收筒裡的項目。"))?;
-    let mut info = read_info(&record).ok_or_else(|| no("讀不到它的刪除紀錄。"))?;
-    info.original = on_drive(&info.original, item).ok_or_else(|| no("看不懂它的原位置。"))?;
+        .ok_or_else(|| no(fm_core::t!(win::bin::not_in_bin)))?;
+    let mut info = read_info(&record).ok_or_else(|| no(fm_core::t!(win::bin::no_record)))?;
+    info.original =
+        on_drive(&info.original, item).ok_or_else(|| no(fm_core::t!(win::bin::unknown_origin)))?;
     Ok(info)
 }
 
@@ -274,7 +275,10 @@ fn gather(
         None => Ok(()),
         Some(why) => Err(error::new(
             ErrorKind::Other,
-            format!("讀不到 {} 的資源回收筒：{why}。", drives.join("、")),
+            fm_core::t!(win::bin::unreadable(
+                &drives.join(fm_core::t!(core_tools::list_sep)),
+                &why
+            )),
         )),
     }
 }

@@ -1,5 +1,6 @@
 //! RAR 只讀（`rars`）。套件的回呼是「給我一個寫入端」，寫入端在內容驗過後才會被 `flush`。
 
+use fm_core::t;
 use std::cell::{Cell, RefCell};
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -31,9 +32,11 @@ fn fault(source: &Source, encrypted: bool, error: rars::Error) -> Fault {
         // RAR4 的錯密碼有時報成檢查碼錯。
         ErrorKind::ChecksumMismatch if encrypted => Fault::BadPassword,
         ErrorKind::UnsupportedFeature | ErrorKind::UnsupportedFormat => {
-            Fault::Unsupported(format!("這個 RAR 解不了（{error}）"))
+            Fault::Unsupported(t!(archive::rar_unsupported(&error.to_string())))
         }
-        ErrorKind::ResourceLimit => Fault::Unsupported(format!("解開需要的資源太多（{error}）")),
+        ErrorKind::ResourceLimit => {
+            Fault::Unsupported(t!(archive::rar_resources(&error.to_string())))
+        }
         _ => damaged(error),
     }
 }
@@ -179,7 +182,9 @@ pub(super) fn read(source: &Source, sink: &mut dyn Sink) -> Result<(), Fault> {
                 .get(index)
                 .is_none_or(|(m, _)| m.meta.name != member.meta.name)
             {
-                return Err(rars::Error::from(io::Error::other("清單對不起來")));
+                return Err(rars::Error::from(io::Error::other(t!(
+                    archive::list_mismatch
+                ))));
             }
             // 連結不建立。
             if member.meta.is_redirection {
@@ -207,7 +212,7 @@ pub(super) fn read(source: &Source, sink: &mut dyn Sink) -> Result<(), Fault> {
                 .iter()
                 .skip(next)
                 .position(|(m, _)| !m.meta.is_redirection && m.meta.name == meta.name)
-                .ok_or_else(|| rars::Error::from(io::Error::other("清單對不起來")))?;
+                .ok_or_else(|| rars::Error::from(io::Error::other(t!(archive::list_mismatch))))?;
             let index = next + found;
             next = index + 1;
             match current.start(&mut **sink, index) {

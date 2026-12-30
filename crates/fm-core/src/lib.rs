@@ -1,7 +1,14 @@
 //! 檔案總管的規則與狀態，不呼叫 Windows。
 
 /// 子行程送來這個視窗認不得的事件或狀態（檔案總管更新了，舊視窗還開著）時，那一列寫的字。
-pub const STALE: &str = "請重新開啟檔案總管";
+pub fn stale() -> &'static str {
+    crate::t!(shared::stale)
+}
+
+/// 這句是不是 [`stale`]（任一語言：可能是別的行程、或切換語言前組的）。
+pub fn is_stale(message: &str) -> bool {
+    crate::either!(shared::stale).contains(&message)
+}
 
 pub mod ai_job;
 pub mod api;
@@ -13,6 +20,7 @@ pub mod fileops;
 pub mod format;
 pub mod group;
 pub mod history;
+pub mod i18n;
 pub mod layout;
 pub mod listing;
 pub mod markdown;

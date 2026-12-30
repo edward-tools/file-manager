@@ -1,5 +1,6 @@
 //! 開始前的檢查：列清單、驗密碼、看有沒有超過上限。
 
+use fm_core::t;
 use std::cell::Cell;
 use std::io::{self, Write};
 use std::path::Path;
@@ -84,7 +85,7 @@ impl Sink for One {
     fn halted(&mut self) -> Option<Halt> {
         self.over
             .get()
-            .then(|| Halt::Failed("解出來的資料比壓縮檔宣告的多".into()))
+            .then(|| Halt::Failed(t!(archive::more_than_declared).into()))
     }
 
     fn wants_more(&self) -> bool {
@@ -108,8 +109,8 @@ fn source_of<'a>(
 
 pub fn run(job: &ListJob, cancel: Arc<AtomicBool>) -> Result<Probed, Stop> {
     let format = format::detect(&long_path(&job.archive))
-        .map_err(|e| Stop::Failed(format!("打不開：{e}")))?
-        .ok_or_else(|| Stop::Failed("不是認得的壓縮檔".into()))?;
+        .map_err(|e| Stop::Failed(t!(archive::cannot_open(&e.to_string()))))?
+        .ok_or_else(|| Stop::Failed(t!(archive::unknown_format).into()))?;
     let packed = packed_size(&job.archive, format);
     let limit = if job.allow_large {
         Limit::NONE

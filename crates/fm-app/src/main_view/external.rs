@@ -246,12 +246,15 @@ impl Main {
         let name = fm_core::fileops::file_name(first);
         let more = match missing.len() {
             1 => String::new(),
-            n => format!("等 {n} 個項目"),
+            n => fm_core::t!(app_list::external::and_more(n)),
         };
         for item in missing {
             self.drop_result(item, cx);
         }
-        self.say(format!("「{name}」{more}已經不在了，沒有拖出去。"), cx);
+        self.say(
+            fm_core::t!(app_list::external::already_gone(&name, &more)),
+            cx,
+        );
     }
 
     fn handed_back(&mut self, done: Effect, cx: &mut Context<Self>) {
@@ -356,7 +359,10 @@ impl Main {
         let content = match content {
             Ok(content) => content,
             Err(error) => {
-                self.say(format!("沒有放進來：{}", error_text(&error)), cx);
+                self.say(
+                    fm_core::t!(app_list::external::not_added(&error_text(&error))),
+                    cx,
+                );
                 return Effect::None;
             }
         };
@@ -462,7 +468,7 @@ impl Main {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let title = format!("接收 {} 個項目", to.count).into();
+        let title = fm_core::t!(app_list::external::receiving(to.count)).into();
         self.await_steps(
             receiving,
             title,
@@ -473,7 +479,10 @@ impl Main {
                     let staged = main.staged(&incoming);
                     main.take_in(to, incoming.paths, staged, window, cx);
                 }
-                Some(Err(error)) => main.say(format!("沒有放進來：{}", error_text(&error)), cx),
+                Some(Err(error)) => main.say(
+                    fm_core::t!(app_list::external::not_added(&error_text(&error))),
+                    cx,
+                ),
                 None => {}
             },
         );
@@ -517,7 +526,9 @@ impl Main {
                     }
                     None
                 } else {
-                    Some(result.unwrap_or_else(|| Err(failed("接收中斷了。"))))
+                    Some(result.unwrap_or_else(|| {
+                        Err(failed(fm_core::t!(app_list::external::receive_interrupted)))
+                    }))
                 };
                 done(main, result, window, cx);
                 cx.notify();
@@ -586,14 +597,14 @@ impl Main {
                 Ok(Ok(Some(Arrival::Coming(receiving)))) => {
                     main.await_steps(
                         receiving,
-                        "接收要貼上的內容".into(),
+                        fm_core::t!(app_list::external::receiving_paste).into(),
                         window,
                         cx,
                         |main, result, window, cx| {
                             let found = match result {
                                 Some(Ok(incoming)) => Ok(main.pasted(incoming)),
                                 Some(Err(error)) => Err(error),
-                                None => Err(failed("已取消。")),
+                                None => Err(failed(fm_core::t!(app_list::external::cancelled))),
                             };
                             then(main, found, window, cx);
                         },
@@ -631,8 +642,11 @@ impl Main {
                     op.staged = Some(staged);
                     main.submit(op, window, cx);
                 }
-                Ok(None) => main.say("剪貼簿裡沒有檔案。", cx),
-                Err(error) => main.say(format!("沒有貼上：{}", error_text(&error)), cx),
+                Ok(None) => main.say(fm_core::t!(app_list::external::clipboard_empty), cx),
+                Err(error) => main.say(
+                    fm_core::t!(app_list::external::not_pasted(&error_text(&error))),
+                    cx,
+                ),
             }
             main.close_if_done(window, cx);
         });

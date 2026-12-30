@@ -69,9 +69,12 @@ pub(crate) fn is_ours(verb: &str) -> bool {
 
 /// 這個選取在 Windows 的處理常式。
 pub(crate) fn shell_menu(query: &MenuQuery) -> Result<IContextMenu, String> {
-    let said = |e: windows::core::Error| format!("Windows 不給這份選單（{}）", e.message());
+    let said = |e: windows::core::Error| fm_core::t!(win::menu::refused(&e.message()));
     if query.items.is_empty() {
-        let folder: &PathBuf = query.folder.as_ref().ok_or("沒有資料夾")?;
+        let folder: &PathBuf = query
+            .folder
+            .as_ref()
+            .ok_or(fm_core::t!(win::menu::no_folder))?;
         let list = id_list(folder).map_err(|e| e.message)?;
         // SAFETY: list 是有效的清單；桌面當起點。
         let folder: IShellFolder =
@@ -94,7 +97,7 @@ pub(crate) fn shell_menu(query: &MenuQuery) -> Result<IContextMenu, String> {
         parent.get_or_insert(folder);
         children.push(child.cast_const());
     }
-    let parent = parent.ok_or("沒有項目")?;
+    let parent = parent.ok_or(fm_core::t!(win::menu::no_item))?;
     // SAFETY: children 指到的清單活著；處理常式會自己複製。
     unsafe { parent.GetUIObjectOf::<IContextMenu>(HWND::default(), &children, None) }.map_err(said)
 }

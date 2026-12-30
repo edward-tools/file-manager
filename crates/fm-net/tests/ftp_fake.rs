@@ -73,6 +73,8 @@ struct Store {
     logs_out: bool,
     /// `DELE` 一直不回。
     mute_delete: bool,
+    /// 指向不存在處的捷徑：清單看得到、`SIZE` 問不到、`DELE` 刪得掉。
+    links: Arc<Mutex<std::collections::BTreeSet<String>>>,
 }
 
 impl Store {
@@ -225,203 +227,246 @@ async fn serve(
             }
         }
         let answer = script.answers.iter().find(|(asked, _)| line == *asked);
-        let reply = if script.refuse.is_some_and(|r| line.starts_with(r)) {
-            "534 no".to_owned()
-        } else if let Some((_, reply)) = answer {
-            (*reply).to_owned()
-        } else {
-            match word {
-                "AUTH" => {
-                    let _ = control.write_all(b"234 go\r\n").await;
-                    let Ok(tls) = acceptor.accept(control.into_inner()).await else {
-                        return;
-                    };
-                    control = BufReader::new(Box::new(tls));
-                    continue;
-                }
-                "PBSZ" => "200 ok".to_owned(),
-                "PROT" => {
-                    protected = true;
-                    "200 ok".to_owned()
-                }
-                "USER" => "331 password".to_owned(),
-                "PASS" if line == format!("PASS {PASSWORD}") => "230 in".to_owned(),
-                "PASS" => "530 Login incorrect.".to_owned(),
-                "TYPE" | "NOOP" => "200 ok".to_owned(),
-                "PWD" if logged_out => "530 Please login with USER and PASS.".to_owned(),
-                "PWD" => "257 \"/home\"".to_owned(),
-                "STOR" if script.store.is_some() => {
-                    let store = script.store.clone().unwrap_or_default();
-                    let name = line.rsplit('/').next().unwrap_or_default().to_owned();
-                    let name = store.key(&name).unwrap_or(name);
-                    let Some(listener) = data.take() else { return };
-                    let _ = control.write_all(b"150 go\r\n").await;
-                    let Ok((stream, _)) = listener.accept().await else {
-                        return;
-                    };
-                    let mut stream: Box<dyn Duplex> = Box::new(stream);
-                    if protected {
-                        let Ok(tls) = acceptor.accept(stream).await else {
+        let reply =
+            if script.refuse.is_some_and(|r| line.starts_with(r)) {
+                "534 no".to_owned()
+            } else if let Some((_, reply)) = answer {
+                (*reply).to_owned()
+            } else {
+                match word {
+                    "AUTH" => {
+                        let _ = control.write_all(b"234 go\r\n").await;
+                        let Ok(tls) = acceptor.accept(control.into_inner()).await else {
                             return;
                         };
-                        stream = Box::new(tls);
+                        control = BufReader::new(Box::new(tls));
+                        continue;
                     }
-                    let cut = store.cut.lock().unwrap().take();
-                    let mut buffer = vec![0; 8192];
-                    let mut size = 0;
-                    while let Ok(n) = stream.read(&mut buffer).await {
-                        if n == 0 {
-                            break;
+                    "PBSZ" => "200 ok".to_owned(),
+                    "PROT" => {
+                        protected = true;
+                        "200 ok".to_owned()
+                    }
+                    "USER" => "331 password".to_owned(),
+                    "PASS" if line == format!("PASS {PASSWORD}") => "230 in".to_owned(),
+                    "PASS" => "530 Login incorrect.".to_owned(),
+                    "TYPE" | "NOOP" => "200 ok".to_owned(),
+                    "PWD" if logged_out => "530 Please login with USER and PASS.".to_owned(),
+                    "PWD" => "257 \"/home\"".to_owned(),
+                    "STOR" if script.store.is_some() => {
+                        let store = script.store.clone().unwrap_or_default();
+                        let name = line.rsplit('/').next().unwrap_or_default().to_owned();
+                        let name = store.key(&name).unwrap_or(name);
+                        let Some(listener) = data.take() else { return };
+                        let _ = control.write_all(b"150 go\r\n").await;
+                        let Ok((stream, _)) = listener.accept().await else {
+                            return;
+                        };
+                        let mut stream: Box<dyn Duplex> = Box::new(stream);
+                        if protected {
+                            let Ok(tls) = acceptor.accept(stream).await else {
+                                return;
+                            };
+                            stream = Box::new(tls);
                         }
-                        size += n;
-                        if cut.is_some_and(|cut| size >= cut) {
+                        let cut = store.cut.lock().unwrap().take();
+                        let mut buffer = vec![0; 8192];
+                        let mut size = 0;
+                        while let Ok(n) = stream.read(&mut buffer).await {
+                            if n == 0 {
+                                break;
+                            }
+                            size += n;
+                            if cut.is_some_and(|cut| size >= cut) {
+                                store.files.lock().unwrap().insert(name, size);
+                                return;
+                            }
+                        }
+                        if !store.takes {
+                            let size = size - usize::from(store.short);
                             store.files.lock().unwrap().insert(name, size);
-                            return;
+                        }
+                        store.looked_away.store(store.no_looking, Ordering::SeqCst);
+                        "226 done".to_owned()
+                    }
+                    "LIST" | "MLST" | "SIZE"
+                        if script
+                            .store
+                            .as_ref()
+                            .is_some_and(|s| s.looked_away.load(Ordering::SeqCst)) =>
+                    {
+                        "550 Permission denied.".to_owned()
+                    }
+                    "FEAT" if script.store.as_ref().is_some_and(|s| s.mlst) => {
+                        "211-Features:\r\n MLST type*;size*;\r\n211 End".to_owned()
+                    }
+                    "MLST" if script.store.is_some() => {
+                        if line == "MLST /in" {
+                            "250-ok\r\n type=dir; /in\r\n250 End".to_owned()
+                        } else {
+                            "550 No such file".to_owned()
                         }
                     }
-                    if !store.takes {
-                        let size = size - usize::from(store.short);
-                        store.files.lock().unwrap().insert(name, size);
+                    "RNFR" if script.store.is_some() => {
+                        let store = script.store.clone().unwrap_or_default();
+                        logged_out = store.logs_out;
+                        let name = line.rsplit('/').next().unwrap_or_default();
+                        *store.from.lock().unwrap() = store.key(name);
+                        store.rename.to_owned()
                     }
-                    store.looked_away.store(store.no_looking, Ordering::SeqCst);
-                    "226 done".to_owned()
-                }
-                "LIST" | "MLST" | "SIZE"
-                    if script
-                        .store
-                        .as_ref()
-                        .is_some_and(|s| s.looked_away.load(Ordering::SeqCst)) =>
-                {
-                    "550 Permission denied.".to_owned()
-                }
-                "FEAT" if script.store.as_ref().is_some_and(|s| s.mlst) => {
-                    "211-Features:\r\n MLST type*;size*;\r\n211 End".to_owned()
-                }
-                "MLST" if script.store.is_some() => {
-                    if line == "MLST /in" {
-                        "250-ok\r\n type=dir; /in\r\n250 End".to_owned()
-                    } else {
-                        "550 No such file".to_owned()
-                    }
-                }
-                "RNFR" if script.store.is_some() => {
-                    let store = script.store.clone().unwrap_or_default();
-                    logged_out = store.logs_out;
-                    let name = line.rsplit('/').next().unwrap_or_default();
-                    *store.from.lock().unwrap() = store.key(name);
-                    store.rename.to_owned()
-                }
-                "RNTO" if script.store.is_some() => {
-                    let store = script.store.clone().unwrap_or_default();
-                    let name = line.rsplit('/').next().unwrap_or_default().to_owned();
-                    let from = store.from.lock().unwrap().take();
-                    let mut files = store.files.lock().unwrap();
-                    match from.and_then(|from| files.remove(&from)) {
-                        Some(size) => {
-                            files.insert(name, size);
-                            "250 renamed".to_owned()
+                    "RNTO" if script.store.is_some() => {
+                        let store = script.store.clone().unwrap_or_default();
+                        let name = line.rsplit('/').next().unwrap_or_default().to_owned();
+                        let from = store.from.lock().unwrap().take();
+                        let mut files = store.files.lock().unwrap();
+                        match from.and_then(|from| files.remove(&from)) {
+                            Some(size) => {
+                                files.insert(name, size);
+                                "250 renamed".to_owned()
+                            }
+                            None => "550 Rename failed.".to_owned(),
                         }
-                        None => "550 Rename failed.".to_owned(),
                     }
-                }
-                "MKD" if script.store.is_some() => {
-                    let store = script.store.clone().unwrap_or_default();
-                    let name = line.rsplit('/').next().unwrap_or_default();
-                    if store.folder(name) {
-                        "550 Create directory operation failed.".to_owned()
-                    } else {
-                        store.folders.lock().unwrap().insert(name.to_owned());
-                        "257 created".to_owned()
-                    }
-                }
-                "CWD" if script.store.is_some() => {
-                    let store = script.store.clone().unwrap_or_default();
-                    let name = line.rsplit(['/', ' ']).next().unwrap_or_default();
-                    if ["", "in"].contains(&name) || (!store.silent && store.folder(name)) {
-                        "250 ok".to_owned()
-                    } else {
-                        "550 Failed to change directory.".to_owned()
-                    }
-                }
-                "SIZE" if script.store.is_some() => {
-                    let store = script.store.clone().unwrap_or_default();
-                    let name = line.rsplit('/').next().unwrap_or_default();
-                    match store.key(name) {
-                        Some(key) if !store.silent => {
-                            format!("213 {}", store.files.lock().unwrap()[&key])
+                    "MKD" if script.store.is_some() => {
+                        let store = script.store.clone().unwrap_or_default();
+                        let name = line.rsplit('/').next().unwrap_or_default();
+                        if store.folder(name) {
+                            "550 Create directory operation failed.".to_owned()
+                        } else {
+                            store.folders.lock().unwrap().insert(name.to_owned());
+                            "257 created".to_owned()
                         }
-                        None if !store.vague => {
-                            "550 The system cannot find the file specified.".to_owned()
+                    }
+                    "CWD" if script.store.is_some() => {
+                        let store = script.store.clone().unwrap_or_default();
+                        let name = line.rsplit(['/', ' ']).next().unwrap_or_default();
+                        if ["", "in"].contains(&name) || (!store.silent && store.folder(name)) {
+                            "250 ok".to_owned()
+                        } else {
+                            "550 Failed to change directory.".to_owned()
                         }
-                        _ => "550 Could not get file size.".to_owned(),
                     }
-                }
-                "DELE" if script.store.as_ref().is_some_and(|s| s.mute_delete) => {
-                    std::future::pending().await
-                }
-                "DELE" if script.store.is_some() => "550 Permission denied.".to_owned(),
-                "CWD" => "250 ok".to_owned(),
-                "SIZE" if script.hidden.is_some() => {
-                    let hidden = script.hidden.unwrap_or_default();
-                    if line.ends_with(&format!("/{hidden}")) {
-                        "213 7".to_owned()
-                    } else {
-                        "550 no".to_owned()
+                    "SIZE" if script.store.is_some() => {
+                        let store = script.store.clone().unwrap_or_default();
+                        let name = line.rsplit('/').next().unwrap_or_default();
+                        match store.key(name) {
+                            Some(key) if !store.silent => {
+                                format!("213 {}", store.files.lock().unwrap()[&key])
+                            }
+                            None if !store.vague => {
+                                "550 The system cannot find the file specified.".to_owned()
+                            }
+                            _ => "550 Could not get file size.".to_owned(),
+                        }
                     }
-                }
-                "EPSV" | "FEAT" => "500 unknown".to_owned(),
-                "PASV"
-                    if script
-                        .busy
-                        .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-                        .is_ok() =>
-                {
-                    "425 PASV: Address already in use".to_owned()
-                }
-                "PASV" => {
-                    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-                    let port = listener.local_addr().unwrap().port();
-                    data = Some(listener);
-                    // 給一個不存在的位址：客戶端不可以照著連
-                    format!("227 Entering (10,9,8,7,{},{})", port >> 8, port & 255)
-                }
-                "LIST" | "MLSD" => {
-                    let Some(listener) = data.take() else { return };
-                    let _ = control.write_all(b"150 here\r\n").await;
-                    let Ok((stream, _)) = listener.accept().await else {
-                        return;
-                    };
-                    let mut stream: Box<dyn Duplex> = Box::new(stream);
-                    if protected {
-                        let Ok(tls) = data_acceptor.accept(stream).await else {
+                    "DELE" if script.store.as_ref().is_some_and(|s| s.mute_delete) => {
+                        std::future::pending().await
+                    }
+                    "DELE" if script.store.is_some() => {
+                        let store = script.store.clone().unwrap_or_default();
+                        let name = line.rsplit('/').next().unwrap_or_default();
+                        if store.links.lock().unwrap().remove(name) {
+                            "250 deleted".to_owned()
+                        } else {
+                            "550 Permission denied.".to_owned()
+                        }
+                    }
+                    "RETR" if script.store.is_some() => {
+                        let store = script.store.clone().unwrap_or_default();
+                        let name = line.rsplit('/').next().unwrap_or_default();
+                        let size = store.key(name).map(|k| store.files.lock().unwrap()[&k]);
+                        let (Some(size), Some(listener)) = (size, data.take()) else {
                             return;
                         };
-                        stream = Box::new(tls);
+                        let _ = control.write_all(b"150 here\r\n").await;
+                        let Ok((stream, _)) = listener.accept().await else {
+                            return;
+                        };
+                        let mut stream: Box<dyn Duplex> = Box::new(stream);
+                        if protected {
+                            let Ok(tls) = data_acceptor.accept(stream).await else {
+                                return;
+                            };
+                            stream = Box::new(tls);
+                        }
+                        let _ = stream.write_all(&vec![7u8; size]).await;
+                        let _ = stream.shutdown().await;
+                        "226 done".to_owned()
                     }
-                    let listing = match &script.store {
-                        Some(_) if word == "MLSD" => String::new(),
-                        // `in` 是上傳的目的資料夾；不管列哪一層都回同一份。
-                        Some(store) => store.files.lock().unwrap().iter().fold(
-                            store.folders.lock().unwrap().iter().fold(
-                                "drwxr-xr-x 2 1 1 4096 Jan 05  2024 in\r\n".to_owned(),
-                                |all, name| {
-                                    all + &format!("drwxr-xr-x 2 1 1 4096 Jan 05  2024 {name}\r\n")
-                                },
-                            ),
-                            |all, (name, size)| {
-                                all + &format!("-rw-r--r-- 1 1 1 {size} Jan 05  2024 {name}\r\n")
-                            },
-                        ),
-                        None => script.listing.to_owned(),
-                    };
-                    let _ = stream.write_all(listing.as_bytes()).await;
-                    let _ = stream.shutdown().await;
-                    "226 done".to_owned()
+                    "CWD" => "250 ok".to_owned(),
+                    "SIZE" if script.hidden.is_some() => {
+                        let hidden = script.hidden.unwrap_or_default();
+                        if line.ends_with(&format!("/{hidden}")) {
+                            "213 7".to_owned()
+                        } else {
+                            "550 no".to_owned()
+                        }
+                    }
+                    "EPSV" | "FEAT" => "500 unknown".to_owned(),
+                    "PASV"
+                        if script
+                            .busy
+                            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                            .is_ok() =>
+                    {
+                        "425 PASV: Address already in use".to_owned()
+                    }
+                    "PASV" => {
+                        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                        let port = listener.local_addr().unwrap().port();
+                        data = Some(listener);
+                        // 給一個不存在的位址：客戶端不可以照著連
+                        format!("227 Entering (10,9,8,7,{},{})", port >> 8, port & 255)
+                    }
+                    "LIST" | "MLSD" => {
+                        let Some(listener) = data.take() else { return };
+                        let _ = control.write_all(b"150 here\r\n").await;
+                        let Ok((stream, _)) = listener.accept().await else {
+                            return;
+                        };
+                        let mut stream: Box<dyn Duplex> = Box::new(stream);
+                        if protected {
+                            let Ok(tls) = data_acceptor.accept(stream).await else {
+                                return;
+                            };
+                            stream = Box::new(tls);
+                        }
+                        let listing =
+                            match &script.store {
+                                Some(_) if word == "MLSD" => String::new(),
+                                // `in` 是上傳的目的資料夾；不管列哪一層都回同一份。
+                                Some(store) => store.links.lock().unwrap().iter().fold(
+                                    String::new(),
+                                    |all, name| {
+                                        all + &format!(
+                                            "lrwxrwxrwx 1 1 1 8 Jan 05  2024 {name} -> /nowhere\r\n"
+                                        )
+                                    },
+                                ) + &store.files.lock().unwrap().iter().fold(
+                                    store.folders.lock().unwrap().iter().fold(
+                                        "drwxr-xr-x 2 1 1 4096 Jan 05  2024 in\r\n".to_owned(),
+                                        |all, name| {
+                                            all + &format!(
+                                                "drwxr-xr-x 2 1 1 4096 Jan 05  2024 {name}\r\n"
+                                            )
+                                        },
+                                    ),
+                                    |all, (name, size)| {
+                                        all + &format!(
+                                            "-rw-r--r-- 1 1 1 {size} Jan 05  2024 {name}\r\n"
+                                        )
+                                    },
+                                ),
+                                None => script.listing.to_owned(),
+                            };
+                        let _ = stream.write_all(listing.as_bytes()).await;
+                        let _ = stream.shutdown().await;
+                        "226 done".to_owned()
+                    }
+                    "QUIT" => "221 bye".to_owned(),
+                    _ => "502 no".to_owned(),
                 }
-                "QUIT" => "221 bye".to_owned(),
-                _ => "502 no".to_owned(),
-            }
-        };
+            };
         if control
             .write_all(format!("{reply}\r\n").as_bytes())
             .await
@@ -1273,6 +1318,7 @@ impl Uploader {
                 id,
                 site: "test".into(),
                 work,
+                by_ai: false,
             })
             .unwrap();
         let (mut noted, mut told) = (Vec::new(), 0);
@@ -1813,5 +1859,104 @@ async fn a_cleanup_that_hangs_still_names_the_temporary_file() {
         message.contains("/in/first.") && message.contains(".fmpart"),
         "{message}"
     );
+    engine.stop().await;
+}
+
+/// 記下來的指令裡，從第 `from` 行起以 `word` 開頭的有幾個。
+fn count(fake: &Fake, from: usize, word: &str) -> usize {
+    let log = fake.log();
+    log[from..]
+        .iter()
+        .filter(|l| l.split(' ').next() == Some(word))
+        .count()
+}
+
+/// 沒有 `MLST`：新檔上傳只列兩次資料夾（查半檔、改名前查目的地），傳完的大小用 `SIZE` 問；
+/// 下載傳輸本身只列一次（下載前；另一次是下載準備）。`SIZE` 答不出來的照舊列資料夾。
+#[tokio::test]
+async fn without_mlst_the_folder_is_listed_fewer_times() {
+    for silent in [false, true] {
+        let store = Store {
+            rename: "350 ready",
+            silent,
+            ..Store::default()
+        };
+        let fake = start(Script {
+            implicit: true,
+            store: Some(store.clone()),
+            ..Script::default()
+        })
+        .await;
+        let mut engine = Uploader::new(&fake, false);
+        // 第一個檔帶著連線時的探問，數第二個。
+        assert_eq!(engine.upload("first.txt", 100).await.2, "");
+        let from = fake.log().len();
+        assert_eq!(engine.upload("second.txt", 9000).await.2, "");
+        assert_eq!(store.files.lock().unwrap()["second.txt"], 9000);
+        let lists = count(&fake, from, "LIST");
+        // 其中兩次是上傳準備（看目的資料夾與裡面有沒有同名），傳輸本身是查半檔與改名前查目的地。
+        assert_eq!(
+            lists,
+            if silent { 5 } else { 4 },
+            "{:?}",
+            &fake.log()[from..]
+        );
+
+        let from = fake.log().len();
+        let into = engine.folder.join("down");
+        std::fs::create_dir_all(&into).unwrap();
+        let item = RemoteTarget {
+            path: RemotePath::parse("/in/second.txt").unwrap(),
+            kind: RemoteKind::File,
+            size: Some(9000),
+            modified: None,
+        };
+        let (_, _, message) = engine
+            .work(Work::Download {
+                items: vec![item],
+                into: into.clone(),
+            })
+            .await;
+        assert_eq!(message, "");
+        assert_eq!(std::fs::read(into.join("second.txt")).unwrap().len(), 9000);
+        let lists = count(&fake, from, "LIST");
+        assert_eq!(
+            lists,
+            if silent { 3 } else { 2 },
+            "{:?}",
+            &fake.log()[from..]
+        );
+        engine.stop().await;
+    }
+}
+
+/// 半檔名稱是指向不存在處的捷徑（`SIZE` 說找不到）：照舊先刪掉捷徑本身才寫。
+#[tokio::test]
+async fn a_link_in_the_place_of_the_part_file_is_removed_first() {
+    let (store, fake) = storing("350 ready").await;
+    let mut engine = Uploader::new(&fake, false);
+    let source = engine.folder.join("a.txt");
+    std::fs::write(&source, vec![7u8; 9000]).unwrap();
+    let work = || Work::Upload {
+        items: vec![source.clone()],
+        into: RemotePath::parse("/in").unwrap(),
+    };
+    assert_eq!(engine.work(work()).await.2, "");
+    let part = fake
+        .log()
+        .iter()
+        .find_map(|l| l.strip_prefix("STOR /in/").map(str::to_owned))
+        .unwrap();
+    assert_ne!(part, "a.txt", "要先寫暫存名稱");
+    // 同一個來源再傳一次，暫存名稱一樣；那個位置現在是捷徑。
+    store.files.lock().unwrap().clear();
+    store.links.lock().unwrap().insert(part.clone());
+    let from = fake.log().len();
+    assert_eq!(engine.work(work()).await.2, "");
+    let log = fake.log()[from..].to_vec();
+    let at = |start: &str| log.iter().position(|l| *l == format!("{start} /in/{part}"));
+    let (deleted, stored) = (at("DELE"), at("STOR"));
+    assert!(deleted.is_some() && deleted < stored, "{log:?}");
+    assert_eq!(store.files.lock().unwrap()["a.txt"], 9000);
     engine.stop().await;
 }

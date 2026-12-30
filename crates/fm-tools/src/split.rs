@@ -3,7 +3,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use fm_core::tools::{JOIN_VERIFIED, JoinPlan, ToolError};
+use fm_core::tools::{JoinPlan, ToolError, join_verified};
 use sha2::{Digest, Sha256};
 
 use crate::make::Made;
@@ -77,17 +77,17 @@ pub(crate) fn split(
     if left.is_empty() {
         return Err(error);
     }
-    let mut said = format!(
-        "有 {} 個檔案清不掉，還留在原檔的資料夾，可以自己刪掉：{}",
+    let mut said = fm_core::t!(tools::leftovers(
         left.len(),
-        left[..left.len().min(SAID)].join("、")
-    );
+        &left[..left.len().min(SAID)].join(fm_core::t!(core_tools::list_sep))
+    ));
     if left.len() > SAID {
         said.push('…');
     }
     Err(match error {
         ToolError::Failed(why) => {
-            ToolError::Failed(format!("{}。{said}", why.trim_end_matches('。')))
+            let why = why.trim_end_matches(fm_core::t!(core_tools::period));
+            ToolError::Failed(fm_core::t!(tools::error_then(why, &said)))
         }
         ToolError::Cancelled => {
             made.notes.push(said);
@@ -108,22 +108,23 @@ fn write_set(
     let mut file = util::open(item).map_err(|e| util::failed(item, &e))?;
     let size = file.metadata().map_err(|e| util::failed(item, &e))?.len();
     if part_size == 0 || size <= part_size {
-        return Err(ToolError::Failed(format!(
-            "「{original}」不比一片大，不需要分割。"
-        )));
+        return Err(ToolError::Failed(fm_core::t!(tools::no_need_to_split(
+            &original
+        ))));
     }
     let parts = size.div_ceil(part_size);
     // 片數是 32 位元的數字，再多記不下來。
     if parts > u64::from(u32::MAX) {
-        return Err(ToolError::Failed(format!(
-            "這樣會分成 {parts} 片，超過可以記錄的片數，請把每一片設大一點。"
-        )));
+        return Err(ToolError::Failed(fm_core::t!(tools::too_many_parts(
+            &parts
+        ))));
     }
 
-    meter.phase("分割中", parts, size)?;
+    meter.phase(fm_core::t!(tools::splitting), parts, size)?;
     let mut whole = Sha256::new();
     let mut buffer = vec![0u8; 1 << 20];
-    let write = |e: std::io::Error| ToolError::Failed(format!("寫不進去：{}", util::why(&e)));
+    let write =
+        |e: std::io::Error| ToolError::Failed(fm_core::t!(tools::cant_write(util::why(&e))));
     for part in 1..=parts {
         let mut output = Output::new(dir).map_err(write)?;
         written.temps.push(output.temp().to_path_buf());
@@ -133,7 +134,9 @@ fn write_set(
             let want = buffer.len().min(left as usize);
             let n = meter.read(&mut file, &mut buffer[..want], item)?;
             if n == 0 {
-                return Err(ToolError::Failed(format!("「{original}」讀到一半變短了。")));
+                return Err(ToolError::Failed(fm_core::t!(tools::got_shorter(
+                    &original
+                ))));
             }
             whole.update(&buffer[..n]);
             output.write(&buffer[..n]).map_err(write)?;
@@ -162,13 +165,13 @@ fn write_set(
     );
     for target in targets {
         meter.on(&target)?;
+        // i18n-ok: 不會發生的斷言
         let temp = written.temps.last().expect("每個名稱都有一個暫存檔");
         util::rename_new(temp, &target).map_err(|e| {
-            ToolError::Failed(format!(
-                "改不了名稱「{}」：{}",
-                util::name_of(&target),
-                util::why(&e)
-            ))
+            ToolError::Failed(fm_core::t!(tools::cant_rename(
+                &util::name_of(&target),
+                &util::why(&e)
+            )))
         })?;
         written.temps.pop();
         written.named.push(target);
@@ -234,11 +237,10 @@ fn small_text(file: impl Read) -> std::io::Result<Option<String>> {
 /// 沒有這個檔、或內容不是這一組的：`None`。在那裡卻讀不到（權限、斷線）是錯誤。
 fn read_sum(path: &Path, name: &str) -> Result<Option<Sum>, ToolError> {
     let unreadable = |e: std::io::Error| {
-        ToolError::Failed(format!(
-            "讀不到「{}」：{}",
+        ToolError::Failed(fm_core::t!(tools::cant_read(
             util::name_of(path),
             util::why(&e)
-        ))
+        )))
     };
     let meta = match util::metadata(path) {
         Ok(meta) => meta,
@@ -285,7 +287,7 @@ pub fn plan(part: &Path) -> Result<JoinPlan, ToolError> {
     let dir = part.parent().unwrap_or(part);
     let file_name = util::name_of(part);
     let (name, _) = parse_part(&file_name)
-        .ok_or_else(|| ToolError::Failed(format!("「{file_name}」不是分割檔。")))?;
+        .ok_or_else(|| ToolError::Failed(fm_core::t!(tools::not_a_part(&file_name))))?;
     let lower = name.to_lowercase();
     let mut have = std::collections::BTreeMap::new();
     for (entry, meta) in util::entries(dir).map_err(|e| util::failed(dir, &e))? {
@@ -332,14 +334,18 @@ pub fn plan(part: &Path) -> Result<JoinPlan, ToolError> {
 pub(crate) fn join(first: &Path, meter: &mut Meter, made: &mut Made) -> Result<(), ToolError> {
     let plan = plan(first)?;
     if !plan.missing.is_empty() {
-        return Err(ToolError::Failed(format!(
-            "缺少分割片：{}",
-            plan.missing.join("、")
-        )));
+        return Err(ToolError::Failed(fm_core::t!(tools::missing_parts(
+            &plan.missing.join(fm_core::t!(core_tools::list_sep))
+        ))));
     }
     let dir: PathBuf = first.parent().unwrap_or(first).to_path_buf();
-    let write = |e: std::io::Error| ToolError::Failed(format!("寫不進去：{}", util::why(&e)));
-    meter.phase("合併中", u64::from(plan.parts), plan.bytes)?;
+    let write =
+        |e: std::io::Error| ToolError::Failed(fm_core::t!(tools::cant_write(util::why(&e))));
+    meter.phase(
+        fm_core::t!(tools::joining),
+        u64::from(plan.parts),
+        plan.bytes,
+    )?;
     let mut output = Output::new(&dir).map_err(write)?;
     let mut whole = Sha256::new();
     let mut buffer = vec![0u8; 1 << 20];
@@ -361,16 +367,16 @@ pub(crate) fn join(first: &Path, meter: &mut Meter, made: &mut Made) -> Result<(
     match &plan.sha256 {
         Some(expected) if *expected != found => {
             // `output` 丟掉時刪掉暫存檔：錯的結果不留下來。
-            return Err(ToolError::Failed(format!(
-                "合併出來的內容跟「{}.sha256」不符，沒有留下檔案。請重新取得分割片。",
-                plan.name
-            )));
+            return Err(ToolError::Failed(fm_core::t!(tools::hash_mismatch(
+                &plan.name
+            ))));
         }
-        Some(_) => made.notes.push(format!("{JOIN_VERIFIED}。")),
-        None => made.notes.push(format!(
-            "沒有核對：旁邊沒有可用的「{}.sha256」，無法確認尾端的分割片有沒有少、內容對不對。",
-            plan.name
-        )),
+        Some(_) => made
+            .notes
+            .push(fm_core::t!(core_tools::sentence(join_verified()))),
+        None => made
+            .notes
+            .push(fm_core::t!(tools::not_verified(&plan.name))),
     }
     made.created.push(output.keep(&plan.name).map_err(write)?);
     Ok(())

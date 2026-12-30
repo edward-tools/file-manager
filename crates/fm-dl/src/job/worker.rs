@@ -20,7 +20,7 @@ use crate::url::Url;
 const CHUNK: usize = 64 * 1024;
 /// 網頁解開後最多這麼大；正常的網頁不會超過。
 const MOST_PAGE: u64 = 200 << 20;
-const NO_ROOM: &str = "磁碟空間不夠，網頁沒有存下來。空出空間後按「繼續」。";
+const NO_ROOM: fm_core::download::Note = fm_core::download::Note::NoRoomForPage;
 
 /// 寫檔的唯一入口。`file` 拿走之後（暫停、完成），放棄的連線就寫不進去了。
 pub(super) struct Sink {
@@ -118,20 +118,27 @@ pub(super) fn classify(response: &Response) -> Result<Answer, Problem> {
     let status = response.status;
     match status {
         200 => Ok(Answer::Full),
-        206 => partial(response).ok_or_else(|| problem("伺服器回的區間不對。".into(), false)),
+        206 => partial(response)
+            .ok_or_else(|| problem(fm_core::download::Note::BadRange.code(), false)),
         416 => Ok(Answer::Unsatisfiable),
         429 | 503 => {
             let asked = response
                 .header("retry-after")
                 .and_then(|v| headers::retry_after(v, response.header("date")));
             Err(Problem {
-                message: format!("伺服器忙碌中（{status}）。"),
+                message: fm_core::download::Note::ServerBusy { status }.code(),
                 fatal: false,
                 wait: Some(asked.unwrap_or(1)),
             })
         }
-        408 | 500..=599 => Err(problem(format!("伺服器錯誤（{status}）。"), false)),
-        _ => Err(problem(format!("伺服器拒絕（{status}）。"), true)),
+        408 | 500..=599 => Err(problem(
+            fm_core::download::Note::ServerError { status }.code(),
+            false,
+        )),
+        _ => Err(problem(
+            fm_core::download::Note::ServerRefused { status }.code(),
+            true,
+        )),
     }
 }
 
@@ -201,7 +208,7 @@ impl Read for Gzip {
             if e.get_ref().is_some_and(|inner| inner.is::<NetError>()) {
                 e
             } else {
-                io::Error::new(e.kind(), "壓縮的網頁不完整或壞掉了。")
+                io::Error::new(e.kind(), fm_core::download::Note::BadGzip.code())
             }
         })
     }
@@ -370,7 +377,7 @@ fn check(context: &Context, response: &Response, from: u64, to: u64) -> Result<(
         return match answer {
             Answer::Full if Whole::of(response) == context.first => Ok(()),
             Answer::Full => Err(Outcome::Changed),
-            _ => Err(retry("伺服器回的區間不對。".into(), false)),
+            _ => Err(retry(fm_core::download::Note::BadRange.code(), false)),
         };
     };
     let same = headers::same_version(
@@ -381,10 +388,10 @@ fn check(context: &Context, response: &Response, from: u64, to: u64) -> Result<(
     match answer {
         _ if !same => Err(Outcome::Changed),
         Answer::Unsatisfiable => Err(Outcome::Changed),
-        Answer::Full => Err(retry("伺服器對分段回了整份。".into(), false)),
+        Answer::Full => Err(retry(fm_core::download::Note::WholeForPart.code(), false)),
         Answer::Partial(r) if Some(r.total) != context.total => Err(Outcome::Changed),
         Answer::Partial(r) if r.start != from || r.end + 1 != to => {
-            Err(retry("伺服器回的區間不對。".into(), false))
+            Err(retry(fm_core::download::Note::BadRange.code(), false))
         }
         Answer::Partial(_) => Ok(()),
     }
@@ -426,7 +433,7 @@ fn ended(context: &Context, index: usize, progressed: bool) -> Outcome {
     if context.total.is_none() || context.shared.lock().plan.finished(index) {
         Outcome::Finished
     } else {
-        retry("收到的資料比伺服器說的少。".into(), progressed)
+        retry(fm_core::download::Note::ShortData.code(), progressed)
     }
 }
 
@@ -444,12 +451,12 @@ fn write(context: &Context, index: usize, data: &[u8]) -> Result<bool, Outcome> 
     }
     if context.unpacked {
         if at + count as u64 > MOST_PAGE {
-            let message = "網頁解開後超過 200 MB，停止下載。";
-            return Err(Outcome::Discard(message.into()));
+            let message = fm_core::download::Note::PageTooBig.code();
+            return Err(Outcome::Discard(message));
         }
         let free = context.env.disk.free_space(&context.folder);
         if free.map_err(Outcome::Disk)? < count as u64 + (1 << 20) {
-            return Err(Outcome::Discard(NO_ROOM.into()));
+            return Err(Outcome::Discard(NO_ROOM.code()));
         }
     }
     if let Err(error) = context.env.disk.write_at(file, at, &data[..count]) {
@@ -458,7 +465,7 @@ fn write(context: &Context, index: usize, data: &[u8]) -> Result<bool, Outcome> 
             .raw_os_error()
             .is_some_and(|c| disk::DISK_FULL.contains(&c));
         return Err(if context.unpacked && full {
-            Outcome::Discard(NO_ROOM.into())
+            Outcome::Discard(NO_ROOM.code())
         } else {
             Outcome::Disk(error)
         });

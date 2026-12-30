@@ -55,7 +55,10 @@ pub(crate) fn scan(root: &Path, cancelled: &dyn Fn() -> bool) -> Result<Tree, Fm
     let mut pending = vec![PathBuf::new()];
     while let Some(relative) = pending.pop() {
         if cancelled() {
-            return Err(error::new(ErrorKind::Other, "已取消檢查。"));
+            return Err(error::new(
+                ErrorKind::Other,
+                fm_core::t!(win::ops::check_cancelled),
+            ));
         }
         let folder = if relative.as_os_str().is_empty() {
             base.clone()

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>檔案總管 FM 1.4.2 安裝與使用說明</title>
+<title>檔案總管 FM 1.4.3 安裝與使用說明</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath fill='%230d7580' d='M32 48H122L144 24H224Q240 24 240 40V200H16V64Q16 48 32 48Z'/%3E%3Crect x='8' y='76' width='240' height='156' rx='20' fill='%231fb5a8'/%3E%3Crect x='44' y='112' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='112' width='124' height='32' rx='10' fill='%23fff'/%3E%3Crect x='44' y='170' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='170' width='92' height='32' rx='10' fill='%23fff'/%3E%3C/svg%3E">
 <style>
 :root{color-scheme:light dark;--bg:#fdfeff;--side:#f3f6fa;--card:#f7f9fc;--fg:#1b2430;--dim:#56627a;--line:#dfe4ec;--accent:#1f66d8;--soft:#dbe9ff;--warn:#fdf3dd;--warnline:#b36b00;--mark:#d6336c}
@@ -97,13 +97,15 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <div class="layout">
 <nav aria-label="目錄">
 <p class="brand">檔案總管 FM</p>
-<small>版本 1.4.2 安裝與使用說明</small>
+<small>版本 1.4.3 安裝與使用說明</small>
 <input id="q" type="search" placeholder="搜尋說明" aria-label="搜尋說明" autocomplete="off">
 <div id="hits" aria-live="polite"></div>
 <ol>
-<li><a href="#new">這一版更新了什麼（1.4.2）</a></li>
+<li><a href="#new">這一版更新了什麼（1.4.3）</a></li>
 <li><a href="#install">1　安裝、升級、移除</a></li>
 <li class="sub"><a href="#upgrade">升級</a></li>
+<li class="sub"><a href="#portable">免安裝版</a></li>
+<li class="sub"><a href="#language">語言</a></li>
 <li class="sub"><a href="#remove">移除</a></li>
 <li><a href="#start">2　五分鐘上手</a></li>
 <li><a href="#look">3　看檔案</a></li>
@@ -152,30 +154,35 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 </nav>
 <main>
 <h1>檔案總管 FM 安裝與使用說明</h1>
-<p class="lead">版本 1.4.2。取代 Windows 檔案總管的檔案管理程式。圖片點一下可以放大。圖裡的檔案、主機與連線都是示範資料。</p>
-<h2 id="new">這一版更新了什麼（1.4.2）</h2>
+<p class="lead">版本 1.4.3。取代 Windows 檔案總管的檔案管理程式。圖片點一下可以放大。圖裡的檔案、主機與連線都是示範資料。</p>
+<h2 id="new">這一版更新了什麼（1.4.3）</h2>
 <ul>
-<li><b>側欄的資料夾樹</b>：磁碟、釘選、網路位置可以直接展開下一層。<a href="#sidebar">怎麼用</a></li>
-<li><b>資源回收筒</b>：在程式裡就能看、還原、永久刪除、清空（清空也可以在側欄按右鍵）。<a href="#bin">怎麼用</a></li>
-<li><b>AI 能做什麼可以分開勾</b>，每個遠端連線也能決定給不給 AI 用、限在哪個資料夾。<a href="#ai-allow">細節</a></li>
-<li><b>修正</b>：路徑是短檔名寫法（像 <code>PROGRA~1</code>）時，取代或跨磁碟搬移之後可以復原了。</li>
-<li>安裝檔改由 GitHub 的機器編譯，可以核對它從哪裡來。<a href="#attest">細節</a></li>
+<li><b>英文介面。</b>安裝時可以選繁體中文或英文，之後在程式裡隨時可以換。<a href="#language">怎麼換</a></li>
+<li><b>複製很多小檔快很多</b>（我們測試：5,000 個 4 KB 的檔案從 48 秒變成 5.4 秒；500 個 1 MB 從 5.5 秒變成 0.6 秒）。</li>
+<li><b>網路不好時，自動下載比較快。</b></li>
+<li>沒有 <code>MLST</code> 功能的 FTP 伺服器，少列幾次資料夾。</li>
+<li><b>AI 新增的連線，第一次使用會先問你。</b><a href="#ai-first">細節</a></li>
+<li><b>AI 不能寫進敏感的位置</b>，例如 Windows 的「啟動」資料夾。<a href="#ai-keepout">細節</a></li>
+<li><b>AI 的確認視窗出現後 0.8 秒內的點擊和按鍵不算</b>，避免手滑按到同意。<a href="#ai-remote">細節</a></li>
+<li>程式只從 Windows 的系統資料夾載入系統元件（安全性修正）。</li>
+<li>免安裝版請放在自己的資料夾裡。<a href="#portable">原因</a></li>
 </ul>
 
 <h2 id="install">1　安裝、升級、移除</h2>
 <ol start="0">
 <li><b>先核對檔案。</b>在安裝檔所在的資料夾開 PowerShell，打：
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.4.2-x64.msi | Format-List</pre></div>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.4.3-x64.msi | Format-List</pre></div>
 拿到的是中文檔名的安裝檔，改打這一行：
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\檔案總管FM-1.4.2-x64.msi | Format-List</pre></div>
-畫面的 <code>Hash</code> 要跟 GitHub 發佈頁上 <code>SHA256SUMS.txt</code> 裡 <code>file-manager-fm-1.4.2-x64.msi</code> 那一串一模一樣（大小寫不拘）。中文檔名只是名字不同，比對同一串。不一樣就不要裝。</li>
-<li>點兩下那個 <code>.msi</code> 安裝檔。</li>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\檔案總管FM-1.4.3-x64.msi | Format-List</pre></div>
+畫面的 <code>Hash</code> 要跟 GitHub 發佈頁上 <code>SHA256SUMS.txt</code> 裡 <code>file-manager-fm-1.4.3-x64.msi</code> 那一串一模一樣（大小寫不拘）。中文檔名只是名字不同，比對同一串。不一樣就不要裝。</li>
+<li>點兩下那個 <code>.msi</code> 安裝檔。第一個畫面會問要用哪種語言。</li>
 <li>裝完後，開始功能表和桌面會有「檔案總管 FM」。</li>
 </ol>
 <ul>
 <li>不需要系統管理員。</li>
 <li>裝在 <code>%LOCALAPPDATA%\Programs\FileManagerFm\</code>。</li>
 </ul>
+<!--shot:installer-language|請選擇語言的小視窗，有繁體中文、English、取消三個按鈕|安裝檔的第一個畫面。-->
 <div class="box warn">
 <p><b>安裝檔沒有數位簽章，</b>Windows 認不出是誰做的，所以會跳出警告。核對過檔案再裝：</p>
 <ul>
@@ -187,8 +194,21 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <h4 id="attest">想再確認安裝檔是哪裡編出來的（選做）</h4>
 <p>從 1.4.2 起，發佈頁上的安裝檔與免安裝版是 GitHub 的機器從公開的原始碼編譯的，附有「來源證明」。要核對的話，需要另外裝 GitHub CLI 並登入，指令寫在 GitHub 專案首頁的「怎麼驗證安裝檔」。它只證明檔案從哪裡來，不是 Windows 的數位簽章，上面的警告還是會出現。</p>
 <h3 id="upgrade">升級</h3>
-<p>從舊版直接執行 1.4.2 的安裝檔就好，不用先移除，設定、圖釘、分頁、遠端連線都會留著（只有很早以前裝在 <code>C:\Program Files\FileManagerFm\</code> 的那種要先移除）。檔案總管<b>開著也能裝</b>，不會被強制關掉；<b>全部關掉再開</b>，才會用到新版。裝舊版會被擋下。</p>
-<p>升級後如果舊的視窗某一列寫「請重新開啟檔案總管」，把視窗關掉再開就好。要確認是不是新版，按工具列的說明 → <b class="ui">關於</b>。</p>
+<p>從舊版直接執行 1.4.3 的安裝檔就好，不用先移除，設定、圖釘、分頁、遠端連線都會留著（只有很早以前裝在 <code>C:\Program Files\FileManagerFm\</code> 的那種要先移除）。檔案總管<b>開著也能裝</b>，不會被強制關掉；<b>全部關掉再開</b>，才會用到新版。裝舊版會被擋下。</p>
+<p>升級後如果舊的視窗某一列寫「請重新開啟檔案總管」，把視窗關掉再開就好。要確認是不是新版，按工具列的說明 → <b class="ui">關於</b>。從 1.4.2 以前的版本升級，會問一次要用哪種語言。</p>
+<h3 id="portable">免安裝版</h3>
+<p>把 <code>file-manager-fm-1.4.3-x64-portable.zip</code> 整個解壓縮，執行裡面的 <code>fm.exe</code>，不用安裝。第一次打開會問要用哪種語言。</p>
+<div class="box warn"><b>請放在自己的一個資料夾裡</b>，例如 <code>下載\FM</code>。AI 不能寫進程式所在的資料夾（見<a href="#ai-keepout">AI 不能寫進的位置</a>），所以如果直接把檔案放在「下載」裡，AI 就不能存檔到整個「下載」資料夾。</div>
+<!--shot:lang-first|標題是語言的小視窗，有跟 Windows 一樣、繁體中文、English 三個選項|免安裝版第一次打開時的詢問。-->
+<h3 id="language">語言</h3>
+<p>介面、使用說明和給 AI 工具看的文字，有繁體中文和英文兩種。</p>
+<ul>
+<li>安裝檔在第一個畫面問。升級時，只有以前沒選過才會問。</li>
+<li>要換語言：按工具列的說明按鈕 → <b class="ui">語言（Language）</b>，在開啟的設定視窗選 <b class="ui">跟 Windows 一樣</b>、<b class="ui">繁體中文</b> 或 <b class="ui">English</b>。馬上生效；AI 工具裡的工具說明在重新連線後更新。</li>
+<li><b class="ui">跟 Windows 一樣</b>：Windows 是任何一種中文就用繁體中文，其他用英文。</li>
+<li>按 <kbd>F1</kbd> 打開的是目前語言的使用說明。</li>
+</ul>
+<!--shot:settings|設定視窗的語言卡片，有跟 Windows 一樣、繁體中文、English 可以選|設定。-->
 <h3 id="remove">移除</h3>
 <p>到 Windows 的 <b class="ui">設定 → 應用程式</b>，找「檔案總管 FM」解除安裝。</p>
 <p>你的設定會留著，位置是 <code>%LOCALAPPDATA%\FileManagerFm\</code>（設定、遠端連線清單、復原用的操作紀錄、搜尋用的檔名清單、下載清單、「最近」清單）。想全部清掉，移除程式後把這個資料夾刪掉。</p>
@@ -878,7 +898,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <ol>
 <li>按工具列的下載按鈕。清單是空的會直接跳出下載視窗；有東西時會打開下載清單，再按 <b class="ui">新增下載</b>。</li>
 <li>貼上 <b class="ui">網址</b>（剪貼簿裡已經是網址會自動帶入；只支援 http、https），確認 <b class="ui">存到哪</b>（要是這台電腦的磁碟，隨身碟、記憶卡也可以）。</li>
-<li><b class="ui">連線數</b> 用 <b class="ui">自動</b> 就好（從 4 條開始，最多 16）；<b class="ui">指定</b> 可填 1～32。</li>
+<li><b class="ui">連線數</b> 用 <b class="ui">自動</b> 就好（從 8 條開始，最多 16）；<b class="ui">指定</b> 可填 1～32。</li>
 <li>網站有給 <b class="ui">SHA-256</b> 才填。</li>
 <li>按 <b class="ui">開始下載</b>。</li>
 </ol>
@@ -953,6 +973,14 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 </ul>
 <p><b class="ui">最近的要求</b> 列出 AI 問過什麼、哪些被擋（最多 50 筆，關掉程式就清掉）。要全部停掉，選 <b class="ui">關閉</b>。</p>
 <!--shot:ai|AI 連線視窗：開關、四個可以做的勾選、允許的資料夾、安裝指令、最近的要求|AI 連線視窗。-->
+<h4 id="ai-keepout">AI 不能寫進的位置</h4>
+<p>就算在允許的資料夾底下，AI 也不能在下面這些地方寫任何東西（解壓縮、壓縮、轉檔、分割合併、下載等等）：</p>
+<ul>
+<li>Windows 的<b>「啟動」資料夾</b>（你自己的和所有使用者的）；</li>
+<li>檔案總管的<b>設定資料夾</b>（免安裝版也算）；</li>
+<li><code>%LOCALAPPDATA%\Programs\</code>，以及檔案總管程式自己所在的資料夾。</li>
+</ul>
+<p>捷徑、接合點指到這些地方也一樣算；壓縮檔裡的項目會一個一個比對。AI 讀檔案不受影響；你自己在畫面上操作也不受影響。AI 被擋下時會收到原因。</p>
 <h3 id="ai-allow">9.2 決定 AI 可以做哪些</h3>
 <p>「AI 連線」打開後，有四個勾選，取消勾選的那一類 AI 就不能做：</p>
 <table>
@@ -968,7 +996,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li><b class="ui">AI 只能用這個資料夾底下</b>：填遠端的路徑（用 <code>/</code> 開頭，例如 <code>/srv/share</code>），留空就是不限。限定之後，列出、下載、上傳、改名、刪除、搬移的來源與目的都要在那底下（分大小寫）；那個資料夾本身不能改名、刪除、搬走；路上是捷徑式連結的不做。</li>
 </ul>
 <ul>
-<li>已經在用的人不用重設：升級後四個都是勾著的，連線也不限資料夾。新安裝也是四個都勾著（「AI 連線」本身預設是關閉的）。</li>
+<li>已經在用的人不用重設：升級後保留你原本的勾選與連線設定；從 1.4.1 以前升上來的，四個都是勾著的，連線不限資料夾。新安裝也是四個都勾著（「AI 連線」本身預設是關閉的）。</li>
 <li>遠端改名、刪除、搬移、覆蓋，還是每一次都跳視窗問你。</li>
 <li>AI 做沒開放的事，會收到原因和在哪裡打開。排隊中或等你確認的工作，在你取消勾選後也不會做。</li>
 </ul>
@@ -979,11 +1007,16 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <tr><th>遠端：AI 要做的事</th><th>會怎樣</th></tr>
 <tr><td>列出、下載、上傳新的檔案</td><td>直接做；下面工作列標「AI 要求」，可以取消。</td></tr>
 <tr><td>改名、刪除、搬移、上傳時覆蓋同名檔</td><td><b>每一次</b>都跳出確認視窗，你按了才做。沒有「以後都允許」。</td></tr>
+<tr><td>第一次使用 AI 新增的連線</td><td>連線之前先跳一次確認視窗（<a href="#ai-first">下面</a>）。</td></tr>
 <tr><td>第一次連一台主機、輸入密碼</td><td>指紋與密碼由<b>你</b>在視窗確認與輸入，不經過 AI。</td></tr>
 </table>
+<h4 id="ai-first">AI 新增的連線，第一次使用先問</h4>
+<p>AI 自己新增的連線，在第一次使用之前（連線之前）會跳一次視窗，寫明主機、埠、帳號和類型。按 <b class="ui">允許</b> 之後就不再問；按 <b class="ui">取消</b> 什麼都不做。你自己新增的、以前就有的連線不受影響；你自己連過一次也算確認過。</p>
+<!--shot:ai-first-use|確認視窗：AI 新增的連線第一次使用，寫著主機、帳號與類型|第一次使用 AI 新增的連線。-->
 <ul>
 <li>確認視窗寫明哪一台連線、完整路徑、會蓋掉什麼。刪除資料夾時寫出裡面有幾個檔案、幾個資料夾。</li>
-<li>預設按鈕是 <b class="ui">取消</b>；視窗剛跳出來時，按 <kbd>Enter</kbd> 或 <kbd>Esc</kbd> 都等於取消。</li>
+<li>預設按鈕是 <b class="ui">取消</b>：按 <kbd>Enter</kbd> 或 <kbd>Esc</kbd> 都是取消。</li>
+<li><b>防誤按：</b>AI 的確認視窗出現後 0.8 秒內的點擊和按鍵都不算。視窗在最前面才開始計時，切到別的程式再回來會重新算。關掉一個之後，隔 1 秒才跳下一個。你自己操作時跳的視窗不受影響。</li>
 <li>你按了 <b class="ui">改名</b>、<b class="ui">永久刪除</b>、<b class="ui">搬移</b> 或 <b class="ui">覆蓋</b> 之後，動手之前會再核對一次，檔案變了就不做。</li>
 <li>遠端刪除救不回來（伺服器上沒有資源回收筒）。</li>
 </ul>
@@ -1015,7 +1048,7 @@ omit_skill_descriptions = false</pre></div>
     "allow": ["mcp(fm/*)"]
   }
 }</pre></div>
-<p>之後 AI 新增連線、下載、上傳新檔不會再問，只有改名、刪除、搬移、覆蓋會跳視窗。</p>
+<p>之後 AI 新增連線、下載、上傳新檔不會再問，只有改名、刪除、搬移、覆蓋，以及第一次使用 AI 新增的連線，會跳視窗。</p>
 <p>其他工具與手動改設定檔的寫法，見安裝資料夾裡的 <code>agent\安裝到AI工具.md</code>。</p>
 <h2 id="keys">10　快速鍵</h2>
 <table>
@@ -1187,7 +1220,7 @@ omit_skill_descriptions = false</pre></div>
 <ol>
 <li>檔案總管要開著，而且「AI 連線」是 <b class="ui">開啟</b>。要處理本機檔案（包括下載、上傳），允許的資料夾不能是空的。</li>
 <li>AI 回覆「檔案總管已經更新，請使用者把檔案總管關掉再打開」：剛升級過、舊的程式還開著。把檔案總管全部關掉再開，然後請 AI 再做一次。</li>
-<li>AI 說使用者沒有開放：到「AI 連線」視窗看<a href="#ai-allow">四個勾選</a>；遠端的話，看那個連線的 <b class="ui">AI 可以用</b> 和限定的資料夾。</li>
+<li>AI 說使用者沒有開放：到「AI 連線」視窗看<a href="#ai-allow">四個勾選</a>；遠端的話，看那個連線的 <b class="ui">AI 可以用</b> 和限定的資料夾；要寫的地方是不是<a href="#ai-keepout">AI 不能寫進的位置</a>。</li>
 <li>重開 AI 工具。還是不行就先移除再加一次（指令見<a href="#tools">接上你的 AI 工具</a>）。</li>
 </ol></details>
 <h3 id="files">設定與紀錄檔在哪</h3>
@@ -1204,14 +1237,15 @@ omit_skill_descriptions = false</pre></div>
 </table>
 <h2 id="version">13　版本與授權</h2>
 <ul>
-<li><b>目前版本：1.4.2</b>。在工具列的說明 → <b class="ui">關於</b> 看得到版本，也可以複製版本資訊給協助你的人。</li>
+<li><b>目前版本：1.4.3</b>。在工具列的說明 → <b class="ui">關於</b> 看得到版本，也可以複製版本資訊給協助你的人。</li>
 <li><b>授權：MIT。</b>程式用到的其他套件與它們的授權，在 <b class="ui">關於</b> 視窗可以打開清單，也放在安裝資料夾的 <code>docs</code> 裡。</li>
 <li>沒有自動更新，新版要自己裝。安裝檔還沒有數位簽章，安裝時會有警告。</li>
 </ul>
-<p>最右邊的問號按鈕（或 <kbd>F1</kbd>）可以打開使用說明、這一版更新了什麼、關於。</p>
-<!--shot:help|按下說明按鈕出現使用說明、這一版更新了什麼、關於|說明按鈕。-->
+<p><kbd>F1</kbd> 直接打開使用說明；最右邊的問號按鈕可以打開使用說明、這一版更新了什麼、關於、語言（Language）。</p>
+<!--shot:help|按下說明按鈕出現使用說明、這一版更新了什麼、關於、語言（Language）|說明按鈕。-->
 <table>
 <tr><th style="white-space:nowrap">版本</th><th>重點</th></tr>
+<tr><td style="white-space:nowrap">1.4.3</td><td>英文介面；複製小檔快很多；網路不好時自動下載較快；AI 操作更安全、安全性修正。</td></tr>
 <tr><td style="white-space:nowrap">1.4.2</td><td>側欄資料夾樹；資源回收筒；AI 權限分開勾；短檔名路徑的復原修正；安裝檔改由 GitHub 編譯。</td></tr>
 <tr><td style="white-space:nowrap">1.4.1</td><td>滑鼠框選；分組，改過顯示方式的資料夾會記住；跟別的程式互拖；含子資料夾搜尋與篩選；打路徑自動完成、路徑列的箭頭；「最近」；連線網路磁碟機。</td></tr>
 <tr><td style="white-space:nowrap">1.4</td><td>打字跳到檔名；分頁可拖曳與右鍵；「清單」檢視；排序與新增選單；退出隨身碟；資料夾捷徑；更多快速鍵；上傳併資料夾；下載修正。</td></tr>

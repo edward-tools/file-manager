@@ -735,6 +735,7 @@ pub fn site() -> Site {
         plain_accepted: false,
         direct: false,
         detected: false,
+        ai_added: false,
         ai: Default::default(),
     }
 }
@@ -861,6 +862,7 @@ impl Rig {
             id,
             site: "s1".into(),
             work,
+            by_ai: false,
         });
         let event = self
             .until(|e| {

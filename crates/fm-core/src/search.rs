@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::api::{Entry, EntryKind, FmError, Receiver, Reply};
-use crate::group::{SIZE_BANDS, size_band};
+use crate::group::size_band;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Scope {
@@ -109,14 +109,14 @@ impl KindFilter {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Any => "所有類型",
-            Self::Folder => "資料夾",
-            Self::Document => "文件",
-            Self::Picture => "圖片",
-            Self::Video => "影片",
-            Self::Audio => "音樂",
-            Self::Archive => "壓縮檔",
-            Self::Program => "程式",
+            Self::Any => crate::t!(core::search::all_kinds),
+            Self::Folder => crate::t!(core::search::folder),
+            Self::Document => crate::t!(core::search::document),
+            Self::Picture => crate::t!(core::search::picture),
+            Self::Video => crate::t!(core::search::video),
+            Self::Audio => crate::t!(core::search::audio),
+            Self::Archive => crate::t!(core::search::archive),
+            Self::Program => crate::t!(core::search::program),
         }
     }
 
@@ -206,7 +206,8 @@ impl SizeFilter {
     }
 
     pub fn label(self) -> &'static str {
-        self.band().map_or("所有大小", |at| SIZE_BANDS[at].1)
+        self.band()
+            .map_or(crate::t!(core::search::all_sizes), crate::group::size_name)
     }
 
     /// 資料夾沒有大小，選了大小就不列資料夾。

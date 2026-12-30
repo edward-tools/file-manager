@@ -3,6 +3,7 @@
 //! 每個檔先寫成暫存名，寫完、套件驗過檢查碼，才蓋上來源標記與時間、改成正式名。
 //! 小檔讀進記憶體後交給多條執行緒寫（1 萬個小檔的時間主要花在建檔與關檔）。
 
+use fm_core::t;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
@@ -55,10 +56,10 @@ impl Common {
         if let Some(reason) = fatal_reason(error) {
             self.fatal.lock().unwrap().get_or_insert(reason);
         } else {
-            self.failed
-                .lock()
-                .unwrap()
-                .push((name.to_string(), format!("寫不進去：{error}")));
+            self.failed.lock().unwrap().push((
+                name.to_string(),
+                t!(archive::cannot_write(&error.to_string())),
+            ));
         }
     }
 
@@ -69,7 +70,7 @@ impl Common {
 
 /// 磁碟滿了：再試下一個也沒用。
 fn fatal_reason(error: &io::Error) -> Option<String> {
-    matches!(error.raw_os_error(), Some(39 | 112)).then(|| "磁碟空間不足".to_string())
+    matches!(error.raw_os_error(), Some(39 | 112)).then(|| t!(archive::disk_full).to_string())
 }
 
 /// 一個寫到一半的檔。
@@ -145,7 +146,7 @@ fn commit(common: &Common, file: File, pending: &Pending) -> io::Result<()> {
             Ok(()) => break,
             // 同名或短檔名別名：不蓋掉。
             Err(e) if matches!(e.raw_os_error(), Some(80 | 183)) => {
-                return Err(io::Error::other("同一個位置已經有東西"));
+                return Err(io::Error::other(t!(archive::same_place_taken)));
             }
             // 防毒軟體剛好開著。
             Err(e) if tries < 40 && matches!(e.raw_os_error(), Some(5 | 32)) => {
@@ -277,16 +278,16 @@ impl Shared {
             return Err(halt);
         }
         let Some(active) = &mut self.active else {
-            return Err(Halt::Failed("沒有開著的檔案".into()));
+            return Err(Halt::Failed(t!(archive::no_open_file).into()));
         };
         let length = data.len() as u64;
         active.written += length;
         self.total += length;
         if active.declared.is_some_and(|d| active.written > d) {
-            return Err(Halt::Failed("解出來的資料比壓縮檔宣告的多".into()));
+            return Err(Halt::Failed(t!(archive::more_than_declared).into()));
         }
         if self.total > self.free || self.fail_after.is_some_and(|n| self.total > n) {
-            return Err(Halt::Failed("磁碟空間不足".into()));
+            return Err(Halt::Failed(t!(archive::disk_full).into()));
         }
         if !self.allowed && suspicious(self.total, self.packed) {
             let need = Need::HighRatio {
@@ -305,7 +306,7 @@ impl Shared {
                 Ok(())
             }
             None => {
-                let part = &active.pending.as_ref().expect("有暫存名").part;
+                let part = &active.pending.as_ref().expect("有暫存名").part; // i18n-ok: 程式錯誤才會看到
                 open_part(&mut active.file, part, |file| {
                     file.write_all(&active.buffer)?;
                     file.write_all(data)?;
@@ -315,7 +316,9 @@ impl Shared {
             }
         };
         done.map_err(|e| {
-            Halt::Failed(fatal_reason(&e).unwrap_or_else(|| format!("寫不進去：{e}")))
+            Halt::Failed(
+                fatal_reason(&e).unwrap_or_else(|| t!(archive::cannot_write(&e.to_string()))),
+            )
         })?;
         self.report(false);
         Ok(())
@@ -436,7 +439,7 @@ impl Sink for Files<'_> {
             }
             return Ok(None);
         }
-        let file_name = planned.parts.last().expect("至少一段");
+        let file_name = planned.parts.last().expect("至少一段"); // i18n-ok: 程式錯誤才會看到
         self.number += 1;
         let pending = Pending {
             name,
@@ -460,7 +463,7 @@ impl Sink for Files<'_> {
         let Some(mut active) = self.shared.borrow_mut().active.take() else {
             return Ok(());
         };
-        let pending = active.pending.take().expect("有暫存名");
+        let pending = active.pending.take().expect("有暫存名"); // i18n-ok: 程式錯誤才會看到
         match active.file.take() {
             Some(file) => {
                 if let Err(error) = commit(&self.common, file, &pending) {
@@ -556,7 +559,7 @@ pub fn run(job: &ExtractJob, hooks: Hooks) -> ExtractReport {
                     .failed
                     .lock()
                     .unwrap()
-                    .push((name, "壓縮檔裡讀不到內容".into()));
+                    .push((name, t!(archive::no_content).into()));
             } else {
                 match files.folder(&planned.parts) {
                     Ok(folder) => {

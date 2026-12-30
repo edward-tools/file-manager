@@ -14,7 +14,6 @@ use windows::core::{Interface, PCWSTR};
 use crate::path::{self, wide};
 use crate::{error, holders, shell};
 
-const SUFFIX: &str = " - 捷徑";
 const EXTENSION: &str = "lnk";
 
 /// 「名稱 - 捷徑.lnk」「名稱 - 捷徑 (2).lnk」……
@@ -26,7 +25,7 @@ fn link_name(target: &OsStr, folder: bool, number: u32) -> OsString {
         path.file_stem().unwrap_or(target)
     };
     let mut name = stem.to_os_string();
-    name.push(SUFFIX);
+    name.push(fm_core::t!(win::shortcut::suffix));
     if number > 1 {
         name.push(format!(" ({number})"));
     }
@@ -80,7 +79,7 @@ fn contents(target: &Path, folder: bool) -> Result<Vec<u8>, FmError> {
 fn too_long() -> FmError {
     error::new(
         ErrorKind::Unsupported,
-        "路徑超過 260 個字元，Windows 建立不了指向它的捷徑。",
+        fm_core::t!(win::shortcut::path_too_long),
     )
 }
 
@@ -89,7 +88,7 @@ fn create(item: &Path) -> Result<PathBuf, FmError> {
     let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
         return Err(error::new(
             ErrorKind::Unsupported,
-            "磁碟機不能在旁邊建立捷徑。",
+            fm_core::t!(win::shortcut::drive),
         ));
     };
     let folder = target.is_dir();
@@ -106,7 +105,10 @@ fn create(item: &Path) -> Result<PathBuf, FmError> {
             Err(e) => return Err(error::from_io(&e)),
         }
     }
-    Err(error::new(ErrorKind::Exists, "同名的捷徑太多了。"))
+    Err(error::new(
+        ErrorKind::Exists,
+        fm_core::t!(win::shortcut::too_many),
+    ))
 }
 
 /// 一個失敗就停，前面建好的留著。

@@ -1,5 +1,6 @@
 //! 這是哪一種壓縮檔。先看檔頭，看不出來才看副檔名。
 
+use fm_core::t;
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -145,7 +146,7 @@ pub fn stem(path: &Path) -> String {
     if crate::names::segments(kept).is_ok_and(|parts| parts.len() == 1) {
         kept.to_string()
     } else {
-        "解壓縮".to_string()
+        t!(archive::extract_fallback).to_string()
     }
 }
 

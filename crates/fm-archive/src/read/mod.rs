@@ -8,6 +8,7 @@ mod sevenz;
 mod tar;
 mod zip;
 
+use fm_core::t;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -202,7 +203,7 @@ pub(crate) fn pump(
         if let Err(e) = writer.write_all(&buffer[..n]) {
             return Err(sink
                 .halted()
-                .unwrap_or_else(|| Halt::Failed(format!("寫不進去：{e}")))
+                .unwrap_or_else(|| Halt::Failed(t!(archive::cannot_write(&e.to_string()))))
                 .into());
         }
         total += n as u64;
@@ -210,14 +211,14 @@ pub(crate) fn pump(
     if let Err(e) = writer.flush() {
         return Err(sink
             .halted()
-            .unwrap_or_else(|| Halt::Failed(format!("寫不進去：{e}")))
+            .unwrap_or_else(|| Halt::Failed(t!(archive::cannot_write(&e.to_string()))))
             .into());
     }
     Ok(total)
 }
 
 pub(crate) fn damaged(error: impl std::fmt::Display) -> Fault {
-    Fault::Damaged(format!("壓縮檔損壞或不完整（{error}）"))
+    Fault::Damaged(t!(archive::damaged(&error.to_string())))
 }
 
 impl Fault {

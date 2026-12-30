@@ -532,7 +532,7 @@ impl Indexer {
 
     fn status(&self) -> IndexStatus {
         if self.volumes.iter().all(|v| v.failed) {
-            return IndexStatus::Failed("沒有可以搜尋的本機磁碟。".into());
+            return IndexStatus::Failed(fm_core::t!(win::search::no_disks).into());
         }
         let trees = self.shared.read();
         let items = trees.iter().map(|t| t.len() as u64).sum();

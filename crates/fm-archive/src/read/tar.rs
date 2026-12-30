@@ -1,5 +1,6 @@
 //! TAR 系列，以及單獨的 GZ／BZ2／XZ／ZST（當成只有一個項目）。
 
+use fm_core::t;
 use std::cell::Cell;
 use std::fs::File;
 use std::io::{self, BufReader, Read};
@@ -141,7 +142,7 @@ pub(super) fn read(source: &Source, sink: &mut dyn Sink) -> Result<(), Fault> {
         let written = pump(source, &mut entry, &mut writer, sink, |e| broken(source, e))?;
         // 截斷時 `tar` 套件只是讀得比較少，不回錯誤。
         if written != size {
-            return Err(damaged("資料比宣告的少"));
+            return Err(damaged(t!(archive::less_than_declared)));
         }
         drop(writer);
         sink.finish()?;

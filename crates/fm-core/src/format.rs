@@ -89,11 +89,14 @@ pub fn error_text(error: &FmError) -> String {
     let Some(code) = error.code else {
         return error.message.clone();
     };
-    let shown = [format!("錯誤 {code}）"), format!("0x{code:08X}")];
+    let shown = [
+        crate::t!(shared::error_number(code)),
+        format!("0x{code:08X}"),
+    ];
     if shown.iter().any(|s| error.message.contains(s)) {
         return error.message.clone();
     }
-    format!("{}（錯誤碼 {code}）", error.message)
+    crate::t!(core::misc::error_code(&error.message, code))
 }
 
 #[cfg(test)]

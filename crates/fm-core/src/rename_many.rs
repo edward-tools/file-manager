@@ -156,7 +156,12 @@ fn duplicates(pairs: &[(OsString, OsString)], problems: &mut [Option<Problem>]) 
     for (i, (old, new)) in pairs.iter().enumerate() {
         finals.entry(key(new)).or_default().push(i);
         if !olds.insert(key(old)) {
-            mark(problems, i, ProblemKind::Taken, "同一個項目出現了兩次。");
+            mark(
+                problems,
+                i,
+                ProblemKind::Taken,
+                crate::t!(core_tools::rename::listed_twice),
+            );
         }
     }
     for same in finals.values().filter(|same| same.len() > 1) {
@@ -165,7 +170,7 @@ fn duplicates(pairs: &[(OsString, OsString)], problems: &mut [Option<Problem>]) 
                 problems,
                 i,
                 ProblemKind::Taken,
-                "改完會跟另一個選取的項目同名。",
+                crate::t!(core_tools::rename::same_as_selected),
             );
         }
     }
@@ -186,7 +191,7 @@ fn taken(pairs: &[(OsString, OsString)], existing: &[OsString], problems: &mut [
                 problems,
                 i,
                 ProblemKind::Taken,
-                "資料夾裡已經有同名的項目。",
+                crate::t!(core_tools::rename::already_exists),
             );
         }
     }
@@ -223,7 +228,7 @@ fn order(pairs: &[(OsString, OsString)], problems: &mut [Option<Problem>]) -> Ve
                     problems,
                     i,
                     ProblemKind::Cycle,
-                    "幾個項目互相交換名稱，不支援；請分兩次改。",
+                    crate::t!(core_tools::rename::swapping),
                 );
             }
         }
@@ -332,17 +337,17 @@ pub fn name_problem(name: &OsStr) -> Option<String> {
     let text = name.to_string_lossy();
     let units = text.encode_utf16().count();
     let problem = if text.trim().is_empty() {
-        "名稱不能是空白。".to_string()
+        crate::t!(core_tools::rename::empty).to_string()
     } else if units > LONGEST {
-        format!("名稱太長，最多 {LONGEST} 個字。")
+        crate::t!(core_tools::rename::too_long(LONGEST))
     } else if text.chars().any(|c| r#"\/:*?"<>|"#.contains(c)) {
-        r#"名稱不能包含 \ / : * ? " < > | 這些字元。"#.to_string()
+        crate::t!(core_tools::rename::bad_characters).to_string()
     } else if text.chars().any(char::is_control) {
-        "名稱不能包含控制字元。".to_string()
+        crate::t!(core_tools::rename::control_characters).to_string()
     } else if text.ends_with([' ', '.']) {
-        "名稱結尾不能是空白或點。".to_string()
+        crate::t!(core_tools::rename::bad_ending).to_string()
     } else if reserved(&text) {
-        format!("「{text}」是 Windows 保留的名稱，不能使用。")
+        crate::t!(core_tools::rename::reserved(&text))
     } else {
         return None;
     };

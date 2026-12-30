@@ -253,10 +253,18 @@ fn controls(doc: &DocView, colors: Palette, cx: &mut Context<Main>) -> Option<An
     };
     match doc.kind {
         RichKind::Pdf | RichKind::Slides if doc.pages > 0 => {
-            let (before, after, unit) = if doc.kind == RichKind::Pdf {
-                ("上一頁", "下一頁", "頁")
+            let (before, after, paged) = if doc.kind == RichKind::Pdf {
+                (
+                    fm_core::t!(app_list::preview::page_previous),
+                    fm_core::t!(app_list::preview::page_next),
+                    true,
+                )
             } else {
-                ("上一張", "下一張", "張")
+                (
+                    fm_core::t!(app_list::preview::slide_previous),
+                    fm_core::t!(app_list::preview::slide_next),
+                    false,
+                )
             };
             let (page, pages) = (doc.page, doc.pages);
             let button = |id: &'static str, label, target: Option<u32>, cx: &mut Context<Main>| {
@@ -273,11 +281,17 @@ fn controls(doc: &DocView, colors: Palette, cx: &mut Context<Main>) -> Option<An
                 row()
                     .justify_center()
                     .child(button("preview-previous", before, page.checked_sub(1), cx))
-                    .child(
-                        div()
-                            .text_size(px(SMALL))
-                            .child(format!("第 {}／{pages} {unit}", page + 1)),
-                    )
+                    .child(div().text_size(px(SMALL)).child(if paged {
+                        fm_core::t!(app_list::preview::page_of(
+                            page as usize + 1,
+                            pages as usize
+                        ))
+                    } else {
+                        fm_core::t!(app_list::preview::slide_of(
+                            page as usize + 1,
+                            pages as usize
+                        ))
+                    }))
                     .child(button(
                         "preview-next",
                         after,
@@ -307,14 +321,24 @@ fn controls(doc: &DocView, colors: Palette, cx: &mut Context<Main>) -> Option<An
         RichKind::Html => Some(
             row()
                 .child(
-                    text_button("preview-web", "網頁", !doc.source, colors)
-                        .test_support()
-                        .on_click(cx.listener(|m, _, _, cx| m.preview_source(false, cx))),
+                    text_button(
+                        "preview-web",
+                        fm_core::t!(app_list::preview::tab_web),
+                        !doc.source,
+                        colors,
+                    )
+                    .test_support()
+                    .on_click(cx.listener(|m, _, _, cx| m.preview_source(false, cx))),
                 )
                 .child(
-                    text_button("preview-source", "原始碼", doc.source, colors)
-                        .test_support()
-                        .on_click(cx.listener(|m, _, _, cx| m.preview_source(true, cx))),
+                    text_button(
+                        "preview-source",
+                        fm_core::t!(app_list::preview::tab_source),
+                        doc.source,
+                        colors,
+                    )
+                    .test_support()
+                    .on_click(cx.listener(|m, _, _, cx| m.preview_source(true, cx))),
                 )
                 .into_any_element(),
         ),
@@ -351,7 +375,7 @@ impl Main {
         let close = icon_button(
             "preview-close",
             IconName::X,
-            "關閉預覽 (空白鍵)",
+            fm_core::t!(app_list::preview::close_tip),
             true,
             false,
             colors,
@@ -375,15 +399,17 @@ impl Main {
                 )
         };
         let Some(state) = &self.preview else {
-            return panel.child(title("預覽".into()).child(close)).child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(colors.muted)
-                    .child("選一個檔案來預覽"),
-            );
+            return panel
+                .child(title(fm_core::t!(app_list::preview::title).into()).child(close))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(colors.muted)
+                        .child(fm_core::t!(app_list::preview::pick)),
+                );
         };
 
         let facts = state.facts.iter().map(|(label, value)| {
@@ -409,25 +435,35 @@ impl Main {
             let (top, bottom) = (scroll.clone(), scroll.clone());
             header = header
                 .child(
-                    text_button("log-top", "開頭", false, colors)
-                        .test_support()
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            top.scroll_to_item_strict(0, ScrollStrategy::Top);
-                            cx.notify();
-                        })),
+                    text_button(
+                        "log-top",
+                        fm_core::t!(app_list::preview::log_top),
+                        false,
+                        colors,
+                    )
+                    .test_support()
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        top.scroll_to_item_strict(0, ScrollStrategy::Top);
+                        cx.notify();
+                    })),
                 )
                 .child(
-                    text_button("log-end", "跳到結尾", false, colors)
-                        .test_support()
-                        .on_click(cx.listener(move |m, _, _, cx| {
-                            if let Some(PreviewBody::Lines { lines, .. }) =
-                                m.preview.as_ref().map(|p| &p.body)
-                            {
-                                let last = lines.len().saturating_sub(1);
-                                bottom.scroll_to_item_strict(last, ScrollStrategy::Bottom);
-                                cx.notify();
-                            }
-                        })),
+                    text_button(
+                        "log-end",
+                        fm_core::t!(app_list::preview::log_end),
+                        false,
+                        colors,
+                    )
+                    .test_support()
+                    .on_click(cx.listener(move |m, _, _, cx| {
+                        if let Some(PreviewBody::Lines { lines, .. }) =
+                            m.preview.as_ref().map(|p| &p.body)
+                        {
+                            let last = lines.len().saturating_sub(1);
+                            bottom.scroll_to_item_strict(last, ScrollStrategy::Bottom);
+                            cx.notify();
+                        }
+                    })),
                 );
         }
 
@@ -446,7 +482,10 @@ impl Main {
                 .into_any_element()
         };
         let (body, scrollbar) = match &state.body {
-            PreviewBody::Loading => (centered("載入預覽…".into_any_element()), false),
+            PreviewBody::Loading => (
+                centered(fm_core::t!(app_list::preview::loading).into_any_element()),
+                false,
+            ),
             PreviewBody::Lines { lines, numbered } => {
                 (text_lines(lines.clone(), *numbered, &scroll, colors), true)
             }
@@ -514,9 +553,14 @@ impl Main {
                         .child(message.clone())
                         .when(ask, |this| {
                             this.child(
-                                text_button("preview-load", "載入預覽", false, colors)
-                                    .test_support()
-                                    .on_click(cx.listener(|m, _, _, cx| m.preview_load_large(cx))),
+                                text_button(
+                                    "preview-load",
+                                    fm_core::t!(app_list::preview::load),
+                                    false,
+                                    colors,
+                                )
+                                .test_support()
+                                .on_click(cx.listener(|m, _, _, cx| m.preview_load_large(cx))),
                             )
                         })
                         .into_any_element(),

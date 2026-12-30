@@ -1,5 +1,6 @@
 //! 假的 AI 管道與下載引擎：只在記憶體裡。
 
+use super::words::d;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -62,11 +63,26 @@ impl DemoRemote {
 
     fn sample_log(&self) {
         let lines = [
-            ("目前狀態", None),
-            (r"列出 D:\專案\網站", None),
-            ("搜尋：報價單", None),
-            (r"列出 C:\Users\demo\Documents", Some("不在允許的資料夾")),
-            (r"開啟 D:\專案\網站\README.md", None),
+            (d("目前狀態", "Current status"), None),
+            (
+                d(r"列出 D:\專案\網站", r"List D:\Projects\Storefront"),
+                None,
+            ),
+            (d("搜尋：報價單", "Search: quote"), None),
+            (
+                d(
+                    r"列出 C:\Users\demo\Documents",
+                    r"List C:\Users\demo\Documents",
+                ),
+                Some(d("不在允許的資料夾", "Not in an allowed folder")),
+            ),
+            (
+                d(
+                    r"開啟 D:\專案\網站\README.md",
+                    r"Open D:\Projects\Storefront\README.md",
+                ),
+                None,
+            ),
         ];
         for (what, refused) in lines {
             self.emit(RemoteEvent::Log(LogLine {
@@ -85,6 +101,14 @@ impl Remote for DemoRemote {
         // 示範視窗：打開時放幾筆要求，看得到紀錄長什麼樣。
         if !self.instant && settings.enabled && !applied.iter().any(|a| a.enabled) {
             self.sample_log();
+            // 截圖用：清單裡有 `ai-first` 那筆 AI 新增的連線時，會跳第一次使用的視窗。
+            let job = fm_core::ai_job::AiJob::new(1, "remote_list", String::new(), Vec::new());
+            let want = AiWork::RemoteList {
+                connection: "ai-first".into(),
+                folder: None,
+                offset: 0,
+            };
+            self.ask_run(AiTicket(job), want);
         }
         applied.push(settings);
         let (sender, receiver) = async_channel::unbounded();
@@ -163,25 +187,44 @@ fn sample(id: &str, name: &str, state: ItemState, done: u64) -> Item {
 fn samples() -> Vec<Item> {
     let mut running = sample(
         "demo-1",
-        "作業系統安裝映像-24.04.iso",
+        d("作業系統安裝映像-24.04.iso", "OS install image-24.04.iso"),
         ItemState::Running,
         210 << 20,
     );
     running.bytes_per_second = 18 << 20;
     running.connections = 8;
-    let mut single = sample("demo-2", "舊版工具.zip", ItemState::Paused, 90 << 20);
+    let mut single = sample(
+        "demo-2",
+        d("舊版工具.zip", "Legacy tools.zip"),
+        ItemState::Paused,
+        90 << 20,
+    );
     single.plain = true;
     single.single = true;
-    let changed = sample("demo-3", "每日資料.csv", ItemState::Changed, 3 << 20);
+    let changed = sample(
+        "demo-3",
+        d("每日資料.csv", "Daily data.csv"),
+        ItemState::Changed,
+        3 << 20,
+    );
     let failed = sample(
         "demo-4",
-        "找不到的檔案.bin",
+        d("找不到的檔案.bin", "Missing file.bin"),
         ItemState::Failed {
-            message: "伺服器說沒有這個檔案（404）。".into(),
+            message: d(
+                "伺服器說沒有這個檔案（404）。",
+                "The server says this file doesn't exist (404).",
+            )
+            .into(),
         },
         0,
     );
-    let done = sample("demo-5", "說明手冊.pdf", ItemState::Done, 734_003_200);
+    let done = sample(
+        "demo-5",
+        d("說明手冊.pdf", "User manual.pdf"),
+        ItemState::Done,
+        734_003_200,
+    );
     vec![running, single, changed, failed, done]
 }
 
@@ -298,7 +341,7 @@ impl Downloads for DemoDownloads {
             Command::Pause { id } => self.change(&id, |i| i.state = ItemState::Paused),
             Command::Resume { id } | Command::Restart { id } => self.run(&id),
             Command::Cancel { id } | Command::Remove { id } => self.remove(&id),
-            Command::Limits { .. } => {}
+            Command::Limits { .. } | Command::Language { .. } => {}
             Command::List => {
                 let items = self.queue.lock().unwrap().items.clone();
                 let ids = items.iter().map(|i| i.id.clone()).collect();

@@ -31,13 +31,12 @@ impl Drop for IdList {
 
 fn open(file: &std::path::Path) -> Result<(), FmError> {
     let unsupported = |text: &str| error::new(ErrorKind::Unsupported, text);
-    let absolute = path::absolute(file).ok_or_else(|| unsupported("不支援這種路徑。"))?;
+    let absolute =
+        path::absolute(file).ok_or_else(|| unsupported(fm_core::t!(win::unsupported_path)))?;
     // 先確認存在，不存在就不要讓 Shell 去猜別的名稱。
     thumbnail::stat(file)?;
     if absolute.shell_would_rename() {
-        return Err(unsupported(
-            "名稱結尾有空白或點，一般程式會開到別的檔案，所以不開。",
-        ));
+        return Err(unsupported(fm_core::t!(win::open_trailing_space)));
     }
     let name = wide(absolute.plain());
     let mut list = IdList(std::ptr::null_mut());

@@ -1,3 +1,4 @@
+use fm_core::t;
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
@@ -24,7 +25,7 @@ fn fault(error: ZipError) -> Fault {
             Fault::NeedPassword
         }
         ZipError::UnsupportedArchive(what) => {
-            Fault::Unsupported(format!("這種 ZIP 解不了（{what}）"))
+            Fault::Unsupported(t!(archive::zip_unsupported(&what)))
         }
         other => damaged(other),
     }

@@ -176,7 +176,10 @@ fn measure(request: &Request, timeout: Option<Duration>, stuck: &Arc<AtomicUsize
             Ok(Ok(())) => break SizeEvent::Done(job.snapshot().0),
             Ok(Err(failure)) => break SizeEvent::Failed(failure),
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                break SizeEvent::Failed(error::new(ErrorKind::Other, "計算大小的工作意外中止。"));
+                break SizeEvent::Failed(error::new(
+                    ErrorKind::Other,
+                    fm_core::t!(win::size_crashed),
+                ));
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
@@ -207,7 +210,7 @@ fn measure(request: &Request, timeout: Option<Duration>, stuck: &Arc<AtomicUsize
 /// 只有最上層打不開才算失敗；裡面讀不到的計數後繼續。
 fn walk_tree(folder: &Path, job: &Job) -> Result<(), FmError> {
     let top = path::absolute(folder)
-        .ok_or_else(|| error::new(ErrorKind::Unsupported, "不支援這種路徑。"))?
+        .ok_or_else(|| error::new(ErrorKind::Unsupported, fm_core::t!(win::unsupported_path)))?
         .verbatim();
     // 資料夾本身是連結就不跟進去。磁碟根目錄問不到自己，照常列。
     if top.file_name().is_some() && walk::stat(&top)?.is_some_and(|item| item.meta.link) {

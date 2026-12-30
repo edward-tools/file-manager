@@ -5,9 +5,15 @@
 //! `wire` 是管道兩端共用的部分，檔案總管（`fm-win`）也用它。
 #![cfg(windows)]
 
+/// 跟檔案總管同一份地區設定程式（`fm-win` 相依這個 crate，反過來不行）。
+#[allow(dead_code)]
+#[path = "../../fm-win/src/locale.rs"]
+mod locale;
+
 pub mod client;
 pub mod docs;
 pub mod explorer;
+pub mod language;
 pub mod mcp;
 pub mod tools;
 pub mod wire;

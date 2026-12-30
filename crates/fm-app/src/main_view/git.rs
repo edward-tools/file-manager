@@ -98,22 +98,22 @@ impl Main {
         }
         let status = view.status.as_ref()?;
         let mut parts = vec![if status.detached {
-            format!("Git：分離於 {}", status.branch)
+            fm_core::t!(app_tools::git::detached(&status.branch))
         } else {
-            format!("Git：{}", status.branch)
+            fm_core::t!(app_tools::git::branch(&status.branch))
         }];
         for (label, count) in [
-            ("改", status.changed),
-            ("新", status.added),
-            ("未追蹤", status.untracked),
-            ("刪", status.deleted),
+            (fm_core::t!(app_tools::git::changed), status.changed),
+            (fm_core::t!(app_tools::git::added), status.added),
+            (fm_core::t!(app_tools::git::untracked), status.untracked),
+            (fm_core::t!(app_tools::git::deleted), status.deleted),
         ] {
             if count > 0 {
                 parts.push(format!("{label} {count}"));
             }
         }
         if parts.len() == 1 {
-            parts.push("沒有改動".into());
+            parts.push(fm_core::t!(app_tools::git::clean).into());
         }
         Some(parts.join(" · "))
     }

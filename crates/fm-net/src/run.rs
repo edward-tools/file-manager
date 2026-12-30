@@ -6,13 +6,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fm_core::net::{
-    Clash, Decision, Event, FailKind, ItemReport, ItemState, MOVED_BUT, RemoteKind, RemotePath,
-    RemoteTarget, WorkProgress,
+    Clash, Decision, Event, FailKind, ItemReport, ItemState, RemoteKind, RemotePath, RemoteTarget,
+    WorkProgress, moved_but,
 };
 use tokio_util::sync::CancellationToken;
 
 use crate::engine::Shared;
-use crate::plan::{CHANGED, Delete, Move, Plan, Task, Top};
+use crate::plan::{Delete, Move, Plan, Task, Top, changed};
 use crate::pool::{Host, TransferLane};
 use crate::session::{Fail, Result, Session, Stat};
 use crate::transfer::{self, cancellable};
@@ -37,9 +37,7 @@ impl From<Fail> for Problem {
 pub fn sure<T>(result: Result<T>) -> std::result::Result<T, Problem> {
     result.map_err(|fail| {
         if fail.lost {
-            Problem::Uncertain(
-                "連線在送出要求之後中斷，不確定有沒有完成。請重新整理看看，沒有自動重送。".into(),
-            )
+            Problem::Uncertain(fm_core::t!(net::lost_after_request).into())
         } else {
             Problem::Failed(fail)
         }
@@ -75,10 +73,10 @@ impl Problem {
 /// 只由種類決定的原因。
 fn cause(kind: FailKind) -> &'static str {
     match kind {
-        FailKind::Cancelled => "已經取消。",
-        FailKind::Unreachable => "連線中斷。",
-        FailKind::Denied => "沒有權限。",
-        _ => "沒有傳完。",
+        FailKind::Cancelled => fm_core::t!(net::was_cancelled),
+        FailKind::Unreachable => fm_core::t!(net::lost_sentence),
+        FailKind::Denied => fm_core::t!(net::denied_sentence),
+        _ => fm_core::t!(net::not_transferred),
     }
 }
 
@@ -140,7 +138,7 @@ pub async fn free_name(
             return Ok(path);
         }
     }
-    Err(Fail::other("找不到可以用的新名稱。"))
+    Err(Fail::other(fm_core::t!(net::no_new_name)))
 }
 
 /// 取代時「舊檔改名 → 新檔就位」最多花這麼久，超過就回報舊檔現在的名稱。
@@ -151,14 +149,12 @@ const REPLACE_WAIT: Duration = Duration::from_secs(60);
 /// 要取代的還是詢問時看到的那一個嗎？
 pub fn as_seen(there: &Stat, seen: (Option<u64>, Option<i64>)) -> Result<()> {
     if there.kind != RemoteKind::File && there.kind != RemoteKind::Link {
-        return Err(Fail::other(
-            "要取代的位置現在是資料夾或特殊檔案，沒有取代。",
-        ));
+        return Err(Fail::other(fm_core::t!(net::target_not_replaceable)));
     }
     // 時間拿不到的那一邊不拿來比。
     let touched = there.modified.zip(seen.1).is_some_and(|(a, b)| a != b);
     if there.size != seen.0 || touched {
-        return Err(Fail::other("要取代的檔案在詢問之後又變了，沒有取代。"));
+        return Err(Fail::other(fm_core::t!(net::target_changed)));
     }
     Ok(())
 }
@@ -178,7 +174,7 @@ pub async fn put_in_place(
 ) -> std::result::Result<Option<RemotePath>, Problem> {
     let there = match cancellable(cancel, session.taken_for_case_rename(from, dest)).await? {
         Some(false) => None,
-        Some(true) => return Err(Fail::other("目的地出現同名的項目，沒有覆蓋。").into()),
+        Some(true) => return Err(Fail::other(fm_core::t!(net::appeared_not_overwritten)).into()),
         None => cancellable(cancel, session.stat_sure(dest)).await?,
     };
     if cancel.is_cancelled() {
@@ -190,7 +186,7 @@ pub async fn put_in_place(
         return sure(renamed).map(|()| None);
     };
     let Some(seen) = replace else {
-        return Err(Fail::other("目的地出現同名的項目，沒有覆蓋。").into());
+        return Err(Fail::other(fm_core::t!(net::appeared_not_overwritten)).into());
     };
     as_seen(&there, seen)?;
     if session.can_replace() {
@@ -199,10 +195,9 @@ pub async fn put_in_place(
                 *refused = replaced.is_err();
                 sure(replaced).map(|()| None)
             }
-            Err(_) => Err(Problem::Uncertain(format!(
-                "取代超過 {} 秒沒有完成，不確定新檔有沒有就位。",
+            Err(_) => Err(Problem::Uncertain(fm_core::t!(net::replace_timeout_new(
                 REPLACE_WAIT.as_secs()
-            ))),
+            )))),
         };
     }
     // 不能一步取代：舊檔先改名留著，新檔就位才刪。
@@ -216,7 +211,7 @@ pub async fn put_in_place(
             break;
         }
     }
-    let backup = backup.ok_or_else(|| Fail::other("找不到放舊檔的暫時名稱，沒有取代。"))?;
+    let backup = backup.ok_or_else(|| Fail::other(fm_core::t!(net::no_backup_name)))?;
     let kept = backup.to_string();
     if cancel.is_cancelled() {
         return Err(Fail::cancelled().into());
@@ -224,10 +219,10 @@ pub async fn put_in_place(
     let swapping = swap(session, from, dest, &backup, &kept, refused);
     let swapped = tokio::time::timeout(SWAP_WAIT, swapping).await;
     swapped.unwrap_or_else(|_| {
-        Err(Problem::Uncertain(format!(
-            "取代超過 {} 秒沒有完成，舊檔現在可能叫 {kept}。",
-            SWAP_WAIT.as_secs()
-        )))
+        Err(Problem::Uncertain(fm_core::t!(net::replace_timeout_old(
+            SWAP_WAIT.as_secs(),
+            &kept
+        ))))
     })
 }
 
@@ -242,7 +237,7 @@ async fn swap(
     session.rename(dest, backup).await.map_err(|fail| {
         *refused = true;
         if fail.lost {
-            Problem::Uncertain(format!("連線中斷，舊檔可能已經改名為 {kept}。"))
+            Problem::Uncertain(fm_core::t!(net::lost_old_maybe_renamed(&kept)))
         } else {
             Problem::Failed(fail)
         }
@@ -254,14 +249,10 @@ async fn swap(
                 || matches!(session.stat(backup).await, Ok(None));
             Ok((!gone).then(|| backup.clone()))
         }
-        Err(fail) if fail.lost => Err(Problem::Uncertain(format!(
-            "連線中斷，不確定新檔有沒有就位。舊檔在 {kept}。"
-        ))),
+        Err(fail) if fail.lost => Err(Problem::Uncertain(fm_core::t!(net::lost_new_unsure(&kept)))),
         Err(fail) => match session.rename(backup, dest).await {
             Ok(()) => Err(fail.into()),
-            Err(_) => {
-                Err(Fail::other(format!("取代失敗，舊檔現在叫 {kept}，請手動改回來。")).into())
-            }
+            Err(_) => Err(Fail::other(fm_core::t!(net::replace_failed_rename_back(&kept))).into()),
         },
     }
 }
@@ -276,8 +267,8 @@ async fn still(session: &mut Box<dyn Session>, item: &RemoteTarget) -> Result<St
         {
             Ok(now)
         }
-        Some(_) => Err(Fail::other(CHANGED)),
-        None => Err(Fail::other("伺服器上已經沒有這個項目了。")),
+        Some(_) => Err(Fail::other(changed())),
+        None => Err(Fail::other(fm_core::t!(net::already_gone))),
     }
 }
 
@@ -383,7 +374,7 @@ impl Run {
             free_name(session, into, &name, folder, &HashSet::new()).await?
         } else {
             into.join(&name)
-                .ok_or_else(|| Fail::other("這個名稱不能用。"))?
+                .ok_or_else(|| Fail::other(fm_core::t!(net::name_unusable)))?
         };
         let replace = moving.seen.filter(|_| decision == Some(Decision::Replace));
         let _busy = shared.committing();
@@ -399,7 +390,7 @@ impl Run {
         if let Some(kept) = kept {
             return Err(Problem::left(
                 None,
-                format!("{MOVED_BUT}但舊檔的備份刪不掉，伺服器上還留著：{kept}"),
+                fm_core::t!(net::moved_backup_stays(moved_but(), &kept)),
             ));
         }
         Ok(Some(dest.to_string()))
@@ -426,7 +417,7 @@ impl Run {
                 continue;
             }
             if self.look(listings, &ancestor, true).await? != Some(RemoteKind::Folder) {
-                return Err(Fail::other(CHANGED));
+                return Err(Fail::other(changed()));
             }
             listings.sure.insert(ancestor);
         }
@@ -436,7 +427,7 @@ impl Run {
         match self.look(listings, path, folder).await? {
             None => Ok(false),
             Some(kind) if (kind == RemoteKind::Folder) == folder => Ok(true),
-            Some(_) => Err(Fail::other(CHANGED)),
+            Some(_) => Err(Fail::other(changed())),
         }
     }
 
@@ -448,7 +439,7 @@ impl Run {
         fresh: bool,
     ) -> Result<Option<RemoteKind>> {
         let (Some(parent), Some(name)) = (path.parent(), path.name()) else {
-            return Err(Fail::other(CHANGED));
+            return Err(Fail::other(changed()));
         };
         if fresh || !listings.folders.contains_key(&parent) {
             let session = self.lane.session(&self.shared).await?;
@@ -478,7 +469,7 @@ impl Run {
         match &listings.folders[&parent] {
             (kinds, _) if kinds.contains_key(name) => Ok(kinds.get(name).copied()),
             (_, false) => Ok(None),
-            _ => Err(Fail::other("這個資料夾的列表看不懂，無法確認，沒有刪除。")),
+            _ => Err(Fail::other(fm_core::t!(net::listing_unsure_not_deleted))),
         }
     }
 
@@ -507,15 +498,12 @@ impl Run {
             _ if !top.1 => problem,
             Problem::Failed(fail) => Fail::new(
                 fail.kind,
-                format!(
-                    "{}已經刪掉裡面的 {removed} 個項目，資料夾還在，請重新列出確認剩下什麼。",
-                    fail.message
-                ),
+                fm_core::t!(net::partly_deleted(&fail.message, removed)),
             )
             .into(),
-            Problem::Uncertain(message) => Problem::Uncertain(format!(
-                "{message}已經確定刪掉裡面的 {removed} 個項目，資料夾可能還在，請重新列出確認。"
-            )),
+            Problem::Uncertain(message) => {
+                Problem::Uncertain(fm_core::t!(net::partly_deleted_unsure(&message, removed)))
+            }
             left => left,
         })
     }
@@ -534,7 +522,7 @@ impl Run {
         let mut problem: Option<Fail> = None;
         for (path, folder) in delete.inside.iter().chain([top]) {
             if self.cancel.is_cancelled() {
-                return Err(Fail::other("已取消，只刪掉一部分。").into());
+                return Err(Fail::other(fm_core::t!(net::cancelled_partly_deleted)).into());
             }
             if !self
                 .confirm(&mut listings, &item.path, path, *folder)
@@ -573,7 +561,7 @@ impl Run {
         }
         match problem {
             Some(fail) => {
-                Err(Fail::new(fail.kind, format!("沒有全部刪掉。{}", fail.message)).into())
+                Err(Fail::new(fail.kind, fm_core::t!(net::not_all_deleted(&fail.message))).into())
             }
             None => Ok(None),
         }

@@ -1,13 +1,16 @@
-"""產生 docs/安裝與使用說明.html。
+"""產生 docs/安裝與使用說明.html 與 docs/user-guide.html（英文）。
 
-先跑 tools/manual-shots.ps1（圖在 target/manual-shots/），再跑：
+先跑 tools/manual-patched-exe.py，再跑 tools/manual-shots.ps1 -Lang zh、-Lang en
+（圖在 target/manual-shots/ 與 target/manual-shots/en/），最後：
     python tools/manual-build.py
+安裝檔語言畫面不能從這裡拍，放在 tools/manual-images/。
 圖片裁掉視窗外的黑邊、轉成無損 WebP、用 base64 內嵌。
 """
 import base64
 import html
 import io
 import re
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -15,23 +18,28 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
 SHOTS = ROOT / "target" / "manual-shots"
-TEMPLATE = ROOT / "tools" / "manual-template.html"
-OUT = ROOT / "docs" / "安裝與使用說明.html"
+IMAGES = ROOT / "tools" / "manual-images"
+# 語言：範本、輸出、圖的資料夾、放大按鈕的說法。
+MANUALS = {
+    "zh": ("manual-template.html", "安裝與使用說明.html", SHOTS, "放大圖片"),
+    "en": ("manual-template-en.html", "user-guide.html", SHOTS / "en", "Enlarge picture"),
+}
 
 
-def patch_ai(image):
-    """AI 視窗的指令框寫的是截圖時開程式的資料夾，換成一般安裝位置。座標以 1393 寬的圖為準。"""
+def patch_ai(image, lang):
+    """AI 視窗的指令框寫的是截圖時開程式的資料夾，換成一般安裝位置。座標以 1393 寬的圖為準；英文的說明文字多幾行，框低 36。"""
     k = image.width / 1393
     draw = ImageDraw.Draw(image)
-    background = image.getpixel((int(1030 * k), int(508 * k)))  # 指令框裡的空白處
-    draw.rectangle((int(352 * k), int(495 * k), int(1040 * k), int(522 * k)), fill=background)
+    dy = 36 if lang == "en" else 0
+    background = image.getpixel((int(1030 * k), int((508 + dy) * k)))  # 指令框裡的空白處
+    draw.rectangle((int(352 * k), int((495 + dy) * k), int(1040 * k), int((522 + dy) * k)), fill=background)
     font = ImageFont.truetype("C:/Windows/Fonts/consola.ttf", round(14 * k))
     line = 'claude mcp add --scope user fm -- "C:\\Users\\demo\\AppData\\Local\\Programs\\FileManagerFm\\fm-ai.exe" mcp'
     size = font.size
     while size > 8 and draw.textlength(line, font=font) > 680 * k:
         size -= 1
         font = ImageFont.truetype("C:/Windows/Fonts/consola.ttf", size)
-    draw.text((int(358 * k), int(508 * k)), line, font=font, fill=(32, 34, 38), anchor="lm")
+    draw.text((int(358 * k), int((508 + dy) * k)), line, font=font, fill=(32, 34, 38), anchor="lm")
 
 
 # 預覽的圖本來就是裁好的一塊（拍的是虛構的樣本檔），不再裁框。
@@ -39,60 +47,41 @@ CROPPED = {
     "preview-pdf", "preview-pdf-dark", "preview-pdf-locked", "preview-docx", "preview-doc",
     "preview-xlsx", "preview-xls", "preview-pptx", "preview-ppt", "preview-md",
     "preview-csv-real", "preview-txt", "preview-html", "preview-html-src", "preview-fake",
+    "installer-language", "lang-first",
 }
 
 
-def patch_about(image):
+def patch_about(image, lang):
     """關於視窗寫的是截圖時的資料夾與作者名字：換成一般安裝位置，名字那行拿掉。"""
     k = image.width / 1393
     draw = ImageDraw.Draw(image)
     fill = image.getpixel((int(990 * k), int(450 * k)))
     draw.rectangle((int(450 * k), int(388 * k), int(990 * k), int(496 * k)), fill=fill)
     font = ImageFont.truetype("C:/Windows/Fonts/msjh.ttc", round(16.5 * k))
+    labels = {
+        "zh": ("安裝位置：", "設定與紀錄：", "授權：MIT"),
+        "en": ("Install location: ", "Settings and records: ", "License: MIT"),
+    }[lang]
     lines = [
-        "安裝位置：%LOCALAPPDATA%\\Programs\\FileManagerFm",
-        "設定與紀錄：%LOCALAPPDATA%\\FileManagerFm",
-        "授權：MIT",
+        labels[0] + "%LOCALAPPDATA%\\Programs\\FileManagerFm",
+        labels[1] + "%LOCALAPPDATA%\\FileManagerFm",
+        labels[2],
     ]
     for index, line in enumerate(lines):
         draw.text((int(454 * k), int((401 + 27 * index) * k)), line, font=font, fill=(32, 34, 38), anchor="lm")
 
 
-def ai_dialog(name, image):
-    """AI 確認視窗只留視窗本身；後面的側欄是真的磁碟，不可以進圖。"""
-    if name == "ai-delete":
-        return image.crop((520, 459, 1429, 872))
-    # 上傳的來源路徑（兩行）換成一行虛構路徑，下面的內容往上接。
-    draw = ImageDraw.Draw(image)
-    draw.rectangle((545, 490, 1410, 556), fill=image.getpixel((540, 520)))
-    font = ImageFont.truetype("C:/Windows/Fonts/msjh.ttc", 23)
-    draw.text((556, 508), "上傳：D:\\示範文件\\季報.pdf", font=font, fill=(32, 34, 38), anchor="lm")
-    out = Image.new("RGB", (909, 565))
-    out.paste(image.crop((520, 367, 1429, 527)), (0, 0))
-    out.paste(image.crop((520, 558, 1429, 963)), (0, 160))
-    return out
-
-
-def previous(alt):
-    """AI 確認視窗要手動截；沒有重截時沿用上一份手冊裡同一張（用圖說明認）。"""
-    pattern = rf'<img src="(data:image/webp;base64,[^"]+)" width="(\d+)" height="(\d+)" alt="{re.escape(html.escape(alt))}">'
-    found = re.search(pattern, OUT.read_text(encoding="utf-8"))
-    if not found:
-        raise SystemExit(f"沒有這張圖，上一份手冊裡也找不到：{alt}")
-    return found.group(1), (int(found.group(2)), int(found.group(3)))
-
-
-def data_uri(name, alt):
-    if name in ("ai-delete", "ai-upload") and not (SHOTS / f"{name}.png").exists():
-        return previous(alt)
-    image = Image.open(SHOTS / f"{name}.png").convert("RGB")
+def data_uri(lang, name):
+    shots = MANUALS[lang][2]
+    source = shots / f"{name}.png"
+    if name == "installer-language":
+        source = IMAGES / f"{name}.png"
+    image = Image.open(source).convert("RGB")
     if name == "ai":
-        patch_ai(image)
+        patch_ai(image, lang)
     if name == "about":
-        patch_about(image)
-    if name in ("ai-delete", "ai-upload"):
-        image = ai_dialog(name, image)
-    elif name not in CROPPED:
+        patch_about(image, lang)
+    if name not in CROPPED:
         # 左右與底下各裁掉視窗外的框（隨螢幕縮放比例不同）。
         edge = round(12 * image.width / 1949) if image.width < 1949 else 12
         image = image.crop((edge, 0, image.width - edge, image.height - edge))
@@ -102,39 +91,47 @@ def data_uri(name, alt):
     return f"data:image/webp;base64,{encoded}", image.size
 
 
-def picture(name, alt, images):
-    uri, (width, height) = images[name, alt].result()
+def picture(name, alt, images, zoom):
+    uri, (width, height) = images[name].result()
     return (
-        f'<button type="button" class="zoom" aria-label="放大圖片">'
+        f'<button type="button" class="zoom" aria-label="{zoom}">'
         f'<img src="{uri}" width="{width}" height="{height}" alt="{html.escape(alt)}">'
         f"</button>"
     )
 
 
-def main():
-    text = TEMPLATE.read_text(encoding="utf-8")
-    pool = ThreadPoolExecutor(8)
+def build(lang, pool):
+    template, out, _, zoom = MANUALS[lang]
+    text = (ROOT / "tools" / template).read_text(encoding="utf-8")
     images = {
-        key: pool.submit(data_uri, *key)
-        for key in {tuple(m.split("|")[:2]) for m in re.findall(r"<!--(?:shot|img):(.*?)-->", text)}
+        key: pool.submit(data_uri, lang, key)
+        for key in {m.split("|")[0] for m in re.findall(r"<!--(?:shot|img):(.*?)-->", text)}
     }
 
     def shot(match):
         name, alt, caption = match.group(1).split("|")
+        small = ' style="max-width:360px"' if name in ("installer-language", "lang-first") else ""
         return (
-            f'<figure class="shot">{picture(name, alt, images)}'
+            f'<figure class="shot"{small}>{picture(name, alt, images, zoom)}'
             f"<figcaption>{caption}</figcaption></figure>"
         )
 
     def bare(match):
         name, alt = match.group(1).split("|")
-        return picture(name, alt, images)
+        return picture(name, alt, images, zoom)
 
     text = re.sub(r"<!--shot:(.*?)-->", shot, text)
     text = re.sub(r"<!--img:(.*?)-->", bare, text)
-    OUT.parent.mkdir(exist_ok=True)
-    OUT.write_text(text, encoding="utf-8", newline="\n")
-    print(f"{OUT}  {OUT.stat().st_size / 1024 / 1024:.2f} MB")
+    target = ROOT / "docs" / out
+    target.parent.mkdir(exist_ok=True)
+    target.write_text(text, encoding="utf-8", newline="\n")
+    print(f"{target}  {target.stat().st_size / 1024 / 1024:.2f} MB")
+
+
+def main():
+    pool = ThreadPoolExecutor(8)
+    for lang in sys.argv[1:] or list(MANUALS):
+        build(lang, pool)
 
 
 if __name__ == "__main__":

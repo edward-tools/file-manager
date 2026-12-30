@@ -70,7 +70,8 @@ impl Stamp {
 }
 
 fn parsed(path: &Path) -> Result<path::Absolute, FmError> {
-    path::absolute(path).ok_or_else(|| error::new(ErrorKind::Unsupported, "不支援這種路徑。"))
+    path::absolute(path)
+        .ok_or_else(|| error::new(ErrorKind::Unsupported, fm_core::t!(win::unsupported_path)))
 }
 
 /// `\\?\` 形式，給檔案 API。
@@ -89,7 +90,7 @@ pub(crate) fn shell_safe(path: &Path) -> Result<PathBuf, FmError> {
     if parsed.shell_would_rename() {
         return Err(error::new(
             ErrorKind::Unsupported,
-            "名稱結尾有空白或點，Windows 會動到別的檔案，所以不做。",
+            fm_core::t!(win::ops::trailing_space),
         ));
     }
     Ok(parsed.plain())
@@ -172,7 +173,10 @@ pub(crate) fn stamp_folder(path: &Path) -> Result<Stamp, FmError> {
     let file = open(&verbatim(path)?, 0).map_err(|e| error::from_io(&e))?;
     let stamp = stamp_handle(&file)?;
     if !stamp.folder {
-        return Err(error::new(ErrorKind::NotFound, "這不是資料夾。"));
+        return Err(error::new(
+            ErrorKind::NotFound,
+            fm_core::t!(win::ops::not_a_folder),
+        ));
     }
     Ok(stamp)
 }
@@ -206,10 +210,7 @@ pub(crate) fn expect_folder(path: &Path, expected: &Stamp) -> Result<(), FmError
 }
 
 pub(crate) fn changed() -> FmError {
-    error::new(
-        ErrorKind::Changed,
-        "這裡現在已經不是原本看到的那一個，沒有動它。",
-    )
+    error::new(ErrorKind::Changed, fm_core::t!(win::ops::no_longer_same))
 }
 
 /// 解開連結、對應磁碟之後的真正路徑（`\\?\` 形式）。

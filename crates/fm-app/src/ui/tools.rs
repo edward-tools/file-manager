@@ -30,17 +30,17 @@ impl Main {
         let close = match &form.state {
             HashState::Running { done, total } => {
                 let text = if *total == 0 {
-                    "計算中…".to_owned()
+                    fm_core::t!(app_tools::hash::computing).to_owned()
                 } else {
                     let percent = (*done as f64 / *total as f64 * 100.).min(100.);
-                    format!(
-                        "計算中… {percent:.0}%（{}／{}）",
-                        size_text(*done),
-                        size_text(*total)
-                    )
+                    fm_core::t!(app_tools::hash::progress(
+                        percent,
+                        &size_text(*done),
+                        &size_text(*total)
+                    ))
                 };
                 body = body.child(div().id("hash-progress").child(text).test_support());
-                "取消"
+                fm_core::t!(app_tools::cancel)
             }
             HashState::Done(digest) => {
                 body = body.child(
@@ -50,22 +50,34 @@ impl Main {
                         .child(digest.clone())
                         .test_support(),
                 );
-                "關閉"
+                fm_core::t!(app_tools::close)
             }
             HashState::Failed(why) => {
                 body = body.child(
                     div()
                         .text_color(colors.warning)
-                        .child(format!("算不出來：{why}")),
+                        .child(fm_core::t!(app_tools::hash::failed(&why))),
                 );
-                "關閉"
+                fm_core::t!(app_tools::close)
             }
         };
         let typed = form.expected.read(cx).value();
         let verdict = form.compared(&typed).map(|found| match found {
-            Compared::Same => ("verdict-same", "相符", colors.accent),
-            Compared::Different => ("verdict-different", "不相符", colors.warning),
-            Compared::Unreadable => ("verdict-unreadable", "貼上的不是 SHA-256", colors.warning),
+            Compared::Same => (
+                "verdict-same",
+                fm_core::t!(app_tools::hash::matches),
+                colors.accent,
+            ),
+            Compared::Different => (
+                "verdict-different",
+                fm_core::t!(app_tools::hash::differs),
+                colors.warning,
+            ),
+            Compared::Unreadable => (
+                "verdict-unreadable",
+                fm_core::t!(app_tools::hash::not_sha),
+                colors.warning,
+            ),
         });
         let done = matches!(form.state, HashState::Done(_));
         body = body.child(Input::new(&form.expected)).child(
@@ -80,16 +92,26 @@ impl Main {
         let mut row = buttons();
         if done {
             row = row.child(
-                button("hash-copy", "複製", false, colors)
-                    .on_click(cx.listener(|m, _, _, cx| m.copy_hash(cx)))
-                    .test_support(),
+                button(
+                    "hash-copy",
+                    fm_core::t!(app_tools::hash::copy),
+                    false,
+                    colors,
+                )
+                .on_click(cx.listener(|m, _, _, cx| m.copy_hash(cx)))
+                .test_support(),
             );
         }
         body.child(
             row.child(
-                button("dialog-cancel", close, !matches!(close, "取消"), colors)
-                    .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
-                    .test_support(),
+                button(
+                    "dialog-cancel",
+                    close,
+                    close != fm_core::t!(app_tools::cancel),
+                    colors,
+                )
+                .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
+                .test_support(),
             ),
         )
     }
@@ -100,7 +122,8 @@ impl Main {
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut body = card("誰占用這個檔案", colors).child(line(file_name(&form.file)));
+        let mut body =
+            card(fm_core::t!(app_tools::holders::title), colors).child(line(file_name(&form.file)));
         let result = div()
             .id("holders-result")
             .min_h_0()
@@ -110,32 +133,41 @@ impl Main {
             .flex_col()
             .gap(px(4.));
         let result = match &form.state {
-            HolderState::Looking => result.child("查詢中…"),
-            HolderState::Found(found) if found.is_empty() => result.child("沒有程式占用這個檔案。"),
+            HolderState::Looking => result.child(fm_core::t!(app_tools::holders::looking)),
+            HolderState::Found(found) if found.is_empty() => {
+                result.child(fm_core::t!(app_tools::holders::none))
+            }
             HolderState::Found(found) => result.children(found.iter().map(|holder| {
                 div()
                     .flex_shrink_0()
-                    .child(format!("{}（PID {}）", holder.name, holder.pid))
+                    .child(fm_core::t!(app_tools::holders::holder(
+                        &holder.name,
+                        &holder.pid
+                    )))
             })),
             HolderState::Failed(why) => result.child(
                 div()
                     .text_color(colors.warning)
-                    .child(format!("查不到：{why}")),
+                    .child(fm_core::t!(app_tools::holders::failed(&why))),
             ),
         };
-        body = body.child(result.test_support()).child(muted(
-            "只列出來，不會結束任何程式。別的使用者或系統的程式可能看不到。",
-            colors,
-        ));
+        body = body
+            .child(result.test_support())
+            .child(muted(fm_core::t!(app_tools::holders::note), colors));
         body.child(
             buttons()
                 .child(
-                    button("holders-again", "重新查詢", false, colors)
-                        .on_click(cx.listener(|m, _, _, cx| m.look_again(cx)))
-                        .test_support(),
+                    button(
+                        "holders-again",
+                        fm_core::t!(app_tools::holders::again),
+                        false,
+                        colors,
+                    )
+                    .on_click(cx.listener(|m, _, _, cx| m.look_again(cx)))
+                    .test_support(),
                 )
                 .child(
-                    button("dialog-cancel", "關閉", true, colors)
+                    button("dialog-cancel", fm_core::t!(app_tools::close), true, colors)
                         .on_click(cx.listener(|m, _, w, cx| m.cancel_dialog(w, cx)))
                         .test_support(),
                 ),

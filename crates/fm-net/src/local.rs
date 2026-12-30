@@ -42,7 +42,7 @@ impl WindowsBin {
             .0
             .prepare(request)
             .recv_blocking()
-            .map_err(|_| "檢查資源回收筒沒有回應。".to_owned())?
+            .map_err(|_| fm_core::t!(net::bin_check_silent).to_owned())?
             .map_err(|e| e.message)?;
         match plan.blocked.first() {
             Some(blocked) => Err(blocked.error.message.clone()),
@@ -64,11 +64,11 @@ impl Recycler for WindowsBin {
                     Some(ItemResult::Done { .. }) => Ok(()),
                     Some(ItemResult::Failed(e)) => Err(e.message),
                     Some(ItemResult::Uncertain(message)) => Err(message),
-                    _ => Err("沒有丟進資源回收筒。".to_owned()),
+                    _ => Err(fm_core::t!(net::not_recycled).to_owned()),
                 };
             }
         }
-        Err("丟進資源回收筒沒有回應。".to_owned())
+        Err(fm_core::t!(net::recycle_silent).to_owned())
     }
 }
 
@@ -121,12 +121,12 @@ pub fn time_of(seconds: i64) -> Option<SystemTime> {
 /// 本機 IO 錯誤的白話說明。
 pub fn explain(error: &io::Error) -> String {
     match error.raw_os_error() {
-        Some(112 | 39) => "本機磁碟空間不夠。清出空間後再做一次，會接著傳。".to_owned(),
-        Some(5) => "本機沒有權限寫入或讀取。".to_owned(),
-        Some(32 | 33) => "檔案正在被別的程式使用。關掉它之後再試。".to_owned(),
-        Some(2 | 3) => "本機找不到這個檔案或資料夾。".to_owned(),
-        Some(80 | 183) => "本機已經有同名的項目。".to_owned(),
-        _ => format!("本機檔案讀寫失敗（{error}）。"),
+        Some(112 | 39) => fm_core::t!(net::local_disk_full).to_owned(),
+        Some(5) => fm_core::t!(net::local_denied).to_owned(),
+        Some(32 | 33) => fm_core::t!(net::local_in_use).to_owned(),
+        Some(2 | 3) => fm_core::t!(net::local_not_found).to_owned(),
+        Some(80 | 183) => fm_core::t!(net::local_exists).to_owned(),
+        _ => fm_core::t!(net::local_io_failed(&error)),
     }
 }
 

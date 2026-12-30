@@ -1,0 +1,1361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>File Manager FM 1.4.3 user guide</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath fill='%230d7580' d='M32 48H122L144 24H224Q240 24 240 40V200H16V64Q16 48 32 48Z'/%3E%3Crect x='8' y='76' width='240' height='156' rx='20' fill='%231fb5a8'/%3E%3Crect x='44' y='112' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='112' width='124' height='32' rx='10' fill='%23fff'/%3E%3Crect x='44' y='170' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='170' width='92' height='32' rx='10' fill='%23fff'/%3E%3C/svg%3E">
+<style>
+:root{color-scheme:light dark;--bg:#fdfeff;--side:#f3f6fa;--card:#f7f9fc;--fg:#1b2430;--dim:#56627a;--line:#dfe4ec;--accent:#1f66d8;--soft:#dbe9ff;--warn:#fdf3dd;--warnline:#b36b00;--mark:#d6336c}
+@media screen and (prefers-color-scheme:dark){:root{--bg:#171a22;--side:#1f232d;--card:#1c2029;--fg:#e8ecf3;--dim:#a4aec0;--line:#31363f;--accent:#6aa7ff;--soft:#213f6d;--warn:#2d2718;--warnline:#e3b341;--mark:#ff5c93}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.75 "Segoe UI","Microsoft JhengHei",sans-serif;overflow-wrap:break-word}
+a{color:var(--accent)}
+.layout{display:grid;grid-template-columns:250px minmax(0,1fr)}
+nav{position:sticky;top:0;height:100vh;overflow:auto;background:var(--side);border-right:1px solid var(--line);padding:20px 12px}
+nav .brand{font-weight:700;font-size:17px;margin:0 8px}
+nav small{color:var(--dim);display:block;margin:0 8px 10px}
+nav input{width:100%;font:14.5px "Segoe UI","Segoe UI",sans-serif;padding:5px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+#hits{margin:6px 0 10px;font-size:14px}
+#hits a{display:block;padding:4px 8px;border-radius:6px;text-decoration:none;color:var(--fg);border:1px solid var(--line);background:var(--bg);margin-bottom:4px;line-height:1.5}
+#hits a small{margin:0;font-size:12.5px}
+#hits p{margin:4px 8px;color:var(--dim)}
+nav ol{list-style:none;margin:8px 0 0;padding:0}
+nav li a{display:block;padding:3px 8px;border-radius:6px;text-decoration:none;color:var(--fg);font-size:14.5px;line-height:1.6}
+nav li a:hover,nav li a:focus-visible{background:var(--soft)}
+nav li.sub a{padding-left:28px;color:var(--dim)}
+main{padding:30px 36px 80px;max-width:980px;min-width:0}
+h1{font-size:27px;margin:0 0 4px;line-height:1.35}
+h2{font-size:22px;margin:52px 0 14px;padding-bottom:6px;border-bottom:2px solid var(--accent)}
+h3{font-size:18px;margin:36px 0 6px}
+h4{font-size:16.5px;margin:24px 0 6px}
+h2,h3,h4{scroll-margin-top:8px}
+p,ul,ol{margin:8px 0 12px}
+ul,ol{padding-left:24px}
+.lead{color:var(--dim)}
+.how{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 14px;margin:10px 0}
+.how p{margin:2px 0}
+.how b:first-child{display:inline-block;min-width:4em;color:var(--accent)}
+kbd{font:13px/1.4 Consolas,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 5px;background:var(--side);white-space:nowrap}
+b.ui{font-weight:600;background:var(--soft);border-radius:4px;padding:0 4px}
+code{font:14px Consolas,"Cascadia Mono",monospace;background:var(--side);border-radius:4px;padding:0 4px}
+.box{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:6px;padding:6px 14px;margin:14px 0}
+.box.warn{background:var(--warn);border-left-color:var(--warnline)}
+table{border-collapse:collapse;width:100%;margin:10px 0 16px;font-size:15px}
+th,td{border:1px solid var(--line);padding:5px 9px;text-align:left;vertical-align:top}
+th{background:var(--side)}
+figure{margin:14px 0 18px}
+figcaption{color:var(--dim);font-size:14px;margin-top:6px}
+.zoom{display:block;width:100%;padding:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:none;cursor:zoom-in}
+.zoom img{display:block;width:100%;height:auto}
+.zoom:focus-visible{outline:3px solid var(--mark)}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:0 16px;align-items:start}
+.pair figure{margin:8px 0 14px}
+.annot{position:relative}
+.pin{position:absolute;transform:translate(-50%,-50%);width:24px;height:24px;border-radius:50%;background:var(--mark);color:#fff;font:700 13px/24px "Segoe UI",sans-serif;text-align:center;box-shadow:0 0 0 2px #fff;pointer-events:none}
+ol.legend{list-style:none;padding:0;counter-reset:n;display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:2px 18px}
+ol.legend li{counter-increment:n;position:relative;padding-left:30px}
+ol.legend li::before{content:counter(n);position:absolute;left:0;top:3px;width:21px;height:21px;border-radius:50%;background:var(--mark);color:#fff;font:700 12px/21px "Segoe UI",sans-serif;text-align:center}
+.cmd{margin:8px 0 14px}
+.cmd pre{margin:0;padding:12px 14px;background:var(--side);border:1px solid var(--line);border-radius:8px;white-space:pre-wrap;word-break:break-all;font:13.5px/1.6 Consolas,"Cascadia Mono",monospace;user-select:all}
+.cmd button{display:block;margin:0 0 4px auto;font:13px "Segoe UI","Segoe UI",sans-serif;padding:2px 14px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
+details{border:1px solid var(--line);border-radius:8px;padding:6px 14px;margin:8px 0}
+summary{cursor:pointer;font-weight:600}
+dialog{border:0;padding:0;margin:auto;max-width:98vw;max-height:96vh;background:var(--bg);border-radius:8px;overflow:auto}
+dialog::backdrop{background:rgba(0,0,0,.8)}
+dialog img{display:block;max-width:96vw;height:auto;cursor:zoom-out}
+dialog.full img{max-width:none}
+dialog .bar{position:sticky;top:0;left:0;display:flex;gap:8px;justify-content:flex-end;padding:6px;background:var(--side)}
+dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
+@media (max-width:760px){
+ .layout{display:block}
+ nav{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:14px 10px}
+ nav ol{columns:2;column-gap:8px}
+ nav li{break-inside:avoid}
+ nav li.sub a{padding-left:16px}
+ main{padding:18px 14px 60px}
+ table{font-size:14px}
+ .pair{grid-template-columns:1fr}
+ .pin{width:15px;height:15px;font:700 9px/15px "Segoe UI",sans-serif;box-shadow:0 0 0 1px #fff}
+}
+@media print{
+ nav,.cmd button,dialog{display:none!important}
+ .layout{display:block}
+ main{max-width:none;padding:0}
+ figure,table,.cmd,.box,.how,ol.legend{break-inside:avoid}
+ h2,h3,h4{break-after:avoid}
+ .zoom{cursor:default}
+ .zoom img{max-height:120mm;width:100%;object-fit:contain}
+ .annot .zoom img{max-height:none}
+ details::details-content{display:block!important;content-visibility:visible!important}
+ *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav aria-label="Contents">
+<p class="brand">File Manager FM</p>
+<small>Version 1.4.3 user guide</small>
+<input id="q" type="search" placeholder="Search the guide" aria-label="Search the guide" autocomplete="off">
+<div id="hits" aria-live="polite"></div>
+<ol>
+<li><a href="#new">What's new (1.4.3)</a></li>
+<li><a href="#install">1&ensp;Install, upgrade, remove</a></li>
+<li class="sub"><a href="#upgrade">Upgrade</a></li>
+<li class="sub"><a href="#portable">Portable version</a></li>
+<li class="sub"><a href="#language">Language</a></li>
+<li class="sub"><a href="#remove">Remove</a></li>
+<li><a href="#start">2&ensp;Five-minute start</a></li>
+<li><a href="#look">3&ensp;Looking at files</a></li>
+<li class="sub"><a href="#tabs">3.1 Tabs and dual pane</a></li>
+<li class="sub"><a href="#sidebar">3.2 Navigation pane and folder tree</a></li>
+<li class="sub"><a href="#path">3.3 Address bar and Recent</a></li>
+<li class="sub"><a href="#view">3.4 Views, sorting, filtering</a></li>
+<li class="sub"><a href="#group">3.5 Grouping and remembered views</a></li>
+<li class="sub"><a href="#resize">3.6 Widening panes</a></li>
+<li class="sub"><a href="#preview">3.7 Preview</a></li>
+<li class="sub"><a href="#search">3.8 Search</a></li>
+<li><a href="#features">4&ensp;File operations</a></li>
+<li class="sub"><a href="#context">4.1 Right-click menu</a></li>
+<li class="sub"><a href="#select">4.2 Selecting</a></li>
+<li class="sub"><a href="#copy">4.3 Copy, move, conflicts</a></li>
+<li class="sub"><a href="#dnd">4.4 Drag and drop</a></li>
+<li class="sub"><a href="#rename">4.5 Rename and batch rename</a></li>
+<li class="sub"><a href="#delete">4.6 Delete and undo</a></li>
+<li class="sub"><a href="#bin">4.7 Recycle Bin</a></li>
+<li class="sub"><a href="#toolbox">4.8 File tools</a></li>
+<li><a href="#pack">5&ensp;Archives, discs, USB drives</a></li>
+<li class="sub"><a href="#archive">5.1 Compress and extract</a></li>
+<li class="sub"><a href="#iso">5.2 Mount and eject ISO</a></li>
+<li class="sub"><a href="#eject">5.3 Eject USB drives and cards</a></li>
+<li><a href="#remote">6&ensp;Remote connections</a></li>
+<li class="sub"><a href="#remote-auto">Automatic type</a></li>
+<li class="sub"><a href="#direct">Servers that block renaming</a></li>
+<li class="sub"><a href="#remote-edit">Edit, copy, delete</a></li>
+<li class="sub"><a href="#identity">Server identity changed</a></li>
+<li class="sub"><a href="#synology">SFTP or FTPS on a Synology NAS</a></li>
+<li><a href="#download">7&ensp;Downloads</a></li>
+<li><a href="#nas">8&ensp;Network locations and NAS</a></li>
+<li class="sub"><a href="#connect">Map a network drive</a></li>
+<li class="sub"><a href="#disconnect">Disconnect</a></li>
+<li><a href="#aiuse">9&ensp;Using it with AI</a></li>
+<li class="sub"><a href="#ai">9.1 Turn on AI access</a></li>
+<li class="sub"><a href="#ai-allow">9.2 Choose what AI can do</a></li>
+<li class="sub"><a href="#ai-remote">9.3 AI and remote connections</a></li>
+<li class="sub"><a href="#tools">9.4 Connect your AI tool</a></li>
+<li><a href="#keys">10&ensp;Keyboard shortcuts</a></li>
+<li><a href="#limits">11&ensp;Known limitations</a></li>
+<li><a href="#trouble">12&ensp;Troubleshooting</a></li>
+<li class="sub"><a href="#files">Where settings are kept</a></li>
+<li><a href="#version">13&ensp;Version and license</a></li>
+</ol>
+</nav>
+<main>
+<h1>File Manager FM user guide</h1>
+<p class="lead">Version 1.4.3. A file manager that can take the place of Windows File Explorer. Click a picture to enlarge it. Files, servers and connections in the pictures are sample data.</p>
+<h2 id="new">What's new (1.4.3)</h2>
+<ul>
+<li><b>English interface.</b> Choose Traditional Chinese or English when installing, and switch at any time in the program. <a href="#language">How</a></li>
+<li><b>Copying lots of small files is much faster</b> (in our test, 5,000 files of 4 KB went from 48 s to 5.4 s, and 500 files of 1 MB from 5.5 s to 0.6 s).</li>
+<li><b>Automatic downloads are faster on poor networks.</b></li>
+<li>FTP servers that lack <code>MLST</code> are asked to list folders less often.</li>
+<li><b>A connection added by AI asks you the first time it's used.</b> <a href="#ai-first">Details</a></li>
+<li><b>AI can't write to sensitive places</b> such as the Windows Startup folders. <a href="#ai-keepout">Details</a></li>
+<li><b>AI prompts ignore clicks and keys for the first 0.8 seconds,</b> so you can't approve one by accident. <a href="#ai-remote">Details</a></li>
+<li>The programs now load Windows system components only from the Windows system folder (security fix).</li>
+<li>If you use the portable version, keep it in a folder of its own. <a href="#portable">Why</a></li>
+</ul>
+
+<h2 id="install">1&ensp;Install, upgrade, remove</h2>
+<ol start="0">
+<li><b>Check the file first.</b> Open PowerShell in the folder that holds the installer and type:
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.4.3-x64.msi | Format-List</pre></div>
+The <code>Hash</code> shown must be exactly the same as the line for <code>file-manager-fm-1.4.3-x64.msi</code> in <code>SHA256SUMS.txt</code> on the GitHub release page (upper or lower case doesn't matter). If it isn't, don't install.</li>
+<li>Double-click the <code>.msi</code> file. The first screen asks for the language.</li>
+<li>When it finishes, "File Manager FM" is in the Start menu and on the desktop.</li>
+</ol>
+<ul>
+<li>Administrator rights aren't needed.</li>
+<li>It installs to <code>%LOCALAPPDATA%\Programs\FileManagerFm\</code>.</li>
+</ul>
+<!--shot:installer-language|A small window asking to choose a language, with buttons for Traditional Chinese, English and Cancel|The installer's first screen.-->
+<div class="box warn">
+<p><b>The installer isn't digitally signed,</b> so Windows doesn't know who made it and warns you. Check the file, then install:</p>
+<ul>
+<li>"Windows protected your PC" (SmartScreen): select <b class="ui">More info</b>, then <b class="ui">Run anyway</b>.</li>
+<li>A prompt with "Unknown publisher": select <b class="ui">Yes</b>.</li>
+<li>On a work PC that warns or blocks: don't try to get around it. Give the "Notes for IT" file on the release page (<code>IT-notes-en.md</code>) to your IT team.</li>
+</ul>
+</div>
+<h4 id="attest">Optional: confirm where the installer was built</h4>
+<p>Since 1.4.2, the installer and portable version on the release page are built by GitHub's machines from the public source code and come with a provenance attestation. To check it you need GitHub CLI, installed and signed in; the command is on the project's GitHub page under "How to verify a download". It only proves where the file came from. It isn't a Windows digital signature, so the warnings above still appear.</p>
+<h3 id="upgrade">Upgrade</h3>
+<p>Just run the 1.4.3 installer over the old version; there's no need to remove it first, and your settings, pins, tabs and remote connections are kept (only a very old copy under <code>C:\Program Files\FileManagerFm\</code> has to be removed first). You can install <b>while File Manager FM is open</b>; it isn't forced to close. <b>Close every window and open it again</b> to get the new version. Installing an older version is blocked.</p>
+<p>If an old window later shows a line asking you to reopen File Manager, close it and open it again. To check the version, select the help button on the toolbar, then <b class="ui">About</b>. Upgrading from 1.4.2 or earlier, you're asked for the language once.</p>
+<h3 id="portable">Portable version</h3>
+<p>Extract the whole <code>file-manager-fm-1.4.3-x64-portable.zip</code> and run <code>fm.exe</code>. Nothing is installed. The first time it starts, it asks which language to use.</p>
+<div class="box warn"><b>Keep it in a folder of its own,</b> for example <code>Downloads\FM</code>. AI isn't allowed to write into the folder the program is in (see <a href="#ai-keepout">places AI can't write to</a>), so if you put the files straight into <b class="ui">Downloads</b>, AI can't save anything anywhere under Downloads.</div>
+<!--shot:lang-first|A small window titled Language with choices for Same as Windows, Traditional Chinese and English|The question the portable version asks on first start.-->
+<h3 id="language">Language</h3>
+<p>The interface, this guide and the text shown to AI tools come in Traditional Chinese and English.</p>
+<ul>
+<li>The installer asks on its first screen. When upgrading, you're asked only if you haven't chosen before.</li>
+<li>To change it: select the help button on the toolbar, then <b class="ui">Language</b>, and pick in the Settings window that opens: <b class="ui">Same as Windows</b>, <b class="ui">繁體中文</b> or <b class="ui">English</b>. It takes effect right away; tool descriptions in your AI tools update after they reconnect.</li>
+<li><b class="ui">Same as Windows</b> uses Traditional Chinese for any Chinese version of Windows, and English otherwise.</li>
+<li><kbd>F1</kbd> opens the user guide in the language you're using.</li>
+</ul>
+<!--shot:settings|The Settings window with a Language card offering Same as Windows, Traditional Chinese and English|Settings.-->
+<h3 id="remove">Remove</h3>
+<p>In Windows, open <b class="ui">Settings &gt; Apps</b>, find File Manager FM (it's listed as "檔案總管 FM") and uninstall it.</p>
+<p>Your settings stay in <code>%LOCALAPPDATA%\FileManagerFm\</code> (settings, remote connections, the operation log used for undo, the file name list used for search, the download list and the Recent list). To remove everything, delete that folder after uninstalling.</p>
+<p>Passwords of connections where you chose <b class="ui">Remember password</b> are kept in Windows Credential Manager, not in that folder. Before removing, <a href="#remote-edit">delete those connections</a> in the program, or delete the entries starting with <code>FileManagerFm:net:</code> in Credential Manager.</p>
+<h2 id="start">2&ensp;Five-minute start</h2>
+<figure class="shot">
+<div class="annot">
+<!--img:main|Main window: tabs and toolbar at the top, navigation pane on the left, file list in the middle, status bar at the bottom-->
+<span class="pin" style="left:11.5%;top:3.2%">1</span>
+<span class="pin" style="left:13.5%;top:40%">2</span>
+<span class="pin" style="left:44%;top:14%">3</span>
+<span class="pin" style="left:46%;top:66%">4</span>
+<span class="pin" style="left:66%;top:96%">5</span>
+<span class="pin" style="left:28%;top:14%">6</span>
+<span class="pin" style="left:63%;top:14%">7</span>
+<span class="pin" style="left:68.5%;top:14%">8</span>
+<span class="pin" style="left:77%;top:14%">9</span>
+<span class="pin" style="left:92%;top:14%">10</span>
+</div>
+<figcaption>Parts of the main window.</figcaption>
+</figure>
+<ol class="legend">
+<li><b>Tabs</b>: one tab shows one place. <b class="ui">+</b> opens a new tab; tabs can be dragged to reorder and have a right-click menu.</li>
+<li><b>Navigation pane</b>: Recent, Quick access, local disks (with the <a href="#bin">Recycle Bin</a> at the bottom), network locations and remote connections. Click to go there; items with an arrow <a href="#sidebar">expand</a>.</li>
+<li><b>Address bar</b>: click a level to go back to it; the arrow between levels lists the folders inside. Click the empty area to type a path.</li>
+<li><b>File list</b>: what's in the current folder. Double-click to open.</li>
+<li><b>Status bar</b>: number of items, how many are selected and their size; on the right, the <b class="ui">Hidden</b> switch and the Details, Compact, List and Thumbnails views.</li>
+<li><b>Move buttons</b>: Back, Forward, Up, Refresh, New folder, Undo.</li>
+<li><b>Pin</b>: pin the current folder to Quick access, or unpin it.</li>
+<li><b>Scope</b>: where the search box looks. Choose <b class="ui">This folder</b>, <b class="ui">Include subfolders</b> or <b class="ui">This PC</b>; in a wide window these are three buttons side by side.</li>
+<li><b>Filter / search box.</b></li>
+<li><b>Dual pane, Downloads, AI access and Help</b> (left to right). <kbd>F1</kbd> also opens help.</li>
+</ol>
+<p><b>Try these first:</b></p>
+<ol>
+<li>Click Downloads in the navigation pane.</li>
+<li>Select a file and press <kbd>Space</kbd> to <a href="#preview">preview</a> it. Press again to close.</li>
+<li>Press <kbd>Ctrl</kbd>+<kbd>T</kbd> for a new tab and <kbd>F9</kbd> for two panes.</li>
+<li>In the file list, just type the first letters of a name to <a href="#typeahead">jump to it</a>.</li>
+<li>Rename something (<kbd>F2</kbd>), then press <kbd>Ctrl</kbd>+<kbd>Z</kbd> to undo.</li>
+</ol>
+<h2 id="look">3&ensp;Looking at files</h2>
+<h3 id="tabs">3.1 Tabs and dual pane</h3>
+<div class="how">
+<p><b>For</b>Having several places open at once, or comparing two folders side by side.</p>
+<p><b>How</b><kbd>Ctrl</kbd>+<kbd>T</kbd> new tab, <kbd>F9</kbd> dual pane.</p>
+</div>
+<ul>
+<li>New tab <kbd>Ctrl</kbd>+<kbd>T</kbd>, close tab <kbd>Ctrl</kbd>+<kbd>W</kbd>, switch with <kbd>Ctrl</kbd>+<kbd>Tab</kbd> (add <kbd>Shift</kbd> to go back). <kbd>Ctrl</kbd>+<kbd>1</kbd>&ndash;<kbd>8</kbd> jumps to that tab, <kbd>Ctrl</kbd>+<kbd>9</kbd> to the last one.</li>
+<li>To reorder, drag a tab left or right.</li>
+<li>Right-click a tab for <b class="ui">Duplicate tab</b>, <b class="ui">Close tab</b>, <b class="ui">Close other tabs</b> and <b class="ui">Close tabs to the right</b>.</li>
+<li>Middle-click a tab to close it; middle-click a folder or navigation pane item to open it in a new tab.</li>
+<li>Press <kbd>F9</kbd> or the dual pane button to show two folders. The pane marked in blue is the current one.</li>
+<li>With two panes, the right-click menu gains <b class="ui">Copy to other pane</b> and <b class="ui">Move to other pane</b> (<b class="ui">Upload to other pane</b> when the other pane is remote).</li>
+<li>Point at a pinned folder under Quick access for <b class="ui">Move up</b>, <b class="ui">Move down</b> and <b class="ui">Unpin</b>.</li>
+</ul>
+<!--shot:tab-menu|Right-clicking a tab shows Duplicate tab, Close tab, Close other tabs and Close tabs to the right|The tab menu.-->
+<!--shot:dual|Two folders shown side by side|Dual pane.-->
+<ul>
+<li><kbd>Ctrl</kbd>+<kbd>N</kbd> opens another window in the current folder (not for remote folders).</li>
+<li>The window's size and position are remembered. If that screen has been unplugged, it opens in the middle of the main screen.</li>
+</ul>
+<h4 id="shortcut">Folder shortcuts</h4>
+<p>Double-clicking (or pressing <kbd>Enter</kbd> on) a shortcut to a folder opens that folder in File Manager; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> or middle-click opens it in a new tab. If the folder was moved, the program tries to find it and tells you why if it can't. A shortcut to a NAS that doesn't answer shows "Waiting for a response" for up to 10 seconds. Shortcuts to files and programs are handed to Windows as usual.</p>
+<h3 id="sidebar">3.2 Navigation pane and folder tree</h3>
+<div class="how">
+<p><b>For</b>Seeing the next level of folders on the left without clicking through one at a time.</p>
+<p><b>How</b>Click the arrow before an item; press <kbd>F6</kbd> to move to the pane with the keyboard.</p>
+</div>
+<ul>
+<li>Disks, pinned folders and network locations have an arrow: click to expand one level, click again to collapse. Fixed places such as Desktop, Downloads and Documents have no arrow, and neither do folders without subfolders.</li>
+<li>Expanded folders behave like other items: click to open, middle-click or right-click for a new tab, and you can drop files on them.</li>
+<li>Changing folders doesn't expand or scroll the pane by itself. To see where you are, right-click an item or the empty area and choose <b class="ui">Expand to current folder</b>.</li>
+<li>Hidden folders appear only when <b class="ui">Hidden</b> is on.</li>
+<li>If a folder can't be read, the reason appears under the row with a <b class="ui">Retry</b> button.</li>
+<li>Remote (SFTP, FTP) connections can't be expanded in this version. After restarting, everything is collapsed.</li>
+</ul>
+<p><b>Keyboard only:</b> from the file list press <kbd>Shift</kbd>+<kbd>Tab</kbd> or <kbd>F6</kbd>. <kbd>&uarr;</kbd><kbd>&darr;</kbd> move (<kbd>Home</kbd>, <kbd>End</kbd> go to the ends), <kbd>&rarr;</kbd> expands and then steps in, <kbd>&larr;</kbd> collapses and then goes up, <kbd>Enter</kbd> opens, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> opens in a new tab. <kbd>Tab</kbd>, <kbd>Esc</kbd> or <kbd>F6</kbd> return to the list.</p>
+<!--shot:tree|A disk expanded into a folder tree in the navigation pane, next to the file list|The folder tree.-->
+<!--shot:tree-menu|Right-click menu of a navigation pane item with Expand to current folder|Right-click to expand to the current folder.-->
+<h3 id="path">3.3 Address bar and Recent</h3>
+<div class="how">
+<p><b>For</b>Getting to a folder in fewer clicks.</p>
+<p><b>How</b><kbd>Ctrl</kbd>+<kbd>L</kbd> or click the empty area of the address bar to type a path; click the arrows in the address bar; click <b class="ui">Recent</b> in the navigation pane.</p>
+</div>
+<h4>Autocomplete</h4>
+<ul>
+<li>As you type, folders that start the same way are listed below (disks, local folders, <code>\\server\share</code>). Choose with <kbd>&uarr;</kbd><kbd>&darr;</kbd> and <kbd>Enter</kbd>, or click; <kbd>Esc</kbd> closes the list.</li>
+<li>Only folders are listed.</li>
+<li>If a network location is slow, the list shows "Waiting for a response" and the window stays usable.</li>
+<li>Remote (SFTP, FTP) folders don't autocomplete.</li>
+</ul>
+<!--shot:path-complete|A half-typed path with matching folders listed below|Matching folders appear as you type.-->
+<h4>Arrows in the address bar</h4>
+<p>Click the arrow after a level to list the folders in it; the one you came through is bold. Click another to go straight there. Remote folders don't have this.</p>
+<!--shot:crumb-list|Folders of the same level listed from an address bar arrow|Jump to a neighboring folder.-->
+<h4 id="recent">Recent</h4>
+<ul>
+<li><b class="ui">Recent</b> at the top of the navigation pane lists the last 50 files opened and 50 folders visited, newest first. "Location" is where each one is and "Date opened" is when. You can also type "Recent" in the address bar. It's sorted newest first each time you enter; you can change the sorting and grouping here, but the change isn't kept.</li>
+<li>Double-click to open; right-click for Open, Open file location, Copy and Copy path. You can't rename or delete here. Remote items can't be dragged, and if one is selected together with others, none of them can.</li>
+<li>Clicking something that no longer exists tells you and removes it from the list.</li>
+<li><b class="ui">Clear</b> asks first, then empties the list (your files aren't touched). <b class="ui">Record</b> turns recording off (the check mark disappears) and on again. Turning it off doesn't clear what's already recorded. These two buttons have no shortcut: move to them with <kbd>Tab</kbd> and press <kbd>Enter</kbd>; <kbd>Esc</kbd> goes back to the list.</li>
+<li>The list is stored only on this PC (<code>recent.dat</code> in the settings folder), encrypted with your Windows account. AI tools can't read it.</li>
+<li><b>Note:</b> clearing Recent doesn't clear the <a href="#remember">remembered view of each folder</a>, which still contains those folders' paths.</li>
+</ul>
+<!--shot:recent|The Recent page listing files opened and folders visited, with Record and Clear buttons|Recent.-->
+<h3 id="view">3.4 Views, sorting, filtering</h3>
+<div class="how">
+<p><b>For</b>Changing how the list looks and is ordered, or showing only matches.</p>
+<p><b>How</b><b class="ui">Details</b>, <b class="ui">Compact</b>, <b class="ui">List</b> and <b class="ui">Thumbnails</b> at the bottom right; <kbd>Ctrl</kbd>+<kbd>F</kbd> to filter.</p>
+</div>
+<ul>
+<li>Switch between <b class="ui">Details</b>, <b class="ui">Compact</b> (shorter rows), <b class="ui">List</b> and <b class="ui">Thumbnails</b> at the bottom right. Thumbnails come in <b class="ui">S</b>, <b class="ui">M</b> and <b class="ui">L</b>.</li>
+<li><b class="ui">List</b> shows only icons and names, filling columns from top to bottom and scrolling sideways. Hover to see a name that doesn't fit. You can <a href="#marquee">drag a box</a> to select.</li>
+<li>Light or dark follows the Windows setting.</li>
+<li>Each disk in the navigation pane has a usage bar. The pane updates by itself when you plug in or remove a USB drive or card, or mount an ISO. If a network drive is slow, local disks still update.</li>
+<li>In a very narrow window the tab bar scrolls, and if two panes plus preview don't fit, the preview is hidden until there's room.</li>
+<li>Click <b class="ui">Name</b>, <b class="ui">Date modified</b>, <b class="ui">Type</b> or <b class="ui">Size</b> to sort, again to reverse (search results and Recent have <b class="ui">Location</b> instead of Type). Drag to change a column's width; <b>double-click</b> the line between columns to fit the contents.</li>
+<li>List and Thumbnails have no column headers: right-click the empty area and choose <b class="ui">Sort by</b> (works in every view).</li>
+<li>A folder <a href="#remember">remembers</a> the view and sorting you give it. To use the same for all folders, right-click the empty area and choose <b class="ui">Apply view to all folders</b>.</li>
+<li>Show or hide hidden files with <b class="ui">Hidden</b> or <kbd>Ctrl</kbd>+<kbd>H</kbd>.</li>
+<li>Filter: press <kbd>Ctrl</kbd>+<kbd>F</kbd> and type; only matching names stay.</li>
+<li>Folder sizes: right-click, then <b class="ui">Tools &gt; Calculate size</b> or <b class="ui">Calculate folder sizes</b>. If part can't be read, the result says "At least".</li>
+</ul>
+<!--shot:list-view|List view with icons and names in several columns|List view.-->
+<!--shot:thumbs|Photos shown as thumbnails|Thumbnails.-->
+<h4 id="typeahead">Type to jump to a name</h4>
+<p>Click in the file list and just type: the cursor jumps to the item whose name <b>starts</b> with those letters (upper or lower case). Input methods for Chinese are supported too: characters still being composed are shown at the bottom left of the list (not yet tried with a real input method).</p>
+<ul>
+<li>Pause for more than a second to start over.</li>
+<li>Press the same letter repeatedly to cycle through items starting with it.</li>
+<li>While you're typing, Space is part of the name; otherwise it opens the preview.</li>
+<li>To keep only matches, use the filter; for subfolders or the whole PC, use <a href="#search">search</a>.</li>
+</ul>
+<!--shot:type-ahead|After typing in the list, the item whose name starts with those letters is selected|Type "re" to jump to the item starting with "re".-->
+<!--shot:filter|With cargo typed in the filter box, only two items remain|Filtering: the status bar shows how many of the total are shown.-->
+<h3 id="group">3.5 Grouping and remembered views</h3>
+<div class="how">
+<p><b>For</b>Splitting a long list into sections, and reopening folders the way you left them.</p>
+<p><b>How</b>Right-click the empty area of the list, then <b class="ui">Group by</b>.</p>
+</div>
+<ul>
+<li>Choose <b class="ui">Name</b>, <b class="ui">Date modified</b>, <b class="ui">Type</b>, <b class="ui">Size</b> or <b class="ui">(None)</b>. Works in all four views, remote folders, search results and Recent (the last two don't remember it).</li>
+<li><b>Name</b>: 0&ndash;9, A&ndash;Z, Chinese characters, Other.</li>
+<li><b>Date modified</b>: Today, Yesterday, Earlier this week, Last week, Earlier this month, Last month, Earlier this year, A long time ago. The week starts on the day set in Windows.</li>
+<li><b>Type</b>: folders first, then by type name.</li>
+<li><b>Size</b>: as in Windows File Explorer: Empty (0 KB), Tiny (0&ndash;16 KB), Small (16 KB&ndash;1 MB), Medium (1&ndash;128 MB), Large (128 MB&ndash;1 GB), Huge (1&ndash;4 GB), Gigantic (&gt;4 GB); folders are under Unspecified.</li>
+<li>Each group header shows its item count. Click the small arrow (or double-click the name) to collapse or expand; click the name to select the group, <kbd>Ctrl</kbd>+click to add it.</li>
+<li>The <b class="ui">Group by</b> menu also has <b class="ui">Collapse this group</b>, <b class="ui">Collapse all groups</b> and <b class="ui">Expand all groups</b>, which is how to do it from the keyboard.</li>
+<li>Select all skips collapsed items. Collapsed groups aren't remembered.</li>
+</ul>
+<!--shot:group-menu|Group by submenu: (None), Name, Date modified, Type, Size|Group by.-->
+<!--shot:group-kind|List grouped by type, each group with a header and count, one collapsed|Grouped by type, with one group collapsed.-->
+<h4 id="remember">Each folder remembers its own view</h4>
+<ul>
+<li>Local, network and remote folders each remember their <b>view</b> (and thumbnail size), <b>sorting</b> and <b>grouping</b>.</li>
+<li>Only folders you've <b>changed</b> are recorded. Set one back to the default and its record is removed.</li>
+<li>The default is Details sorted by name on a new install, or whatever you last used before upgrading.</li>
+<li>To make all folders the same, set it up, right-click the empty area and choose <b class="ui">Apply view to all folders</b>. It becomes the new default and the individual records are cleared.</li>
+<li>New tabs, new windows and the second pane use the view remembered for the folder they show. <b class="ui">Duplicate tab</b> copies everything.</li>
+<li>Up to 500 folders are remembered; beyond that, the oldest is dropped.</li>
+<li>They're kept in <code>settings.json</code> as folder paths plus view, not encrypted. Turning off Recent doesn't affect them.</li>
+</ul>
+<h3 id="resize">3.6 Widening panes</h3>
+<div class="how">
+<p><b>For</b>Making room for long names or a narrow preview.</p>
+<p><b>How</b>Drag the right edge of the navigation pane, or the left edge of the preview pane.</p>
+</div>
+<ul>
+<li><b>Double-click</b> the edge to restore the original width. Widths are remembered.</li>
+<li>Hover over a cut-off name in the navigation pane to see it in full.</li>
+<li>When the window shrinks, the list gets space first; your width returns when there's room.</li>
+</ul>
+<!--shot:resize|Navigation pane widened, with the preview pane beside the list|Wider navigation pane.-->
+<!--shot:resize-preview|Preview pane dragged wider|Wider preview pane.-->
+<h3 id="preview">3.7 Preview</h3>
+<div class="how">
+<p><b>For</b>Seeing what's in a file without opening it.</p>
+<p><b>How</b>Select a file and press <kbd>Space</kbd>; <kbd>Esc</kbd> or Space again closes the preview.</p>
+</div>
+<p>With the preview open, <kbd>&uarr;</kbd><kbd>&darr;</kbd> move between files. To open a file in its own program, double-click or press <kbd>Enter</kbd>.</p>
+<table>
+<tr><th>File</th><th>What you see</th></tr>
+<tr><td>Pictures</td><td>Scaled to the pane, with dimensions.</td></tr>
+<tr><td>Text, code, logs, Markdown (txt, md, log, json, xml, yaml, ini, sql, ps1, bat, py and more)</td><td>The text; Markdown is formatted. Large files show the beginning only; logs have <b class="ui">Jump to end</b> and <b class="ui">Start</b>.</td></tr>
+<tr><td>CSV, TSV</td><td>A table (up to 2,000 rows and 30 columns).</td></tr>
+<tr><td>PDF</td><td>One page at a time, with <b class="ui">Previous page</b> and <b class="ui">Next page</b>; password-protected files just say so.</td></tr>
+<tr><td>Word (docx, doc, dot)</td><td>Headings, paragraphs, lists, tables, pictures. The layout isn't exactly Word's. Very old Word 6/95 files show text only.</td></tr>
+<tr><td>Excel (xlsx, xlsm, xls, xlsb)</td><td>Tables with sheet switching; values as saved (up to 2,000 rows and 30 columns).</td></tr>
+<tr><td>PowerPoint (pptx, ppt, pps, pot)</td><td>One slide at a time, with <b class="ui">Previous slide</b> and <b class="ui">Next slide</b>. Old formats show text only; files older than PowerPoint 95 can't be shown.</td></tr>
+<tr><td>Web pages (html, htm)</td><td>The page as displayed, or its <b class="ui">Source</b>. No scripts run, nothing is fetched from the network, links don't open.</td></tr>
+</table>
+<ul>
+<li>No preview for video, audio or folders.</li>
+<li>Office isn't started and macros don't run. A damaged file only makes that preview fail, with the reason.</li>
+<li>Online-only files (cloud mark) aren't downloaded for preview; network PDF, Office and web files over 50 MB wait for <b class="ui">Load preview</b>; files over 256 MB aren't previewed.</li>
+</ul>
+<h4>PDF</h4>
+<div class="pair">
+<!--shot:preview-pdf|PDF preview with page buttons|Page by page.-->
+<!--shot:preview-pdf-locked|A password-protected PDF shows only a notice|A password-protected PDF.-->
+</div>
+<h4>Word, Excel, PowerPoint</h4>
+<div class="pair">
+<!--shot:preview-docx|Word preview with heading, lists, table and picture|Word (docx).-->
+<!--shot:preview-xlsx|Excel preview with a table and sheet buttons|Excel; switch sheets with the buttons.-->
+<!--shot:preview-pptx|PowerPoint preview of the first slide|PowerPoint, slide by slide.-->
+</div>
+<p>The older .doc, .xls and .ppt formats can be previewed too.</p>
+<h4>Web pages</h4>
+<div class="pair">
+<!--shot:preview-html|Formatted web page preview with a Source switch|The page as displayed.-->
+<!--shot:preview-html-src|Web page source showing HTML tags|Select Source to see the text.-->
+</div>
+<!--shot:preview-fake|A file ending in xls whose preview says it is actually a web page|Some "spreadsheets" exported by other systems are really web pages; the preview tells you.-->
+<h4>Text</h4>
+<div class="pair">
+<!--shot:preview-md|Formatted Markdown preview|Markdown.-->
+<!--shot:preview-csv-real|CSV preview as a table|CSV.-->
+<!--shot:preview-txt|Text file preview|A text file.-->
+</div>
+<h4>Pictures and dark mode</h4>
+<!--shot:dark-main|Main window in dark mode|Dark mode.-->
+<!--shot:preview-image-dark|Picture preview in dark mode|Picture preview. Dark mode follows Windows.-->
+<!--shot:preview-pdf-dark|PDF preview in dark mode|PDF in dark mode.-->
+<h3 id="search">3.8 Search</h3>
+<div class="how">
+<p><b>For</b>Finding things by name.</p>
+<p><b>How</b>Choose the scope, then type in the box at the top right.</p>
+</div>
+<table>
+<tr><th>Scope</th><th>Where it looks</th></tr>
+<tr><td><b class="ui">This folder</b></td><td>Filters the current level (<kbd>Ctrl</kbd>+<kbd>F</kbd>).</td></tr>
+<tr><td><b class="ui">Include subfolders</b></td><td>The current folder and everything inside it.</td></tr>
+<tr><td><b class="ui">This PC</b></td><td>Local drives (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>).</td></tr>
+</table>
+<p>When the toolbar is narrow, the scope is a drop-down button showing <b class="ui">Folder</b>, <b class="ui">Subfolders</b> or <b class="ui">This PC</b>. With the keyboard, <kbd>Tab</kbd> to it and press <kbd>Enter</kbd>.</p>
+<h4 id="under">Include subfolders</h4>
+<ul>
+<li>Works in local folders and <code>\\server\share</code>. Not in remote (SFTP, FTP) folders, Recent, This PC or server lists; you're told why.</li>
+<li>Results appear as they're found, with counts below. <b class="ui">Stop</b> keeps what was found; <kbd>Esc</kbd> leaves the search.</li>
+<li>Words separated by spaces must all match, ignoring case; a word containing <code>*</code> or <code>?</code> must match the whole name (for example <code>*.pdf</code>). Only names are searched, not file contents.</li>
+<li>Three drop-downs narrow it down: type, date modified and size (sizes as in <a href="#group">grouping</a>). Choosing a size leaves folders out. Use <kbd>Tab</kbd> and <kbd>Enter</kbd> to reach them; <kbd>Esc</kbd> returns to the list.</li>
+<li>Nothing starts while the box is empty. To filter by type, date or size only, type <code>*</code>.</li>
+<li>Folder links aren't followed; unreadable folders are skipped and counted.</li>
+<li>Hidden files are searched only when <b class="ui">Hidden</b> is on. Up to 100,000 results.</li>
+<li>Large network folders take a long time; you can stop at any time.</li>
+</ul>
+<!--shot:under-search|Results of a subfolder search, with type, date and size drop-downs and Name and Location columns|Searching subfolders.-->
+<h4>This PC</h4>
+<ul>
+<li>The first time, the file names on local drives are scanned. You can search during the scan, but results are incomplete.</li>
+<li>Only <b>file names</b> on local drives (NTFS, ReFS); not contents, not a NAS.</li>
+<li>Words separated by spaces must all match, ignoring case. <code>*</code> and <code>?</code> work. A word with <code>\</code> is compared with the whole path.</li>
+<li>Up to 1,000 results.</li>
+</ul>
+<p>In both kinds of search, right-click a result for <b class="ui">Open</b>, <b class="ui">Open file location</b>, <b class="ui">Copy</b> and <b class="ui">Copy path</b>. To rename or delete, open its location first. <kbd>Esc</kbd> returns to your folder.</p>
+<!--shot:search|Searching This PC for "report", listing names and locations|Search results. The notice at the top means the list is still being built.-->
+<h2 id="features">4&ensp;File operations</h2>
+<h3 id="context">4.1 Right-click menu</h3>
+<ul>
+<li>Right-click a file. The top row is <b class="ui">Cut</b>, <b class="ui">Copy</b>, <b class="ui">Rename</b> and <b class="ui">Delete</b> (to the Recycle Bin). The <a href="#bin">Recycle Bin page</a> has its own menu.</li>
+<li>Below are the common items: Open, Open with, Run as administrator (programs), compress and extract, Open in Terminal, open in new window, Pin to Quick access and more.</li>
+<li>Items with an arrow expand: <b class="ui">Extract to</b>, <b class="ui">Tools</b>, <b class="ui">Send to</b>, <b class="ui">Show more options</b>, <b class="ui">Copy path</b>. When there are many, compression is grouped under <b class="ui">Compress to</b>.</li>
+<li><b class="ui">Send to</b> is the Windows "Send to" list; <b class="ui">Copy path</b> offers Full path, File name and Name without extension.</li>
+<li>Right-click the empty area for <b class="ui">Sort by</b>, <b class="ui">Group by</b>, <b class="ui">Apply view to all folders</b> (not in search results or Recent), Paste, <b class="ui">New</b>, Open in Terminal, Tools, Show more options, Copy path and Properties (see <a href="#blank">below</a>).</li>
+<li>Keyboard: press the <b>Menu key</b> or <kbd>Shift</kbd>+<kbd>F10</kbd>; move up and down, <kbd>&rarr;</kbd> expands, <kbd>&larr;</kbd> or <kbd>Esc</kbd> goes back, <kbd>Enter</kbd> runs. With nothing selected you get the empty-area menu (press <kbd>Esc</kbd> first to clear a selection).</li>
+<li>Remote folders and search results have shorter menus.</li>
+</ul>
+<!--shot:menu|Right-click menu with Cut, Copy, Rename and Delete at the top, then open, compress, tools and more|Right-click menu (with two panes).-->
+<!--shot:archive-light-menu|The Extract to submenu of the right-click menu|"Extract to" expanded.-->
+<h4 id="blank">Empty area: sorting and New</h4>
+<ul>
+<li><b class="ui">Sort by</b>: Name, Date modified, Type or Size, then <b class="ui">Ascending</b> or <b class="ui">Descending</b>.</li>
+<li><b class="ui">Group by</b>: see <a href="#group">grouping</a>.</li>
+<li><b class="ui">New</b>: <b class="ui">Folder</b>, <b class="ui">Text Document</b>, then the other document types registered on this PC. The new item goes straight into rename; duplicates get (2). <kbd>Ctrl</kbd>+<kbd>Z</kbd> removes it (unless the file has been changed). Types with templates over 64 MB aren't listed.</li>
+<li>Remote folders only allow new folders; search results allow nothing new.</li>
+</ul>
+<h4 id="others">Show more options (other programs' menu items)</h4>
+<p>Items that archivers, cloud drives, antivirus and other programs add to the Windows right-click menu are here.</p>
+<ul>
+<li>They're loaded when you point at <b class="ui">Show more options</b>. The first time takes about a second.</li>
+<li>If you see "Another app didn't respond" or "An app's context menu add-on crashed", select <b class="ui">Retry</b>. File Manager itself isn't affected.</li>
+<li>Hold <kbd>Shift</kbd> while right-clicking to include Windows "extended" items.</li>
+<li>Not available in search results or remote folders.</li>
+</ul>
+<!--shot:blank-sort|Sort by submenu: Name, Date modified, Type, Size, Ascending, Descending|Sort by.-->
+<!--shot:blank-new|New submenu with Folder, Text Document and other document types registered on the PC|New (the lower entries depend on what's installed; they appear in your Windows language).-->
+<!--shot:others-light-menu|Show more options submenu listing items from other programs|The items shown are made-up samples; you'll see your own programs.-->
+<h3 id="select">4.2 Selecting</h3>
+<ul>
+<li>Click to select one; <kbd>Ctrl</kbd>+click adds or removes; <kbd>Shift</kbd>+click selects a range; <kbd>Ctrl</kbd>+<kbd>A</kbd> selects all.</li>
+</ul>
+<h4 id="marquee">Dragging a box</h4>
+<ul>
+<li>Works in all four views, remote folders and grouped lists. Hold the left button and drag; whatever the box touches is selected.</li>
+<li><b>Where to start:</b> empty space below or between items, or, on an item that <b>isn't selected</b>, anywhere except the name (date, type and size columns in Details and Compact; the space right of the name in List).</li>
+<li>Dragging from an <b>icon, name or thumbnail</b>, or from an <b>already selected</b> item, <a href="#dnd">drags the files</a> instead.</li>
+<li>Hold <kbd>Ctrl</kbd> (or <kbd>Shift</kbd>) to keep what was selected and add to it.</li>
+<li>The list scrolls at its edges; the mouse wheel works while dragging.</li>
+<li>Press <kbd>Esc</kbd> while dragging to restore the previous selection.</li>
+</ul>
+<!--shot:marquee|A dragged box with the items inside it selected|Box selection.-->
+<h3 id="copy">4.3 Copy, move, conflicts</h3>
+<div class="how">
+<p><b>For</b>Copying or moving files, being asked first when a name already exists.</p>
+<p><b>How</b><kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>X</kbd> / <kbd>V</kbd>, or drag and drop.</p>
+</div>
+<ul>
+<li><kbd>Ctrl</kbd>+<kbd>C</kbd> copies, <kbd>Ctrl</kbd>+<kbd>X</kbd> cuts, <kbd>Ctrl</kbd>+<kbd>V</kbd> pastes, or use the right-click menu. The clipboard is shared with Windows File Explorer.</li>
+<li>For selecting several items see <a href="#select">Selecting</a>; you can also <a href="#dnd">drag and drop</a>.</li>
+<li>Jobs over a second show progress below, with <b class="ui">Cancel</b>. Finished items are kept and the one in progress doesn't leave half a file. Exception: if the network drops while copying to or from a network location, half a file may be left at the destination; check before retrying.</li>
+<li>Copying within the same folder names the copy "name - Copy".</li>
+</ul>
+<p>If the destination already has items with the same names, you're asked. For each:</p>
+<table>
+<tr><th>Choice</th><th>Result</th></tr>
+<tr><td><b class="ui">Skip</b> (default)</td><td>Leaves it alone.</td></tr>
+<tr><td><b class="ui">Keep both</b></td><td>The new one goes in under another name.</td></tr>
+<tr><td><b class="ui">Replace</b></td><td>The old one goes to the Recycle Bin. A folder is replaced entirely, not merged. Not available in network locations.</td></tr>
+</table>
+<p>Extracting is different: folders are <b>merged</b> and only files with the same name are replaced (see <a href="#archive">Compress and extract</a>).</p>
+<p><b class="ui">Apply to all:</b> at the top sets every item at once; then select <b class="ui">Continue</b>.</p>
+<!--shot:conflict|Dialog: 2 items have the same name, with Skip, Keep both and Replace|Name conflicts.-->
+<p>Some items can't be processed at all (such as putting a folder inside itself); they're listed first and you're asked whether to continue with the rest.</p>
+<!--shot:blocked|Dialog: some items can't be processed, continue with the other items?|When some items can't be processed.-->
+<h3 id="dnd">4.4 Drag and drop</h3>
+<p>Drag an item by its icon, name or thumbnail (or any selected item); all selected items go together. Text next to the pointer says what will happen, such as "Move 3 items to Backup". Nothing happens until you release the button.</p>
+<table>
+<tr><th>Situation</th><th>No key</th><th>Holding <kbd>Ctrl</kbd></th><th>Holding <kbd>Shift</kbd></th></tr>
+<tr><td>Same disk</td><td>Move</td><td>Copy</td><td>Move</td></tr>
+<tr><td>Different disks</td><td>Copy</td><td>Copy</td><td>Move</td></tr>
+<tr><td>From or to a NAS or network drive</td><td colspan="3">Copy only</td></tr>
+<tr><td>From search results or Recent</td><td colspan="3">Copy only (remote items in Recent can't be dragged)</td></tr>
+<tr><td>Local to remote, remote to local</td><td colspan="3">Upload, download (both copy)</td></tr>
+<tr><td>Within one remote server</td><td colspan="3">Move only (no copying inside a server)</td></tr>
+<tr><td>Between two remote servers</td><td colspan="3">Not allowed</td></tr>
+</table>
+<p><b>Where you can drop:</b></p>
+<ul>
+<li>The empty area of the other pane.</li>
+<li>A folder in the list.</li>
+<li>A Quick access folder or disk in the navigation pane; dropping on a remote connection uploads to its start folder (it must be connected).</li>
+<li><b class="ui">Recycle Bin</b> in the navigation pane: the same as pressing <kbd>Delete</kbd>, and <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes it. Local files dragged from other programs are accepted; remote items aren't.</li>
+<li>A tab: hold for about 0.7 seconds to switch to it, then drop into the list.</li>
+<li>The list scrolls when you hold near its top or bottom edge.</li>
+</ul>
+<p><b>To cancel,</b> press <kbd>Esc</kbd> while dragging. Dropping back into the same folder, or onto itself, does nothing.</p>
+<p>Local drag and drop goes through the same checks as the menu: you're asked about duplicate names and <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes. Remote uploads, downloads and moves can't be undone.</p>
+<!--shot:drag-local|Dragging a file to the right pane, with text saying it will move 1 item to Destination|The text by the pointer says what will happen.-->
+<p>The table applies to dragging inside File Manager FM. Dragging to and from other programs is different:</p>
+<h4 id="interop">Dragging to and from other programs</h4>
+<p>It uses standard Windows drag and drop. <b>We haven't yet tried dragging with the mouse into mail programs or browsers</b>; what a program accepts depends on that program. Try with something unimportant first.</p>
+<p><b>Out of File Manager FM</b></p>
+<ul>
+<li>Drag items from local or network folders (or from search results or Recent) outside the window: to the desktop, Windows File Explorer, a mail attachment area.</li>
+<li>This normally <b>copies</b>; hold <kbd>Shift</kbd> to <b>move</b> (search results and Recent only copy).</li>
+<li>A move is done by the <b>receiving program</b>: File Manager FM doesn't delete the original and <kbd>Ctrl</kbd>+<kbd>Z</kbd> can't undo it. This applies to files on a NAS too: the "a NAS can't be moved from" protection doesn't reach other programs.</li>
+<li>If something in search results or Recent no longer exists, it isn't dragged out; you're told and it's removed from the list.</li>
+<li>Files in remote folders can't be dragged out; download them first.</li>
+</ul>
+<p><b>Into File Manager FM</b></p>
+<ul>
+<li>Drop onto the list, a folder or the navigation pane. It normally <b>copies</b>; <kbd>Shift</kbd> <b>moves</b> (always copies if the source only allows copying, as with mail attachments).</li>
+<li>Holding <kbd>Shift</kbd> while dragging from a <b>temporary folder</b> (files opened straight from an archiver or mail attachment): after they're placed, the originals go to the Recycle Bin. <kbd>Ctrl</kbd>+<kbd>Z</kbd> puts them back if the source folder still exists, otherwise undoes it like a copy. If an original can't be removed it's kept and you're told; if only some were removed, this item can't be undone and the message lists which are where.</li>
+<li>Dropping into a remote folder uploads.</li>
+<li>Dropping into a local folder behaves as usual: you're asked about duplicates and <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes.</li>
+<li>Things that aren't files yet, such as mail attachments, can also be copied in the mail program and pasted with <kbd>Ctrl</kbd>+<kbd>V</kbd>.</li>
+<li>Large attachments show "Receiving" progress below and can be canceled. Some programs hand data over slowly; canceling may take effect only after the current piece. You can't drag in another batch meanwhile.</li>
+<li>If the content can't be obtained, you're told that nothing was added, and why.</li>
+<li>Nothing is accepted while a dialog or menu is open.</li>
+</ul>
+<h3 id="rename">4.5 Rename and batch rename</h3>
+<div class="how">
+<p><b>For</b>Renaming one file or many.</p>
+<p><b>How</b>Select and press <kbd>F2</kbd>.</p>
+</div>
+<ul>
+<li>Press <kbd>F2</kbd> on one file and edit the name in the list. <kbd>Enter</kbd> confirms, <kbd>Esc</kbd> cancels.</li>
+<li>Changing the extension asks <b class="ui">Change extension?</b>; choose <b class="ui">Keep editing</b> or <b class="ui">Change anyway</b>.</li>
+<li><kbd>Tab</kbd> while renaming finishes this one and moves to the next; <kbd>Shift</kbd>+<kbd>Tab</kbd> to the previous.</li>
+<li>Switching tabs or closing dual pane mid-edit renames to what you typed, as clicking elsewhere does.</li>
+</ul>
+<!--shot:rename|A file name in the list turned into an edit box|Renaming in place.-->
+<p>With two or more selected, <kbd>F2</kbd> opens batch rename, which has three methods:</p>
+<ul>
+<li><b class="ui">Replace text</b>: <b class="ui">Find</b> and <b class="ui">Replace with</b>.</li>
+<li><b class="ui">Add before or after</b>: <b class="ui">Add to start</b>, <b class="ui">Add to end</b>.</li>
+<li><b class="ui">Numbering</b>: <b class="ui">New name</b>, <b class="ui">Start number</b>, <b class="ui">Digits</b>.</li>
+</ul>
+<p><b class="ui">Change the name only (keep the extension)</b> is checked by default. The before and after names are listed below; check them, then confirm.</p>
+<!--shot:batch|Batch rename window replacing Slides with Deck, listing old and new names|Batch rename: check the list first.-->
+<h3 id="delete">4.6 Delete and undo</h3>
+<div class="how">
+<p><b>For</b>Sending things to the Recycle Bin, and undoing mistakes.</p>
+<p><b>How</b><kbd>Delete</kbd> deletes, <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes.</p>
+</div>
+<ul>
+<li>Press <kbd>Delete</kbd> (or <b class="ui">Delete</b> at the top of the right-click menu). A notice below offers <b class="ui">Undo</b>.</li>
+<li><b>On this PC, only the <a href="#bin">Recycle Bin page</a> and Empty Recycle Bin in the navigation pane delete permanently; in other folders <kbd>Delete</kbd> always uses the Recycle Bin.</b> <kbd>Shift</kbd>+<kbd>Delete</kbd> in a local folder just says it won't.</li>
+<li><b>Deleting on a remote server can't be undone.</b> <kbd>Delete</kbd> in a remote folder asks first, then deletes permanently.</li>
+<li>If the Recycle Bin can't take something, nothing is touched: network locations, drives without a Recycle Bin, a bin set to delete immediately, paths over 260 characters, or items larger than the bin's capacity (or over 1 GB when the capacity is unknown).</li>
+<li>If the bin is nearly full and older items would be purged, you're warned first.</li>
+</ul>
+<!--shot:toast|Notice that 1 item was moved to the Recycle Bin, with an Undo button|Undo right after deleting.-->
+<p>Anything that didn't get done stays at the bottom with the reason; if it isn't clear whether something finished, you're told so, and should check both places.</p>
+<!--shot:report|Two notices: one file in use was not changed, one may not have finished|When something didn't work or is uncertain.-->
+<p><b>What <kbd>Ctrl</kbd>+<kbd>Z</kbd> can undo</b> (only the last 20 actions since the program started; AI actions are counted separately):</p>
+<table>
+<tr><th>Action</th><th>Undo does</th></tr>
+<tr><td>New folder</td><td>Removes it (not if something is inside)</td></tr>
+<tr><td>New document</td><td>Moves it to the Recycle Bin (not if edited)</td></tr>
+<tr><td>Rename, move</td><td>Restores the name or location</td></tr>
+<tr><td>Move to Recycle Bin</td><td>Takes it back out</td></tr>
+<tr><td>Restore from Recycle Bin</td><td>Puts it back in the bin</td></tr>
+<tr><td>Copy</td><td>Moves the copy to the Recycle Bin</td></tr>
+<tr><td>Replace</td><td>Brings back the old one</td></tr>
+<tr><td>New files from extract, compress, convert and the like</td><td>Moves the new files to the Recycle Bin</td></tr>
+</table>
+<p>AI actions aren't included in <kbd>Ctrl</kbd>+<kbd>Z</kbd>; use <b class="ui">Undo</b> on the completion notice.</p>
+<p><b>Can't be undone:</b> permanent deletion and emptying in the Recycle Bin; remote deletion; anything before the program was closed; anything before the last 20; downloads; copies that were changed afterwards; copies to a NAS; items whose original place is now occupied or that can't be recognized. The program refuses rather than forcing it.</p>
+<h3 id="bin">4.7 Recycle Bin</h3>
+<div class="how">
+<p><b>For</b>Seeing deleted items, putting them back, or deleting them for good.</p>
+<p><b>How</b>Click <b class="ui">Recycle Bin</b> at the bottom of the local disks in the navigation pane.</p>
+</div>
+<ul>
+<li>Columns are Name, Original location, Date deleted and Size. Click a header to sort (the empty-area menu also sorts and groups), <kbd>Ctrl</kbd>+<kbd>F</kbd> filters, and you can select many.</li>
+<li><b class="ui">Restore</b>: back to the original place. You're asked about duplicate names (Skip, Keep both, Replace); a missing folder is recreated. <kbd>Ctrl</kbd>+<kbd>Z</kbd> puts them back in the bin.</li>
+<li><b class="ui">Delete permanently</b>: removes the selected items. <kbd>Delete</kbd> (or <kbd>Shift</kbd>+<kbd>Delete</kbd>) here does the same.</li>
+<li><b class="ui">Empty Recycle Bin</b>: the button at the top, the empty-area menu, or right-click Recycle Bin in the navigation pane. It empties the whole bin, including items hidden by a filter.</li>
+<li>Both ask first, showing how many items and how big; the default button is <b class="ui">Cancel</b>. The bin is read again before emptying, so the figures are what will be deleted.</li>
+<li>If a drive can't be read, the page names it and offers Retry; emptying leaves that drive out.</li>
+<li>Restore items before opening, previewing, renaming, cutting, copying or dragging them.</li>
+<li>It lists your own Recycle Bin on this PC's disks and USB drives; network locations have none.</li>
+<li>Deletions and restores made in File Manager FM update the page; after other programs delete or empty, press <kbd>F5</kbd>.</li>
+<li>AI tools can't see this page, restore from it or empty it.</li>
+</ul>
+<div class="box warn"><b>Permanent deletion can't be undone,</b> not even with <kbd>Ctrl</kbd>+<kbd>Z</kbd>. Check the count before confirming.</div>
+<!--shot:bin|Recycle Bin list with Name, Original location, Date deleted and Size, and Restore, Delete permanently and Empty buttons|The Recycle Bin.-->
+<!--shot:bin-ask|Prompt to empty the Recycle Bin showing the item count and size, with Cancel as default|You're always asked first.-->
+<h3 id="toolbox">4.8 File tools</h3>
+<p>Right-click, then <b class="ui">Tools</b>. Only tools that fit the selection are listed. Tools that make files save new ones and leave the originals alone.</p>
+<!--shot:tools-light-menu|The Tools submenu of the right-click menu|The Tools submenu.-->
+<h4>Find duplicate files</h4>
+<ol>
+<li>Right-click a folder (or the empty area), then <b class="ui">Tools &gt; Find duplicate files</b>.</li>
+<li>Files with identical contents are listed in sets, <b>nothing checked</b>. <b class="ui">Select newer</b> checks the newer ones in each set.</li>
+<li>Select <b class="ui">Move to Recycle Bin</b>. You're warned if every copy in a set is selected. Files changed since the scan are left alone.</li>
+</ol>
+<!--shot:tools-light-duplicates|Results of finding duplicate files|Duplicates.-->
+<h4>Compare two folders</h4>
+<p>Open dual pane (<kbd>F9</kbd>), a folder on each side, right-click and choose <b class="ui">Tools &gt; Compare both folders</b>. The result is split into Left only, Right only, Different content and Same. Check items, then <b class="ui">&larr; Copy left</b> or <b class="ui">Copy right &rarr;</b>. Without <b class="ui">Compare contents</b>, only size and date modified are compared.</p>
+<!--shot:tools-light-compare|The folder comparison window|Comparing folders.-->
+<h4>Compare these two files</h4>
+<p>Select two files, then <b class="ui">Tools &gt; Compare these two files</b>. Text files show the differences line by line; move between them with <b class="ui">&uarr; Previous</b> and <b class="ui">&darr; Next</b>. For other or very large files you're only told whether they're identical.</p>
+<!--shot:tools-light-diff|Differences between two text files|Text differences.-->
+<h4>Resize or convert images</h4>
+<p>Select pictures, then <b class="ui">Tools &gt; Resize or convert images&hellip;</b>. Change format or size, rotate or flip. Phone photos are turned the right way up. Animated GIFs keep only the first frame.</p>
+<!--shot:tools-light-images|The image resize and convert window|Image tool.-->
+<h4>Convert text encoding</h4>
+<p>If an old file opens as garbled text: <b class="ui">Tools &gt; Convert text encoding&hellip;</b>, check the preview, choose <b class="ui">To</b> (usually UTF-8) and select <b class="ui">Save a copy</b>. If some characters can't be saved, the button becomes <b class="ui">Save anyway</b>.</p>
+<!--shot:tools-light-encode|The text encoding window with preview|Encoding conversion.-->
+<h4>Split and join</h4>
+<ul>
+<li><b class="ui">Split&hellip;</b>: cuts a large file into parts (name.001, .002&hellip;) plus a <code>.sha256</code> check file.</li>
+<li><b class="ui">Join&hellip;</b>: right-click any part. A missing middle part stops it.</li>
+<li>With the <code>.sha256</code> present the result is verified; if it doesn't match, no file is kept.</li>
+<li><b>Without the <code>.sha256</code>, missing parts at the end can't be detected, and the result is marked "Not verified".</b> Count the parts and open the file to check.</li>
+<li>Parts get their final names only when all are written; a failed or canceled split leaves none. Anything that can't be removed (such as after a disconnection) is listed for you to delete. If the <code>.sha256</code> exists but can't be read, nothing is joined.</li>
+</ul>
+<!--shot:tools-light-split|The split file window|Split.-->
+<!--shot:tools-light-join|The join file parts window|Join.-->
+<h4>Git status</h4>
+<p>In a Git project folder the status bar shows the branch and the number of changes, and the list marks modified, added and untracked items. It only reads; nothing is changed.</p>
+<!--shot:tools-light-git|List with Git marks and the branch in the status bar|Git status.-->
+<h4>Others</h4>
+<ul>
+<li><b class="ui">SHA-256</b>: computes a file's checksum; paste the expected value to compare.</li>
+<li><b class="ui">What's using this file</b>: when you can't delete or rename something. It only lists programs and closes none; system or other users' programs may not show.</li>
+<li><b class="ui">Set as wallpaper</b>, <b class="ui">Create shortcut</b>, <b class="ui">Calculate size</b>.</li>
+</ul>
+<h2 id="pack">5&ensp;Archives, discs, USB drives</h2>
+<h3 id="archive">5.1 Compress and extract</h3>
+<div class="how">
+<p><b>For</b>Handling archives without extra software.</p>
+<p><b>How</b>Right-click a file, then <b class="ui">Extract</b> or <b class="ui">Compress&hellip;</b>.</p>
+</div>
+<p>Extracts: ZIP, 7z, RAR, the TAR family (including .tar.gz), GZ, BZ2, XZ, ZST, ISO. Creates: ZIP, 7z, TAR.GZ; RAR only if WinRAR is installed.</p>
+<h4>Extract</h4>
+<ol>
+<li>Right-click the archive.</li>
+<li>Select <b class="ui">Extract</b>: a single file or folder inside is placed next to the archive; several go into a folder named after it.</li>
+<li>To pick the place, point at <b class="ui">Extract to</b>: <b class="ui">Here</b>, <b class="ui">To &ldquo;name&rdquo; folder</b>, <b class="ui">To other pane</b> or <b class="ui">Choose location&hellip;</b>.</li>
+</ol>
+<!--shot:archive-light-where|Window for extracting to a chosen folder|Choosing the location.-->
+<ul>
+<li>Progress shows below and can be canceled. <b class="ui">Undo</b> is available afterwards.</li>
+<li>Duplicate names: <b class="ui">Skip</b>, <b class="ui">Keep both</b> or <b class="ui">Replace</b>. Replaced files go to the Recycle Bin; folders are merged and only same-named files are replaced.</li>
+<li>If you cancel partway through replacing, what was replaced stays new (and can be undone); the rest is untouched. The result says how many were replaced.</li>
+<li>Files from a downloaded archive stay marked as coming from the internet.</li>
+<li>If the contents are over 1 GB and more than 100 times the archive's size, or more than 100,000 items, you're asked <b class="ui">Continue extracting?</b></li>
+<li>Entries with problem names (such as trying to escape the destination) and links aren't extracted; reasons are listed.</li>
+<li>Download an archive on a remote server before extracting it.</li>
+</ul>
+<!--shot:archive-light-conflict|Window for duplicate names while extracting|A duplicate name while extracting.-->
+<!--shot:archive-light-report|Notice and result after extracting|After extracting.-->
+<h4>Several at once</h4>
+<p>Select several archives, right-click and choose <b class="ui">Extract each</b>. They're done one by one; for protected ones, the last successful password is tried first.</p>
+<h4>Password-protected archives</h4>
+<p>You're asked for the password. A wrong one says "Wrong password. Try again." It's used only this time and not saved.</p>
+<!--shot:archive-light-password|Archive password window saying the password is wrong|Entering a password.-->
+<h4>Just look inside</h4>
+<ol>
+<li>Right-click, then <b class="ui">Extract to &gt; View contents</b>.</li>
+<li>Open folders and type to filter. If names are garbled, change <b class="ui">File name encoding</b> (shown for old archives only).</li>
+<li>Choose items (<kbd>Space</kbd>, <kbd>Ctrl</kbd>+click, <kbd>Shift</kbd>+click) and select <b class="ui">Extract selected</b>.</li>
+</ol>
+<!--shot:archive-light-browse|View contents window listing the items in an archive|Viewing contents.-->
+<h4>Compress</h4>
+<ul>
+<li>Fastest: select files, right-click <b class="ui">Compress to &ldquo;name.zip&rdquo;</b>.</li>
+<li>For another format or a password: <b class="ui">Compress&hellip;</b>. Choose <b class="ui">Format</b>, <b class="ui">File name</b>, <b class="ui">Location</b>, <b class="ui">Compression</b> (Fast, Normal, Smallest) and <b class="ui">Password</b>.</li>
+<li>Only ZIP and 7z support passwords. Windows may not be able to open password-protected ZIP files.</li>
+<li>Existing files aren't overwritten; the new one is named "name (2).zip". Links aren't included.</li>
+</ul>
+<!--shot:archive-light-pack|Compress window with format, file name, location, compression and password|The compress window.-->
+<h3 id="iso">5.2 Mount and eject ISO</h3>
+<ul>
+<li>Right-click an .iso, then <b class="ui">Mount</b>. A read-only disc drive appears in the navigation pane and This PC.</li>
+<li>When done, right-click the .iso or the drive and choose <b class="ui">Eject</b>. It can't eject while files on it are open.</li>
+<li>Mounted discs stay after File Manager closes.</li>
+<li>Instead of mounting you can <b class="ui">Extract to &ldquo;name&rdquo; folder</b>. Some formats (such as UDF 2.50) can't be extracted; mount them instead.</li>
+</ul>
+<!--shot:archive-light-menu-iso|Right-click menu of an ISO file with Mount|ISO menu.-->
+<!--shot:archive-light-mounted|A disc drive added to the navigation pane after mounting|After mounting.-->
+<h3 id="eject">5.3 Eject USB drives, external disks and memory cards</h3>
+<div class="how">
+<p><b>For</b>Ejecting before unplugging, so data isn't damaged.</p>
+<p><b>How</b>Right-click the drive in the navigation pane or This PC, then <b class="ui">Eject</b>.</p>
+</div>
+<ul>
+<li>Tabs on that drive are moved elsewhere first. Unplug once you're told it can be removed.</li>
+<li>If a program still has files open on it, the reason is shown and the tabs come back. Close the program and try again.</li>
+<li>If File Manager itself is still using it (copy, transfer, download), it says how many tasks remain; eject after they finish.</li>
+<li>Drive letters on the same device are ejected together. A multi-slot card reader ejects only the card you chose; a single-slot USB reader may be ejected with it.</li>
+<li>Internal disks and multi-bay enclosures don't have this option.</li>
+</ul>
+<h2 id="remote">6&ensp;Remote connections and uploading</h2>
+<p>Files on other computers (SFTP, FTPS, FTP). A remote folder is an ordinary tab: dual pane, sorting, filtering and pinning all work. Server names in the pictures are samples.</p>
+<h3>New connection</h3>
+<ol>
+<li>Under Remote connections in the navigation pane, select <b class="ui">New connection</b>.</li>
+<li>Enter <b class="ui">Name</b>, <b class="ui">Host</b> and the user name. For the host, just a name or IP, without <code>sftp://</code>. Leave <b class="ui">Type</b> on <b class="ui">Automatic</b> and <b class="ui">Port</b> empty, or choose the type if you know it.</li>
+<li>With <b class="ui">Automatic</b> or <b class="ui">SFTP</b> you can pick a <b class="ui">Sign-in method</b>: <b class="ui">Password</b>, <b class="ui">Key file</b> (OpenSSH, PEM, PuTTY PPK) or <b class="ui">Windows SSH agent</b>.</li>
+<li><b class="ui">Start folder</b> is the folder opened after connecting (starting with <code>/</code>); leave it empty for the server's default.</li>
+<li>Select <b class="ui">Save</b>. Click it in the navigation pane to connect; middle-click for a new tab.</li>
+</ol>
+<table>
+<tr><th>Type</th><th>When to use it</th></tr>
+<tr><td><b class="ui">Automatic</b> (default, no port)</td><td>You don't know which the server offers.</td></tr>
+<tr><td><b class="ui">SFTP</b> (port 22)</td><td>A NAS or Linux server with SSH or SFTP on. <b>Prefer this.</b></td></tr>
+<tr><td><b class="ui">FTPS</b> (port 21)</td><td>FTP only, with SSL/TLS encryption. The usual kind on a NAS.</td></tr>
+<tr><td><b class="ui">FTPS (990)</b></td><td>The administrator says "implicit" FTPS or port 990.</td></tr>
+<tr><td><b class="ui">FTP</b> (port 21)</td><td>Only if there's truly no other way. <b>Not encrypted.</b></td></tr>
+</table>
+<p>For a home NAS, use SFTP or FTPS (see <a href="#synology">how to turn them on</a>).</p>
+<!--shot:remote-new|New connection window with name, type, host, port, user, sign-in method and start folder|A new connection. The password is asked when connecting.-->
+<h3 id="remote-auto">Automatic type</h3>
+<p>When you select a connection, the program first checks what the server offers, <b>without sending any user name, password or key</b>. It saves the type and port it finds, and connects directly from then on; <b class="ui">Edit</b> shows the detected type. To detect again, choose <b class="ui">Automatic</b> and save.</p>
+<ul>
+<li>With no port, it tries SFTP (22), FTPS (21) and FTPS (990), and plain FTP only if nothing encrypted is found. With a port, only that port.</li>
+<li>If only unencrypted FTP is found, you're asked first ("This server only offers unencrypted FTP", or "This port only offers unencrypted FTP" when you gave a port). It connects only on <b class="ui">Use anyway</b>; <b class="ui">Cancel</b> (default) leaves the type on Automatic.</li>
+<li>A server counts as unencrypted only if it says clearly that it doesn't support encryption. A dropped connection, no response or an unreadable reply stops with an explanation.</li>
+<li>A server once recognized as encrypted is blocked if it stops encrypting.</li>
+<li>Key file and SSH agent sign-in accept SFTP only.</li>
+<li>If SSH is on but SFTP isn't (common on NAS), FTPS is tried next, with identity checked and password asked again. If you cancel after typing the password, the type stays SFTP; set it back to Automatic or choose FTPS.</li>
+<li>Ports that don't respond take a few to twenty seconds; FTPS on a port other than 990 takes about 10 seconds the first time. Choose <b class="ui">Disconnect</b> on the connection to cancel.</li>
+</ul>
+<div class="box warn"><b>Plain FTP isn't encrypted</b>: passwords and file contents can be read along the way. To choose FTP yourself you must check <b class="ui">I understand, use it anyway</b>. Don't use it if SFTP or FTPS is possible.</div>
+<!--shot:remote-ftp|Choosing FTP shows a no-encryption warning with a check box|The FTP warning.-->
+<p><b class="ui">Advanced</b> also has <b class="ui">File name encoding</b> (UTF-8 by default; try Big5 or GBK if Chinese names on an old server are garbled), the FTPS <b class="ui">TLS version</b> (some servers need <b class="ui">1.2 only</b>, which is then set automatically) and the saved host identity.</p>
+<h3>First connection: confirm the server</h3>
+<p>The first time you connect to an SFTP server, or an FTPS server whose certificate Windows doesn't trust (common for a self-signed NAS), a <b>fingerprint</b> is shown for you to confirm. It identifies that server: if it matches you're talking to the right machine; if not, someone may be in between. <b>Don't trust it without checking.</b> Cancel sends no password.</p>
+<ul>
+<li><b>SFTP:</b> have the server's administrator (or you, on the server) run this and compare the <code>SHA256:&hellip;</code> for the same key type. If the screen says <code>ssh-ed25519</code>, use the ed25519 file.
+<div class="cmd"><pre>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</pre></div></li>
+<li><b>FTPS:</b> the fingerprint is pairs of hex digits separated by colons. Compare it with the certificate's SHA-256 fingerprint on the server (ask the administrator, or view it in the NAS's management page). If you can't get it, accept only when you're sure you're on your own network and the address is right.</li>
+<li>If your <code>known_hosts</code> already has the same SFTP key, the screen says so.</li>
+</ul>
+<!--shot:remote-hostkey|Trust this server? with host, key type and SHA-256 fingerprint|First SFTP connection: check the fingerprint. Cancel is the default.-->
+<!--shot:remote-cert|Trust this certificate? with issued to, issued by, validity and fingerprint|A self-signed FTPS certificate needs checking too.-->
+<h3>Passwords and "Remember password"</h3>
+<ul>
+<li>The password (or key passphrase) is asked when connecting. With <b class="ui">Remember password</b>, it's saved to <b>Windows Credential Manager</b> after a successful sign-in; otherwise you're asked each time.</li>
+<li>Two-step verification codes are always asked.</li>
+<li>Be aware that other programs under your Windows account could in theory read Credential Manager. If that worries you, don't check it.</li>
+<li>To remove a saved password, select <b class="ui">Forget saved password</b> in the connection's edit window. Deleting the connection removes it too.</li>
+<li>Passwords are never written to settings files, logs or error messages.</li>
+</ul>
+<!--shot:remote-password|Password window with a Remember password check box|Asked when connecting.-->
+<h3>Browsing, uploading, downloading</h3>
+<p>Open a local folder on the left and click a connection for the right (<kbd>F9</kbd> for dual pane). Three ways to transfer:</p>
+<ol>
+<li><b>Drag and drop</b> to the other pane, a folder, or a connection in the navigation pane.</li>
+<li><b>Right-click</b>: <b class="ui">Upload to other pane</b> from a local pane, <b class="ui">Download to other pane</b> from a remote one (the other pane must be a local folder). Remote panes also have <b class="ui">Download to Downloads</b>.</li>
+<li><b><kbd>Ctrl</kbd>+<kbd>C</kbd> then <kbd>Ctrl</kbd>+<kbd>V</kbd></b>: copy locally and paste remotely to upload; the reverse to download. Remote items are only on this program's clipboard.</li>
+</ol>
+<p>Double-clicking a remote file (or <kbd>Enter</kbd>) asks <b class="ui">Download?</b> first; it goes to Downloads and isn't opened. Cutting a local file and pasting it remotely uploads it; the local file isn't moved.</p>
+<!--shot:remote-dual|Local folder on the left, remote folder on the right|Dual pane: local and remote.-->
+<!--shot:remote-drag|Dragging a local file to the right pane, with text saying it will upload 1 item|Dropping uploads.-->
+<!--shot:remote-menu|Right-click menu of a remote file: open, cut, copy, paste, download, rename, delete permanently|Remote item menu.-->
+<p>Transfers appear below with progress, speed, time left and <b class="ui">Cancel</b>. Two files transfer at a time (up to 8 when SFTP is sending many files under 1 MB).</p>
+<!--shot:remote-progress|Download progress, speed, time left and Cancel|Transferring.-->
+<p>Duplicate names are asked about: <b class="ui">Skip</b> (default), <b class="ui">Keep both</b>, <b class="ui">Replace</b>. <b>Replacing on upload destroys the file on the server for good</b>; replacing on download sends the local one to the Recycle Bin.</p>
+<h4 id="merge">Folders with the same name</h4>
+<table>
+<tr><th>Action</th><th>What happens to the folder</th></tr>
+<tr><td><b>Upload</b></td><td><b>Merged</b>, as in Windows: missing files are added, extra files on the server stay, and each duplicate <b>file</b> is asked about.</td></tr>
+<tr><td>Download</td><td>Not merged: <b class="ui">Skip</b> or <b class="ui">Keep both</b> only.</td></tr>
+<tr><td>Move within a server</td><td>Not merged or replaced: <b class="ui">Skip</b> or <b class="ui">Keep both</b> only.</td></tr>
+</table>
+<p>A file never replaces a folder of the same name. If an upload of a folder didn't finish, sending it to the same place again skips files with the same size and time.</p>
+<!--shot:remote-conflict|1 item has the same name: Skip, Keep both, Replace|A duplicate name while downloading.-->
+<p>When downloading, names Windows can't use (such as <code>CON</code> or names containing <code>:</code>) or names differing only in case are listed with their new names before continuing.</p>
+<h3 id="direct">Servers that block renaming or deleting</h3>
+<p>Uploads normally write a temporary name and rename once the size checks out. Some accounts may write but not rename or delete; then the upload goes <b>straight to the final name</b>.</p>
+<ul>
+<li><b>SFTP</b> works this out by itself, leaving nothing on the server.</li>
+<li><b>FTP</b> remembers after the first refused rename and tells you.</li>
+<li>You can also check it yourself: Connection settings, <b class="ui">Advanced</b>, <b class="ui">Upload straight to the final name</b>. It's off by default.</li>
+<li>Uncheck to go back.</li>
+</ul>
+<div class="box warn">Direct uploads <b>can't resume</b>. <b class="ui">Replace</b> overwrites the original in place, so <b>a dropped connection leaves it incomplete</b>. The window says so before you start.</div>
+<!--shot:ai-upload|Prompt saying the upload goes straight to the final name and replacing overwrites the original|An AI request to overwrite: the warning is shown first.-->
+<p><b>If something goes wrong partway, what happens to the file on the server:</b></p>
+<ul>
+<li><b>Definitely incomplete or wrong</b> (not all sent, the server reported an error, the local file changed, or the size doesn't match): it's removed if possible, otherwise the path is shown.</li>
+<li><b>Everything sent but no "done" from the server</b> (possible with very large files): the program reconnects and compares sizes; if equal, it counts as done.</li>
+<li><b>Unsure</b> (no confirmation and the size can't be checked or differs): it's <b>not deleted</b>, and you're told the file was sent but not verified, with its path. Check it on the server.</li>
+</ul>
+<h3>Interrupted transfers and resuming</h3>
+<ul>
+<li>Files are written as <code>name.code.fmpart</code> first and renamed only after the size checks out, so a failure doesn't damage the original. The program deletes only its own partial files.</li>
+<li>A canceled or failed upload leaves the <code>.fmpart</code> on the server; sending the same file to the same place continues it. Delete it if you don't want that.</li>
+<li>After a cancel, disconnect or failure, <b class="ui">Resume</b> appears below: if the source's size and time haven't changed it continues, otherwise starts over. Very old FTP servers or those that don't allow appending restart from the beginning.</li>
+<li>Only one job can write a destination at a time.</li>
+<li>A <code>name.fmold1</code> file is an old copy left by a disconnection during replacing: check the new file, then delete it or rename it back.</li>
+<li>Rename, delete and move aren't resent after a disconnection; if unsure, you're told to refresh and check.</li>
+<li>Closing the window during transfers asks <b class="ui">Stop and close</b> or <b class="ui">Keep open</b>, and explains what stopping does: partial files are kept for resuming; partial direct uploads are removed if possible (an original being overwritten will be incomplete or lost); renames, deletes and moves stop partway and what's done isn't undone.</li>
+</ul>
+<!--shot:remote-report|Notice that the download was canceled, with a Resume button|Resume after canceling.-->
+<h3>Rename, move, new folder, delete</h3>
+<ul>
+<li><b>Rename</b> <kbd>F2</kbd> (one at a time). <b>New folder</b> <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>.</li>
+<li><b>Move</b> (within one server): cut and paste, or drag onto a folder. No copying inside a server, and no direct transfer between two servers (download, then upload).</li>
+<li><b>Delete</b> <kbd>Delete</kbd> (<b class="ui">Delete permanently</b> in the menu): asks first.</li>
+</ul>
+<div class="box warn"><b>Deleting on a server can't be undone.</b> There's no Recycle Bin, folders go with everything inside, and <kbd>Ctrl</kbd>+<kbd>Z</kbd> doesn't help. Check the list before confirming.</div>
+<!--shot:remote-delete|Prompt to permanently delete 1 item from a server with no Recycle Bin|Always asked first.-->
+<h3 id="remote-edit">Edit, copy, delete connections</h3>
+<ul>
+<li>Point at a connection for <b class="ui">Disconnect</b> (when connected), <b class="ui">Edit</b>, <b class="ui">Copy</b> and <b class="ui">Delete</b>.</li>
+<li>Changing host, port or type clears the saved host identity, to be confirmed again. If connected, select <b class="ui">Reconnect</b>.</li>
+<li>A copied connection doesn't carry the password.</li>
+<li><b class="ui">Forget saved password</b> in the edit window removes it immediately.</li>
+<li><b class="ui">Delete</b> also removes the saved password; files on the server aren't touched. Not possible while transfers are unfinished.</li>
+<li>After restarting, remote tabs don't connect by themselves: select <b class="ui">Click to connect</b>.</li>
+</ul>
+<h3 id="identity">When the server identity changes</h3>
+<p>If the fingerprint differs from last time, the program stops without sending your user name or password, and offers no "continue anyway". The server may have been reinstalled or given a new certificate, or someone may be impersonating it. <b>Check with the administrator.</b> If it's fine, select <b class="ui">Open connection settings</b> (or edit the connection, open <b class="ui">Advanced</b>), <b class="ui">Forget saved host identity</b>, save, reconnect and check the new fingerprint.</p>
+<!--shot:remote-changed|The server's identity changed, so the connection was stopped|A different identity stops the connection.-->
+<h3 id="synology">SFTP or FTPS on a Synology NAS</h3>
+<p>Turn these on in the NAS yourself (per Synology's instructions, DSM 7).</p>
+<ol>
+<li>Sign in to DSM with an account in the administrators group and open <b class="ui">Control Panel &gt; File Services &gt; FTP</b>.</li>
+<li>Check what you need: <b class="ui">Enable SFTP service</b> (port 22) or <b class="ui">Enable FTP SSL/TLS encryption service (FTPS)</b> (port 21). Don't check the unencrypted FTP service.</li>
+<li>Select <b class="ui">Apply</b>.</li>
+<li>The account must be able to read and write the shared folder: <b class="ui">Control Panel &gt; User &amp; Group</b>, <b class="ui">Edit</b> the account, grant read/write under <b class="ui">Permissions</b> and allow FTP under <b class="ui">Applications</b>.</li>
+<li>For your home network only, no router ports need opening. Access from outside is another matter; think about the risks first.</li>
+</ol>
+<p>Official instructions: <a href="https://kb.synology.com/en-global/DSM/tutorial/How_to_access_files_on_Synology_NAS_via_FTP" target="_blank" rel="noopener noreferrer">How to access files on Synology NAS via FTP</a></p>
+<h2 id="download">7&ensp;Downloads</h2>
+<ol>
+<li>Select the Downloads button on the toolbar. With an empty list the download window opens directly; otherwise the list opens, with <b class="ui">New download</b>.</li>
+<li>Paste the <b class="ui">URL</b> (filled in if the clipboard has one; http and https only) and check <b class="ui">Save to</b> (a drive on this PC; USB drives and cards are fine).</li>
+<li>Leave <b class="ui">Connections</b> on <b class="ui">Auto</b> (it starts with 8 connections, up to 16); <b class="ui">Set</b> takes 1 to 32.</li>
+<li>Fill in <b class="ui">SHA-256</b> only if the site gives one.</li>
+<li>Select <b class="ui">Start download</b>.</li>
+</ol>
+<!--shot:download-new|Download window with URL, save to, connections and SHA-256|A new download.-->
+<ul>
+<li><b class="ui">Pause</b> and <b class="ui">Resume</b> work. <b class="ui">Cancel</b> deletes the temporary files.</li>
+<li>Canceling (or removing, or restarting a failed one) after 100 MB or more asks first, because that data is deleted.</li>
+<li>Downloads marked <b class="ui">No resume</b> (the site doesn't support ranges or gives nothing to verify against) restart from the beginning after pausing or disconnecting. You're asked first once part has been downloaded, and warned when closing.</li>
+<li>If the site sends a web page instead of your file (often a Wi-Fi or site sign-in), the row says so. Before anything is downloaded you can <b class="ui">Save anyway</b>; for a Wi-Fi sign-in, sign in, <b class="ui">Cancel</b> and add it again. Partway through, sign in and <b class="ui">Resume</b>. For site sign-ins use a browser.</li>
+<li>After a network drop (such as waking from sleep), partial downloads retry for about 8 minutes and continue.</li>
+<li>Proxies that use your Windows account (Negotiate or NTLM) work automatically; proxies that need a separate password aren't supported.</li>
+<li>While downloading you'll see <code>name.fmdl</code> and <code>name.fmdl.json</code> in the folder; leave them alone. Duplicate names get <code> (1)</code>.</li>
+<li>Up to 3 downloads at once; others wait.</li>
+<li>Finished files aren't opened and are marked as coming from the internet so Windows and antivirus check them.</li>
+<li>FAT32 and exFAT drives can't store that mark: the row tells you, so check the source before opening.</li>
+<li>FAT32 limits files to 4 GB.</li>
+<li>FAT32 and exFAT use a single connection whatever you set.</li>
+<li>Closing the program stops downloads; select <b class="ui">Resume</b> next time.</li>
+<li>Items marked <b class="ui">Unsecured</b> are http links whose contents could be read or changed on the way.</li>
+<li>With several windows, only one can download.</li>
+</ul>
+<!--shot:download-panel|Download list: downloading, paused without resume, file changed on the site, and failed|Four common states; the second is marked "No resume".-->
+<!--shot:download-confirm|A download asking whether to delete what was downloaded when canceling|Canceling a large download asks first.-->
+<h2 id="nas">8&ensp;Network locations and NAS</h2>
+<ul>
+<li>Type <code>\\server\share</code> in the address bar and select the pin; it stays under Network locations. Mapped drive letters work too.</li>
+<li><b>You can:</b> browse, copy in and out, create folders, rename, disconnect (below).</li>
+<li><b>You can't:</b> delete, move (cut and paste) or replace same-named files. Delete NAS files in the NAS's own page or in Windows File Explorer. Dragging NAS files to <a href="#interop">another program</a> with <kbd>Shift</kbd> lets that program move them, which this limit can't stop.</li>
+<li>Connection failures show the reason and error code without freezing the program.</li>
+</ul>
+<!--shot:nas|Browsing a share on a network location|Browsing a NAS.-->
+<!--shot:offline|Error message and code for a network location that can't be reached|When it can't connect.-->
+<h3 id="connect">Map a network drive</h3>
+<ul>
+<li>Select <b class="ui">+</b> beside Network locations (or <kbd>Tab</kbd> to it and press <kbd>Enter</kbd>) to open <b>Windows' own</b> "Map network drive" window. Pick a letter and enter the folder.</li>
+<li>Your user name and password go into that window and are handled by Windows; File Manager neither sees nor keeps them.</li>
+<li>The navigation pane updates when done. Cancel does nothing.</li>
+<li>This button hasn't been tried end to end with a real server.</li>
+</ul>
+<h3 id="disconnect">Disconnect</h3>
+<div class="how">
+<p><b>For</b>Dropping a network drive or share you no longer need.</p>
+<p><b>How</b>Right-click a network drive under Network locations or This PC, then <b class="ui">Disconnect</b>.</p>
+</div>
+<ul>
+<li>A drive with a letter isn't reconnected at next sign-in.</li>
+<li>A share without a letter is disconnected just this once, and you're always asked first, since Windows won't say whether files are open.</li>
+<li>Passwords Windows remembers aren't deleted. For your own pins use <b class="ui">Unpin from Quick access</b>.</li>
+<li>If files are open or File Manager has tasks using it (copy, transfer, download, including AI requests running or waiting for you), you're asked before forcing it; unsaved work may be lost.</li>
+<li>A tab open there goes back to This PC.</li>
+</ul>
+<!--shot:net-disconnect|Right-click menu of a network drive with Open, Open in new tab and Disconnect|Right-click to disconnect.-->
+<h2 id="aiuse">9&ensp;Using it with AI</h2>
+<h3 id="ai">9.1 Turn on AI access</h3>
+<p>Lets AI tools such as Claude Code know where you are, find file names and work with files in folders you allow. <b>Off by default.</b></p>
+<ol>
+<li>Go to the folder you want to share (This PC isn't a folder and can't be added).</li>
+<li>Select the AI access button on the toolbar.</li>
+<li>Set <b class="ui">Let AI connect:</b> to <b class="ui">On</b>.</li>
+<li>Check the <b class="ui">Allowed:</b> boxes (<a href="#ai-allow">explained below</a>).</li>
+<li>Select <b class="ui">Add current folder</b>; it's added when it appears in the list. With an empty list AI can't see any local file, though remote connections still work. To stop everything, choose <b class="ui">Off</b>.</li>
+</ol>
+<table>
+<tr><th>Local files: AI can</th><th>Local files: AI can't</th></tr>
+<tr><td>Know your current folder and selection<br>List and search names in allowed folders<br>Switch File Manager to a location<br>View archives, extract, compress<br>Mount and eject ISOs<br>SHA-256, compare, find duplicates (list only)<br>Convert images and encodings, split and join (new files)<br>See Git status and what's using a file</td><td>Delete, rename, move or copy<br>Run programs or download<br>Type or set archive passwords<br>Read whole file contents (a comparison shows only differing text)<br>Look outside the allowed folders</td></tr>
+</table>
+<div class="box warn">File names (and differing text when comparing), plus remote connection settings (name, type, host, port, user name, sign-in method, start folder, whether connected; no passwords or keys), are given to your AI tool, which usually sends them on to its model service. Only share folders you're willing to show it.</div>
+<ul>
+<li><b>Passwords never pass through AI.</b> When one is needed, File Manager asks you, and the window says the password is used only there and isn't given to the AI.</li>
+<li>AI work appears in the task bar below marked as an AI request, and you can cancel it. Discs already mounted or ejected are still reported truthfully.</li>
+<li>AI should replace a same-named file only when you ask; replaced files go to the Recycle Bin.</li>
+</ul>
+<p><b class="ui">Recent requests</b> lists what AI asked and what was refused (up to 50, cleared on exit).</p>
+<!--shot:ai|AI access window: switch, four allowed actions, allowed folders, setup command, recent requests|The AI access window.-->
+<h4 id="ai-keepout">Places AI can't write to</h4>
+<p>Even inside an allowed folder, AI can't write anything (extracting, compressing, converting, splitting and joining, downloading and so on) into:</p>
+<ul>
+<li>the <b>Startup</b> folders (yours and all users');</li>
+<li>File Manager's <b>settings folder</b> (also for the portable version);</li>
+<li><code>%LOCALAPPDATA%\Programs\</code> and the folder File Manager itself is in.</li>
+</ul>
+<p>Shortcuts and junctions are followed to the real location, and items inside archives are checked one by one. Reading is unchanged, and what you do yourself in the window isn't affected. The AI is told why.</p>
+<h3 id="ai-allow">9.2 Choose what AI can do</h3>
+<p>With AI access on, four boxes control what AI may do:</p>
+<table>
+<tr><th>Box</th><th>What AI can do</th></tr>
+<tr><td><b class="ui">View local files</b></td><td>List and find names in allowed folders, compare, find duplicates, SHA-256, view archives, see Git status and what's using a file; know your current location and selection; switch File Manager to a location</td></tr>
+<tr><td><b class="ui">Create local files</b></td><td>Extract, compress, convert images and encodings, split and join, mount and eject ISOs</td></tr>
+<tr><td><b class="ui">Download from remote</b></td><td>List remote folders, download</td></tr>
+<tr><td><b class="ui">Upload and change remote</b></td><td>Upload, rename, delete, move on servers, add connections</td></tr>
+</table>
+<p>Each remote connection has two more settings in its <b class="ui">Edit</b> window:</p>
+<ul>
+<li><b class="ui">AI can use it</b>: uncheck and the connection is left out of AI's list.</li>
+<li><b class="ui">AI can only use this folder</b>: a path on the server starting with <code>/</code>, such as <code>/srv/share</code>; blank means no limit. Listing, downloading, uploading, renaming, deleting and moving must then stay under it (case matters); that folder itself can't be renamed, deleted or moved, and links in the way are refused.</li>
+</ul>
+<ul>
+<li>Nothing needs resetting after an upgrade: your choices and connection settings are kept. Coming from 1.4.1 or earlier, all four are checked and connections are unrestricted. New installs also start with all four checked (AI access itself is off).</li>
+<li>Remote rename, delete, move and overwrite still ask you every time.</li>
+<li>AI is told why when it tries something not allowed, and where to turn it on. Queued work and work awaiting you isn't done if you uncheck it.</li>
+</ul>
+<!--shot:site-ai|A connection's edit window with AI can use it and AI can only use this folder|Each connection can be set separately.-->
+<h3 id="ai-remote">9.3 AI and remote connections</h3>
+<p>With AI access on, AI tools can also use your saved connections: list connections and folders, download into allowed folders, upload from allowed folders, add connections.</p>
+<table>
+<tr><th>Remote: AI wants to</th><th>What happens</th></tr>
+<tr><td>List, download, upload new files</td><td>Done directly, shown in the task bar as an AI request and cancelable.</td></tr>
+<tr><td>Rename, delete, move, overwrite on upload</td><td>A prompt <b>every time</b>; it runs only if you agree. There's no "always allow".</td></tr>
+<tr><td>Use a connection AI added, for the first time</td><td>A prompt before connecting (<a href="#ai-first">below</a>).</td></tr>
+<tr><td>First connection to a server, passwords</td><td><b>You</b> confirm the fingerprint and type the password; neither passes through AI.</td></tr>
+</table>
+<h4 id="ai-first">A connection added by AI asks the first time</h4>
+<p>Before a connection that AI added is used for the first time (before connecting), a window shows the server, port, user and type. <b class="ui">Allow</b> and you won't be asked again; <b class="ui">Cancel</b> and nothing happens. Connections you added yourself, and ones that existed before, are unchanged; connecting to it yourself also counts as confirming.</p>
+<!--shot:ai-first-use|Prompt: connection added by AI, first use, showing the server, user and type|First use of a connection AI added.-->
+<ul>
+<li>Prompts state the connection, the full path and what will be overwritten. Deleting a folder says how many files and folders are inside.</li>
+<li>The default is <b class="ui">Cancel</b>: <kbd>Enter</kbd> or <kbd>Esc</kbd> cancel.</li>
+<li><b>Accident protection:</b> clicks and keys in the first 0.8 seconds after an AI prompt appears don't count. The time counts only while the window is in front, and starts again when you switch back. After one prompt closes, the next appears 1 second later. Dialogs for your own actions are unchanged.</li>
+<li>After you agree, things are checked once more; if a file has changed, nothing is done.</li>
+<li>Remote deletion can't be undone.</li>
+</ul>
+<!--shot:ai-delete|AI request to permanently delete files|Confirming a deletion.-->
+<h3 id="tools">9.4 Connect your AI tool</h3>
+<p>First turn it on as in <a href="#ai">9.1</a>, and keep File Manager open while using the AI tool. Run these in PowerShell. For the portable version, use the path of <code>fm-ai.exe</code> in your folder (and copy the skill file from that folder).</p>
+<p>There are two ways, and you can use both: <b>MCP</b> (recommended; AI sees the 27 tools directly) and the <b>skill file</b> <code>SKILL.md</code> (tells AI when to use them).</p>
+<h4>Claude Code</h4>
+<div class="cmd"><pre>claude mcp add --scope user fm -- "$env:LOCALAPPDATA\Programs\FileManagerFm\fm-ai.exe" mcp</pre></div>
+<p>Skill file (English version):</p>
+<div class="cmd"><pre>New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills\file-manager-fm"
+Copy-Item "$env:LOCALAPPDATA\Programs\FileManagerFm\agent\en\SKILL.md" "$env:USERPROFILE\.claude\skills\file-manager-fm\"</pre></div>
+<p>Remove: <code>claude mcp remove fm --scope user</code>, then delete the <code>file-manager-fm</code> folder.</p>
+<h4>Codex</h4>
+<div class="cmd"><pre>codex mcp add fm -- "$env:LOCALAPPDATA\Programs\FileManagerFm\fm-ai.exe" mcp</pre></div>
+<p>Skill file:</p>
+<div class="cmd"><pre>New-Item -ItemType Directory -Force "$env:USERPROFILE\.agents\skills\file-manager-fm"
+Copy-Item "$env:LOCALAPPDATA\Programs\FileManagerFm\agent\en\SKILL.md" "$env:USERPROFILE\.agents\skills\file-manager-fm\"</pre></div>
+<p>Since Codex CLI 0.176.0, skill descriptions are omitted by default. To have the skill used automatically, add these two lines to <code>%USERPROFILE%\.codex\config.toml</code> and restart Codex (if <code>[features]</code> exists, add only the second):</p>
+<div class="cmd"><pre>[features]
+omit_skill_descriptions = false</pre></div>
+<p>Codex's sandbox may stop the command line from reaching File Manager (it returns <code>not_running</code>); use MCP. Remove: <code>codex mcp remove fm</code>.</p>
+<h4>Antigravity (agy)</h4>
+<div class="cmd"><pre>agy mcp add fm -- "$env:LOCALAPPDATA\Programs\FileManagerFm\fm-ai.exe" mcp</pre></div>
+<p>The skill file goes in the same place as for Codex. Remove: <code>agy mcp remove fm</code>.</p>
+<p>To stop being asked each time, or to use the non-interactive <code>agy -p</code>, add this to <code>permissions.allow</code> in <code>%USERPROFILE%\.gemini\antigravity-cli\settings.json</code> (add only the entry if the file has other content):</p>
+<div class="cmd"><pre>{
+  "permissions": {
+    "allow": ["mcp(fm/*)"]
+  }
+}</pre></div>
+<p>After this, adding connections, downloading and uploading new files no longer ask; renaming, deleting, moving and overwriting still show a window, and so does the first use of a connection AI added.</p>
+<p>For other tools and editing config files by hand, see <code>agent\install-for-ai-tools.md</code> in the installation folder.</p>
+<h2 id="keys">10&ensp;Keyboard shortcuts</h2>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>F1</kbd></td><td>User guide (this document)</td></tr>
+<tr><td><kbd>Enter</kbd></td><td>Open</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd></td><td>Open a folder (or folder shortcut) in a new tab</td></tr>
+<tr><td><kbd>Alt</kbd>+<kbd>Enter</kbd></td><td>Properties of the selection, or of the current folder</td></tr>
+<tr><td><kbd>Alt</kbd>+<kbd>&larr;</kbd> / <kbd>&rarr;</kbd></td><td>Back / Forward (mouse side buttons too)</td></tr>
+<tr><td><kbd>Alt</kbd>+<kbd>&uarr;</kbd>, <kbd>Backspace</kbd></td><td>Up one level</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>L</kbd>, <kbd>Alt</kbd>+<kbd>D</kbd>, <kbd>F4</kbd></td><td>Type a path</td></tr>
+<tr><td><kbd>F5</kbd></td><td>Refresh</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>T</kbd> / <kbd>W</kbd></td><td>New tab / close tab</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>Next / previous tab</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>1</kbd>&ndash;<kbd>8</kbd> / <kbd>Ctrl</kbd>+<kbd>9</kbd></td><td>Go to tab / last tab</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>N</kbd></td><td>New window at the current folder</td></tr>
+<tr><td><kbd>F9</kbd></td><td>Dual pane</td></tr>
+<tr><td><kbd>Shift</kbd>+<kbd>Tab</kbd>, <kbd>F6</kbd></td><td>List to navigation pane</td></tr>
+<tr><td>In the pane: <kbd>&uarr;</kbd><kbd>&darr;</kbd><kbd>&rarr;</kbd><kbd>&larr;</kbd><kbd>Enter</kbd></td><td>Move, expand, collapse, open (<a href="#sidebar">details</a>)</td></tr>
+<tr><td>In the pane: <kbd>Tab</kbd>, <kbd>Esc</kbd>, <kbd>F6</kbd></td><td>Back to the list</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>H</kbd></td><td>Show or hide hidden files</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd>, <kbd>Ctrl</kbd>+<kbd>E</kbd>, <kbd>F3</kbd></td><td>Filter the current folder</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></td><td>Search this PC</td></tr>
+<tr><td><kbd>Tab</kbd> to a button, then <kbd>Enter</kbd></td><td>Search scope, filters, Stop, Record and Clear in Recent, Map network drive (no shortcuts of their own)</td></tr>
+<tr><td>While typing a path or in a drop-down: <kbd>&uarr;</kbd><kbd>&darr;</kbd><kbd>Enter</kbd><kbd>Esc</kbd></td><td>Move, choose, close</td></tr>
+<tr><td>Just type</td><td>Jump to a name starting with it (<a href="#typeahead">details</a>)</td></tr>
+<tr><td><kbd>Space</kbd></td><td>Preview on or off</td></tr>
+<tr><td><kbd>&uarr;</kbd><kbd>&darr;</kbd> with preview open</td><td>Previous or next file</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Cancels a drag or box selection, closes a drop-down; otherwise closes preview, leaves search results, clears selection, in that order</td></tr>
+<tr><td><kbd>Ctrl</kbd> / <kbd>Shift</kbd> while dragging files</td><td>Copy / move (see <a href="#dnd">drag and drop</a>)</td></tr>
+<tr><td><kbd>Ctrl</kbd> / <kbd>Shift</kbd> while box selecting</td><td>Keep the selection and add to it</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>A</kbd></td><td>Select all</td></tr>
+<tr><td><kbd>&uarr;</kbd><kbd>&darr;</kbd>, <kbd>Home</kbd>, <kbd>End</kbd>, <kbd>PageUp</kbd>, <kbd>PageDown</kbd></td><td>Move; with <kbd>Shift</kbd> extends. <kbd>&larr;</kbd><kbd>&rarr;</kbd> in List and Thumbnails</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>X</kbd> / <kbd>V</kbd></td><td>Copy / cut / paste</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd></td><td>Copy path</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>Undo</td></tr>
+<tr><td><kbd>F2</kbd></td><td>Rename (two or more: batch rename)</td></tr>
+<tr><td><kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> while renaming</td><td>Finish and rename next / previous</td></tr>
+<tr><td><kbd>Delete</kbd></td><td>To the Recycle Bin. <b>Permanent in remote folders and on the Recycle Bin page</b> (asks first)</td></tr>
+<tr><td><kbd>Shift</kbd>+<kbd>Delete</kbd></td><td>Remote folders and Recycle Bin page: delete permanently (asks first); local folders: nothing, just a notice</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd></td><td>New folder</td></tr>
+<tr><td>Menu key, <kbd>Shift</kbd>+<kbd>F10</kbd></td><td>Right-click menu</td></tr>
+<tr><td><kbd>Shift</kbd>+right-click</td><td>Extra items in Show more options</td></tr>
+<tr><td>In a menu: <kbd>&uarr;</kbd><kbd>&darr;</kbd><kbd>&rarr;</kbd><kbd>&larr;</kbd><kbd>Enter</kbd><kbd>Esc</kbd></td><td>Move, expand, back, run, close</td></tr>
+<tr><td>In View contents: <kbd>Space</kbd> / <kbd>Ctrl</kbd>+<kbd>A</kbd></td><td>Toggle / select all</td></tr>
+<tr><td>In View contents: <kbd>Enter</kbd> / <kbd>Backspace</kbd></td><td>Open folder / go up</td></tr>
+<tr><td>Double-click between columns</td><td>Fit column width</td></tr>
+</table>
+<p>If a shortcut doesn't respond, click in the file list first; while an input method is composing, shortcuts are ignored.</p>
+<h2 id="limits">11&ensp;Known limitations</h2>
+<ul>
+<li><b>Paths over 260 characters</b> can't be copied or sent to the Recycle Bin; nothing is touched and the reason is shown. Moving and renaming within a disk work.</li>
+<li><b>Folders containing links</b> can't be copied or moved across disks as a whole, nor can ones with names ending in a space or period.</li>
+<li><b>A NAS doesn't allow delete, move or replace.</b> The program refuses rather than deleting permanently.</li>
+<li><b>Permanent deletion on this PC</b> happens only on the Recycle Bin page or from Empty Recycle Bin; it can't be undone.</li>
+<li><b>Recycle Bin</b>: press <kbd>F5</kbd> after other programs change it; restore items before opening them.</li>
+<li><b>Folder tree</b>: remote connections don't expand; expansion isn't remembered.</li>
+<li>Local copy and move don't merge folders (only extraction with Replace and remote upload do).</li>
+<li><b>Dragging to other programs</b> hasn't been tried with mail programs or browsers; remote files can't be dragged out; large attachments may take a while. A move by another program can't be undone here.</li>
+<li>A network drop while copying to or from a network location may leave half a file.</li>
+<li><b>Group headers</b> are mouse-only (keyboard: the Group by menu); collapsing isn't remembered.</li>
+<li><b>Subfolder search and path autocomplete</b> don't work on remote folders; address bar arrows only on local and network folders.</li>
+<li><b>Clearing Recent</b> doesn't clear the paths in remembered views.</li>
+<li><b>Map network drive</b> hasn't been tried with a real server.</li>
+<li><b>Eject</b> is only for USB devices, memory cards and mounted discs, not multi-bay enclosures.</li>
+<li><b>Eject</b> hasn't been tried end to end with real drives. Wait for the "can be removed" message.</li>
+<li><b>Type to jump</b> hasn't been tried with a real Chinese input method.</li>
+<li>Windows opened with <b class="ui">open in new window</b> don't save their tabs or position.</li>
+<li><b>Compression:</b> RAR needs WinRAR; TAR.GZ has no passwords; passwords aren't remembered.</li>
+<li><b>ISO:</b> a few formats (such as UDF 2.50) can't be extracted; mount them.</li>
+<li><b>Images:</b> maximum side JPG 65535, WebP 16383, ICO 256; animated GIFs keep the first frame.</li>
+<li><b>Joining</b> without the <code>.sha256</code> can't detect missing final parts.</li>
+<li><b>Git status</b> is read-only and ignores submodules.</li>
+<li><b>Search this PC</b> covers file names on local drives only, up to 1,000 results.</li>
+<li><b>Preview:</b> no video or folders; Word and PowerPoint show content, not the exact layout; spreadsheets up to 2,000 rows by 30 columns; presentations older than PowerPoint 95 can't be shown; web pages run no scripts and use no network.</li>
+<li><b>Undo</b> covers the last 20 actions of this session (AI's 20 are separate and undone from the notice).</li>
+<li><b>Downloads</b> to FAT32 or exFAT aren't marked as from the internet; FAT32 files are limited to 4 GB.</li>
+<li><b>Downloads</b> need a direct http or https link: no video sites, BitTorrent or sign-in files; no speed limit setting. Without range support there's one connection and no resume; password proxies aren't supported.</li>
+<li><b>No digital signature</b>, so installing shows warnings.</li>
+<li><b>No automatic updates.</b></li>
+<li><b>Remote folders have no</b> preview, thumbnails, PC search, size totals, <kbd>Ctrl</kbd>+<kbd>Z</kbd> or Windows clipboard; files can't be opened directly.</li>
+<li><b>Direct uploads</b> can't resume and overwrite in place.</li>
+<li><b>No direct transfer between two servers</b>; within a server, move only.</li>
+<li><b>FTP and FTPS use passive mode only</b> and password sign-in.</li>
+<li>FTP listing lines that can't be understood are shown but not usable, and folders containing them can't be deleted whole. Old FTP servers without <code>MLSD</code> give approximate times.</li>
+<li>Old insecure encryption isn't supported (SSH SHA-1, CBC, DSA; TLS 1.0 and 1.1).</li>
+<li>Names that can't be decoded are shown but not usable (try another <b class="ui">File name encoding</b>).</li>
+<li>Files downloaded from remote servers aren't marked as from the internet.</li>
+<li>No automatic upload of edited remote files, permission changes, speed limits, sync or mounting as a drive.</li>
+</ul>
+<h2 id="trouble">12&ensp;Troubleshooting</h2>
+<details open><summary>The program won't open</summary>
+<ol>
+<li>Start it from the Start menu. If SmartScreen or antivirus blocks it, see <a href="#install">installing</a> or the antivirus quarantine.</li>
+<li>Otherwise reinstall the same version. If it still fails, rename <code>%LOCALAPPDATA%\FileManagerFm\settings.json</code> and try again (settings return to defaults).</li>
+</ol></details>
+<details open><summary>Can't connect to a server</summary>
+<ol>
+<li>Read the message. For "can't connect", check host name, port, network and whether SFTP or FTPS is on.</li>
+<li>If automatic detection finds nothing, the message lists ports tried; enter the right port or choose the type.</li>
+<li>SSH on but no SFTP: turn SFTP on, or choose FTPS.</li>
+<li>Type and port must match: SFTP usually 22, FTPS 21 (implicit 990).</li>
+<li>FTP or FTPS connects but won't list: allow the passive port range on the server or firewall.</li>
+<li>Old encryption only: update the server.</li>
+</ol></details>
+<details open><summary>Wrong password</summary>
+<ol>
+<li>You're asked again; check the user name, capitals and keyboard layout.</li>
+<li>On a NAS, check the account may use FTP or SFTP (see <a href="#synology">above</a>).</li>
+<li>If you changed it, type the new one and check <b class="ui">Remember password</b>.</li>
+</ol></details>
+<details open><summary>"The server's identity changed" or a certificate changed</summary>
+<ol>
+<li>Don't force it. Ask the administrator whether the server was reinstalled.</li>
+<li>If it's fine, forget the saved identity under <b class="ui">Advanced</b> and reconnect (see <a href="#identity">identity</a>).</li>
+</ol></details>
+<details open><summary>A transfer stalls</summary>
+<ol>
+<li>Wait: the program reconnects once by itself and isn't quick to give up on slow links.</li>
+<li>If it shows failed or canceled, check network, server and disk space, then <b class="ui">Resume</b>.</li>
+<li>If unsure whether a rename or delete finished, press <kbd>F5</kbd>.</li>
+</ol></details>
+<details open><summary>"Show more options" doesn't respond</summary>
+<ol>
+<li>If it says another app didn't respond or an add-on crashed, select <b class="ui">Retry</b>.</li>
+<li>If it says the files changed, close the menu and right-click again.</li>
+<li>If an item hangs, File Manager still works; the background <code>fm.exe</code> ends on its own or when you close File Manager.</li>
+</ol></details>
+<details open><summary>Extraction fails</summary>
+<ol>
+<li>Read the reason: retype a wrong password, or try again if the archive changed.</li>
+<li>If an ISO says to mount it, right-click <b class="ui">Mount</b>.</li>
+<li>Check the free space at the destination.</li>
+</ol></details>
+<details open><summary>Search finds nothing</summary>
+<ol>
+<li>Check the scope: <b class="ui">Include subfolders</b> for subfolders, <b class="ui">This PC</b> for the whole PC (see whether the list is still being built). Check the three filters.</li>
+<li>PC search needs the file on a local disk, not a NAS. Both kinds match names only.</li>
+<li>If the list can't be built, close the program, delete <code>%LOCALAPPDATA%\FileManagerFm\index\</code> and open it again.</li>
+</ol></details>
+<details open><summary>Can't drag to or from another program</summary>
+<ol>
+<li>Download remote files first.</li>
+<li>Close open dialogs or menus.</li>
+<li>If a program refuses, copy and paste, or go via the desktop.</li>
+</ol></details>
+<details open><summary>A download stops</summary>
+<ol>
+<li>Read the row: "asked to slow down" just wait; "file changed" download again; "failed" resume or restart; a web page usually means signing in first (see <a href="#download">downloads</a>); "can't reach the server" check the network.</li>
+<li>Check disk space. If it keeps failing, use a browser.</li>
+</ol></details>
+<details open><summary>Can't eject a drive</summary>
+<ol>
+<li>Read the reason, usually a program with files open. Close it and try again.</li>
+<li>To find out which: right-click the file, then <b class="ui">Tools &gt; What's using this file</b>.</li>
+<li>If tasks are still using it, wait for File Manager's copies, transfers or downloads.</li>
+</ol></details>
+<details open><summary>Preview is empty or shows only source</summary>
+<ol>
+<li>The pane says why: password, unreadable or over 10 seconds. Press <kbd>Enter</kbd> to open in its program.</li>
+<li>Web page shown only as source: this PC lacks WebView2 or it couldn't draw the page.</li>
+<li>Cloud-marked files aren't downloaded; large network files need <b class="ui">Load preview</b>; over 256 MB none.</li>
+</ol></details>
+<details open><summary>Asked to reopen File Manager after upgrading</summary>
+<ol>
+<li>An old window is still open. Close all File Manager windows and open it again.</li>
+</ol></details>
+<details open><summary>AI can't connect</summary>
+<ol>
+<li>File Manager must be open with AI access on. For local files (including download and upload) the allowed folders must not be empty.</li>
+<li>If AI says File Manager was updated, close every window, reopen and ask again.</li>
+<li>If AI says it's not allowed, check the <a href="#ai-allow">four boxes</a>, the connection's <b class="ui">AI can use it</b> and folder limit, and the <a href="#ai-keepout">places AI can't write to</a>.</li>
+<li>Restart the AI tool, or remove and add it again (<a href="#tools">commands</a>).</li>
+</ol></details>
+<h3 id="files">Where settings and records are kept</h3>
+<p>All in <code>%LOCALAPPDATA%\FileManagerFm\</code>; paste the path into the address bar. Passwords aren't here; they're in Windows Credential Manager.</p>
+<table>
+<tr><th>Name</th><th>Contents</th></tr>
+<tr><td><code>settings.json</code></td><td>Settings (including AI access boxes and allowed folders) and remembered folder views (with paths)</td></tr>
+<tr><td><code>recent.dat</code></td><td>Recent list (encrypted)</td></tr>
+<tr><td><code>sites.json</code></td><td>Remote connections (name, host, port, user, saved fingerprint, AI access; <b>no passwords</b>)</td></tr>
+<tr><td><code>net-resume.json</code></td><td>Records for resuming (no passwords)</td></tr>
+<tr><td><code>journal\</code></td><td>Operation log for undo and unfinished work, kept 30 days</td></tr>
+<tr><td><code>index\</code></td><td>File name list for PC search</td></tr>
+<tr><td><code>downloads.json</code></td><td>Download list</td></tr>
+</table>
+<h2 id="version">13&ensp;Version and license</h2>
+<ul>
+<li><b>Current version: 1.4.3</b>. Help button, then <b class="ui">About</b>, shows it and can copy version info for whoever helps you.</li>
+<li><b>License: MIT.</b> The other packages used and their licenses are listed from the <b class="ui">About</b> window and in the <code>docs</code> folder of the installation.</li>
+<li>There are no automatic updates; install new versions yourself. The installer isn't digitally signed yet.</li>
+</ul>
+<p><kbd>F1</kbd> opens the user guide directly. The question mark button on the far right opens the user guide, What's new, About and Language.</p>
+<!--shot:help|The help button menu with User guide, What's new, About and Language|The help button.-->
+<table>
+<tr><th style="white-space:nowrap">Version</th><th>Highlights</th></tr>
+<tr><td style="white-space:nowrap">1.4.3</td><td>English interface; much faster copying of small files; faster automatic downloads on poor networks; safer AI access and security fixes.</td></tr>
+<tr><td style="white-space:nowrap">1.4.2</td><td>Folder tree; Recycle Bin; separate AI permissions; undo fix for short-name paths; installer built by GitHub.</td></tr>
+<tr><td style="white-space:nowrap">1.4.1</td><td>Box selection; grouping and remembered views; dragging to and from other programs; subfolder search with filters; path autocomplete and address bar arrows; Recent; map network drive.</td></tr>
+<tr><td style="white-space:nowrap">1.4</td><td>Type to jump; draggable tabs and tab menu; List view; sort and New menus; eject; folder shortcuts; more shortcuts; folder merge on upload; download fixes.</td></tr>
+<tr><td style="white-space:nowrap">1.3</td><td>PDF, Office and web preview; AI can use remote connections; direct upload; disconnect network drives; resizable panes; help button; upgrade while open.</td></tr>
+<tr><td style="white-space:nowrap">1.2</td><td>Archives, ISO mounting, new right-click menu, file tools, Compact view, new look.</td></tr>
+<tr><td style="white-space:nowrap">1.1</td><td>Remote connections (SFTP, FTPS, FTP), drag and drop inside the window.</td></tr>
+<tr><td style="white-space:nowrap">1.0</td><td>Tabs, dual pane, preview, file operations and undo, PC search, downloads, AI access.</td></tr>
+</table>
+</main>
+</div>
+<dialog id="viewer" aria-label="Enlarged picture">
+<div class="bar"><button type="button" data-act="size">Actual size</button><button type="button" data-act="close">Close</button></div>
+<img alt="">
+</dialog>
+<script>
+(function () {
+  var viewer = document.getElementById("viewer");
+  var big = viewer.querySelector("img");
+  var sizeButton = viewer.querySelector('[data-act="size"]');
+  document.querySelectorAll(".zoom").forEach(function (button) {
+    button.addEventListener("click", function () {
+      var small = button.querySelector("img");
+      big.src = small.src;
+      big.alt = small.alt;
+      viewer.classList.remove("full");
+      sizeButton.textContent = "Actual size";
+      viewer.showModal();
+    });
+  });
+  viewer.addEventListener("click", function (event) {
+    if (event.target === sizeButton) {
+      var full = viewer.classList.toggle("full");
+      sizeButton.textContent = full ? "Fit to window" : "Actual size";
+    } else if (event.target === viewer || event.target === big || event.target.dataset.act === "close") {
+      viewer.close();
+    }
+  });
+  // Search: a section runs from one heading to the next; list those containing every word.
+  var sections = [];
+  var current = null;
+  var chapter = "";
+  Array.prototype.forEach.call(document.querySelector("main").children, function (node) {
+    if (/^H[234]$/.test(node.tagName)) {
+      if (node.tagName === "H2") { chapter = node.textContent; }
+      current = { head: node, chapter: node.tagName === "H2" ? "" : chapter, text: node.textContent };
+      sections.push(current);
+    } else if (current) {
+      current.text += " " + node.textContent + " " + Array.prototype.map.call(
+        node.querySelectorAll("img"), function (i) { return i.alt; }).join(" ");
+    }
+  });
+  var box = document.getElementById("q");
+  var hits = document.getElementById("hits");
+  box.addEventListener("input", function () {
+    var words = box.value.toLowerCase().split(/\s+/).filter(Boolean);
+    hits.textContent = "";
+    if (!words.length) { return; }
+    var found = sections.filter(function (s) {
+      var text = s.text.toLowerCase();
+      return words.every(function (w) { return text.indexOf(w) >= 0; });
+    });
+    if (!found.length) {
+      var none = document.createElement("p");
+      none.textContent = "No results. Try other words.";
+      hits.appendChild(none);
+      return;
+    }
+    found.forEach(function (s, index) {
+      if (!s.head.id) { s.head.id = "s" + sections.indexOf(s); }
+      var link = document.createElement("a");
+      link.href = "#" + s.head.id;
+      link.textContent = s.head.textContent;
+      if (s.chapter) {
+        var where = document.createElement("small");
+        where.textContent = s.chapter;
+        link.appendChild(where);
+      }
+      link.addEventListener("click", function () {
+        s.head.parentNode.querySelectorAll("details").forEach(function (d) { d.open = true; });
+      });
+      hits.appendChild(link);
+    });
+  });
+  // Open every answer for printing, then close them again.
+  var closed = [];
+  window.addEventListener("beforeprint", function () {
+    closed = Array.prototype.slice.call(document.querySelectorAll("details:not([open])"));
+    closed.forEach(function (d) { d.open = true; });
+  });
+  window.addEventListener("afterprint", function () {
+    closed.forEach(function (d) { d.open = false; });
+  });
+  document.querySelectorAll(".cmd").forEach(function (box) {
+    var pre = box.querySelector("pre");
+    var button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Copy";
+    box.insertBefore(button, pre);
+    function select() {
+      var range = document.createRange();
+      range.selectNodeContents(pre);
+      var selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      button.textContent = "Selected, press Ctrl+C";
+    }
+    button.addEventListener("click", function () {
+      if (!navigator.clipboard) { select(); return; }
+      navigator.clipboard.writeText(pre.textContent).then(function () {
+        button.textContent = "Copied";
+        setTimeout(function () { button.textContent = "Copy"; }, 2000);
+      }, select);
+    });
+  });
+})();
+</script>
+</body>
+</html>

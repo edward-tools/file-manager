@@ -194,7 +194,7 @@ impl Main {
         }
         self.sync_preview(cx);
         self.save_soon(cx);
-        self.say("之後所有資料夾都用這個顯示方式。", cx);
+        self.say(fm_core::t!(app_list::groups::view_everywhere_done), cx);
     }
 
     pub fn set_group(&mut self, group: Option<GroupBy>, cx: &mut Context<Self>) {

@@ -118,7 +118,12 @@ fn nothing_can_delete_for_good_or_overwrite() {
         .filter(|hit| {
             !(hit.contains("preview_cleanup.rs:") && hit.ends_with(" fs::remove_dir_all"))
         })
+        // 1.4.3：一般檔案的複製用 `CopyFile2`（下面另外確認一定帶「已存在就失敗」）。
+        .filter(|hit| !(hit.contains("ops\\quick.rs:") && hit.ends_with(" CopyFile")))
         .collect();
+    let quick = fs::read_to_string("src/ops/quick.rs").unwrap();
+    assert_eq!(quick.matches("CopyFile2(").count(), 1);
+    assert!(quick.contains("dwCopyFlags: COPY_FILE_FAIL_IF_EXISTS,"));
     // 放行的只有設定結構的那個欄位，不是 `DeleteFileW`。
     let journal = fs::read_to_string("src/ops/journal.rs").unwrap();
     assert_eq!(journal.matches("DeleteFile").count(), 1);

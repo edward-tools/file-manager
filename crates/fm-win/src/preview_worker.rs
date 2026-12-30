@@ -47,7 +47,7 @@ fn handle(task: Task, data: Vec<u8>) -> Result<Document, String> {
     let file = PathBuf::from(OsString::from_wide(&task.path));
     match task.kind {
         RichKind::Html => {
-            let data_dir = task.data_dir.ok_or("網頁畫不出來")?;
+            let data_dir = task.data_dir.ok_or(fm_core::t!(win::preview::web_failed))?;
             html_preview::render(&file, data, task.request, &data_dir)
         }
         kind => fm_preview::parse(&file, kind, data, task.request),

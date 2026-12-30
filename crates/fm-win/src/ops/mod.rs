@@ -39,6 +39,7 @@ mod make;
 pub(crate) mod names;
 mod origin;
 mod prepare;
+mod quick;
 mod run;
 mod send;
 mod shell;

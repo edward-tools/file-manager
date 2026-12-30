@@ -76,7 +76,7 @@ fn lock(cache: &Cache) -> std::sync::MutexGuard<'_, HashMap<(IconKey, u32), Bitm
 }
 
 fn unavailable() -> FmError {
-    error::new(ErrorKind::Other, "取不到圖示。")
+    error::new(ErrorKind::Other, fm_core::t!(win::icon::unavailable))
 }
 
 pub(crate) struct OwnedIcon(pub(crate) HICON);

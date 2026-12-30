@@ -61,7 +61,7 @@ fn read_commands(sender: &mpsc::UnboundedSender<Command>) {
             }
             Some(Err(_)) if blank => {}
             _ => write_event(&Event::Trouble {
-                message: "看不懂的指令。請確認 fm.exe 與 fm-net.exe 是同一版。".into(),
+                message: fm_core::t!(net::unknown_command).into(),
             }),
         }
     }
@@ -69,6 +69,8 @@ fn read_commands(sender: &mpsc::UnboundedSender<Command>) {
 
 /// 用標準輸入輸出跑引擎。回傳結束代碼。
 pub fn serve(state_dir: PathBuf) -> i32 {
+    // 設定資料夾不給 AI 的下載寫。
+    fm_win::keep_out::protect(&state_dir);
     // 預設的 panic 訊息可能帶出資料內容，只說在哪一行。
     std::panic::set_hook(Box::new(|info| {
         let at = info
@@ -76,7 +78,7 @@ pub fn serve(state_dir: PathBuf) -> i32 {
             .map(|l| format!("{}:{}", l.file(), l.line()))
             .unwrap_or_default();
         write_event(&Event::Trouble {
-            message: format!("連線程式發生內部錯誤（{at}）。"),
+            message: fm_core::t!(net::internal_error_at(&at)),
         });
     }));
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -87,7 +89,7 @@ pub fn serve(state_dir: PathBuf) -> i32 {
         Ok(runtime) => runtime,
         Err(error) => {
             write_event(&Event::Trouble {
-                message: format!("連線功能啟動失敗：{error}"),
+                message: fm_core::t!(net::remote_start_failed(&error)),
             });
             return 1;
         }

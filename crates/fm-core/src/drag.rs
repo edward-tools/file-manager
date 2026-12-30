@@ -252,41 +252,41 @@ pub fn request(dragged: Dragged, into: PathBuf, action: Action) -> Option<Reques
 pub fn label(dragged: &Dragged, place: Option<&DropPlace>, action: Option<Action>) -> String {
     let count = dragged.count();
     if matches!(dragged, Dragged::Blocked { .. }) {
-        return "遠端項目不能從這裡拖放".to_owned();
+        return crate::t!(core::drag::blocked).to_owned();
     }
     let Some(place) = place else {
-        return format!("{count} 個項目");
+        return crate::t!(core::drag::items(count));
     };
     let name = match place {
         DropPlace::Folder { path: into, .. } => path::title(&Location::Folder(into.clone())),
         DropPlace::Remote { name, .. } => name.clone(),
-        DropPlace::Tab(_) => return format!("{count} 個項目"),
+        DropPlace::Tab(_) => return crate::t!(core::drag::items(count)),
         DropPlace::RecycleBin => {
             return match (action, dragged) {
-                (Some(_), _) => format!("把 {count} 個項目丟進資源回收筒"),
-                (None, Dragged::Remote { .. }) => "遠端項目不能拖到資源回收筒".to_owned(),
-                (None, _) => "不能放到這裡".to_owned(),
+                (Some(_), _) => crate::t!(core::drag::recycle(count)),
+                (None, Dragged::Remote { .. }) => crate::t!(core::drag::remote_no_bin).to_owned(),
+                (None, _) => crate::t!(core::drag::not_here).to_owned(),
             };
         }
     };
     let Some(action) = action else {
         return match (dragged, place) {
-            (_, DropPlace::Remote { live: false, .. }) => "還沒連線，不能放",
+            (_, DropPlace::Remote { live: false, .. }) => crate::t!(core::drag::not_connected),
             (Dragged::Remote { site, .. }, DropPlace::Remote { site: to, .. }) if site != to => {
-                "兩台主機之間不能直接傳"
+                crate::t!(core::drag::between_hosts)
             }
-            (_, DropPlace::Remote { path: None, .. }) => "先開啟這個連線再拖進來",
-            _ => "不能放到這裡",
+            (_, DropPlace::Remote { path: None, .. }) => crate::t!(core::drag::open_first),
+            _ => crate::t!(core::drag::not_here),
         }
         .to_owned();
     };
     let verb = match (dragged, place, action) {
-        (Dragged::Local { .. }, DropPlace::Remote { .. }, _) => "上傳",
-        (Dragged::Remote { .. }, DropPlace::Folder { .. }, _) => "下載",
-        (_, _, Action::Move) => "搬移",
-        (_, _, Action::Copy) => "複製",
+        (Dragged::Local { .. }, DropPlace::Remote { .. }, _) => crate::t!(core::drag::upload),
+        (Dragged::Remote { .. }, DropPlace::Folder { .. }, _) => crate::t!(core::drag::download),
+        (_, _, Action::Move) => crate::t!(core::drag::move_verb),
+        (_, _, Action::Copy) => crate::t!(core::drag::copy_verb),
     };
-    format!("{verb} {count} 個項目到 {name}")
+    crate::t!(core::drag::to(verb, count, &name))
 }
 
 /// 按著 Ctrl 想在同一台主機內複製：做不到，要說明。

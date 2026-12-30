@@ -36,7 +36,7 @@ pub fn folders(
     tick: &mut Tick,
 ) -> Result<CompareReport, ToolError> {
     let mut meter = Meter::new(tick);
-    meter.phase("比較中", 0, 0)?;
+    meter.phase(fm_core::t!(tools::comparing_folders), 0, 0)?;
     let mut report = CompareReport {
         left: left.to_path_buf(),
         right: right.to_path_buf(),
@@ -45,7 +45,10 @@ pub fn folders(
     };
     for root in [left, right] {
         util::entries(root).map_err(|e| {
-            ToolError::Failed(format!("讀不到「{}」：{}", root.display(), util::why(&e)))
+            ToolError::Failed(fm_core::t!(tools::cant_read(
+                &root.display(),
+                &util::why(&e)
+            )))
         })?;
     }
     let mut pending = vec![PathBuf::new()];
@@ -114,7 +117,7 @@ pub fn folders(
                     if util::is_link(a) || util::is_link(b) {
                         report.skipped.push(Skipped {
                             path: left.join(&path),
-                            why: "是捷徑連結，沒有跟進去比".into(),
+                            why: fm_core::t!(tools::link_not_followed).into(),
                         });
                         continue;
                     }
@@ -128,7 +131,7 @@ pub fn folders(
                         if util::cloud_only(a) || util::cloud_only(b) {
                             report.skipped.push(Skipped {
                                 path: left.join(&path),
-                                why: "只在雲端，沒有下載來比".into(),
+                                why: fm_core::t!(tools::cloud_only).into(),
                             });
                             continue;
                         }
@@ -174,7 +177,10 @@ fn close(a: &Metadata, b: &Metadata) -> bool {
 /// 兩個檔案的位元組是否完全一樣。
 pub fn same_content(a: &Path, b: &Path, meter: &mut Meter) -> Result<bool, ToolError> {
     let fail = |path: &Path, e: &std::io::Error| {
-        ToolError::Failed(format!("{}：{}", util::name_of(path), util::why(e)))
+        ToolError::Failed(fm_core::t!(tools::with_reason(
+            &util::name_of(path),
+            &util::why(e)
+        )))
     };
     let mut first = util::open(a).map_err(|e| fail(a, &e))?;
     let mut second = util::open(b).map_err(|e| fail(b, &e))?;

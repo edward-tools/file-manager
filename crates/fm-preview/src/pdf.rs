@@ -14,15 +14,15 @@ use crate::protocol::LONGEST_SIDE;
 pub(crate) fn render(data: Vec<u8>, request: DocumentRequest) -> Result<Document, String> {
     let pdf = Pdf::new(data).map_err(|failure| match failure {
         LoadPdfError::Decryption(DecryptionError::PasswordProtected) => {
-            "這個 PDF 有密碼".to_owned()
+            fm_core::t!(preview::pdf_password).to_owned()
         }
-        LoadPdfError::Decryption(_) => "這個 PDF 的加密方式看不了".to_owned(),
-        LoadPdfError::Invalid => "這個 PDF 壞了，看不了".to_owned(),
+        LoadPdfError::Decryption(_) => fm_core::t!(preview::pdf_encryption).to_owned(),
+        LoadPdfError::Invalid => fm_core::t!(preview::pdf_damaged).to_owned(),
     })?;
     let pages = pdf.pages();
     let count = pages.len() as u32;
     if count == 0 {
-        return Err("這個 PDF 壞了，看不了".into());
+        return Err(fm_core::t!(preview::pdf_damaged).into());
     }
     let index = request.page.min(count - 1);
     let page = &pages[index as usize];
@@ -31,7 +31,7 @@ pub(crate) fn render(data: Vec<u8>, request: DocumentRequest) -> Result<Document
     // 很長的頁面以高度為準。
     let scale = (wanted / width).min(LONGEST_SIDE as f32 / height);
     if !(scale.is_finite() && width * scale >= 1. && height * scale >= 1.) {
-        return Err("這一頁的大小不對，看不了".into());
+        return Err(fm_core::t!(preview::pdf_page_size).into());
     }
 
     let mut settings = InterpreterSettings::default();
@@ -100,10 +100,13 @@ fn system_font(missing: &FallbackFontQuery) -> Option<(FontBytes, u32)> {
 /// 依序試的字型檔。細明體、標楷體在有些 Windows 沒有裝，退回正黑體。
 fn font_files(name: &str, ordering: &str) -> Option<&'static [&'static str]> {
     let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
+    // i18n-ok: 比對 PDF 的字型名稱
     Some(if has(&["kai", "標楷"]) {
         &["kaiu.ttf", "mingliu.ttc", "msjh.ttc"]
+    // i18n-ok: 比對 PDF 的字型名稱
     } else if has(&["jhenghei", "正黑"]) {
         &["msjh.ttc", "mingliu.ttc"]
+    // i18n-ok: 比對 PDF 的字型名稱
     } else if ordering.contains("CNS1") || has(&["mingliu", "細明", "新細明"]) {
         &["mingliu.ttc", "msjh.ttc"]
     } else if ordering.contains("GB1") || has(&["simsun", "stsong", "songti"]) {

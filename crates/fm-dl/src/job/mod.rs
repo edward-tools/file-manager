@@ -38,7 +38,7 @@ const TICK: Duration = Duration::from_millis(50);
 const OFFLINE_TRIES: u32 = 20;
 /// 重試的間隔最長是第一次的幾倍（平常 30 秒）。
 const LONGEST_BACKOFF: u32 = 30;
-const ONE_AT_A_TIME: &str = "這顆磁碟只能從頭一段一段寫，所以只用一條連線。";
+const ONE_AT_A_TIME: fm_core::download::Note = fm_core::download::Note::OneAtATime;
 
 /// 可以在測試裡調快的數字。
 #[derive(Clone, Copy, Debug)]
@@ -89,25 +89,19 @@ pub enum Stop {
     Discard(String),
 }
 
-fn failed(what: &str, error: &io::Error) -> Stop {
+fn failed(step: fn(String) -> fm_core::download::Note, error: &io::Error) -> Stop {
     let full = error
         .raw_os_error()
         .is_some_and(|c| disk::DISK_FULL.contains(&c));
     if full {
-        return Stop::Paused(Some("磁碟已滿，空出空間後按「繼續」。".into()));
+        return Stop::Paused(Some(fm_core::download::Note::DiskFull.code()));
     }
-    Stop::Failed(format!("{what}：{error}"))
+    Stop::Failed(step(error.to_string()).code())
 }
 
 /// 超過 FAT32 之類單一檔案上限時的說明（上限一律是 4 GB）。
 fn too_big(size: Option<u64>) -> String {
-    let size = size.map_or_else(String::new, |s| {
-        format!("（{:.1} GB）", s as f64 / f64::from(1 << 30))
-    });
-    format!(
-        "這顆磁碟是 FAT32，單一檔案最大 4 GB，這個檔案{size}放不下。\
-         請改存到別顆磁碟，例如電腦的 C 槽。"
-    )
+    fm_core::download::Note::Fat32 { size }.code()
 }
 
 /// 目的資料夾裡開著的暫存檔與進度檔。
@@ -137,9 +131,9 @@ struct Job {
 
 impl Job {
     /// 使用者指定了多條連線、這顆磁碟卻只能依序寫時要講的話。
-    fn one_at_a_time(&self) -> Option<&'static str> {
+    fn one_at_a_time(&self) -> Option<String> {
         let many = matches!(self.record.connections, Connections::Fixed(n) if n > 1);
-        (many && self.volume.sequential).then_some(ONE_AT_A_TIME)
+        (many && self.volume.sequential).then(|| ONE_AT_A_TIME.code())
     }
 
     fn check_stop(&self) -> Result<(), Stop> {
@@ -199,7 +193,7 @@ impl Job {
                 Ok(value) => return Ok(value),
                 Err(RecvTimeoutError::Timeout) => self.report(),
                 Err(RecvTimeoutError::Disconnected) => {
-                    return Err(Stop::Failed("下載執行緒意外結束。".into()));
+                    return Err(Stop::Failed(fm_core::download::Note::ThreadDied.code()));
                 }
             }
         }
@@ -220,13 +214,13 @@ impl Job {
         let Some(files) = &self.record.files else {
             return Ok(None);
         };
-        let gone = |_| Stop::Failed("暫存檔不見了或已經被換掉。按「重新下載」從頭來。".to_string());
+        let gone = |_| Stop::Failed(fm_core::download::Note::TempGone.code());
         let temp = disk::open_same(&self.real.join(&files.temp), files.temp_id).map_err(gone)?;
         let progress = disk::open_same(&self.real.join(files.progress_name()), files.progress_id)
             .map_err(gone)?;
         let length = temp
             .metadata()
-            .map_err(|e| failed("讀不到暫存檔", &e))?
+            .map_err(|e| failed(fm_core::download::Note::ReadTemp, &e))?
             .len();
         // 暫存檔比進度記的短，表示被別人截掉過：那些區間不能當成完成。
         let saved = progress::load(&progress)
@@ -258,7 +252,7 @@ impl Job {
             };
             return self.adopt(wanted, temp_name, temp, progress);
         }
-        Err(Stop::Failed("同名的暫存檔太多。".into()))
+        Err(Stop::Failed(fm_core::download::Note::TooManyTemps.code()))
     }
 
     /// 把新建的兩個檔記進紀錄。
@@ -269,7 +263,8 @@ impl Job {
         temp: File,
         progress: File,
     ) -> Result<Open, Stop> {
-        let id = |f: &File| disk::file_id(f).map_err(|e| failed("讀不到檔案資訊", &e));
+        let id =
+            |f: &File| disk::file_id(f).map_err(|e| failed(fm_core::download::Note::FileInfo, &e));
         self.record.files = Some(Files {
             temp: temp_name,
             temp_id: id(&temp)?,
@@ -278,7 +273,8 @@ impl Job {
         });
         self.record.name = wanted.to_string();
         self.report_now();
-        progress::prepare(&progress).map_err(|e| failed("寫不了進度檔", &e))?;
+        progress::prepare(&progress)
+            .map_err(|e| failed(fm_core::download::Note::WriteProgress, &e))?;
         Ok(Open {
             temp,
             progress,
@@ -291,13 +287,15 @@ impl Job {
             .env
             .disk
             .free_space(&self.real)
-            .map_err(|e| failed("讀不到磁碟剩餘空間", &e))?;
+            .map_err(|e| failed(fm_core::download::Note::FreeSpace, &e))?;
         if free < need.saturating_add(1 << 20) {
-            return Err(Stop::Failed(format!(
-                "磁碟空間不足：需要 {} MB，只剩 {} MB。",
-                need.div_ceil(1 << 20),
-                free >> 20
-            )));
+            return Err(Stop::Failed(
+                fm_core::download::Note::DiskShort {
+                    need: need.div_ceil(1 << 20),
+                    free: free >> 20,
+                }
+                .code(),
+            ));
         }
         Ok(())
     }
@@ -308,7 +306,7 @@ fn create_if_free(path: &Path) -> Result<Option<File>, Stop> {
         Ok(file) => Ok(Some(file)),
         // 同名的是資料夾時 Windows 回「拒絕存取」，一樣換下一個名稱。
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists || path.is_dir() => Ok(None),
-        Err(e) => Err(failed("建立不了暫存檔", &e)),
+        Err(e) => Err(failed(fm_core::download::Note::CreateTemp, &e)),
     }
 }
 
@@ -318,8 +316,8 @@ fn drive(job: &mut Job) -> Result<(), Stop> {
         .env
         .disk
         .volume(&job.real)
-        .map_err(|_| Stop::Failed("讀不到這顆磁碟的資訊。".into()))?;
-    job.record.note = job.one_at_a_time().map(str::to_string);
+        .map_err(|_| Stop::Failed(fm_core::download::Note::NoDiskInfo.code()))?;
+    job.record.note = job.one_at_a_time();
     let existing = job.reopen()?;
     let (open, stream) = probe::start(job, existing)?;
     let (open, ended) = match stream {
@@ -371,7 +369,7 @@ fn close(job: &mut Job, result: Result<(), Stop>) {
         Err(Stop::Changed) => ItemState::Changed,
         Err(Stop::WebPage) => {
             if job.record.done > 0 {
-                job.record.note = Some("已下載的部分還留著。".into());
+                job.record.note = Some(fm_core::download::Note::PartKept.code());
             }
             ItemState::WebPage
         }

@@ -55,7 +55,8 @@ fn registered(extension: &str) -> Option<NewFileType> {
     ];
     let template = places.iter().flatten().find_map(|key| template(key))?;
     let label = text(&class, "").filter(|_| !class.is_empty());
-    let label = label.unwrap_or_else(|| format!("{} 檔案", extension[1..].to_uppercase()));
+    let label =
+        label.unwrap_or_else(|| fm_core::t!(win::new_file_of(&extension[1..].to_uppercase())));
     Some(NewFileType {
         label,
         extension: extension.to_owned(),

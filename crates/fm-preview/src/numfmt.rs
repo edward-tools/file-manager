@@ -27,12 +27,18 @@ pub(crate) fn builtin(id: u16) -> Option<&'static str> {
         20 => "h:mm",
         21 => "h:mm:ss",
         27 | 36 | 50 | 57 => "[$-404]e/m/d",
+        // i18n-ok: 試算表自己指定的中文日期格式，照檔案顯示
         28 | 29 | 51 | 54 | 58 => r#"[$-404]e"年"m"月"d"日""#,
         30 => "m/d/yy",
+        // i18n-ok: 試算表的中文格式
         31 => r#"yyyy"年"m"月"d"日""#,
+        // i18n-ok: 試算表的中文格式
         32 => r#"hh"時"mm"分""#,
+        // i18n-ok: 試算表的中文格式
         33 => r#"hh"時"mm"分"ss"秒""#,
+        // i18n-ok: 試算表的中文格式
         34 | 52 | 55 => r#"上午/下午hh"時"mm"分""#,
+        // i18n-ok: 試算表的中文格式
         35 | 53 | 56 => r#"上午/下午hh"時"mm"分"ss"秒""#,
         37 | 38 => "#,##0;(#,##0)",
         39 | 40 => "#,##0.00;(#,##0.00)",
@@ -104,6 +110,7 @@ fn parse(section: &str) -> Option<Section> {
     let text = |t: &str| Token::Text(t.to_owned());
     'next: while at < chars.len() {
         for (word, chinese, short) in [
+            // i18n-ok: 試算表的中文格式代碼
             ("上午/下午", true, false),
             ("AM/PM", false, false),
             ("A/P", false, true),
@@ -293,6 +300,7 @@ pub(crate) fn format(value: f64, late: bool, code: &str) -> Option<String> {
     // 系統的長日期與時間：Excel 存成這兩個代號，後面的格式只是參考。
     let upper = code.to_ascii_uppercase();
     let code = if upper.starts_with("[$-F800]") {
+        // i18n-ok: 試算表的中文格式
         r#"yyyy"年"m"月"d"日""#
     } else if upper.starts_with("[$-F400]") {
         "h:mm:ss"
@@ -555,6 +563,7 @@ fn weekday(year: i64, month: usize, day: i64) -> usize {
 
 fn moment(section: &Section, value: f64, late: bool) -> Option<String> {
     const CHINESE: [&str; 12] = [
+        // i18n-ok: 試算表指定中文格式時的月份
         "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二",
     ];
     const MONTHS: [&str; 12] = [
@@ -614,6 +623,7 @@ fn moment(section: &Section, value: f64, late: bool) -> Option<String> {
     let halves = tokens.iter().any(|t| matches!(t, Token::Half(..)));
     let total = (ticks / scale) as u64;
     let week = weekday(i64::from(year), month, i64::from(day));
+    // i18n-ok: 試算表指定中文格式時的星期
     let short_day = ["日", "一", "二", "三", "四", "五", "六"][week];
 
     let mut out = String::new();
@@ -639,7 +649,9 @@ fn moment(section: &Section, value: f64, late: bool) -> Option<String> {
             Token::Half(wants_chinese, short) => {
                 let pm = hour >= 12;
                 out.push_str(match (*wants_chinese || chinese, *short, pm) {
+                    // i18n-ok: 試算表指定中文格式時的上下午
                     (true, _, false) => "上午",
+                    // i18n-ok: 試算表指定中文格式時的上下午
                     (true, _, true) => "下午",
                     (false, false, false) => "AM",
                     (false, false, true) => "PM",
@@ -670,10 +682,13 @@ fn moment(section: &Section, value: f64, late: bool) -> Option<String> {
                     'e' | 'g' if taiwan && roc < 1 => return None,
                     'e' if taiwan => format!("{roc:0count$}"),
                     'e' => year.to_string(),
+                    // i18n-ok: 試算表的民國紀年
                     'g' if taiwan && count >= 3 => "中華民國".into(),
+                    // i18n-ok: 試算表的民國紀年
                     'g' if taiwan => "民國".into(),
                     'd' if count <= 2 => two(day),
                     'd' | 'a' if chinese || letter == 'a' => {
+                        // i18n-ok: 試算表指定中文格式時的星期
                         let lead = if count >= 4 { "星期" } else { "週" };
                         format!("{lead}{short_day}")
                     }
@@ -698,8 +713,10 @@ fn moment(section: &Section, value: f64, late: bool) -> Option<String> {
                         } else if count <= 2 {
                             two(month as u8)
                         } else if chinese && count == 3 {
+                            // i18n-ok: 試算表指定中文格式時的月份
                             format!("{month}月")
                         } else if chinese {
+                            // i18n-ok: 試算表指定中文格式時的月份
                             format!("{}月", CHINESE[month - 1])
                         } else if count == 3 {
                             MONTHS[month - 1][..3].into()

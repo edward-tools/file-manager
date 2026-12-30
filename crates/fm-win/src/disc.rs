@@ -2,6 +2,7 @@
 //! 掛之前一定先查（重複掛會多出第二台光碟機）、退之前先鎖（直接退會強制拔掉開著的檔）。
 //! 只以唯讀開啟，一般權限即可；不執行光碟裡的任何東西。
 
+use fm_core::t;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
@@ -9,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use fm_core::api::{ErrorKind, FmError, Reply};
-use fm_core::archive::{DISC_STOPPED, Discs, Release, Stop};
+use fm_core::archive::{Discs, Release, Stop, disc_stopped};
 use windows::Win32::Foundation::{
     ERROR_DEV_NOT_EXIST, ERROR_SUCCESS, GENERIC_READ, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0,
     WAIT_TIMEOUT, WIN32_ERROR,
@@ -59,10 +60,7 @@ fn check(code: WIN32_ERROR) -> Result<(), FmError> {
     }
     Err(match code.0 {
         // ERROR_FILE_CORRUPT、ERROR_DISK_CORRUPT。
-        1392 | 1393 => error::new(
-            ErrorKind::Other,
-            "這個 ISO 檔是壞的（或不是光碟映像），掛不起來。",
-        ),
+        1392 | 1393 => error::new(ErrorKind::Other, t!(archive::iso_corrupt)),
         _ => win32(code),
     })
 }
@@ -77,7 +75,7 @@ impl Drop for DiscLock {
 }
 
 fn stopped() -> FmError {
-    error::new(ErrorKind::Other, DISC_STOPPED)
+    error::new(ErrorKind::Other, disc_stopped())
 }
 
 fn go_on(stop: &dyn Fn() -> bool) -> Result<(), FmError> {
@@ -235,8 +233,8 @@ fn mount_with(
         }
         if started.elapsed() > wait {
             break match found {
-                Some(_) => "光碟掛上了，但讀不到內容。",
-                None => "光碟掛上了，但 Windows 沒有給它磁碟代號。",
+                Some(_) => t!(archive::mounted_unreadable),
+                None => t!(archive::mounted_no_letter),
             };
         }
         thread::sleep(Duration::from_millis(50));
@@ -260,7 +258,7 @@ fn mount_with(
 fn rollback_failure(reason: &str, code: WIN32_ERROR) -> FmError {
     error::new(
         ErrorKind::Other,
-        format!("{reason} 收回失敗，ISO 仍掛載：{}", win32(code).message),
+        t!(archive::rollback_failed(reason, &win32(code).message)),
     )
 }
 
@@ -315,10 +313,7 @@ fn lock(path: &str, shown: &str) -> Result<OwnedHandle, FmError> {
             Ok(()) => return Ok(volume),
             Err(_) if started.elapsed() < LOCK_WAIT => thread::sleep(Duration::from_millis(100)),
             Err(_) => {
-                return Err(error::new(
-                    ErrorKind::InUse,
-                    format!("{shown}上還有檔案或視窗開著，先關掉再退出。沒有退出。"),
-                ));
+                return Err(error::new(ErrorKind::InUse, t!(archive::disc_busy(&shown))));
             }
         }
     }
@@ -400,14 +395,14 @@ fn eject(target: &Path, release: Release, stop: &dyn Fn() -> bool) -> Result<(),
     let name = wide(path.as_os_str());
     // SAFETY: 名稱以 0 結尾。
     if unsafe { GetDriveTypeW(PCWSTR(name.as_ptr())) } != DRIVE_CDROM {
-        return Err(error::new(ErrorKind::Unsupported, "這不是光碟機。"));
+        return Err(error::new(
+            ErrorKind::Unsupported,
+            t!(archive::not_a_disc_drive),
+        ));
     }
     // 掛起來的映像要卸掉虛擬光碟（只退片，它還掛著、換個代號又出現）。
     let Some(image) = backing(letter) else {
-        return Err(error::new(
-            ErrorKind::Unsupported,
-            "無法確認這是掛載的 ISO，沒有退出。",
-        ));
+        return Err(error::new(ErrorKind::Unsupported, t!(archive::not_an_iso)));
     };
     detach(&image, Some(letter), release, stop)
 }
@@ -421,36 +416,30 @@ fn detach(
     let _lock = serialize(image, stop)?;
     let disk = open(image)?;
     let Some(device) = device(&disk)? else {
-        return Err(error::new(ErrorKind::NotFound, "這個 ISO 沒有掛載。"));
+        return Err(error::new(
+            ErrorKind::NotFound,
+            t!(archive::iso_not_mounted),
+        ));
     };
     // 沒有代號（例如掛在資料夾上）一樣要鎖得到才退。
     let letter = letter_of(&device);
     if expected_letter.is_some() && expected_letter != letter {
-        return Err(error::new(
-            ErrorKind::Changed,
-            "光碟機已換成別的裝置，沒有退出。",
-        ));
+        return Err(error::new(ErrorKind::Changed, t!(archive::drive_changed)));
     }
     go_on(stop)?;
     let held = match letter {
         Some(letter) => {
             let_go(release, &root(letter));
             if letter_of(&device) != Some(letter) {
-                return Err(error::new(
-                    ErrorKind::Changed,
-                    "光碟機已換成別的裝置，沒有退出。",
-                ));
+                return Err(error::new(ErrorKind::Changed, t!(archive::drive_changed)));
             }
             let held = lock(&volume_path(letter), &format!("{letter}: "))?;
             if letter_of(&device) != Some(letter) {
-                return Err(error::new(
-                    ErrorKind::Changed,
-                    "光碟機已換成別的裝置，沒有退出。",
-                ));
+                return Err(error::new(ErrorKind::Changed, t!(archive::drive_changed)));
             }
             held
         }
-        None => lock(&device, "這個光碟")?,
+        None => lock(&device, t!(archive::this_disc))?,
     };
     // 鎖磁碟可能等了一下；這是最後一個可以反悔的地方。
     go_on(stop)?;

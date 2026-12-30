@@ -29,7 +29,7 @@ fn a_newer_worker_asks_to_reopen() {
     std::fs::write(&file, b"%PDF-1.7").unwrap();
     let reply = backend.document(&file, request);
     let failure = reply.recv_blocking().expect("一定要有回覆").unwrap_err();
-    assert_eq!(failure.message, fm_core::STALE);
+    assert_eq!(failure.message, fm_core::stale());
 }
 
 #[test]

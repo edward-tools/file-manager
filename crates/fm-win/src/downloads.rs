@@ -14,9 +14,8 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread;
 
 use async_channel::{Receiver, Sender};
-use fm_core::STALE;
 use fm_core::download::{
-    BUSY_ELSEWHERE, Command, Downloads, Event, Item, ItemState, NewDownload, Unknown,
+    Command, Downloads, Event, Item, ItemState, NewDownload, Unknown, busy_elsewhere,
 };
 
 use crate::child::{Child, Watch};
@@ -26,6 +25,8 @@ const SHARING_VIOLATION: i32 = 32;
 
 enum Request {
     Send(Command),
+    /// 畫面換了語言。
+    Language,
     ShutDown(Sender<()>),
     /// 第 `generation` 個引擎收過 `commands` 個指令後一直沒事做。
     Idle {
@@ -93,6 +94,7 @@ fn locked(state_dir: &Path) -> bool {
 
 /// 紀錄裡的一筆，照引擎重新開啟時的看法：上次沒做完的是暫停。
 fn listed(mut record: serde_json::Value) -> Option<Item> {
+    fm_core::download::coded(&mut record);
     let fields = record.as_object_mut()?;
     fields.insert("bytes_per_second".into(), 0.into());
     fields.insert("connections".into(), 0.into());
@@ -105,7 +107,7 @@ fn listed(mut record: serde_json::Value) -> Option<Item> {
     if busy(&item.state) {
         item.state = ItemState::Paused;
     }
-    Some(item)
+    Some(item.render())
 }
 
 /// 比較新版寫的、這一版讀不懂的一項：只要認得出是哪一個，就留一列請使用者重開。
@@ -183,7 +185,7 @@ impl WindowsDownloads {
             .name("fm-downloads".into())
             .spawn(move || owner.run(&incoming));
         if let Err(error) = spawned {
-            shared.trouble(format!("下載功能啟動失敗：{error}"));
+            shared.trouble(fm_core::t!(win_net::downloads_failed_start(&error)));
         }
         Self {
             requests,
@@ -203,7 +205,7 @@ impl WindowsDownloads {
 impl Downloads for WindowsDownloads {
     fn blocked(&self) -> Option<String> {
         let ours = self.engine_pid().is_some();
-        (!ours && locked(&self.state_dir)).then(|| BUSY_ELSEWHERE.to_owned())
+        (!ours && locked(&self.state_dir)).then(|| busy_elsewhere().to_owned())
     }
 
     fn send(&self, command: Command) {
@@ -217,6 +219,10 @@ impl Downloads for WindowsDownloads {
             _ => {}
         }
         let _ = self.requests.send(Request::Send(command));
+    }
+
+    fn language_changed(&self) {
+        let _ = self.requests.send(Request::Language);
     }
 
     fn events(&self) -> Receiver<Event> {
@@ -265,6 +271,10 @@ impl Owner {
         while let Ok(request) = incoming.recv() {
             match request {
                 Request::Send(command) => self.send(command),
+                Request::Language if self.running() => self.write(&Command::Language {
+                    lang: fm_core::i18n::screen(),
+                }),
+                Request::Language => {}
                 Request::ShutDown(done) => {
                     self.shut_down();
                     let _ = done.try_send(());
@@ -349,7 +359,8 @@ impl Owner {
             }
             if let Err(error) = self.start() {
                 self.shared.active().clear();
-                self.shared.trouble(format!("啟動不了下載程式：{error}"));
+                self.shared
+                    .trouble(fm_core::t!(win_net::downloader_launch_failed(&error)));
                 return;
             }
         }
@@ -411,7 +422,8 @@ impl Owner {
             asked.insert(id.clone());
         }
         if !engine.child.write_line(line.as_bytes()) {
-            self.shared.trouble("指令送不到下載程式，請再試一次。");
+            self.shared
+                .trouble(fm_core::t!(win_net::downloader_send_failed));
         }
     }
 
@@ -421,7 +433,8 @@ impl Owner {
             return;
         };
         if !engine.child.stop(5_000) {
-            self.shared.trouble("下載程式沒有在時限內結束。");
+            self.shared
+                .trouble(fm_core::t!(win_net::downloader_slow_exit));
         }
         self.shared.pid.store(0, Ordering::SeqCst);
     }
@@ -449,7 +462,7 @@ impl Reader {
             };
             // 指不出是哪一列的看不懂的話：提示重新開啟。
             let event = parse(&line, &unfinished).unwrap_or_else(|| Event::Trouble {
-                message: STALE.to_owned(),
+                message: fm_core::stale().to_owned(),
             });
             if let Event::Idle { commands } = event {
                 let generation = self.generation;
@@ -492,7 +505,7 @@ impl Reader {
                 let _ = shared.events.try_send(Event::Item(item));
             }
             if !explained {
-                shared.trouble("下載程式意外結束。沒做完的下載，按「繼續」會接著下載。");
+                shared.trouble(fm_core::t!(win_net::downloader_crashed));
             }
         }
     }

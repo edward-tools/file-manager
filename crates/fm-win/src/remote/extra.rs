@@ -3,6 +3,7 @@
 
 #![allow(clippy::result_large_err)] // 錯誤就是要回給 AI 的那一則
 
+use fm_core::t;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
@@ -21,7 +22,7 @@ use fm_core::tools::{
 };
 use fm_tools::LocalTools;
 
-use super::answer::{NO_APP, Request, not_allowed, refuse};
+use super::answer::{Request, no_app, not_allowed, refuse, writable};
 use super::guard::Allowed;
 use super::tools::{PAGE_CHARS, PAGE_ITEMS, POLL, failed, name, pinned, shown};
 
@@ -72,7 +73,7 @@ fn wait<T>(job: &AiJob, events: Receiver<ToolEvent<T>>) -> Option<Result<T, Stri
             Ok(ToolEvent::Done(done)) => return Some(Ok(done)),
             Ok(ToolEvent::Failed(why)) => return Some(Err(why)),
             Err(TryRecvError::Empty) => thread::sleep(POLL),
-            Err(TryRecvError::Closed) => return Some(Err("中斷了。".to_owned())),
+            Err(TryRecvError::Closed) => return Some(Err(t!(win_ai::interrupted).to_owned())),
         }
     }
 }
@@ -267,8 +268,9 @@ fn encoding(name: &str) -> Option<TextEncoding> {
     })
 }
 
-const ENCODINGS: &str =
-    "編碼只能是 utf-8、utf-8-bom、utf-16le、utf-16be、big5、gbk、shift-jis、windows-1252。";
+fn encodings() -> &'static str {
+    t!(win_ai::bad_encoding)
+}
 
 fn image_edit(ask: &ImageAsk) -> Result<ImageEdit, &'static str> {
     let format = match ask.to {
@@ -284,37 +286,37 @@ fn image_edit(ask: &ImageAsk) -> Result<ImageEdit, &'static str> {
                 ImageKind::ALL
                     .into_iter()
                     .find(|k| k.extension() == to)
-                    .ok_or("to 只能是 jpg、png、webp、bmp、gif、tif、ico、tga、qoi。")?,
+                    .ok_or_else(|| t!(win_ai::bad_image_format))?,
             )
         }
     };
     let resize = match (ask.percent, ask.width, ask.height) {
         (None, None, None) => Resize::Keep,
         (Some(0), ..) | (_, Some(0), _) | (.., Some(0)) => {
-            return Err("百分比與寬高要是大於 0 的整數。");
+            return Err(t!(win_ai::bad_size));
         }
         (Some(percent), None, None) => Resize::Percent(percent),
         (None, width, height) => Resize::Fit { width, height },
-        _ => return Err("percent 與 width、height 只能給一種。"),
+        _ => return Err(t!(win_ai::percent_or_size)),
     };
     let turn = match ask.rotate {
         None | Some(0) => Turn::None,
         Some(90) => Turn::Right,
         Some(180) => Turn::Half,
         Some(270) => Turn::Left,
-        Some(_) => return Err("rotate 只能是 90、180、270（順時針）。"),
+        Some(_) => return Err(t!(win_ai::bad_rotate)),
     };
     let (flip_horizontal, flip_vertical) = match ask.flip {
         None => (false, false),
         Some("horizontal") => (true, false),
         Some("vertical") => (false, true),
         Some("both") => (true, true),
-        Some(_) => return Err("flip 只能是 horizontal、vertical、both。"),
+        Some(_) => return Err(t!(win_ai::bad_flip)),
     };
     let quality = match ask.quality {
         None => 90,
         Some(q @ 1..=100) => q as u8,
-        Some(_) => return Err("quality 要是 1 到 100。"),
+        Some(_) => return Err(t!(win_ai::bad_quality)),
     };
     let edit = ImageEdit {
         format,
@@ -331,7 +333,7 @@ fn image_edit(ask: &ImageAsk) -> Result<ImageEdit, &'static str> {
         && !flip_horizontal
         && !flip_vertical
     {
-        return Err("沒有指定要做什麼（to、percent、width、height、rotate、flip、quality）。");
+        return Err(t!(win_ai::nothing_to_do));
     }
     Ok(edit)
 }
@@ -397,7 +399,7 @@ impl Request<'_> {
         let Some(folder) = allowed.folder(folder) else {
             return not_allowed();
         };
-        let title = format!("找「{}」裡的重複檔案", name(&folder));
+        let title = t!(win_ai::title_duplicates(&name(&folder)));
         self.scan(
             "duplicates",
             "",
@@ -434,7 +436,7 @@ impl Request<'_> {
         by_content: bool,
         offset: u64,
     ) -> Answer {
-        let title = format!("比較「{}」與「{}」", name(&first), name(&second));
+        let title = t!(win_ai::title_compare_folders(&name(&first), &name(&second)));
         // 比內容與不比內容是兩次不同的掃描。
         let mode = if by_content { "+content" } else { "" };
         self.scan(
@@ -483,7 +485,7 @@ impl Request<'_> {
         if !inside {
             return no_repository(&folder);
         }
-        let title = format!("「{}」的 Git 狀態", name(&folder));
+        let title = t!(win_ai::title_git(&name(&folder)));
         let folders = self.folders.to_vec();
         self.scan(
             "git_status",
@@ -513,7 +515,7 @@ impl Request<'_> {
             Ok(path) => path,
             Err(refused) => return refused,
         };
-        let title = format!("查誰占用「{}」", name(&path));
+        let title = t!(win_ai::title_who(&name(&path)));
         let job = match self.create("who_locks", title, vec![path.clone()]) {
             Ok(job) => job,
             Err(refused) => return refused,
@@ -555,7 +557,7 @@ impl Request<'_> {
 
     pub(super) fn image(&self, allowed: &Allowed, sources: &[String], ask: &ImageAsk) -> Answer {
         if sources.is_empty() {
-            return bad("沒有要轉換的圖片。");
+            return bad(t!(win_ai::no_images));
         }
         let mut items = Vec::new();
         for source in sources {
@@ -568,7 +570,11 @@ impl Request<'_> {
             Ok(edit) => edit,
             Err(why) => return bad(why),
         };
-        let title = format!("轉換 {} 張圖片", items.len());
+        // 輸出放在原檔旁邊。
+        if let Err(refused) = writable(items.iter().filter_map(|item| item.parent())) {
+            return refused;
+        }
+        let title = t!(win_ai::title_images(items.len()));
         self.make("image", title, Make::Images { items, edit })
     }
 
@@ -578,9 +584,12 @@ impl Request<'_> {
             Err(refused) => return refused,
         };
         let Some(part_size) = mb.checked_mul(1 << 20).filter(|&size| size > 0) else {
-            return bad("mb 要是大於 0 的整數。");
+            return bad(t!(win_ai::bad_split_size));
         };
-        let title = format!("分割「{}」", name(&item));
+        if let Err(refused) = writable(item.parent()) {
+            return refused;
+        }
+        let title = t!(win_ai::title_split(&name(&item)));
         self.make("split", title, Make::Split { item, part_size })
     }
 
@@ -589,10 +598,13 @@ impl Request<'_> {
             Ok(path) => path,
             Err(refused) => return refused,
         };
-        if parse_part(&name(&first)).is_none() {
-            return bad("要給分割片（檔名結尾是 .001、.002…）。");
+        let Some(whole) = parse_part(&name(&first)).map(|(whole, _)| whole.to_owned()) else {
+            return bad(t!(win_ai::need_part));
+        };
+        if let Err(refused) = writable([first.with_file_name(whole).as_path()]) {
+            return refused;
         }
-        let title = format!("合併「{}」", name(&first));
+        let title = t!(win_ai::title_join(&name(&first)));
         self.make("join", title, Make::Join { first })
     }
 
@@ -608,12 +620,15 @@ impl Request<'_> {
             Ok(path) => path,
             Err(refused) => return refused,
         };
+        if let Err(refused) = writable(item.parent()) {
+            return refused;
+        }
         let Some(to) = encoding(to) else {
-            return bad(ENCODINGS);
+            return bad(encodings());
         };
         let from = match from.map(|f| encoding(f).ok_or(())) {
             Some(Ok(from)) => Some(from),
-            Some(Err(())) => return bad(ENCODINGS),
+            Some(Err(())) => return bad(encodings()),
             None => None,
         };
         let newline = match newline {
@@ -621,9 +636,9 @@ impl Request<'_> {
             Some("crlf") => Newline::CrLf,
             Some("lf") => Newline::Lf,
             Some("cr") => Newline::Cr,
-            Some(_) => return bad("newline 只能是 crlf、lf、cr。"),
+            Some(_) => return bad(t!(win_ai::bad_newline)),
         };
-        let title = format!("轉換「{}」的編碼", name(&item));
+        let title = t!(win_ai::title_encode(&name(&item)));
         let what = |from| Make::Text {
             item: item.clone(),
             from,
@@ -659,7 +674,7 @@ impl Request<'_> {
                 let _ = calls.try_send(AppCall::Run(ticket, AiWork::Make(what)));
             });
         if spawned.is_err() {
-            job.finish(failed(NO_APP));
+            job.finish(failed(no_app()));
         }
         self.outcome(&job)
     }

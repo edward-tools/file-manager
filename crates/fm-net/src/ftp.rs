@@ -51,7 +51,9 @@ const PIECE: usize = 16 * 1024;
 const MAX_LINE: u64 = 64 * 1024;
 const BATCH: usize = 200;
 
-const TOO_MANY: &str = "伺服器說同時連線太多。";
+fn too_many_text() -> &'static str {
+    fm_core::t!(net::too_many)
+}
 
 /// 讓 suppaftp 原封不動傳位元組：每個位元組對成一個字元。實際的檔名編碼由 `Codec` 做。
 #[derive(Debug)]
@@ -63,7 +65,8 @@ impl Encoding for Wire {
     }
 
     fn encode(&self, text: &str) -> io::Result<Vec<u8>> {
-        from_wire(text).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "不是位元組字串"))
+        from_wire(text)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, fm_core::t!(net::not_bytes)))
     }
 }
 
@@ -168,7 +171,7 @@ struct Ctx {
 impl Ctx {
     fn alive(&self) -> Result<()> {
         if self.dead.load(Ordering::SeqCst) || self.shared.closed.load(Ordering::SeqCst) {
-            return Err(Fail::lost("連線已經中斷。"));
+            return Err(Fail::lost(fm_core::t!(net::connection_dropped)));
         }
         Ok(())
     }
@@ -243,12 +246,14 @@ fn too_many(code: u32, text: &str) -> bool {
 fn classify(error: &FtpError, target: &Target) -> Fail {
     match error {
         FtpError::ConnectionError(e) if e.kind() == io::ErrorKind::TimedOut => {
-            Fail::lost("伺服器太久沒有回應。")
+            Fail::lost(fm_core::t!(net::server_silent))
         }
-        FtpError::ConnectionError(e) => Fail::lost(format!("連線中斷（{}）。", e.kind())),
+        FtpError::ConnectionError(e) => {
+            Fail::lost(fm_core::t!(net::connection_dropped_kind(e.kind())))
+        }
         FtpError::SecureError(e) => Fail {
             kind: FailKind::Encryption,
-            message: format!("資料連線的加密談不成（{}）。", target.redact(e.clone())),
+            message: fm_core::t!(net::data_tls_failed(target.redact(e.clone()))),
             lost: true,
         },
         FtpError::UnexpectedResponse(r) => {
@@ -258,21 +263,22 @@ fn classify(error: &FtpError, target: &Target) -> Fail {
             if too_many(code, &text) {
                 // `Other` 且沒斷線：上層據此少開一條傳輸線
                 // 登入階段也會走到這裡，所以不帶伺服器原文
-                return Fail::other(TOO_MANY);
+                return Fail::other(too_many_text());
             }
             // vsftpd 的工作行程出事時回 `500 OOPS:`，那條連線就沒了
             if code == 500 && lower.contains("oops") {
-                return Fail::lost(format!("伺服器中斷了連線（{text}）。"));
+                return Fail::lost(fm_core::t!(net::server_closed(&text)));
             }
             match code {
-                421 => Fail::lost(format!("伺服器中斷了連線（{text}）。")),
-                425 | 426 => Fail::lost(format!("資料連線失敗（{text}）。")),
-                522 => Fail::lost(format!("伺服器不接受這條資料連線（{text}）。")),
-                530 => Fail::new(FailKind::Login, "伺服器不接受登入（代碼 530）。"),
-                452 | 552 => Fail::other(format!("伺服器空間不足（{text}）。")),
-                500 | 502 | 504 => {
-                    Fail::new(FailKind::Unsupported, format!("伺服器不支援（{text}）。"))
-                }
+                421 => Fail::lost(fm_core::t!(net::server_closed(&text))),
+                425 | 426 => Fail::lost(fm_core::t!(net::data_failed(&text))),
+                522 => Fail::lost(fm_core::t!(net::data_refused(&text))),
+                530 => Fail::new(FailKind::Login, fm_core::t!(net::login_refused_530)),
+                452 | 552 => Fail::other(fm_core::t!(net::server_full(&text))),
+                500 | 502 | 504 => Fail::new(
+                    FailKind::Unsupported,
+                    fm_core::t!(net::not_supported_text(&text)),
+                ),
                 450 | 550 | 553 => {
                     let kind = if lower.contains("denied") || lower.contains("permission") {
                         FailKind::Denied
@@ -283,13 +289,13 @@ fn classify(error: &FtpError, target: &Target) -> Fail {
                     } else {
                         FailKind::Other
                     };
-                    Fail::new(kind, format!("伺服器拒絕（{text}）。"))
+                    Fail::new(kind, fm_core::t!(net::server_refused(&text)))
                 }
-                _ => Fail::other(format!("伺服器回了錯誤（{text}）。")),
+                _ => Fail::other(fm_core::t!(net::server_error(&text))),
             }
         }
-        FtpError::BadResponse => Fail::lost("伺服器回的內容看不懂。"),
-        other => Fail::other(target.redact(format!("FTP 錯誤：{other}"))),
+        FtpError::BadResponse => Fail::lost(fm_core::t!(net::ftp_garbled)),
+        other => Fail::other(target.redact(fm_core::t!(net::ftp_error(&other)))),
     }
 }
 
@@ -320,12 +326,12 @@ async fn dial(
     let unreachable = |why: String| {
         Fail::new(
             FailKind::Unreachable,
-            format!("連不到 {host}:{}（{why}）。", target.port),
+            fm_core::t!(net::cant_connect(&host, &target.port, &why)),
         )
     };
     let stream = tokio::time::timeout(CONNECT, TcpStream::connect((host, target.port)))
         .await
-        .map_err(|_| unreachable("逾時".into()))?
+        .map_err(|_| unreachable(fm_core::t!(net::timed_out).into()))?
         .map_err(|e| unreachable(e.kind().to_string()))?;
     let _ = stream.set_nodelay(true);
 
@@ -356,7 +362,7 @@ async fn dial(
                 };
                 Dial::Fail(Fail::new(
                     FailKind::Encryption,
-                    format!("加密談不成（{why}）。不會改用沒有加密的方式。"),
+                    fm_core::t!(net::tls_failed(&why)),
                 ))
             }
         };
@@ -434,8 +440,8 @@ pub(crate) async fn answers_tls(stream: TcpStream, host: &str) -> bool {
 fn login_failure(error: &FtpError, target: &Target) -> Fail {
     let fail = classify(error, target);
     match error {
-        FtpError::UnexpectedResponse(r) if !fail.message.starts_with(TOO_MANY) => Fail {
-            message: format!("伺服器不接受登入（代碼 {}）。", r.status.code()),
+        FtpError::UnexpectedResponse(r) if !fail.message.starts_with(too_many_text()) => Fail {
+            message: fm_core::t!(net::login_refused(r.status.code())),
             ..fail
         },
         _ => fail,
@@ -492,10 +498,9 @@ async fn setup(
 /// 用存好的帳密開一條新的控制連線。
 async fn fresh(target: &Target, shared: &Shared) -> Result<Conn> {
     let (mut ftp, tls, opened) = dial(target, shared).await.map_err(|e| match e {
-        Dial::Certificate(_) => Fail::new(
-            FailKind::IdentityChanged,
-            "伺服器的憑證跟剛才不同，已經停止連線。",
-        ),
+        Dial::Certificate(_) => {
+            Fail::new(FailKind::IdentityChanged, fm_core::t!(net::cert_changed))
+        }
         Dial::Fail(fail) => fail,
     })?;
     sign_in(&mut ftp, &target.user, &target.password)
@@ -643,13 +648,13 @@ impl FtpSession {
     /// 路徑轉成要送出去的樣子。
     fn wire(&self, path: &RemotePath) -> Result<String> {
         let bytes = self.ctx.target.codec.encode(path.as_str()).ok_or_else(|| {
-            Fail::new(
-                FailKind::Unsupported,
-                "名稱裡有這個連線的編碼表示不了的字。",
-            )
+            Fail::new(FailKind::Unsupported, fm_core::t!(net::name_not_encodable))
         })?;
         if bytes.iter().any(|&b| matches!(b, b'\r' | b'\n' | 0)) {
-            return Err(Fail::new(FailKind::Unsupported, "名稱裡有不能送出的字元。"));
+            return Err(Fail::new(
+                FailKind::Unsupported,
+                fm_core::t!(net::name_unsendable),
+            ));
         }
         Ok(to_wire(&bytes))
     }
@@ -716,10 +721,7 @@ impl FtpSession {
         self.check(result).map_err(|e| (true, e))?;
         if found.is_none() && unknown {
             // 不能斷定「不存在」，否則可能蓋掉東西
-            return Err((
-                true,
-                Fail::other("這個資料夾的列表格式看不懂，無法確認檔案在不在。"),
-            ));
+            return Err((true, Fail::other(fm_core::t!(net::listing_unreadable))));
         }
         Ok((found, alike))
     }
@@ -863,7 +865,7 @@ impl Session for FtpSession {
                         .find_map(|l| l.strip_prefix(b" "))
                         .map(|l| l.strip_suffix(b"\r").unwrap_or(l));
                     let Some(Line::Item(item)) = line.map(list::mlst) else {
-                        return Err(Fail::other("伺服器回的檔案資訊看不懂。"));
+                        return Err(Fail::other(fm_core::t!(net::info_unreadable)));
                     };
                     if line.is_some_and(cannot_be_link) {
                         Some(item)
@@ -898,6 +900,31 @@ impl Session for FtpSession {
         }))
     }
 
+    /// 沒有 `MLST` 的伺服器，`stat` 要列整個上層資料夾：核對時先問 `SIZE`（時間問 `MDTM`）。
+    async fn confirm(&mut self, path: &RemotePath) -> Result<Option<Stat>> {
+        self.ctx.alive()?;
+        if self.conn.caps.mlst {
+            return Ok(None);
+        }
+        let wire = self.wire(path)?;
+        let reply = timed(REPLY, self.conn.ftp.size(&wire)).await;
+        let size = match self.check(reply) {
+            Ok(size) => size as u64,
+            Err(e) if e.lost => return Err(e),
+            Err(_) => return Ok(None),
+        };
+        let modified = if self.conn.caps.mdtm {
+            self.precise_time(&wire).await?
+        } else {
+            None
+        };
+        Ok(Some(Stat {
+            kind: RemoteKind::File,
+            size: Some(size),
+            modified,
+        }))
+    }
+
     /// 沒有 `MLST` 的伺服器上只改大小寫：清單裡沒有一模一樣的名稱就可以改。問 `SIZE`
     /// 的話，不分大小寫的伺服器會把自己當成同名。
     async fn taken_for_case_rename(
@@ -925,9 +952,7 @@ impl Session for FtpSession {
             None if !self.conn.caps.mlst => match self.unlisted(path, &wire, alike).await? {
                 // 清單裡完全沒有它，分不出是不是捷徑。
                 Some(item) if item.name.is_empty() => {
-                    return Err(Fail::other(
-                        "伺服器上有這個名稱的檔，但清單沒有列出它，無法確認是不是捷徑，沒有動手。",
-                    ));
+                    return Err(Fail::other(fm_core::t!(net::unlisted_unsure)));
                 }
                 other => other,
             },
@@ -938,9 +963,7 @@ impl Session for FtpSession {
                 let command = format!("MLST {wire}");
                 match self.command(command, Status::RequestedFileActionOk).await {
                     Ok(_) => {
-                        return Err(Fail::other(
-                            "上層資料夾的清單裡沒有它，無法確認是不是捷徑，沒有動手。",
-                        ));
+                        return Err(Fail::other(fm_core::t!(net::parent_unlisted_unsure)));
                     }
                     Err(e) if e.lost => return Err(e),
                     Err(_) => {}
@@ -983,10 +1006,7 @@ impl Session for FtpSession {
         if matches!(&reply, Err(FtpError::UnexpectedResponse(r)) if r.status.code() == 530)
             && timed(REPLY, self.conn.ftp.pwd()).await.is_ok()
         {
-            return Err(Fail::new(
-                FailKind::Denied,
-                "沒有權限（伺服器回代碼 530）。",
-            ));
+            return Err(Fail::new(FailKind::Denied, fm_core::t!(net::denied_530)));
         }
         // 改名回 5xx 不看文字都算「不准改名」：有的伺服器只回 `550 Rename failed`。
         let refused = matches!(&reply, Err(FtpError::UnexpectedResponse(r))
@@ -1005,7 +1025,10 @@ impl Session for FtpSession {
     }
 
     async fn replace(&mut self, _from: &RemotePath, _to: &RemotePath) -> Result<()> {
-        Err(Fail::new(FailKind::Unsupported, "FTP 沒有一步取代的指令。"))
+        Err(Fail::new(
+            FailKind::Unsupported,
+            fm_core::t!(net::no_atomic_replace),
+        ))
     }
 
     async fn remove_file(&mut self, path: &RemotePath) -> Result<()> {
@@ -1025,7 +1048,8 @@ impl Session for FtpSession {
     async fn reader(&mut self, path: &RemotePath, offset: u64) -> Result<Box<dyn Reader>> {
         self.ctx.alive()?;
         let wire = self.wire(path)?;
-        let offset = usize::try_from(offset).map_err(|_| Fail::other("續傳位置超出範圍。"))?;
+        let offset = usize::try_from(offset)
+            .map_err(|_| Fail::other(fm_core::t!(net::resume_out_of_range)))?;
         let stream = asking_port!(self.conn.opened, {
             if offset > 0 {
                 // `REST`：下一個 `RETR` 從這裡開始
@@ -1053,7 +1077,7 @@ impl Session for FtpSession {
         } else {
             let size = timed(REPLY, self.conn.ftp.size(wire.as_str())).await;
             if self.check(size)? as u64 != offset {
-                return Err(Fail::other("伺服器上的半檔大小跟預期不同，不能接著傳。"));
+                return Err(Fail::other(fm_core::t!(net::half_size_mismatch)));
             }
             asking_port!(
                 self.conn.opened,
@@ -1123,7 +1147,7 @@ struct FtpWriter {
 impl Writer for FtpWriter {
     async fn write(&mut self, data: &[u8]) -> Result<()> {
         let Some(stream) = self.stream.as_mut() else {
-            return Err(Fail::lost("上傳已經中斷。"));
+            return Err(Fail::lost(fm_core::t!(net::upload_dropped)));
         };
         // 一次只送一些、各自計時：慢線路上只要一直有進度就不算斷線。
         let mut rest = data;
@@ -1150,13 +1174,15 @@ impl Writer for FtpWriter {
                 ..classify(&e, &self.ctx.target)
             });
         }
-        Err(Fail::lost(format!("上傳中斷（{}）。", error.kind())))
+        Err(Fail::lost(fm_core::t!(net::upload_dropped_kind(
+            error.kind()
+        ))))
     }
 
     async fn finish(self: Box<Self>) -> Result<()> {
         let Self { stream, ctx } = *self;
         let Some(stream) = stream else {
-            return Err(Fail::lost("上傳已經中斷。"));
+            return Err(Fail::lost(fm_core::t!(net::upload_dropped)));
         };
         timed(DONE, stream.finish()).await.map_err(|e| ctx.fail(e))
     }
@@ -1173,7 +1199,7 @@ struct FtpLink {
 impl Link for FtpLink {
     async fn open(&self) -> Result<Box<dyn Session>> {
         if self.is_closed() {
-            return Err(Fail::lost("連線已經關閉。"));
+            return Err(Fail::lost(fm_core::t!(net::connection_closed)));
         }
         let spare = self.spare.lock().await.take();
         // 放著的那一條可能已經被伺服器收掉
@@ -1219,19 +1245,13 @@ async fn first_dial(
         if certificate.revoked {
             return Err(Fail::new(
                 FailKind::Certificate,
-                format!(
-                    "伺服器的憑證已經被撤銷，停止連線（{}）。",
-                    certificate.fingerprint
-                ),
+                fm_core::t!(net::cert_revoked(&certificate.fingerprint)),
             ));
         }
         if target.pin.is_some() {
             return Err(Fail::new(
                 FailKind::IdentityChanged,
-                format!(
-                    "伺服器的憑證跟之前確認過的不同，已經停止連線（現在是 {}）。",
-                    certificate.fingerprint
-                ),
+                fm_core::t!(net::cert_mismatch(&certificate.fingerprint)),
             ));
         }
         let question = Question::Certificate {
@@ -1268,7 +1288,9 @@ async fn authenticate(
         target.password = if anonymous {
             Zeroizing::new("anonymous@".into())
         } else {
-            login.secret("密碼", reason.take()).await?
+            login
+                .secret(fm_core::t!(net::password_word), reason.take())
+                .await?
         };
         // 使用者打密碼的時候，伺服器可能已經收掉剛才那條
         let mut again = false;
@@ -1288,7 +1310,7 @@ async fn authenticate(
         if fail.kind != FailKind::Login || anonymous || wrong >= 3 {
             return Err(fail);
         }
-        reason = Some("帳號或密碼不對".to_owned());
+        reason = Some(fm_core::t!(net::bad_login_reason).to_owned());
     }
 }
 
@@ -1297,14 +1319,19 @@ pub async fn connect(login: &mut Login) -> Result<Arc<dyn Link>> {
     if site.protocol == Protocol::Ftp && !site.plain_accepted {
         return Err(Fail::new(
             FailKind::Encryption,
-            "一般 FTP 沒有加密，要先在連線設定確認過才會連。",
+            fm_core::t!(net::plain_not_accepted),
         ));
     }
     if site.login != Method::Password {
-        return Err(crate::connect::unsupported("FTP 與 FTPS 只能用密碼登入。"));
+        return Err(crate::connect::unsupported(fm_core::t!(
+            net::ftp_password_only
+        )));
     }
     if site.user.contains(['\r', '\n']) {
-        return Err(Fail::new(FailKind::Login, "帳號裡有不能送出的字元。"));
+        return Err(Fail::new(
+            FailKind::Login,
+            fm_core::t!(net::user_unsendable),
+        ));
     }
     let mut target = Target {
         protocol: site.protocol,
@@ -1407,7 +1434,7 @@ mod tests {
     fn server_text_never_shows_the_password() {
         let t = target();
         let busy = login_failure(&reply(421, "too many users: s3cret-pw"), &t).message;
-        assert_eq!(busy, TOO_MANY);
+        assert_eq!(busy, too_many_text());
         for code in [530, 421, 500, 550] {
             let message = login_failure(&reply(code, "bad PASS s3cret-pw"), &t).message;
             assert!(!message.contains("s3cret"), "{message}");
@@ -1441,7 +1468,7 @@ mod tests {
         ] {
             let fail = c(code, text);
             assert_eq!((fail.kind, fail.lost), (FailKind::Other, false), "{text}");
-            assert_eq!(fail.message, TOO_MANY);
+            assert_eq!(fail.message, too_many_text());
         }
         assert!(c(425, "Unable to build data connection").lost);
         assert!(c(552, "quota").message.starts_with("伺服器空間不足"));

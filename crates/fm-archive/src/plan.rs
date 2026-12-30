@@ -3,6 +3,7 @@
 //! 流程：[`entries`] 解檔名並檢查 → [`layout`] 照選取與解壓方式決定相對路徑 →
 //! [`resolve`] 處理只差大小寫的同名（略過或改名）。
 
+use fm_core::t;
 use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -14,7 +15,9 @@ use crate::names;
 use crate::read::{Item, Kind, RawName};
 
 /// `ArchiveEntry::problem`：這種壓縮法解不了。
-pub const UNSUPPORTED: &str = "這種壓縮法不支援";
+pub fn unsupported() -> &'static str {
+    t!(archive::unsupported_method)
+}
 
 /// 解出每個項目的名稱並檢查。回傳（清單、舊式檔名用的編碼、有沒有舊式檔名）。
 pub fn entries(items: &[Item], chosen: NameEncoding) -> (Vec<ArchiveEntry>, NameEncoding, bool) {
@@ -38,10 +41,10 @@ pub fn entries(items: &[Item], chosen: NameEncoding) -> (Vec<ArchiveEntry>, Name
             };
             let folder = item.kind == Kind::Folder;
             let checked = match item.kind {
-                Kind::Link => Err("是連結，不建立".to_string()),
-                Kind::Other => Err("不是一般的檔案或資料夾".to_string()),
-                Kind::Unsupported => Err(UNSUPPORTED.to_string()),
-                Kind::Duplicate => Err("壓縮檔裡有完全同名的項目，只解得出其中一份".to_string()),
+                Kind::Link => Err(t!(archive::link_not_created).to_string()),
+                Kind::Other => Err(t!(archive::not_a_file).to_string()),
+                Kind::Unsupported => Err(unsupported().to_string()),
+                Kind::Duplicate => Err(t!(archive::duplicate_entry).to_string()),
                 Kind::File | Kind::Folder => names::segments(&raw),
             };
             let (path, problem) = match checked {

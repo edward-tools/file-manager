@@ -9,7 +9,6 @@ publish = false
 fm-core = { path = "../fm-core" }
 # 本機被取代的舊檔進資源回收筒，用同一套檢查。
 fm-win = { path = "../fm-win" }
-async-channel = "2"
 async-trait = "0.1"
 encoding_rs = "0.8"
 russh = { version = "=0.67.1", default-features = false, features = [
@@ -48,6 +47,7 @@ windows = { version = "=0.62.2", features = [
 ] }
 
 [dev-dependencies]
+async-channel = "2"
 # 假 FTPS 伺服器的憑證。
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 # 假時鐘：等上限的測試不用真的等。

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use fm_core::api::{
-    Document, DocumentBody, DocumentRequest, Entry, EntryKind, ErrorKind, FmError, NO_WEB_VIEW,
-    Preview,
+    Document, DocumentBody, DocumentRequest, Entry, EntryKind, ErrorKind, FmError, Preview,
+    no_web_view,
 };
 use fm_core::markdown::{self, Block};
 use fm_core::preview::{self, Actual, Line, RichKind, TextLayout};
@@ -24,17 +24,27 @@ pub(crate) fn preview_width(window: f32) -> f32 {
 
 /// 圖片預覽的最大邊長。
 const IMAGE_PIXELS: u32 = 1200;
-const FOLDED_NOTICE: &str = "拉寬看預覽";
+fn folded_notice() -> &'static str {
+    fm_core::t!(app_list::preview::folded)
+}
 const MAX_LINES: usize = 100_000;
 const MAX_BLOCKS: usize = 1_500;
 const MAX_ROWS: usize = 2_000;
 const MAX_COLUMNS: usize = 30;
 /// 窗格寬度停下來這麼久才重畫 PDF 與網頁。
 const RESIZE_SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
-const WORD_NOTICE: &str = "只顯示內容，版面以 Word 為準";
-const CUT_NOTICE: &str = "檔案較大，只顯示開頭一部分。";
-const PAGE_CUT_NOTICE: &str = "網頁太大，只顯示一部分。";
-const WEB_NOTICE: &str = "這個檔案其實是網頁";
+fn word_notice() -> &'static str {
+    fm_core::t!(app_list::preview::word)
+}
+fn cut_notice() -> &'static str {
+    fm_core::t!(app_list::preview::cut)
+}
+fn page_cut_notice() -> &'static str {
+    fm_core::t!(app_list::preview::page_cut)
+}
+fn web_notice() -> &'static str {
+    fm_core::t!(app_list::preview::web)
+}
 
 pub enum PreviewBody {
     Loading,
@@ -100,27 +110,32 @@ pub(crate) fn local_time_text(time: SystemTime) -> String {
 }
 
 fn facts(entry: &Entry) -> Vec<(&'static str, SharedString)> {
-    let mut facts = vec![("類型", SharedString::from(entry.type_name.to_string()))];
+    let mut facts = vec![(
+        fm_core::t!(app_list::preview::kind),
+        SharedString::from(entry.type_name.to_string()),
+    )];
     if let Some(size) = entry.size {
-        let text = format!(
-            "{}（{} 位元組）",
-            format::size_text(size),
-            format::group_digits(size)
-        );
-        facts.push(("大小", text.into()));
+        let text = fm_core::t!(app_list::preview::bytes(
+            &format::size_text(size),
+            &format::group_digits(size)
+        ));
+        facts.push((fm_core::t!(app_list::preview::size), text.into()));
     }
     if let Some(time) = entry.modified {
-        facts.push(("修改日期", local_time_text(time).into()));
+        facts.push((
+            fm_core::t!(app_list::preview::modified),
+            local_time_text(time).into(),
+        ));
     }
     let place = if fm_core::site::is_key(&entry.location) {
-        entry
-            .remote
-            .as_ref()
-            .map_or_else(|| "遠端資料夾".to_owned(), |r| r.path.to_string())
+        entry.remote.as_ref().map_or_else(
+            || fm_core::t!(app_list::preview::remote_folder).to_owned(),
+            |r| r.path.to_string(),
+        )
     } else {
         path::text_of(&fm_core::api::Location::Folder(entry.location.clone()))
     };
-    facts.push(("位置", place.into()));
+    facts.push((fm_core::t!(app_list::preview::location), place.into()));
     facts
 }
 
@@ -132,7 +147,7 @@ impl Main {
             // 看不到就不讀；記著要開，拉寬就出現。
             self.preview_open = true;
             self.drop_preview(cx);
-            self.notice = Some(FOLDED_NOTICE.into());
+            self.notice = Some(folded_notice().into());
         } else if self.preview_open {
             self.close_preview(cx);
         } else {
@@ -147,7 +162,7 @@ impl Main {
         if std::mem::replace(&mut self.preview_folded, folded) == folded {
             return;
         }
-        if !folded && self.notice.as_deref() == Some(FOLDED_NOTICE) {
+        if !folded && self.notice.as_deref() == Some(folded_notice()) {
             self.notice = None;
         }
         // 畫面畫到一半，等一下再收掉或補讀。
@@ -247,13 +262,19 @@ impl Main {
         cx: &mut Context<Self>,
     ) -> (PreviewBody, Option<Task<()>>) {
         if fm_core::site::is_key(&entry.location) {
-            return (PreviewBody::Info("遠端位置不支援預覽。".into()), None);
+            return (
+                PreviewBody::Info(fm_core::t!(app_list::preview::no_remote).into()),
+                None,
+            );
         }
         if entry.kind != EntryKind::File {
-            return (PreviewBody::Info("資料夾沒有內容預覽。".into()), None);
+            return (
+                PreviewBody::Info(fm_core::t!(app_list::preview::no_folder).into()),
+                None,
+            );
         }
         if entry.flags.cloud_only {
-            let reason = "這個檔案只在雲端，預覽不會下載它。";
+            let reason = fm_core::t!(app_list::preview::cloud_only);
             return (PreviewBody::Info(reason.into()), None);
         }
         let task = match preview::rich_kind(&entry.location) {
@@ -383,7 +404,9 @@ impl Main {
         state.note = None;
         // 切回網頁後，拉寬不可以又換回原始碼。
         state.source = None;
-        state.facts.retain(|(label, _)| *label != "編碼");
+        state
+            .facts
+            .retain(|(label, _)| !fm_core::either!(app_list::preview::encoding).contains(label));
         drop_images(std::mem::replace(&mut state.body, PreviewBody::Loading), cx);
         if source {
             let file = state.path.clone();
@@ -423,13 +446,13 @@ impl Main {
                 return;
             }
             // 網頁畫不出來就看原始碼。
-            Err(error) if doc.kind == RichKind::Html && error.message != fm_core::STALE => {
-                let why = if error.message == NO_WEB_VIEW {
-                    NO_WEB_VIEW
+            Err(error) if doc.kind == RichKind::Html && !fm_core::is_stale(&error.message) => {
+                let why = if error.message == no_web_view() {
+                    no_web_view()
                 } else {
-                    "網頁畫不出來"
+                    fm_core::t!(app_list::preview::web_failed)
                 };
-                doc.failed = Some(format!("{why}，顯示原始碼。").into());
+                doc.failed = Some(fm_core::t!(app_list::preview::source_shown(why)).into());
                 self.preview_source(true, cx);
                 return;
             }
@@ -472,7 +495,7 @@ impl Main {
             .collect();
         let body = match document.body {
             DocumentBody::Picture => images.into_iter().next().map_or_else(
-                || PreviewBody::Info("圖片資料有問題。".into()),
+                || PreviewBody::Info(fm_core::t!(app_list::preview::bad_picture).into()),
                 PreviewBody::Page,
             ),
             DocumentBody::Blocks(blocks) => {
@@ -480,7 +503,7 @@ impl Main {
                 PreviewBody::Markdown(Rc::new(blocks))
             }
             DocumentBody::Table(rows) if rows.is_empty() => {
-                PreviewBody::Info("這張工作表沒有資料。".into())
+                PreviewBody::Info(fm_core::t!(app_list::preview::empty_sheet).into())
             }
             DocumentBody::Table(rows) => PreviewBody::Table(Rc::new(rows)),
             // 上面處理掉了。
@@ -488,15 +511,15 @@ impl Main {
         };
         let mut note: Vec<&str> = Vec::new();
         if doc.kind == RichKind::Word {
-            note.push(WORD_NOTICE);
+            note.push(word_notice());
         }
         if doc.web {
-            note.push(WEB_NOTICE);
+            note.push(web_notice());
         }
         if document.truncated {
             note.push(match doc.kind {
-                RichKind::Html => PAGE_CUT_NOTICE,
-                _ => CUT_NOTICE,
+                RichKind::Html => page_cut_notice(),
+                _ => cut_notice(),
             });
         }
         state.note = (!note.is_empty()).then(|| note.join("\n").into());
@@ -525,15 +548,18 @@ impl Main {
                     state.source = Some((text, columns, truncated));
                 }
                 state.body = body;
-                state.facts.push(("編碼", encoding.into()));
+                state
+                    .facts
+                    .push((fm_core::t!(app_list::preview::encoding), encoding.into()));
                 state.note = text_note(state, truncated || cut);
             }
             Ok(Preview::Image { bitmap, original }) => {
-                state
-                    .facts
-                    .push(("尺寸", format!("{} × {}", original.0, original.1).into()));
+                state.facts.push((
+                    fm_core::t!(app_list::preview::dimensions),
+                    format!("{} × {}", original.0, original.1).into(),
+                ));
                 state.body = render_image(bitmap).map_or_else(
-                    || PreviewBody::Info("圖片資料有問題。".into()),
+                    || PreviewBody::Info(fm_core::t!(app_list::preview::bad_picture).into()),
                     PreviewBody::Image,
                 );
             }
@@ -579,11 +605,11 @@ fn layout_of(state: &PreviewState) -> TextLayout {
 /// 文字預覽下面的那幾行。
 fn text_note(state: &PreviewState, cut: bool) -> Option<SharedString> {
     let failed = state.doc.as_ref().and_then(|d| d.failed.clone());
-    let note = failed.or_else(|| cut.then(|| CUT_NOTICE.into()));
+    let note = failed.or_else(|| cut.then(|| cut_notice().into()));
     match note {
         _ if !state.doc.as_ref().is_some_and(|d| d.web) => note,
-        Some(note) => Some(format!("{WEB_NOTICE}\n{note}").into()),
-        None => Some(WEB_NOTICE.into()),
+        Some(note) => Some(format!("{}\n{note}", web_notice()).into()),
+        None => Some(web_notice().into()),
     }
 }
 

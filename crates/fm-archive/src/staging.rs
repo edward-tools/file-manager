@@ -4,6 +4,7 @@
 //! 壓縮的暫存檔也放在同樣的暫存資料夾裡。這裡只刪暫存資料夾裡的東西；資料夾本身與登記過的
 //! 暫存檔由檔案總管的操作紀錄照檔案代號核對後刪。
 
+use fm_core::t;
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
@@ -44,7 +45,7 @@ pub fn clear_contents(root: &Path) -> io::Result<()> {
     use std::os::windows::fs::FileTypeExt;
 
     if !ours(root) {
-        return Err(io::Error::other("不是壓縮或解壓的暫存資料夾"));
+        return Err(io::Error::other(t!(archive::not_staging)));
     }
     for child in fs::read_dir(crate::long_path(root))? {
         let child = child?;

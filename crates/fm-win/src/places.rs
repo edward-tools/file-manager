@@ -71,10 +71,10 @@ fn letters() -> impl Iterator<Item = u8> {
 
 fn drive_type_name(kind: u32) -> &'static str {
     match kind {
-        DRIVE_REMOTE => "網路磁碟機",
-        DRIVE_REMOVABLE => "卸除式磁碟",
-        DRIVE_CDROM => "光碟機",
-        _ => "本機磁碟",
+        DRIVE_REMOTE => fm_core::t!(win::places::network_drive),
+        DRIVE_REMOVABLE => fm_core::t!(win::places::removable),
+        DRIVE_CDROM => fm_core::t!(win::places::optical),
+        _ => fm_core::t!(win::places::local),
     }
 }
 
@@ -433,12 +433,12 @@ fn known_folder(id: &GUID) -> Option<PathBuf> {
 
 fn places() -> Vec<Place> {
     let known = [
-        ("桌面", FOLDERID_Desktop),
-        ("下載", FOLDERID_Downloads),
-        ("文件", FOLDERID_Documents),
-        ("圖片", FOLDERID_Pictures),
-        ("音樂", FOLDERID_Music),
-        ("影片", FOLDERID_Videos),
+        (fm_core::t!(win::places::desktop), FOLDERID_Desktop),
+        (fm_core::t!(win::places::downloads), FOLDERID_Downloads),
+        (fm_core::t!(win::places::documents), FOLDERID_Documents),
+        (fm_core::t!(win::places::pictures), FOLDERID_Pictures),
+        (fm_core::t!(win::places::music), FOLDERID_Music),
+        (fm_core::t!(win::places::videos), FOLDERID_Videos),
     ];
     let mut places: Vec<Place> = known
         .iter()

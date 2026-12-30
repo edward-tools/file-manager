@@ -141,17 +141,20 @@ fn real_servers_work_through_the_ai_pipe(cx: &mut TestAppContext) {
         let root = format!("/home/{user}/fmit");
         let on = |rest: &str| format!("{root}/{rest}");
         let hash = |rest: &str| remote_sha(container, &on(rest));
-        let added = added(app.ask(Ask::RemoteAdd {
-            name: name.into(),
-            host: "127.0.0.1".into(),
-            user: user.clone(),
-            port: Some(port),
-            protocol: Some(protocol.into()),
-            key: None,
-            agent: false,
-            start: Some(root.clone()),
-            direct: false,
-        }));
+        let added = allowed(
+            &mut app,
+            Ask::RemoteAdd {
+                name: name.into(),
+                host: "127.0.0.1".into(),
+                user: user.clone(),
+                port: Some(port),
+                protocol: Some(protocol.into()),
+                key: None,
+                agent: false,
+                start: Some(root.clone()),
+                direct: false,
+            },
+        );
         assert!(!added.existed);
         let run = |app: &mut App, ask: Ask, yes: bool| settle(app, ask, &password, yes);
 
@@ -297,17 +300,20 @@ fn real_norename_server_through_the_ai_pipe(cx: &mut TestAppContext) {
         app.sandbox.text(name)
     };
 
-    let added = added(app.ask(Ask::RemoteAdd {
-        name: "丙".into(),
-        host: "127.0.0.1".into(),
-        user: user.clone(),
-        port: Some(42107),
-        protocol: Some("ftp".into()),
-        key: None,
-        agent: false,
-        start: Some(root.clone()),
-        direct: false,
-    }));
+    let added = allowed(
+        &mut app,
+        Ask::RemoteAdd {
+            name: "丙".into(),
+            host: "127.0.0.1".into(),
+            user: user.clone(),
+            port: Some(42107),
+            protocol: Some("ftp".into()),
+            key: None,
+            agent: false,
+            start: Some(root.clone()),
+            direct: false,
+        },
+    );
     assert!(!added.existed);
     let upload = |source: String, replace: bool| Ask::RemoteUpload {
         connection: "丙".into(),
@@ -548,17 +554,20 @@ fn ai_limits_hold_on_real_servers(cx: &mut TestAppContext) {
                 "{container}：範圍外的被動到了"
             );
         };
-        added(app.ask(Ask::RemoteAdd {
-            name: name.into(),
-            host: "127.0.0.1".into(),
-            user: user.clone(),
-            port: Some(port),
-            protocol: Some(protocol.into()),
-            key: None,
-            agent: false,
-            start: Some(root.clone()),
-            direct: false,
-        }));
+        allowed(
+            &mut app,
+            Ask::RemoteAdd {
+                name: name.into(),
+                host: "127.0.0.1".into(),
+                user: user.clone(),
+                port: Some(port),
+                protocol: Some(protocol.into()),
+                key: None,
+                agent: false,
+                start: Some(root.clone()),
+                direct: false,
+            },
+        );
         let list = |folder: Option<String>| Ask::RemoteList {
             connection: name.into(),
             folder,

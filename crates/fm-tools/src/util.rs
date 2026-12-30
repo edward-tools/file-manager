@@ -86,17 +86,17 @@ impl<'a, 'b> Meter<'a, 'b> {
 /// 給使用者看的原因。
 pub fn why(error: &io::Error) -> String {
     match error.raw_os_error() {
-        Some(2 | 3) => "找不到了".into(),
-        Some(5) => "沒有權限".into(),
-        Some(32 | 33) => "正在被其他程式使用".into(),
-        Some(112) => "磁碟空間不足".into(),
-        Some(19) => "磁碟是唯讀的".into(),
+        Some(2 | 3) => fm_core::t!(tools::not_found).into(),
+        Some(5) => fm_core::t!(tools::no_permission).into(),
+        Some(32 | 33) => fm_core::t!(tools::in_use).into(),
+        Some(112) => fm_core::t!(tools::disk_full).into(),
+        Some(19) => fm_core::t!(tools::read_only_disk).into(),
         _ => error.to_string(),
     }
 }
 
 pub fn failed(path: &Path, error: &io::Error) -> ToolError {
-    ToolError::Failed(format!("{}：{}", name_of(path), why(error)))
+    ToolError::Failed(fm_core::t!(tools::with_reason(name_of(path), why(error))))
 }
 
 pub fn name_of(path: &Path) -> String {

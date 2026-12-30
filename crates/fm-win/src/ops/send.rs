@@ -33,7 +33,7 @@ pub(crate) fn send_to(target: &Path, items: &[PathBuf]) -> Result<(), FmError> {
             let _ = drop.DragLeave();
             return Err(error::new(
                 ErrorKind::Unsupported,
-                "這個目標不接受選取的項目。",
+                fm_core::t!(win::ops::target_refuses),
             ));
         }
         let mut effect = allowed;

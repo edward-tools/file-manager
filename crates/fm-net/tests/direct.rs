@@ -5,8 +5,8 @@ mod common;
 
 use common::*;
 use fm_core::net::{
-    CHECK_SERVER, Command, Decision, Event, ItemState, LEFT_PARTIAL, MOVED_BUT, ORIGINAL_GONE,
-    Protocol, RemoteKind, RemoteTarget, UPLOADED_BUT, Work,
+    Command, Decision, Event, ItemState, Protocol, RemoteKind, RemoteTarget, Work, check_server,
+    left_partial, moved_but, original_gone, uploaded_but,
 };
 
 const MB: usize = 1 << 20;
@@ -210,7 +210,7 @@ async fn a_file_that_may_not_be_ours_is_not_deleted() {
     assert_eq!(rig.server.data("/home/a").unwrap(), b"theirs");
     let message = done.failure();
     assert!(
-        message.contains(&format!("{CHECK_SERVER}/home/a")) && message.contains("沒有刪"),
+        message.contains(&format!("{}/home/a", check_server())) && message.contains("沒有刪"),
         "{message}"
     );
 }
@@ -231,12 +231,12 @@ async fn a_direct_replace_cut_halfway_says_what_is_left() {
         let (_, done) = start(&mut rig, id, clashes).await;
         let message = done.failure();
         assert!(
-            message.contains(&format!("{ORIGINAL_GONE}/home/a")),
+            message.contains(&format!("{}/home/a", original_gone())),
             "{message}"
         );
         if keep_files {
             assert!(
-                message.contains(&format!("{LEFT_PARTIAL}/home/a")),
+                message.contains(&format!("{}/home/a", left_partial())),
                 "{message}"
             );
             assert_eq!(rig.server.data("/home/a").unwrap().len(), MB);
@@ -379,7 +379,7 @@ async fn a_backup_that_stays_is_named() {
     let done = rig.work(upload(&[file], "/home"), Decision::Replace).await;
     let message = done.failure();
     assert!(
-        message.starts_with(UPLOADED_BUT) && message.contains("/home/a.fmold1"),
+        message.starts_with(uploaded_but()) && message.contains("/home/a.fmold1"),
         "{message}"
     );
     assert_eq!(rig.server.data("/home/a").unwrap(), b"newer");
@@ -396,7 +396,7 @@ async fn a_backup_that_stays_is_named() {
     let done = rig.work(moving, Decision::Replace).await;
     let message = done.failure();
     assert!(
-        message.starts_with(MOVED_BUT) && message.contains("/home/in/a.fmold1"),
+        message.starts_with(moved_but()) && message.contains("/home/in/a.fmold1"),
         "{message}"
     );
 }
@@ -429,8 +429,8 @@ async fn stopping_does_not_wait_forever_for_the_cleanup() {
     let message = done.failure();
     assert!(
         message.contains("不確定有沒有清掉")
-            && message.contains(&format!("{CHECK_SERVER}/home/a"))
-            && message.contains(&format!("{ORIGINAL_GONE}/home/a")),
+            && message.contains(&format!("{}/home/a", check_server()))
+            && message.contains(&format!("{}/home/a", original_gone())),
         "{message}"
     );
 }
@@ -470,11 +470,11 @@ async fn cancelling_while_checking_keeps_the_whole_file() {
         };
         assert!(
             message.contains("檔案已經傳完，還沒核對")
-                && message.contains(&format!("{CHECK_SERVER}/home/a")),
+                && message.contains(&format!("{}/home/a", check_server())),
             "{message}"
         );
         assert!(
-            !message.contains("刪") && !message.contains(ORIGINAL_GONE),
+            !message.contains("刪") && !message.contains(original_gone()),
             "{message}"
         );
         assert!(
@@ -545,7 +545,7 @@ async fn a_missing_finish_reply_never_deletes_a_whole_file() {
                         };
                         assert!(
                             message.contains("沒收到伺服器的完成回覆")
-                                && message.contains(&format!("{CHECK_SERVER}/home/a")),
+                                && message.contains(&format!("{}/home/a", check_server())),
                             "{case}"
                         );
                     }

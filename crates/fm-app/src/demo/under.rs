@@ -1,5 +1,6 @@
 //! 示範資料的「這個資料夾和子資料夾」搜尋。
 
+use super::words::{d, zh};
 use std::collections::VecDeque;
 use std::thread;
 use std::time::Duration;
@@ -30,7 +31,7 @@ fn walk(
     if world.entries(&query.folder).is_none() {
         let _ = events.try_send(UnderEvent::Failed(FmError {
             kind: ErrorKind::NotFound,
-            message: "找不到資料夾。".into(),
+            message: d("找不到資料夾。", "Can't find the folder.").into(),
             code: Some(3),
         }));
         return;
@@ -43,7 +44,7 @@ fn walk(
         if events.is_closed() {
             return;
         }
-        if folder.ends_with("沒有權限") {
+        if zh(&folder.to_string_lossy()).ends_with("沒有權限") {
             skipped += 1;
             continue;
         }

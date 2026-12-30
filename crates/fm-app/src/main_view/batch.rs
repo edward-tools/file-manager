@@ -106,11 +106,11 @@ impl Main {
         }
         let folder_names = listing.all_names().map(OsString::from).collect();
         let hints = [
-            "要找的字",
-            "換成（可以留空）",
-            "加在前面",
-            "加在後面",
-            "新名稱（可以留空）",
+            fm_core::t!(app_tools::batch::find),
+            fm_core::t!(app_tools::batch::replace_with),
+            fm_core::t!(app_tools::batch::prefix),
+            fm_core::t!(app_tools::batch::suffix),
+            fm_core::t!(app_tools::batch::new_name),
             "1",
             "2",
         ];
@@ -211,7 +211,7 @@ impl Main {
             .unzip();
         let op = self.new_op(batch.pane, Request::RenameMany { items, names });
         if self.closing_started() {
-            return self.say(super::files::CLOSING, cx);
+            return self.say(super::files::closing(), cx);
         }
         self.submit(op, window, cx);
     }

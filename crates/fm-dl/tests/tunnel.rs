@@ -163,7 +163,11 @@ fn ask(
     let url = Url::parse(&format!("https://{HOST}/file.bin")).unwrap();
     let http = Shared(Arc::new(http));
     let results = (0..2)
-        .map(|_| http.get(&url, &[]).map(|r| r.status).map_err(|e| e.message))
+        .map(|_| {
+            http.get(&url, &[])
+                .map(|r| r.status)
+                .map_err(|e| fm_core::download::render(&e.message))
+        })
         .collect();
     let seen = at_site.lock().unwrap().clone();
     (results, seen)

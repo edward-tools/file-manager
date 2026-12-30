@@ -3,12 +3,16 @@
 
 use std::path::PathBuf;
 
+use fm_core::i18n::{self, Lang};
+use fm_core::t;
 use gpui_kit::*;
 
 use super::Main;
 use super::files::Dialog;
 
-const MANUAL: &str = "使用說明.html";
+const MANUAL: &str = "使用說明.html"; // i18n-ok: 檔名
+/// 沒附英文版就開中文版。
+const MANUAL_EN: &str = "user-guide.html";
 const LICENSES: &str = "THIRD-PARTY-LICENSES.html";
 /// 手冊裡「這一版更新了什麼」那一段的代號。
 const NEWS: &str = "new";
@@ -24,7 +28,7 @@ pub(crate) fn program_dir() -> PathBuf {
 }
 
 /// 把路徑裡認得出使用者的部分換掉：幾個常見資料夾寫成變數名稱，其他地方出現的
-/// 使用者名稱寫成 `<使用者>`。`env` 回傳環境變數的值。
+/// 使用者名稱寫成 `<使用者>`（英文是 `<user>`）。`env` 回傳環境變數的值。
 pub fn hide_user(path: &str, env: impl Fn(&str) -> Option<String>) -> String {
     let mut text = path.to_owned();
     for name in ["LOCALAPPDATA", "APPDATA", "USERPROFILE"] {
@@ -53,7 +57,7 @@ pub fn hide_user(path: &str, env: impl Fn(&str) -> Option<String>) -> String {
             let under_users = previous_is_users && !part.is_empty();
             previous_is_users = part.eq_ignore_ascii_case("Users");
             match named || under_users {
-                true => "<使用者>",
+                true => t!(app_settings::hidden_user),
                 false => part,
             }
         })
@@ -68,13 +72,21 @@ fn environment(name: &str) -> Option<String> {
 impl Main {
     /// F1 或「使用說明」。
     pub fn open_manual(&mut self, cx: &mut Context<Self>) {
-        if let Some(manual) = self.document(MANUAL, "使用說明", cx) {
+        if let Some(manual) = self.manual(cx) {
             self.open_file(manual, cx);
         }
     }
 
+    /// 目前語言的使用說明。
+    fn manual(&mut self, cx: &mut Context<Self>) -> Option<PathBuf> {
+        let english =
+            i18n::lang() == Lang::En && self.program_dir.join("docs").join(MANUAL_EN).is_file();
+        let name = if english { MANUAL_EN } else { MANUAL };
+        self.document(name, t!(app_settings::manual_name), cx)
+    }
+
     pub(crate) fn open_whats_new(&mut self, cx: &mut Context<Self>) {
-        let Some(manual) = self.document(MANUAL, "使用說明", cx) else {
+        let Some(manual) = self.manual(cx) else {
             return;
         };
         self.notice = None;
@@ -84,7 +96,7 @@ impl Main {
                 return;
             };
             let _ = this.update(cx, |main, cx| {
-                main.notice = Some(format!("開啟失敗：{}", error.message).into());
+                main.notice = Some(t!(app_settings::open_failed(&error.message)).into());
                 cx.notify();
             });
         })
@@ -99,7 +111,7 @@ impl Main {
     }
 
     pub(crate) fn open_licenses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.document(LICENSES, "套件授權清單", cx) {
+        match self.document(LICENSES, t!(app_settings::licenses_name), cx) {
             Some(file) => self.open_file(file, cx),
             // 提醒列在視窗後面，先收掉才看得到。
             None => {
@@ -111,7 +123,7 @@ impl Main {
     pub(crate) fn copy_version(&mut self, cx: &mut Context<Self>) {
         let text = self.version_text();
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.notice = Some("已複製版本資訊".into());
+        self.notice = Some(t!(app_settings::version_copied).into());
         cx.notify();
     }
 
@@ -119,27 +131,32 @@ impl Main {
     pub(crate) fn about_lines(&self) -> [String; 5] {
         let data = self
             .settings_folder()
-            .unwrap_or_else(|| "這次不存檔".into());
+            .unwrap_or_else(|| t!(app_settings::not_saved).into());
         [
-            format!("版本 {VERSION}（{BUILT} 建置）"),
-            format!("安裝位置：{}", self.program_dir.display()),
-            format!("設定與紀錄：{data}"),
-            "發行者：Edward".into(),
-            "授權：MIT".into(),
+            t!(app_settings::version_line(VERSION, BUILT)),
+            t!(app_settings::install_location(
+                &self.program_dir.display().to_string()
+            )),
+            t!(app_settings::data_location(&data)),
+            t!(app_settings::publisher).into(),
+            t!(app_settings::license).into(),
         ]
     }
 
     /// 貼出去回報問題用：路徑不帶使用者名稱。
     pub fn version_text(&self) -> String {
         let hide = |path: &str| hide_user(path, environment);
-        let data = self
-            .settings_folder()
-            .map_or_else(|| "這次不存檔".into(), |folder| hide(&folder));
-        format!(
-            "檔案總管 FM {VERSION}（{BUILT} 建置）\nWindows 組建 {}\n安裝位置：{}\n設定與紀錄：{data}",
+        let data = self.settings_folder().map_or_else(
+            || t!(app_settings::not_saved).into(),
+            |folder| hide(&folder),
+        );
+        t!(app_settings::version_text(
+            VERSION,
+            BUILT,
             fm_win::system_look().build,
-            hide(&self.program_dir.display().to_string())
-        )
+            &hide(&self.program_dir.display().to_string()),
+            &data
+        ))
     }
 
     fn settings_folder(&self) -> Option<String> {
@@ -155,10 +172,10 @@ impl Main {
             return Some(file);
         }
         self.warning = Some(
-            format!(
-                "找不到{what}：{}。用安裝包裝好的版本，程式資料夾的 docs 裡才有。",
-                file.display()
-            )
+            t!(app_settings::document_missing(
+                what,
+                &file.display().to_string()
+            ))
             .into(),
         );
         cx.notify();

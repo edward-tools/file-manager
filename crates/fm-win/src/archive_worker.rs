@@ -3,6 +3,7 @@
 //! - 只拿到兩個管道；檔案總管不管怎麼結束，管道都會跟著關，工作行程就自己收尾。
 //! - 放進有記憶體上限的 Job Object：惡意壓縮檔吃不垮整台電腦。
 
+use fm_core::t;
 use std::ffi::OsStr;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -12,7 +13,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use fm_archive::protocol::{FromWorker, Stop, ToWorker, WORKER_ARG};
-use fm_core::STALE;
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -78,7 +78,7 @@ fn read_bounded(input: &mut impl BufRead, line: &mut Vec<u8>, most: usize) -> io
     line.clear();
     io::Read::take(&mut *input, most as u64 + 1).read_until(b'\n', line)?;
     if line.len() > most {
-        return Err(io::Error::other("一行太長"));
+        return Err(io::Error::other(t!(archive::line_too_long)));
     }
     Ok(!line.is_empty())
 }
@@ -87,7 +87,10 @@ fn read_bounded(input: &mut impl BufRead, line: &mut Vec<u8>, most: usize) -> io
 fn decode(line: &[u8]) -> (FromWorker, bool) {
     match serde_json::from_slice(line) {
         Ok(message) => (message, false),
-        Err(_) => (FromWorker::Error(Stop::Failed(STALE.to_owned())), true),
+        Err(_) => (
+            FromWorker::Error(Stop::Failed(fm_core::stale().to_owned())),
+            true,
+        ),
     }
 }
 
@@ -293,7 +296,7 @@ mod tests {
     fn an_unknown_message_fails_that_job_with_the_reopen_text() {
         let (message, unknown) = decode(br#"{"SomethingNew":{}}"#);
         assert!(unknown);
-        assert!(matches!(message, FromWorker::Error(Stop::Failed(why)) if why == STALE));
+        assert!(matches!(message, FromWorker::Error(Stop::Failed(why)) if fm_core::is_stale(&why)));
     }
 
     #[test]

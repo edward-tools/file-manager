@@ -277,8 +277,17 @@ pub const SPLIT_SIZES: [(&str, u64); 5] = [
     ("25 MB", 25 << 20),
     ("100 MB", 100 << 20),
     ("700 MB", 700 << 20),
-    ("4 GB（FAT32）", (4 << 30) - (1 << 20)),
+    ("4 GB (FAT32)", (4 << 30) - (1 << 20)),
 ];
+
+/// 常用大小在畫面上的寫法。
+pub fn split_label(label: &'static str) -> &'static str {
+    if label.ends_with("(FAT32)") {
+        fm_core::t!(app_tools::split::fat32)
+    } else {
+        label
+    }
+}
 
 pub struct SplitForm {
     pane: u64,
@@ -590,10 +599,7 @@ impl Main {
         self.end_dialog(window, cx);
         if !changed.is_empty() {
             self.say(
-                format!(
-                    "有 {} 個檔案在掃描之後改過或不見了，沒有動它們。",
-                    changed.len()
-                ),
+                fm_core::t!(app_tools::changed_since_scan(changed.len())),
                 cx,
             );
         }
@@ -861,10 +867,15 @@ impl Main {
         if items.is_empty() {
             return;
         }
-        let quality = self.dialog_input("1～100", "90", window, cx);
-        let percent = self.dialog_input("百分比", "50", window, cx);
-        let width = self.dialog_input("寬（可留空）", "", window, cx);
-        let height = self.dialog_input("高（可留空）", "", window, cx);
+        let quality = self.dialog_input(
+            fm_core::t!(app_tools::image::quality_hint),
+            "90",
+            window,
+            cx,
+        );
+        let percent = self.dialog_input(fm_core::t!(app_tools::image::percent), "50", window, cx);
+        let width = self.dialog_input(fm_core::t!(app_tools::image::width_hint), "", window, cx);
+        let height = self.dialog_input(fm_core::t!(app_tools::image::height_hint), "", window, cx);
         let typed = [&quality, &percent, &width, &height]
             .into_iter()
             .map(|input| {
@@ -915,21 +926,23 @@ impl Main {
             Ok(None)
         };
         let edit = quality
-            .map_err(|()| "JPG 品質要填 1 到 100。")
+            .map_err(|()| fm_core::t!(app_tools::image::bad_quality))
             .and_then(|quality| {
                 let resize = match form.mode {
                     ResizeMode::Keep => Resize::Keep,
                     ResizeMode::Percent => match number(&read(&form.percent), 1..=u32::MAX) {
                         Ok(Some(p)) => Resize::Percent(p),
-                        _ => return Err("百分比要填大於 0 的整數。"),
+                        _ => return Err(fm_core::t!(app_tools::image::bad_percent)),
                     },
                     ResizeMode::Fit => match (
                         number(&read(&form.width), 1..=u32::MAX),
                         number(&read(&form.height), 1..=u32::MAX),
                     ) {
-                        (Ok(None), Ok(None)) => return Err("寬或高至少填一個。"),
+                        (Ok(None), Ok(None)) => {
+                            return Err(fm_core::t!(app_tools::image::need_side));
+                        }
                         (Ok(width), Ok(height)) => Resize::Fit { width, height },
-                        _ => return Err("寬高要填大於 0 的整數。"),
+                        _ => return Err(fm_core::t!(app_tools::image::bad_size)),
                     },
                 };
                 Ok(ImageEdit {
@@ -1169,4 +1182,15 @@ impl Main {
 /// 視窗標題用的兩邊名稱。
 pub fn pair_title(left: &Path, right: &Path) -> String {
     format!("{} ↔ {}", file_name(left), file_name(right))
+}
+
+impl Main {
+    /// 換語言時重取工具這一區快取住的字。
+    pub(crate) fn relabel_tools(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        // 側欄常用位置的名稱、新增選單的類型名稱是問回來存著的：重問一次。
+        self.load_places(cx);
+        if std::mem::take(&mut self.new_types_asked) {
+            self.load_new_types(cx);
+        }
+    }
 }

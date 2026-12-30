@@ -90,14 +90,14 @@ pub fn fetch(
         }
         let location = response
             .header("location")
-            .ok_or_else(|| fatal("伺服器要求轉址，但沒有給新網址。"))?;
+            .ok_or_else(|| fatal(fm_core::download::Note::RedirectNoTarget.code()))?;
         let next = url.join(&readable(location)).map_err(fatal)?;
         if url.secure && !next.secure {
-            return Err(fatal("伺服器要把加密連線轉到未加密的網址，已停止。"));
+            return Err(fatal(fm_core::download::Note::RedirectInsecure.code()));
         }
         url = next;
     }
-    Err(fatal("轉址太多次。"))
+    Err(fatal(fm_core::download::Note::TooManyRedirects.code()))
 }
 
 #[cfg(test)]
@@ -126,7 +126,7 @@ mod tests {
     #[test]
     fn encrypted_never_becomes_plain() {
         let refused = go("http://a.example/end", "https://a.example/x").unwrap_err();
-        assert!(refused.fatal && refused.message.contains("未加密"));
+        assert!(refused.fatal && fm_core::download::render(&refused.message).contains("未加密"));
         assert!(go("//b.example/end", "https://a.example/x").unwrap().secure);
         assert!(
             go("https://a.example/end", "http://a.example/x")

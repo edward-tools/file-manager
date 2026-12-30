@@ -22,7 +22,7 @@ pub(crate) fn parse(data: Vec<u8>, request: DocumentRequest) -> Result<Document,
         .collect();
     let count = slides.len() as u32;
     if count == 0 {
-        return Err("這份簡報沒有投影片".into());
+        return Err(fm_core::t!(preview::no_slides).into());
     }
     let index = request.page.min(count - 1);
     let part = slides[index as usize];
@@ -37,7 +37,7 @@ pub(crate) fn parse(data: Vec<u8>, request: DocumentRequest) -> Result<Document,
     // 標題放最上面。
     out.blocks.splice(0..0, titles);
     if out.blocks.is_empty() {
-        out.push(Block::Quote("這張投影片沒有文字或圖片".into()));
+        out.push(Block::Quote(fm_core::t!(preview::slide_empty).into()));
     }
     Ok(Document {
         body: DocumentBody::Blocks(out.blocks),
