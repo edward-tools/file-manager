@@ -475,7 +475,8 @@ impl Harness {
     }
 
     pub fn until(&mut self, what: &str, test: impl Fn(&Item) -> bool) -> Item {
-        let deadline = Instant::now() + Duration::from_secs(200);
+        // GitHub 上一條連線下載 128 MB 要 256 秒（tests/speed.rs）。
+        let deadline = Instant::now() + Duration::from_secs(400);
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             let event = self
