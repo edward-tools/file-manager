@@ -74,6 +74,7 @@ fn make_options(args: Args) -> Options {
         backend: Arc::new(WindowsBackend::new().preview_data(config_dir.clone()))
             as Arc<dyn Backend>,
         ops: None,
+        exchange: None,
         search: None,
         sizes: None,
         remote: None,
@@ -126,7 +127,9 @@ fn use_windows(options: &mut Options) {
         WindowsDownloads::find(dir.clone()).map(|found| Arc::new(found) as Arc<dyn Downloads>);
     options.servers =
         WindowsServers::find(dir.clone()).map(|found| Arc::new(found) as Arc<dyn Servers>);
-    options.ops = Some(Arc::new(WindowsFileOps::new(dir)));
+    let ops = WindowsFileOps::new(dir);
+    options.exchange = Some(ops.exchange());
+    options.ops = Some(Arc::new(ops));
     // 放在最後：解壓與壓縮要有操作紀錄的地方。
     options.archives = Some(Arc::new(WindowsArchives::new()));
     options.discs = Some(Arc::new(WindowsDiscs));

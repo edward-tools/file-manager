@@ -20,70 +20,42 @@ OUT = ROOT / "docs" / "安裝與使用說明.html"
 
 
 def patch_ai(image):
-    """AI 視窗的指令框會顯示編譯用的路徑，換成一般安裝位置。"""
+    """AI 視窗的指令框寫的是截圖時開程式的資料夾，換成一般安裝位置。座標以 1393 寬的圖為準。"""
+    k = image.width / 1393
     draw = ImageDraw.Draw(image)
-    background = image.getpixel((1400, 640))  # 指令框裡的空白處
-    draw.rectangle((492, 628, 1456, 698), fill=background)
-    font = ImageFont.truetype("C:/Windows/Fonts/consola.ttf", 20)
-    lines = [
-        'claude mcp add --scope user fm -- "C:\\Users\\demo\\AppData\\Local\\',
-        'Programs\\FileManagerFm\\fm-ai.exe" mcp',
-    ]
-    for index, line in enumerate(lines):
-        draw.text((502, 636 + 31 * index), line, font=font, fill=(32, 34, 38))
+    background = image.getpixel((int(1030 * k), int(474 * k)))  # 指令框裡的空白處
+    draw.rectangle((int(352 * k), int(462 * k), int(1040 * k), int(486 * k)), fill=background)
+    font = ImageFont.truetype("C:/Windows/Fonts/consola.ttf", round(12 * k))
+    line = 'claude mcp add --scope user fm -- "C:\\Users\\demo\\AppData\\Local\\Programs\\FileManagerFm\\fm-ai.exe" mcp'
+    size = font.size
+    while size > 8 and draw.textlength(line, font=font) > 665 * k:
+        size -= 1
+        font = ImageFont.truetype("C:/Windows/Fonts/consola.ttf", size)
+    draw.text((int(357 * k), int(474 * k)), line, font=font, fill=(32, 34, 38), anchor="lm")
 
 
-# 預覽的圖拍的是真的樣本檔，資訊欄的「位置」會是編譯資料夾，換成虛構的路徑。
-SAMPLES = {
-    "preview-pdf": "季報.pdf",
-    "preview-pdf-dark": "季報.pdf",
-    "preview-pdf-locked": "有密碼.pdf",
-    "preview-docx": "會議紀錄.docx",
-    "preview-doc": "舊版文件.doc",
-    "preview-xlsx": "銷售表.xlsx",
-    "preview-xls": "舊版銷售表.xls",
-    "preview-pptx": "簡報.pptx",
-    "preview-ppt": "舊版簡報.ppt",
-    "preview-md": "說明.md",
-    "preview-csv-real": "清單.csv",
-    "preview-txt": "備忘.txt",
-    "preview-html": "週報.html",
-    "preview-html-src": "週報.html",
-    "preview-fake": "匯出資料.xls",
+# 預覽的圖本來就是裁好的一塊（拍的是虛構的樣本檔），不再裁框。
+CROPPED = {
+    "preview-pdf", "preview-pdf-dark", "preview-pdf-locked", "preview-docx", "preview-doc",
+    "preview-xlsx", "preview-xls", "preview-pptx", "preview-ppt", "preview-md",
+    "preview-csv-real", "preview-txt", "preview-html", "preview-html-src", "preview-fake",
 }
 
 
-def patch_path(image, file):
-    draw = ImageDraw.Draw(image)
-    background = image.getpixel((645, 218))
-    # 路徑折成兩行時，第二行靠右；下面那一列如果有左邊的欄名（編碼），就只有一行。
-    def inked(left, right, above, below):
-        return any(
-            sum(abs(a - b) for a, b in zip(image.getpixel((x, y)), background)) > 120
-            for x in range(left, right)
-            for y in range(above, below)
-        )
-
-    two = inked(1440, 1495, 222, 240)
-    top, bottom, middle = (182, 250, 218) if two else (194, 224, 208)
-    draw.rectangle((712, top, 1505, bottom), fill=background)
-    font = ImageFont.truetype("C:/Windows/Fonts/msjh.ttc", 21)
-    ink = (32, 34, 38) if sum(background) > 384 else (230, 232, 236)
-    draw.text((1492, middle), f"D:\\示範文件\\{file}", font=font, fill=ink, anchor="rm")
-
-
 def patch_about(image):
-    """關於視窗寫的是編譯資料夾與作者名字：換成一般安裝位置，名字那行拿掉。"""
+    """關於視窗寫的是截圖時的資料夾與作者名字：換成一般安裝位置，名字那行拿掉。"""
+    k = image.width / 1393
     draw = ImageDraw.Draw(image)
-    draw.rectangle((632, 528, 1404, 712), fill=image.getpixel((1415, 620)))
-    font = ImageFont.truetype("C:/Windows/Fonts/msjh.ttc", 23)
+    fill = image.getpixel((int(990 * k), int(450 * k)))
+    draw.rectangle((int(450 * k), int(388 * k), int(990 * k), int(496 * k)), fill=fill)
+    font = ImageFont.truetype("C:/Windows/Fonts/msjh.ttc", round(16.5 * k))
     lines = [
         "安裝位置：%LOCALAPPDATA%\\Programs\\FileManagerFm",
         "設定與紀錄：%LOCALAPPDATA%\\FileManagerFm",
         "授權：MIT",
     ]
     for index, line in enumerate(lines):
-        draw.text((637, 547 + 38 * index), line, font=font, fill=(32, 34, 38), anchor="lm")
+        draw.text((int(454 * k), int((401 + 27 * index) * k)), line, font=font, fill=(32, 34, 38), anchor="lm")
 
 
 def ai_dialog(name, image):
@@ -120,12 +92,10 @@ def data_uri(name, alt):
         patch_about(image)
     if name in ("ai-delete", "ai-upload"):
         image = ai_dialog(name, image)
-    elif name in SAMPLES:
-        # 這種圖本來就是裁好的一塊，不再裁框。
-        patch_path(image, SAMPLES[name])
-    else:
-        # 左右與底下各裁掉 12 像素的框；圖的高度有兩種。
-        image = image.crop((12, 0, image.width - 12, image.height - 12))
+    elif name not in CROPPED:
+        # 左右與底下各裁掉視窗外的框（隨螢幕縮放比例不同）。
+        edge = round(12 * image.width / 1949) if image.width < 1949 else 12
+        image = image.crop((edge, 0, image.width - edge, image.height - edge))
     buffer = io.BytesIO()
     image.save(buffer, "WEBP", lossless=True, quality=100, method=6)
     encoded = base64.b64encode(buffer.getvalue()).decode("ascii")

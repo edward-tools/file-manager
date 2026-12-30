@@ -9,7 +9,9 @@ mod downloads;
 mod net;
 mod overlay;
 mod pane;
+mod popup;
 mod preview;
+mod search_bar;
 mod toolbox;
 mod tools;
 
@@ -26,13 +28,13 @@ use gpui_kit::*;
 
 use crate::keys::*;
 use crate::main_view::drag::DragView;
-use crate::main_view::{Main, PREVIEW_EDGE, SIDEBAR_EDGE};
+use crate::main_view::{Main, PREVIEW_EDGE, SIDEBAR_EDGE, SearchScope};
 use crate::theme::{self, Palette, SMALL, TEXT, UI_FONT};
 
 pub use activity::job_status;
 pub use downloads::{download_buttons, web_page_help};
 pub use net::transfer_status;
-pub(crate) use pane::{cell_height, fit_middle};
+pub(crate) use pane::{GRID_PAD, SCROLLBAR, cell_height, cell_width, fit_middle};
 
 pub(crate) fn icon(name: impl IconNamed, pixels: f32, color: Hsla) -> Icon {
     Icon::new(name)
@@ -81,6 +83,15 @@ pub(crate) fn icon_button(
             this.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         })
         .child(icon(name, 16., color))
+}
+
+/// 讓按鈕 Tab 走得到、Enter 或空白鍵按得下。用滑鼠按不把焦點帶走，清單照樣收得到按鍵。
+pub(crate) fn tabbable(button: Stateful<Div>, colors: Palette) -> Stateful<Div> {
+    button
+        .key_context(crate::keys::BUTTON)
+        .tab_index(0)
+        .focus_visible(|s| s.border_1().border_color(colors.text))
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
 /// 文字按鈕（重試、分段切換）。
@@ -180,6 +191,11 @@ pub(crate) fn side_header(title: &'static str, colors: Palette) -> Div {
         .child(title)
 }
 
+/// 滑鼠停在上面的說明。
+pub(crate) fn tip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    move |window, cx| Tooltip::new(text).build(window, cx)
+}
+
 pub(crate) fn line(text: impl Into<SharedString>) -> Div {
     div()
         .min_w_0()
@@ -214,8 +230,8 @@ fn warning_bar(text: SharedString, colors: Palette, cx: &mut Context<Main>) -> D
 }
 
 /// 跟著游標的那句話。
-fn drag_label(view: DragView, colors: Palette, window: &Window) -> Deferred {
-    let at = window.mouse_position() + point(px(14.), px(18.));
+fn drag_label(view: DragView, colors: Palette) -> Deferred {
+    let at = view.at + point(px(14.), px(18.));
     let (symbol, tint) = match view.allowed {
         Some(Action::Move) => (IconName::ArrowRight, colors.accent),
         Some(Action::Copy) => (IconName::Plus, colors.accent),
@@ -308,6 +324,7 @@ fn actions(root: Div, cx: &mut Context<Main>) -> Div {
         .on_action(cx.listener(|m, _: &Refresh, _, cx| m.refresh(cx)))
         .on_action(cx.listener(|m, _: &GoBack, w, cx| m.go_back(w, cx)))
         .on_action(cx.listener(|m, _: &GoForward, w, cx| m.go_forward(w, cx)))
+        .on_action(cx.listener(|m, _: &LeaveButton, w, cx| m.focus_pane(w, cx)))
         .on_action(cx.listener(|m, _: &GoUp, w, cx| m.go_up(w, cx)))
         .on_action(cx.listener(|m, _: &CopyPath, _, cx| m.copy_path(cx)))
         .on_action(cx.listener(|m, _: &OpenItem, w, cx| m.open_cursor(w, cx)))
@@ -343,7 +360,7 @@ fn actions(root: Div, cx: &mut Context<Main>) -> Div {
         .on_action(cx.listener(|m, _: &input::Escape, w, cx| {
             if m.address_editing {
                 m.address_editing = false;
-            } else if m.searches_computer(m.active_id()) {
+            } else if m.search_scope(m.active_id()) != SearchScope::Folder {
                 m.leave_search(m.active_id(), cx);
                 m.sync_filter_input(w, cx);
             } else {
@@ -399,7 +416,7 @@ fn file_actions(root: Div, cx: &mut Context<Main>) -> Div {
 }
 
 impl Main {
-    pub(crate) fn list_focused(&self, window: &Window) -> bool {
+    pub fn list_focused(&self, window: &Window) -> bool {
         self.panes
             .get(&self.active_id())
             .is_some_and(|ui| ui.focus.is_focused(window))
@@ -464,6 +481,7 @@ impl Render for Main {
         // 對話框或選單跳出來就不拖了。
         if self.files.dialog.is_some() || self.files.menu.is_some() {
             self.drag = None;
+            self.marquee = None;
         }
         // 游標旁那句話要在清掉上一格的範圍之前算好（畫的時候會重新登記）。
         let drag_view = self.drag_view(window);
@@ -519,6 +537,11 @@ impl Render for Main {
             .map(|text| warning_bar(text, colors, cx));
         let activity = self.activity(colors, cx);
         let menu = self.menu_layer(colors, window, cx);
+        // 對話框或選單跳出來，浮動清單就收起來。
+        if self.files.dialog.is_some() || self.files.menu.is_some() {
+            self.popup = None;
+        }
+        let popup = self.popup_layer(colors, window, cx);
         let dialog = self.dialog_layer(colors, window, cx);
         let downloads = self.download_panel(colors, window, cx);
         let transfers = self.transfers(colors, cx);
@@ -556,16 +579,19 @@ impl Render for Main {
                     )
                     .child(self.edge_handle(SIDEBAR_EDGE, sides.sidebar - 3., cx)),
             )
+            .children(popup)
             .children(menu)
             .children(dialog)
-            .children(drag_view.map(|view| drag_label(view, colors, window)))
+            .children(drag_view.map(|view| drag_label(view, colors)))
             // 放最後：它畫的時候前面的元素都畫完了。
             .child(
                 canvas(
                     |_, _, _| {},
                     move |_, _, window, cx| {
-                        let _ =
-                            this.update(cx, |main, cx| main.paint_drag(colors.accent, window, cx));
+                        let _ = this.update(cx, |main, cx| {
+                            main.paint_marquee(colors.accent, window, cx);
+                            main.paint_drag(colors.accent, window, cx)
+                        });
                         let mut probe = probe.borrow_mut();
                         if probe.enabled {
                             let now = Instant::now();

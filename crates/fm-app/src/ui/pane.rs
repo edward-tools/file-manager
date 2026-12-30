@@ -20,6 +20,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+mod grouped;
+
 use super::{icon, line, text_button};
 use crate::art::{self, Art};
 use crate::images::ImageKey;
@@ -32,8 +34,10 @@ const HEADER_HEIGHT: f32 = 32.;
 /// 名稱欄至少留這麼寬，不夠就先藏類型、再藏日期、最後藏大小。
 const NAME_MIN: f32 = 190.;
 const CELL_PADDING: f32 = 24.;
-const SCROLLBAR: f32 = 12.;
-/// 搜尋結果的「所在資料夾」欄。
+pub(crate) const SCROLLBAR: f32 = 12.;
+/// 縮圖每一行左邊空多少。
+pub(crate) const GRID_PAD: f32 = 2.;
+/// 搜尋結果的「位置」欄。
 const FOLDER_MIN: f32 = 150.;
 const FOLDER_MAX: f32 = 460.;
 
@@ -41,7 +45,7 @@ pub(crate) fn cell_height(thumb: u32) -> f32 {
     thumb as f32 + 52.
 }
 
-fn cell_width(thumb: u32) -> f32 {
+pub(crate) fn cell_width(thumb: u32) -> f32 {
     thumb as f32 + CELL_PADDING
 }
 
@@ -93,7 +97,7 @@ fn wants_thumbnail(entry: &Entry) -> bool {
 /// 詳細檢視這次顯示哪些欄、各多寬（0＝藏起來）。
 #[derive(Clone, Copy)]
 struct Widths {
-    /// 搜尋結果：`kind` 欄放所在資料夾。
+    /// 搜尋結果：`kind` 欄放位置（所在資料夾）。
     results: bool,
     modified: f32,
     kind: f32,
@@ -218,6 +222,11 @@ impl Main {
         let id = pane.id;
         self.ensure_pane_ui(id, cx);
         let focus = self.panes[&id].focus.clone();
+        // 有搜尋列或「最近」列時，清單也排進 Tab 順序，走到那些按鈕後走得回來。
+        let list_stop = active
+            && self.files.dialog.is_none()
+            && self.files.menu.is_none()
+            && (self.finder.results.contains_key(&id) || self.in_recent(id));
         let look = Look {
             pane: id,
             index,
@@ -236,7 +245,7 @@ impl Main {
         let mut column = div()
             .id(("pane", index))
             .key_context(if renaming { EDITING } else { LIST })
-            .track_focus(&focus)
+            .track_focus(&focus.clone().tab_stop(list_stop))
             .relative()
             .children(zone)
             .flex_1()
@@ -317,7 +326,12 @@ impl Main {
             );
         }
 
-        if self.showing_results(id)
+        // 索引的進度只跟整台電腦的搜尋有關。
+        if self
+            .finder
+            .results
+            .get(&id)
+            .is_some_and(|r| r.under.is_none())
             && let Some(note) = self.index_note()
         {
             column = column.child(
@@ -339,6 +353,9 @@ impl Main {
             );
         }
 
+        column = column.children(self.search_bar(id, index, look.colors, cx));
+        column = column.children(self.recent_bar(id, index, look.colors, cx));
+
         // 清單有焦點時可以直接打字（含輸入法）找檔名。
         column = column.child(typing_target(focus, cx.entity()));
         if active && !self.type_ahead.composing.is_empty() {
@@ -346,8 +363,12 @@ impl Main {
         }
 
         let pane = &self.ws.tab().panes[index];
-        if pane.listing.is_empty() {
+        // 整組都收合時沒有任何一列，但還是有東西可看。
+        if pane.listing.is_empty() && pane.listing.groups().is_empty() {
             return column.child(self.empty_state(look, cx));
+        }
+        if !pane.listing.groups().is_empty() {
+            return column.child(self.grouped(look, window, cx));
         }
         match pane.view {
             ViewMode::Details | ViewMode::Compact => column.child(self.details(look, cx)),
@@ -371,6 +392,7 @@ impl Main {
             .results
             .get(&id)
             .is_some_and(|r| r.error.is_some());
+        let recent = self.in_recent(id) && !self.finder.results.contains_key(&id);
         let found = self.finder.results.get(&id).map(|r| match &r.error {
             Some(error) => (
                 IconName::TriangleAlert,
@@ -378,6 +400,9 @@ impl Main {
                 Some(error.to_string()),
             ),
             None if r.pending => (IconName::Loader, "搜尋中…".to_owned(), None),
+            None if r.under.as_ref().is_some_and(|u| u.stopped) => {
+                (IconName::SearchX, "已停止搜尋".to_owned(), None)
+            }
             None => (
                 IconName::SearchX,
                 format!("找不到符合「{}」的項目", r.text),
@@ -389,6 +414,11 @@ impl Main {
         let waiting = offline && matches!(pane.state, LoadState::Idle);
         let state = match found {
             Some(found) => found,
+            None if recent => (
+                IconName::Clock,
+                "還沒有最近的項目".into(),
+                self.settings.recent_off.then(|| "目前不記錄".to_owned()),
+            ),
             None if waiting => (
                 IconName::Server,
                 "還沒有連線".into(),
@@ -552,10 +582,10 @@ impl Main {
             .relative()
             .flex_1()
             .min_h_0()
-            // 點在列以外的空白處：取消選取。
+            // 點在列以外的空白處：取消選取；按住拉開是框選。
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|m, _, _, cx| m.clear_selection(cx)),
+                cx.listener(|m, event: &MouseDownEvent, _, cx| m.press_blank(event, cx)),
             )
             .on_mouse_down(
                 MouseButton::Right,
@@ -573,11 +603,18 @@ impl Main {
                     .right_0()
                     .bottom_0()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-                if self.ws.tab().panes[look.index].view == ViewMode::List {
+                let pane = &self.ws.tab().panes[look.index];
+                if pane.view == ViewMode::List {
                     let handle = scroll.0.borrow().base_handle.clone();
                     bar.left_0()
                         .h(px(SCROLLBAR))
                         .child(Scrollbar::horizontal(&handle))
+                } else if !pane.listing.groups().is_empty() {
+                    // 分組不是虛擬清單，捲軸照內容本身的大小。
+                    let handle = scroll.0.borrow().base_handle.clone();
+                    bar.top_0()
+                        .w(px(SCROLLBAR))
+                        .child(Scrollbar::vertical(&handle))
                 } else {
                     bar.top_0()
                         .w(px(SCROLLBAR))
@@ -587,6 +624,12 @@ impl Main {
     }
 
     fn header(&self, look: Look, widths: Widths, cx: &mut Context<Self>) -> Div {
+        // 「最近」那一欄放的是開啟時間。
+        let time_label =
+            match self.in_recent(look.pane) && !self.finder.results.contains_key(&look.pane) {
+                true => "開啟時間",
+                false => "修改日期",
+            };
         let Look { index, colors, .. } = look;
         let listing = &self.ws.tab().panes[index].listing;
         // 照相關度排的時候沒有箭頭。
@@ -600,14 +643,11 @@ impl Main {
             .text_size(px(SMALL))
             .text_color(colors.muted);
         let mut columns = [
-            (1, SortColumn::Modified, "修改日期", Some(widths.modified)),
+            (1, SortColumn::Modified, time_label, Some(widths.modified)),
             (2, SortColumn::Kind, "類型", Some(widths.kind)),
         ];
         if widths.results {
-            columns = [
-                (2, SortColumn::Kind, "所在資料夾", Some(widths.kind)),
-                columns[0],
-            ];
+            columns = [(2, SortColumn::Kind, "位置", Some(widths.kind)), columns[0]];
         }
         let name = (0, SortColumn::Name, "名稱", None);
         let size = (3, SortColumn::Size, "大小", Some(widths.size));
@@ -616,7 +656,7 @@ impl Main {
             if width == Some(0.) {
                 continue;
             }
-            // 所在資料夾的寬度是自動的，沒有把手。
+            // 位置欄的寬度是自動的，沒有把手。
             let resizable = !(widths.results && column == SortColumn::Kind);
             let arrow = sort.filter(|s| s.column == column).map(|sort| {
                 let name = if sort.descending {
@@ -936,7 +976,13 @@ impl Main {
             .is_some_and(|(p, last)| *p == pane && last == file);
         self.last_press = Some((pane, file.to_path_buf()));
         let modifiers = event.modifiers;
+        let on_body = self.on_body(pane, row, event.position, window);
         let listing = &mut self.ws.pane_mut().listing;
+        // 框選加選要以按下之前的選取為底。
+        let before = match modifiers.control || modifiers.shift {
+            true if !on_body => listing.selected_paths().into_iter().collect(),
+            _ => Default::default(),
+        };
         let selected = listing.is_selected(row);
         // 按在已選取的上面可能是要拖它們：選取等放開才改。
         let later =
@@ -969,8 +1015,49 @@ impl Main {
             self.open_cursor(window, cx);
             return;
         }
-        self.press_drag(pane, file, event.position, selected, row, later);
+        // 沒選取的項目從名稱以外的地方拉是框選；其餘是拖檔案。
+        if !selected && !on_body {
+            self.drag = None;
+            self.press_marquee(event.position, before);
+        } else {
+            self.marquee = None;
+            self.press_drag(pane, file, event.position, selected, row, later);
+        }
         cx.notify();
+    }
+
+    /// 按在項目本身（圖示、名稱、縮圖），不是它那一列、那一格的空白部分。
+    fn on_body(&self, pane: u64, row: usize, at: Point<Pixels>, window: &Window) -> bool {
+        let (Some(layout), Some(ui), Some(found)) = (
+            self.layout_of(pane),
+            self.panes.get(&pane),
+            self.ws.pane_by_id(pane),
+        ) else {
+            return true;
+        };
+        let Some(rect) = layout.rect(row) else {
+            return true;
+        };
+        // 只看左右：上下已經在這一項裡。
+        let scrolled = f32::from(ui.scroll.0.borrow().base_handle.offset().x);
+        let x = f32::from(at.x - ui.area.left()) - scrolled;
+        match found.view {
+            // 名稱欄是項目本身；日期、類型、大小欄是空白處。
+            ViewMode::Details | ViewMode::Compact => {
+                let widths = self.widths(pane);
+                x < rect.right - widths.modified - widths.kind - widths.size
+            }
+            ViewMode::Thumbnails => {
+                let half = found.thumb.pixels() as f32 / 2. + 4.;
+                (x - (rect.left + rect.right) / 2.).abs() <= half
+            }
+            ViewMode::List => {
+                let name = found.listing.entry(row).map(|e| e.display.to_string());
+                let width = text_width(&name.unwrap_or_default(), TEXT, window);
+                // 圖示與左右留白後面是名稱，再多 4px。
+                x <= rect.left + LIST_NAME_AT + width + 4.
+            }
+        }
     }
 
     fn detail_rows(
@@ -1074,13 +1161,14 @@ impl Main {
     }
 
     /// 「清單」檢視：由上往下排滿再換下一欄，只畫看得到的那幾欄。
-    fn columns(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    /// 「清單」檢視的欄寬與一欄幾列；`head` 是每欄上面留給組標題的列數。
+    fn measure_list(&mut self, look: Look, head: usize, window: &mut Window) {
         let pane = &self.ws.tab().panes[look.index];
-        let count = pane.listing.len();
         // 量寬度要走過全部名稱：名稱與縮放沒變就用上次的，捲動與重畫不重算。
         let key = (
             pane.listing.names_version(),
             window.scale_factor().to_bits(),
+            pane.listing.group_by(),
         );
         let ui = &self.panes[&look.pane];
         let (width, fresh) = match ui.measured == Some(key) {
@@ -1090,7 +1178,17 @@ impl Main {
                     .iter()
                     .map(|name| text_width(name, TEXT, window))
                     .fold(0., f32::max);
-                let width = (widest + LIST_EXTRA).clamp(LIST_NARROWEST, LIST_WIDEST);
+                // 只有一欄的那一段，標題也要放得下。
+                let heading = pane
+                    .listing
+                    .groups()
+                    .iter()
+                    .map(|g| format!("{} ({})", g.title, g.count()))
+                    .map(|text| text_width(&text, SMALL, window) + LIST_HEADING_EXTRA)
+                    .fold(0., f32::max);
+                let width = (widest + LIST_EXTRA)
+                    .max(heading)
+                    .clamp(LIST_NARROWEST, LIST_WIDEST);
                 (width.ceil(), true)
             }
         };
@@ -1101,11 +1199,24 @@ impl Main {
         } else {
             window.viewport_size()
         };
-        let per = (((f32::from(area.height) - SCROLLBAR) / row_height) as usize).max(1);
+        let rows = ((f32::from(area.height) - SCROLLBAR) / row_height) as usize;
+        let per = rows.saturating_sub(head).max(1);
         ui.per_row = per;
         ui.column = width;
         ui.measured = Some(key);
         ui.measures += u32::from(fresh);
+    }
+
+    fn columns(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.measure_list(look, 0, window);
+        let count = self.ws.tab().panes[look.index].listing.len();
+        let ui = &self.panes[&look.pane];
+        let (per, width) = (ui.per_row, ui.column);
+        let area = if ui.size.width > px(0.) {
+            ui.size
+        } else {
+            window.viewport_size()
+        };
         let handle = ui.scroll.0.borrow().base_handle.clone();
         let total = count.div_ceil(per);
         let limit = (total as f32 * width - f32::from(area.width)).max(0.);
@@ -1114,31 +1225,11 @@ impl Main {
         let last = (((offset + f32::from(area.width)) / width) as usize + 1).min(total);
         let mut columns = Vec::new();
         for column in first..last {
-            let mut cells = Vec::with_capacity(per);
-            for row in column * per..((column + 1) * per).min(count) {
-                let entry = self.ws.tab().panes[look.index].listing.entry(row).cloned();
-                let Some(entry) = entry else {
-                    break;
-                };
-                cells.push(
-                    div()
-                        .h(px(row_height))
-                        .w_full()
-                        .pl(px(theme::ROW_INSET))
-                        .py(px(1.))
-                        .child(
-                            self.list_cell(look, row, &entry, width, window, cx)
-                                .test_support(),
-                        ),
-                );
-            }
+            let range = column * per..((column + 1) * per).min(count);
             columns.push(
-                div()
-                    .absolute()
+                self.list_column(look, range, width, window, cx)
                     .top_0()
-                    .left(px(column as f32 * width))
-                    .w(px(width))
-                    .children(cells),
+                    .left(px(column as f32 * width)),
             );
         }
         let list = div()
@@ -1159,6 +1250,37 @@ impl Main {
             .flex()
             .flex_col()
             .child(self.list_frame(look, list, cx))
+    }
+
+    /// 「清單」的一欄。
+    fn list_column(
+        &mut self,
+        look: Look,
+        range: Range<usize>,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let row_height = theme::row_height(ViewMode::List);
+        let mut cells = Vec::with_capacity(range.len());
+        for row in range {
+            let entry = self.ws.tab().panes[look.index].listing.entry(row).cloned();
+            let Some(entry) = entry else {
+                break;
+            };
+            cells.push(
+                div()
+                    .h(px(row_height))
+                    .w_full()
+                    .pl(px(theme::ROW_INSET))
+                    .py(px(1.))
+                    .child(
+                        self.list_cell(look, row, &entry, width, window, cx)
+                            .test_support(),
+                    ),
+            );
+        }
+        div().absolute().w(px(width)).children(cells)
     }
 
     fn list_cell(
@@ -1201,20 +1323,15 @@ impl Main {
         let pane = &self.ws.tab().panes[look.index];
         let thumb = pane.thumb.pixels();
         let count = pane.listing.len();
-        let ui = self.panes.get_mut(&look.pane).expect("這一欄剛建立過");
-        let width = if ui.size.width > px(0.) {
-            f32::from(ui.size.width)
-        } else {
-            f32::from(window.viewport_size().width) / 2.
-        };
-        let per_row = (((width - SCROLLBAR) / cell_width(thumb)) as usize).max(1);
-        ui.per_row = per_row;
+        self.measure_grid(look, thumb, window);
+        let ui = &self.panes[&look.pane];
+        let per_row = ui.per_row;
         let scroll = ui.scroll.clone();
         let list = uniform_list(
             ("grid", look.index),
             count.div_ceil(per_row),
             cx.processor(move |main, range: Range<usize>, window, cx| {
-                main.grid_rows(look, per_row, range, window, cx)
+                main.grid_rows(look, per_row, 0..count, range, window, cx)
             }),
         )
         .size_full()
@@ -1227,10 +1344,23 @@ impl Main {
             .child(self.list_frame(look, list, cx))
     }
 
+    /// 一行放得下幾格。
+    fn measure_grid(&mut self, look: Look, thumb: u32, window: &Window) {
+        let ui = self.panes.get_mut(&look.pane).expect("這一欄剛建立過");
+        let width = if ui.size.width > px(0.) {
+            f32::from(ui.size.width)
+        } else {
+            f32::from(window.viewport_size().width) / 2.
+        };
+        ui.per_row = (((width - SCROLLBAR) / cell_width(thumb)) as usize).max(1);
+    }
+
+    /// `items` 是這一塊的列號範圍（分組時是那一組），`range` 是其中第幾行。
     fn grid_rows(
         &mut self,
         look: Look,
         per_row: usize,
+        items: Range<usize>,
         range: Range<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1239,7 +1369,8 @@ impl Main {
         let mut rows = Vec::with_capacity(range.len());
         for line_index in range {
             let mut cells = Vec::with_capacity(per_row);
-            for row in line_index * per_row..(line_index + 1) * per_row {
+            let first = items.start + line_index * per_row;
+            for row in first..(first + per_row).min(items.end) {
                 let Some(entry) = self.ws.tab().panes[look.index].listing.entry(row).cloned()
                 else {
                     break;
@@ -1254,7 +1385,7 @@ impl Main {
                     .w_full()
                     .h(px(cell_height(thumb)))
                     .flex()
-                    .px(px(2.))
+                    .px(px(GRID_PAD))
                     .children(cells)
                     .into_any_element(),
             );
@@ -1408,6 +1539,10 @@ impl Main {
 
 /// 「清單」一格裡名稱以外佔的寬度：邊距、圖示、間隔。
 const LIST_EXTRA: f32 = 48.;
+/// 分組標題文字以外的寬度：收合鈕、內距、後面那段線。
+const LIST_HEADING_EXTRA: f32 = 80.;
+/// 「清單」一格裡名稱從左邊多遠開始（留白、圖示、間距）。
+const LIST_NAME_AT: f32 = 31.;
 const LIST_NARROWEST: f32 = 120.;
 const LIST_WIDEST: f32 = 320.;
 

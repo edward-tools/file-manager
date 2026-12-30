@@ -3,6 +3,7 @@
 mod ops_support;
 
 use std::fs;
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -10,6 +11,11 @@ use fm_core::api::ErrorKind;
 use fm_core::ops::{Choice, FileOps, ItemResult, OpEvent, Outcome, Request};
 use fm_win::WindowsFileOps;
 use ops_support::*;
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Storage::FileSystem::{
+    LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
+};
+use windows::Win32::System::IO::OVERLAPPED;
 
 fn copy_request(items: &[&Path], into: &Path) -> Request {
     Request::Copy {
@@ -380,6 +386,76 @@ fn cancelling_a_big_copy_leaves_no_half_file() {
     assert!(outcome.cancelled);
     assert!(snapshot(&sandbox.other).is_empty());
     assert_eq!(fs::metadata(&big).unwrap().len(), BIG);
+}
+
+/// 鎖住中間一段：Windows 抄到那裡就讀不下去（抄到一半失敗）。
+fn locked_in_the_middle(path: &Path, at: u64) -> fs::File {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .unwrap();
+    let mut overlapped = OVERLAPPED::default();
+    overlapped.Anonymous.Anonymous.Offset = at as u32;
+    // SAFETY: handle 由 file 持有；overlapped 只用來帶位移，呼叫是同步的。
+    unsafe {
+        LockFileEx(
+            HANDLE(file.as_raw_handle()),
+            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+            None,
+            1 << 20,
+            0,
+            &mut overlapped,
+        )
+    }
+    .unwrap();
+    file
+}
+
+#[test]
+fn a_copy_that_fails_half_way_leaves_no_half_file() {
+    let sandbox = Sandbox::new("midfail");
+    let big = sandbox.dir.join("big.bin");
+    sparse(&big, 64 << 20);
+    for into in [sandbox.folder("to"), sandbox.other.clone()] {
+        let held = locked_in_the_middle(&big, 32 << 20);
+        let outcome = sandbox.copy(&[&big], &into);
+        assert!(
+            matches!(outcome.items[0].result, ItemResult::Failed(_)),
+            "{:?}",
+            outcome.items[0].result
+        );
+        assert!(snapshot(&into).is_empty(), "目的地不可以有半個檔");
+        drop(held);
+    }
+    // 跨磁碟搬移（抄完才刪來源）失敗：兩邊都照舊。
+    let held = locked_in_the_middle(&big, 32 << 20);
+    let outcome = sandbox.move_to(&[&big], &sandbox.other);
+    assert!(matches!(outcome.items[0].result, ItemResult::Failed(_)));
+    drop(held);
+    assert!(snapshot(&sandbox.other).is_empty());
+    assert_eq!(fs::metadata(&big).unwrap().len(), 64 << 20);
+}
+
+#[test]
+fn replacing_with_a_copy_that_fails_keeps_the_old_file() {
+    let sandbox = Sandbox::new("replacefail");
+    let big = sandbox.dir.join("big.bin");
+    sparse(&big, 64 << 20);
+    for into in [sandbox.folder("to"), sandbox.other.clone()] {
+        let old = into.join("big.bin");
+        write(&old, "old");
+        let held = locked_in_the_middle(&big, 32 << 20);
+        let plan = sandbox.prepare(copy_request(&[&big], &into));
+        let outcome = finish(sandbox.ops.start(plan, vec![Choice::Replace]));
+        drop(held);
+        let ItemResult::Failed(failure) = &outcome.items[0].result else {
+            panic!("{:?}", outcome.items[0].result);
+        };
+        assert!(failure.message.contains("放回原位"), "{}", failure.message);
+        assert_eq!(read(&old), "old");
+        assert_eq!(snapshot(&into).len(), 1);
+    }
 }
 
 /// 資料夾做到一半取消：做完的保留、說明做了幾個，可以復原。

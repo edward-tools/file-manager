@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use fm_core::api::Location;
 use fm_core::fileops::{self, Report, ReportLine};
+use fm_core::format::error_text;
 use fm_core::net::{
     CHECK_SERVER, Clash, Command, Decision, FailKind, ItemReport, ItemState, LEFT_PARTIAL,
     MOVED_BUT, ORIGINAL_GONE, Refused, RemoteKind, RemotePath, RemoteTarget, UPLOADED_BUT, Work,
@@ -996,26 +997,42 @@ impl Main {
         if self.files.dialog.is_some() || !self.ready_remote(&at, cx) {
             return;
         }
-        self.with_clipboard(window, cx, move |main, local, _, cx| {
+        self.with_clipboard(window, cx, move |main, local, window, cx| {
             if let Some((items, cut)) = local {
                 if cut {
                     main.say("上傳是複製，本機的檔案不會被搬走。", cx);
                 }
                 return main.upload(items, at, into, cx);
             }
-            let Some(clip) = &main.net.clip else {
-                return main.say("剪貼簿裡沒有檔案。", cx);
-            };
-            if clip.site != at {
-                return main.say("兩台遠端主機之間不能直接傳，先下載到本機再上傳。", cx);
-            }
-            if !clip.cut {
-                return main.say("同一台主機內只能搬移（剪下再貼上），不能複製。", cx);
-            }
-            let items = clip.items.clone();
-            main.net.clip = None;
-            main.remote_move(at, items, into, cx);
+            main.with_virtual(window, cx, move |main, found, _, cx| {
+                let seen = main.net.clip.as_ref().and_then(|c| c.windows);
+                match found {
+                    Ok(Some((items, sequence, staged))) if seen != Some(sequence) => {
+                        staged.keep();
+                        main.upload(items, at, into, cx);
+                    }
+                    Err(error) => main.say(format!("沒有貼上：{}", error_text(&error)), cx),
+                    _ => main.paste_remote_clip(at, into, cx),
+                }
+            });
         });
+    }
+
+    /// 程式內記著的遠端項目貼到遠端資料夾。
+    fn paste_remote_clip(&mut self, at: String, into: RemotePath, cx: &mut Context<Self>) {
+        let main = self;
+        let Some(clip) = &main.net.clip else {
+            return main.say("剪貼簿裡沒有檔案。", cx);
+        };
+        if clip.site != at {
+            return main.say("兩台遠端主機之間不能直接傳，先下載到本機再上傳。", cx);
+        }
+        if !clip.cut {
+            return main.say("同一台主機內只能搬移（剪下再貼上），不能複製。", cx);
+        }
+        let items = clip.items.clone();
+        main.net.clip = None;
+        main.remote_move(at, items, into, cx);
     }
 
     /// Ctrl+V 貼到本機資料夾、而程式內記著遠端項目。回傳是否由這裡處理。
@@ -1035,15 +1052,25 @@ impl Main {
                 main.net.clip = None;
                 return main.paste_into(pane, folder, window, cx);
             }
-            let Some(clip) = &main.net.clip else {
-                return;
-            };
-            let (at, items, cut) = (clip.site.clone(), clip.items.clone(), clip.cut);
-            if cut {
-                main.net.clip = None;
-                main.say("下載是複製，遠端的檔案不會被刪掉。", cx);
-            }
-            main.download(at, items, folder, cx);
+            main.with_virtual(window, cx, move |main, found, window, cx| {
+                let seen = main.net.clip.as_ref().and_then(|c| c.windows);
+                // 之後又複製了郵件附件：以最後一次複製的為準。
+                if let Ok(Some((_, sequence, _))) = &found
+                    && seen != Some(*sequence)
+                {
+                    main.net.clip = None;
+                    return main.paste_into(pane, folder, window, cx);
+                }
+                let Some(clip) = &main.net.clip else {
+                    return;
+                };
+                let (at, items, cut) = (clip.site.clone(), clip.items.clone(), clip.cut);
+                if cut {
+                    main.net.clip = None;
+                    main.say("下載是複製，遠端的檔案不會被刪掉。", cx);
+                }
+                main.download(at, items, folder, cx);
+            });
         });
         true
     }

@@ -9,18 +9,23 @@ mod disks;
 pub mod download_url;
 pub mod downloads;
 pub(crate) mod drag;
+mod external;
 mod files;
 mod git;
+pub(crate) mod groups;
 pub mod help;
 mod jobs;
 mod loading;
+pub(crate) mod marquee;
 pub mod menu;
 pub mod net;
 pub mod net_forms;
 pub mod net_work;
 mod netdrive;
 pub mod others;
+pub(crate) mod popup;
 mod preview;
+mod recent;
 mod remote;
 mod rename;
 pub mod search;
@@ -44,6 +49,7 @@ use std::time::Duration;
 
 use fm_core::api::{Backend, Place};
 use fm_core::archive::{Archives, Discs};
+use fm_core::pane::ViewMode;
 use fm_core::settings::{Settings, Store, WindowAt, WindowSize};
 use fm_core::shell::Shell;
 use fm_core::shell_menu::ShellMenu;
@@ -62,10 +68,12 @@ pub use files::{Dialog, DisconnectAsk, Files, Menu, MenuCommand, Side, Toast, UN
 pub use jobs::{JobState, Preparing, Running};
 pub use menu::{ArchiveItem, ArchiveRequest, MenuRow, SubMenu};
 pub use others::{Art, Others};
+pub use popup::{Pick, Popup, PopupItem, PopupKind};
 pub use preview::{DocView, PreviewBody, PreviewState};
 pub(crate) use preview::{local_time_text, preview_width};
 pub use remote::Ai;
 pub use rename::Rename;
+pub use search::{DateChoice, Filters, SearchScope};
 
 /// 設定變動後隔多久寫檔。
 const SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -96,6 +104,8 @@ pub struct PaneUi {
     pub(crate) watch_lost: bool,
     /// 列目錄途中就監看中斷：列成功了才需要告訴使用者。
     pub(crate) lost_pending: bool,
+    /// 「最近」記到第幾次導覽。
+    pub(crate) noted: u64,
     /// 清單區實際大小（上一次畫面）。
     pub size: Size<Pixels>,
     /// 清單區在視窗的位置（拖到上下緣要捲動用）。
@@ -105,7 +115,7 @@ pub struct PaneUi {
     /// 「清單」檢視的欄寬；那時 `per_row` 是一欄幾個。
     pub column: f32,
     /// `column` 是照哪一份名稱、哪個縮放量的。
-    pub(crate) measured: Option<(u64, u32)>,
+    pub(crate) measured: Option<(u64, u32, Option<fm_core::group::GroupBy>)>,
     /// 量過幾次（測試用）。
     pub measures: u32,
     /// 下一次程式自動選取時不要捲動（使用者已經捲到別的地方）。
@@ -182,6 +192,10 @@ pub struct Main {
     pub(crate) places_next: Option<loading::PlacesWant>,
     pub address: Entity<InputState>,
     pub address_editing: bool,
+    /// 上一格量到的網址列位置，浮動清單貼在它下面。
+    pub(crate) address_box: Rc<Cell<Bounds<Pixels>>>,
+    /// 目前開著的浮動清單。
+    pub popup: Option<popup::Popup>,
     /// 上一格量到的路徑列寬度。
     pub(crate) address_width: f32,
     pub filter: Entity<InputState>,
@@ -194,6 +208,9 @@ pub struct Main {
     /// 檔案操作的狀態。
     pub files: Files,
     pub finder: search::Finder,
+    /// Windows 的「連線網路磁碟機」視窗開著。
+    pub(crate) connecting_drive: bool,
+    pub recent: recent::RecentState,
     pub sizes: sizes::Sizer,
     pub ai: Ai,
     pub loads: downloads::Loads,
@@ -237,6 +254,11 @@ pub struct Main {
     /// 按住左鍵拖項目中（含還沒超過起拖距離）。
     pub drag: Option<drag::Drag>,
     pub(crate) drop_zones: drag::Zones,
+    exchange: Option<Arc<dyn fm_core::external::Exchange>>,
+    /// 視窗代號；拖出去時用。
+    hwnd: isize,
+    /// 按在空白處、正在（或可能）框選。
+    pub(crate) marquee: Option<marquee::Marquee>,
     pub(crate) save_task: Option<Task<()>>,
     pub(crate) probe: Rc<RefCell<Probe>>,
     pub(crate) theme: ThemeChoice,
@@ -262,6 +284,7 @@ impl Main {
             secondary,
             archives,
             discs,
+            exchange,
             ..
         } = options;
         theme::apply(theme, window, cx);
@@ -284,6 +307,7 @@ impl Main {
                 }
             }
         }
+        settings.fill_default_view();
         // 連線清單是獨立的檔案（好幾個視窗共用）。
         if let Some(found) = &store {
             match found.init_sites(std::mem::take(&mut settings.sites)) {
@@ -335,7 +359,11 @@ impl Main {
                 this.reload_sites(cx);
                 this.refresh_disks(cx);
             } else {
-                this.cancel_drag(cx);
+                // 別的程式正拖著東西過來時，這個視窗本來就不是使用中的。
+                if !this.drag_from_system() {
+                    this.cancel_drag(cx);
+                }
+                this.end_marquee(cx);
             }
         }));
         // 拖曳中按 Esc 只取消拖曳，不讓清單收到。
@@ -348,9 +376,22 @@ impl Main {
             let cancelled = dragged.update(cx, |main, cx| {
                 let active = main.dragging();
                 main.cancel_drag(cx);
-                active
+                main.cancel_marquee(cx) || active
             });
             if cancelled.unwrap_or(false) {
+                cx.stop_propagation();
+            }
+        }));
+
+        // 浮動清單開著時，上下、Enter、Esc 先給它；篩選的下拉另有鍵盤開法。
+        let floating = cx.weak_entity();
+        subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() != handle {
+                return;
+            }
+            let taken =
+                floating.update(cx, |main, cx| main.popup_key(&event.keystroke, window, cx));
+            if taken.unwrap_or(false) {
                 cx.stop_propagation();
             }
         }));
@@ -412,6 +453,8 @@ impl Main {
             places_next: None,
             address,
             address_editing: false,
+            address_box: Rc::default(),
+            popup: None,
             address_width: 0.,
             filter,
             rename_input,
@@ -419,6 +462,8 @@ impl Main {
             window: window.window_handle(),
             files: Files::new(ops, cx),
             finder: search::Finder::new(search),
+            recent: Default::default(),
+            connecting_drive: false,
             sizes: sizes::Sizer::new(sizes),
             ai: Ai::new(remote),
             loads: downloads::Loads::new(downloads),
@@ -446,12 +491,16 @@ impl Main {
             cursor_bounds: Rc::default(),
             drag: None,
             drop_zones: Rc::default(),
+            exchange,
+            hwnd: 0,
+            marquee: None,
             save_task: None,
             probe: Rc::default(),
             theme,
             _subscriptions: subscriptions,
         };
         main.load_places(cx);
+        main.load_recent(cx);
         main.watch_drives(cx);
         main.show_tab(window, cx);
         main.load_unfinished(window, cx);
@@ -459,6 +508,7 @@ impl Main {
         main.start_downloads(window, cx);
         main.start_servers(window, cx);
         main.watch_settings(cx);
+        main.accept_drops(window, cx);
         main
     }
 
@@ -509,7 +559,7 @@ impl Main {
                 |this, filter, event, window, cx| match event {
                     InputEvent::Change => {
                         let text = filter.read(cx).value();
-                        if this.searches_computer(this.active_id()) {
+                        if this.search_scope(this.active_id()) != SearchScope::Folder {
                             this.search_input(&text, cx);
                         } else {
                             this.apply_filter(&text, cx);
@@ -528,12 +578,17 @@ impl Main {
                 address,
                 window,
                 |this, address, event, window, cx| match event {
+                    InputEvent::Change => {
+                        let text = address.read(cx).value();
+                        this.address_changed(&text, cx);
+                    }
                     InputEvent::PressEnter { .. } => {
                         let text = address.read(cx).value();
                         this.submit_address(&text, window, cx);
                     }
                     InputEvent::Blur => {
                         this.address_editing = false;
+                        this.popup = None;
                         cx.notify();
                     }
                     _ => {}
@@ -549,7 +604,13 @@ impl Main {
     }
 
     /// 畫面上看得到的欄需要什麼就去要；切換分頁、開雙欄都走這裡。
+    /// 剛建立的欄套用顯示方式（含日期分段）。開分頁、開雙欄、啟動都經過這裡。
+    pub(crate) fn settle_panes(&mut self) {
+        self.ws.settle(&self.settings, groups::date_cuts());
+    }
+
     pub(crate) fn show_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settle_panes();
         let visible: Vec<u64> = self.ws.tab().visible().iter().map(|p| p.id).collect();
         for id in visible {
             let known = self.panes.contains_key(&id);
@@ -562,6 +623,7 @@ impl Main {
             }
         }
         self.address_editing = false;
+        self.popup = None;
         self.sync_filter_input(window, cx);
         self.focus_pane(window, cx);
         self.update_title(window);
@@ -585,6 +647,7 @@ impl Main {
             stale: false,
             watch_lost: false,
             lost_pending: false,
+            noted: 0,
             size: Size::default(),
             area: Bounds::default(),
             per_row: 1,
@@ -617,6 +680,7 @@ impl Main {
         }
         self.ws.tab_mut().active = index;
         self.address_editing = false;
+        self.popup = None;
         self.sync_filter_input(window, cx);
         self.update_title(window);
         self.sync_preview(cx);
@@ -630,10 +694,10 @@ impl Main {
             Some(results) => results.text.clone(),
             None => self.ws.pane().listing.filter().to_owned(),
         };
-        let hint = if self.searches_computer(id) {
-            "搜尋整台電腦"
-        } else {
-            "過濾（Ctrl+F）"
+        let hint = match self.search_scope(id) {
+            SearchScope::Computer => "搜尋整台電腦",
+            SearchScope::Under => "搜尋含子資料夾",
+            SearchScope::Folder => "過濾（Ctrl+F）",
         };
         self.filter.update(cx, |input, cx| {
             input.set_placeholder(hint, window, cx);
@@ -763,13 +827,19 @@ impl Main {
         // AI 的雜湊、比對、看內容不擋關閉：叫它停。
         self.ai.rows.iter().for_each(|row| row.job.cancel());
         self.wipe_secrets(window, cx);
+        let recent = self.flush_recent(cx);
         let Some(saved) = self.flush_settings(Some(window), cx) else {
             return true;
         };
         self.settings_closing = true;
         let timer = cx.background_executor().timer(CLOSE_SAVE_WAIT);
         cx.spawn_in(window, async move |this, cx| {
-            let mut saved = pin!(saved.recv());
+            let mut saved = pin!(async move {
+                if let Some(recent) = recent {
+                    let _ = recent.recv().await;
+                }
+                saved.recv().await
+            });
             let mut timer = pin!(timer);
             poll_fn(|cx| {
                 if saved.as_mut().poll(cx).is_ready() || timer.as_mut().poll(cx).is_ready() {
@@ -835,6 +905,15 @@ impl Main {
             for (saved, pane) in saved.panes.iter_mut().zip(&tab.panes) {
                 if let Some(listing) = self.finder.saved_listing(pane.id) {
                     saved.sort = listing.sort();
+                    saved.group = listing.group_by();
+                }
+                if let Some((view, thumb)) = self.finder.saved_view(pane.id) {
+                    saved.list = view == ViewMode::List;
+                    saved.view = match view {
+                        ViewMode::List => ViewMode::Details,
+                        view => view,
+                    };
+                    saved.thumb = thumb;
                 }
             }
         }
@@ -890,6 +969,8 @@ impl Main {
         self.settings.pins = merged.pins;
         changed |= self.settings.columns != merged.columns;
         self.settings.columns = merged.columns;
+        self.settings.folders = merged.folders;
+        self.settings.default_view = merged.default_view;
         changed |= self.settings.sidebar_width != merged.sidebar_width
             || self.settings.preview_width != merged.preview_width;
         self.settings.sidebar_width = merged.sidebar_width;
@@ -899,6 +980,9 @@ impl Main {
             changed = true;
         }
         self.settings.show_hidden = merged.show_hidden;
+        changed |= self.settings.recent_off != merged.recent_off;
+        self.settings.recent_off = merged.recent_off;
+        self.sync_recording();
         if self.settings.remote != merged.remote {
             self.settings.remote = merged.remote;
             self.apply_remote(cx);

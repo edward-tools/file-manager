@@ -132,8 +132,7 @@ fn toolbar_buttons_are_not_cut_off(cx: &mut TestAppContext) {
             "new-folder",
             "undo",
             "pin",
-            "scope-folder",
-            "scope-computer",
+            "scope-menu",
             "dual",
             "downloads-button",
             "ai-button",
@@ -142,4 +141,26 @@ fn toolbar_buttons_are_not_cut_off(cx: &mut TestAppContext) {
             inside(&mut app, id, left, width);
         }
     }
+}
+
+#[gpui_kit::test]
+fn a_tight_toolbar_folds_the_scopes_into_one_list(cx: &mut TestAppContext) {
+    let mut app = crowded(cx);
+    resize(&mut app, 1100.);
+    assert!(app.has("scope-menu") && !app.has("scope-folder"));
+    app.click("scope-menu");
+    let listed = app.read(|m| {
+        let popup = m.popup.as_ref().unwrap();
+        popup
+            .items
+            .iter()
+            .map(|i| i.label.to_string())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(listed, ["這個資料夾", "含子資料夾", "整台電腦"]);
+    app.keys("down enter");
+    let scope = app.read(|m| m.search_scope(m.ws.pane().id));
+    assert_eq!(scope, fm_app::main_view::search::SearchScope::Under);
+    resize(&mut app, 1800.);
+    assert!(app.has("scope-folder") && !app.has("scope-menu"));
 }

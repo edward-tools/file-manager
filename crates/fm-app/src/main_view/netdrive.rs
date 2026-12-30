@@ -14,6 +14,32 @@ use super::menu::{ArchiveItem, ArchiveRequest, MenuNav};
 use super::{Dialog, DisconnectAsk, Main, Menu, MenuCommand, Side};
 
 impl Main {
+    /// 側欄「網路位置」旁的「＋」：Windows 自己的「連線網路磁碟機」視窗。
+    /// 帳號密碼在那個視窗裡輸入，FM 不經手也不記。
+    pub fn connect_drive(&mut self, cx: &mut Context<Self>) {
+        if self.connecting_drive || self.files.dialog.is_some() {
+            return;
+        }
+        self.connecting_drive = true;
+        let reply = self.backend.connect_drive();
+        cx.spawn(async move |this, cx| {
+            let answer = reply.recv().await;
+            let _ = this.update(cx, |main, cx| {
+                main.connecting_drive = false;
+                match answer {
+                    Ok(Ok(true)) => main.load_places(cx),
+                    Ok(Ok(false)) => {}
+                    Ok(Err(error)) => {
+                        main.say(format!("連線網路磁碟機失敗：{}", error_text(&error)), cx)
+                    }
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn place_of(&self, path: &Path) -> Option<PlaceKind> {
         self.places
             .iter()

@@ -1,7 +1,7 @@
 //! 整機搜尋的畫面。
 
 use fm_app::demo::{DemoBackend, DemoSearch};
-use fm_app::main_view::search::NO_CHANGES_HERE;
+use fm_app::main_view::search::{NO_CHANGES_HERE, SearchScope};
 use fm_core::ops::Request;
 use fm_core::search::{Found, IndexStatus, Query, Search};
 
@@ -420,4 +420,167 @@ fn a_check_with_nothing_to_do_leaves_the_search_box_alone(cx: &mut TestAppContex
     app.keys("home delete");
     assert_eq!(app.filter_text(), "txt");
     assert_eq!(app.ops.prepared().len(), 1);
+}
+
+impl App {
+    /// 切到「含子資料夾」再打字。
+    fn find_under(&mut self, text: &str) {
+        self.click("scope-under");
+        self.type_text(text);
+        self.advance(PAUSE);
+    }
+
+    fn scope(&mut self) -> SearchScope {
+        self.read(|m| m.search_scope(m.active_id()))
+    }
+
+    fn status(&mut self) -> String {
+        self.read(|m| {
+            let results = m.finder.results.get(&m.active_id()).unwrap();
+            let under = results.under.as_ref().unwrap();
+            format!("{} {} {}", results.total, under.running, under.stopped)
+        })
+    }
+
+    /// 欄裡的元件（id 帶欄的編號）。
+    fn part(&mut self, name: &'static str) -> bool {
+        let found = |w: &mut gpui_kit::Window| w.try_find((name, 0usize)).is_some();
+        self.cx.update(|window, _| found(window))
+    }
+
+    fn click_part(&mut self, name: &'static str) {
+        self.cx
+            .update(|window, cx| window.click((name, 0usize), cx));
+        self.settle();
+    }
+
+    fn held_under(&self) -> usize {
+        self.fake.held_under.lock().unwrap().len()
+    }
+
+    fn answer_under(&mut self, index: usize, event: UnderEvent) -> bool {
+        let sent = self.fake.held_under.lock().unwrap()[index]
+            .1
+            .try_send(event)
+            .is_ok();
+        self.advance(PAUSE);
+        sent
+    }
+}
+
+#[gpui_kit::test]
+fn subfolder_search_finds_deep_files_and_shows_where(cx: &mut TestAppContext) {
+    let mut app = open(cx, PROJECT);
+    app.pick("README.md");
+    let before = app.names();
+    app.find_under("規格");
+    assert_eq!(app.scope(), SearchScope::Under);
+    assert!(app.showing_results());
+    let found = app.read(|m| {
+        let entry = m.ws.pane().listing.entry(0).unwrap();
+        (entry.name.clone(), entry.type_name.to_string())
+    });
+    assert_eq!(found.0, "M1-唯讀版規格.md");
+    assert_eq!(found.1, r"D:\專案\網站\spec");
+    // 結果只能看與開啟。
+    app.keys("enter f2");
+    assert!(!app.read(|m| m.files.dialog.is_some()));
+    app.keys("escape");
+    assert_eq!(app.scope(), SearchScope::Folder);
+    assert_eq!(app.location(), PROJECT);
+    assert_eq!(app.names(), before);
+}
+
+#[gpui_kit::test]
+fn subfolder_filters_by_kind_and_size(cx: &mut TestAppContext) {
+    let mut app = open(cx, PROJECT);
+    app.find_under("m");
+    let all = app.names().len();
+    assert!(app.part("search-bar"));
+    app.click_part("filter-kind");
+    assert!(app.has("popup"));
+    // 「資料夾」是第二個。
+    app.keys("down enter");
+    assert!(!app.has("popup"));
+    app.advance(PAUSE);
+    assert!(app.names().len() < all);
+    assert!(app.read(|m| {
+        m.ws.pane()
+            .listing
+            .all_entries()
+            .iter()
+            .all(|e| e.kind == EntryKind::Folder)
+    }));
+    // 鍵盤開下拉，Esc 只收下拉。
+    app.click_part("filter-size");
+    assert!(app.has("popup"));
+    app.keys("escape");
+    assert!(!app.has("popup"));
+    assert!(app.showing_results());
+}
+
+#[gpui_kit::test]
+fn subfolder_search_streams_stops_and_drops_old_answers(cx: &mut TestAppContext) {
+    let mut app = open(cx, PROJECT);
+    app.fake.hold_under.store(true, Ordering::SeqCst);
+    app.find_under("a");
+    assert_eq!(app.held_under(), 1);
+    assert_eq!(app.status(), "0 true false");
+    app.answer_under(0, UnderEvent::Found(vec![found("a1.txt")]));
+    app.answer_under(0, UnderEvent::Found(vec![found("a2.txt")]));
+    assert_eq!(app.names(), ["a1.txt", "a2.txt"]);
+    assert_eq!(app.status(), "2 true false");
+    app.pick("a2.txt");
+    app.click_part("stop-search");
+    assert_eq!(app.status(), "2 false true");
+    assert!(!app.part("stop-search"));
+    // 停了之後，走訪那一頭沒人收。
+    assert!(!app.answer_under(0, UnderEvent::Found(vec![found("a3.txt")])));
+    assert_eq!(app.names(), ["a1.txt", "a2.txt"]);
+    // 再打一個字重新找，舊的結果等新的第一批到才換掉。
+    app.keys("ctrl-shift-f");
+    app.click("scope-under");
+    app.type_text("ab");
+    app.advance(PAUSE);
+    app.answer_under(
+        app.held_under() - 1,
+        UnderEvent::Found(vec![found("ab.txt")]),
+    );
+    assert_eq!(app.names(), ["ab.txt"]);
+    // 離開就取消。
+    let last = app.held_under() - 1;
+    app.keys("escape");
+    assert!(!app.showing_results());
+    assert!(!app.answer_under(last, UnderEvent::Progress(1)));
+}
+
+#[gpui_kit::test]
+fn subfolder_search_needs_a_local_folder(cx: &mut TestAppContext) {
+    let mut app = open(cx, PROJECT);
+    app.submit("本機");
+    app.click("scope-under");
+    assert_eq!(app.scope(), SearchScope::Folder);
+    assert!(app.notice().contains("子資料夾"));
+}
+
+#[gpui_kit::test]
+fn escape_on_a_search_button_goes_to_the_results(cx: &mut TestAppContext) {
+    let (mut app, _) = open_search(cx, PROJECT);
+    app.find("main");
+    app.keys("enter");
+    let listed = |app: &mut App| {
+        app.cx
+            .update(|window, cx| app.main.read(cx).list_focused(window))
+    };
+    app.main
+        .update_in(&mut app.cx, |m, w, cx| m.focus_pane(w, cx));
+    app.settle();
+    app.keys("tab");
+    while listed(&mut app) {
+        app.keys("tab");
+    }
+    app.keys("backspace");
+    assert!(app.showing_results());
+    app.keys("escape");
+    assert!(app.showing_results(), "按鈕上的 Esc 不退出搜尋");
 }

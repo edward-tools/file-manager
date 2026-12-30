@@ -12,7 +12,7 @@ use gpui_kit::{Modifiers, MouseButton};
 
 use super::*;
 
-fn site(id: &str, host: &str, login: Login) -> Site {
+pub(super) fn site(id: &str, host: &str, login: Login) -> Site {
     Site {
         id: id.into(),
         name: format!("主機{id}"),
@@ -469,6 +469,7 @@ fn restored_tabs_wait_and_disconnect_says_why(cx: &mut TestAppContext) {
     let config = seed("ui-net-restore", sites());
     let mut settings = Settings::default();
     let pane = SavedPane {
+        group: None,
         location: SavedLocation::Remote {
             site: "a".into(),
             path: RemotePath::parse("/home/demo/文件"),
@@ -1443,4 +1444,21 @@ fn typing_jumps_to_a_name_in_a_remote_folder(cx: &mut TestAppContext) {
     let last = net.app.names().pop().unwrap();
     net.app.type_text(&last);
     assert_eq!(super::type_ahead::at(&mut net.app), last);
+}
+
+#[gpui_kit::test]
+fn a_remote_folder_can_be_boxed_too(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.app.submit("sftp://open.example/home/demo");
+    let count = net.app.names().len();
+    assert!(count >= 2);
+    let none = Modifiers::default();
+    let from = net.app.blank(0);
+    let last = net.app.bounds_of(gpui_kit::SharedString::from(format!(
+        "item-0-{}",
+        count - 2
+    )));
+    net.app.hold_drag(from, last.center(), none);
+    net.app.up(last.center(), none);
+    assert_eq!(net.app.selected(), 2);
 }

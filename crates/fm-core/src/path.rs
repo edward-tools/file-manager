@@ -6,6 +6,8 @@ use crate::api::Location;
 use crate::site;
 
 pub const THIS_PC: &str = "本機";
+/// 側欄的「最近」。
+pub const RECENT: &str = "最近";
 
 /// 解析網址列打的文字。`env` 查 `%名稱%`。
 pub fn parse(input: &str, env: impl Fn(&str) -> Option<String>) -> Result<Location, String> {
@@ -16,6 +18,9 @@ pub fn parse(input: &str, env: impl Fn(&str) -> Option<String>) -> Result<Locati
     let text = expand(text.trim_matches('"'), env).replace('/', "\\");
     if text.is_empty() {
         return Err("請輸入路徑".into());
+    }
+    if text == RECENT {
+        return Ok(Location::Recent);
     }
     if text == THIS_PC {
         return Ok(Location::ThisPc);
@@ -76,6 +81,7 @@ fn expand(text: &str, env: impl Fn(&str) -> Option<String>) -> String {
 pub fn text_of(location: &Location) -> String {
     match location {
         Location::ThisPc => THIS_PC.into(),
+        Location::Recent => RECENT.into(),
         Location::Server(server) => format!(r"\\{server}"),
         Location::Folder(path) => path.to_string_lossy().into_owned(),
         // 遠端路徑；起始位置還不知道時是空的。
@@ -96,6 +102,7 @@ pub fn breadcrumbs(location: &Location) -> Vec<(String, Location)> {
     let root = (THIS_PC.to_owned(), Location::ThisPc);
     match location {
         Location::ThisPc => vec![root],
+        Location::Recent => vec![(RECENT.to_owned(), Location::Recent)],
         Location::Server(server) => vec![root, (format!(r"\\{server}"), location.clone())],
         // 連線名稱只有畫面知道，它會換掉第一層。
         Location::Site { id, path } => site::breadcrumbs("遠端", id, path.as_ref()),
@@ -173,7 +180,7 @@ pub fn parent(location: &Location) -> Option<(Location, PathBuf)> {
     let (_, current) = crumbs.pop()?;
     let (_, parent) = crumbs.pop()?;
     let child = match current {
-        Location::ThisPc | Location::Site { .. } => return None,
+        Location::ThisPc | Location::Site { .. } | Location::Recent => return None,
         Location::Server(server) => PathBuf::from(format!(r"\\{server}")),
         Location::Folder(path) => match path.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
             // 「本機」裡的磁碟是 `C:\`，不帶前置字串。

@@ -41,6 +41,8 @@ pub(crate) struct Transfer {
     /// 在 `Plan::conflicts` 的第幾個，以及當時目的地那一個。
     pub conflict: Option<(usize, Option<Known>)>,
     pub bytes: u64,
+    /// `source` 是另存的一份時，原檔的紀錄：放好、確認完整後刪原檔。
+    pub origin: Option<std::sync::Arc<super::origin::Origin>>,
 }
 
 #[derive(Clone, Debug)]

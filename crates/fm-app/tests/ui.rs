@@ -13,6 +13,7 @@ use fm_core::api::*;
 use fm_core::listing::{Listing, Sort, SortColumn};
 use fm_core::markdown::Block;
 use fm_core::pane::{LoadState, ViewMode};
+use fm_core::search::{UnderEvent, UnderQuery};
 use fm_core::settings::Store;
 use gpui_kit::test::{ClickOptions, TestWindowExt as _};
 use gpui_kit::{
@@ -21,6 +22,8 @@ use gpui_kit::{
     VisualTestContext,
 };
 
+#[path = "ui/address.rs"]
+mod address;
 #[path = "ui/archive.rs"]
 mod archive;
 #[path = "ui/batch.rs"]
@@ -31,22 +34,34 @@ mod busy;
 mod downloads;
 #[path = "ui/drag.rs"]
 mod drag;
+#[path = "ui/external.rs"]
+mod external;
 #[path = "ui/files.rs"]
 mod files;
 #[path = "ui/fixb.rs"]
 mod fixb;
+#[path = "ui/groups.rs"]
+mod groups;
 #[path = "ui/help.rs"]
 mod help;
+#[path = "ui/marquee.rs"]
+mod marquee;
 #[path = "ui/menu.rs"]
 mod menu;
+#[path = "ui/merged.rs"]
+mod merged;
 #[path = "ui/narrow.rs"]
 mod narrow;
 #[path = "ui/others.rs"]
 mod others;
 #[path = "ui/preview_docs.rs"]
 mod preview_docs;
+#[path = "ui/recent.rs"]
+mod recent;
 #[path = "ui/remote.rs"]
 mod remote;
+#[path = "ui/review.rs"]
+mod review;
 #[path = "ui/search.rs"]
 mod search;
 #[path = "ui/servers.rs"]
@@ -66,7 +81,7 @@ mod type_ahead;
 #[path = "ui/windows.rs"]
 mod windows;
 
-const PROJECT: &str = r"D:\Project\file-manager";
+const PROJECT: &str = r"D:\專案\網站";
 
 type ThumbSender = async_channel::Sender<Result<Bitmap, FmError>>;
 
@@ -129,6 +144,12 @@ struct Fake {
     held_finds: Mutex<Vec<Sent<LinkFound>>>,
     /// 捷徑搬走的目標現在在哪。
     moved_to: Mutex<Option<PathBuf>>,
+    /// 叫過幾次「連線網路磁碟機」，以及要回什麼。
+    connects: AtomicU32,
+    connected: AtomicBool,
+    /// 含子資料夾的搜尋由測試自己回答。
+    hold_under: AtomicBool,
+    held_under: Mutex<Vec<(UnderQuery, async_channel::Sender<UnderEvent>)>>,
 }
 
 type Sent<T> = async_channel::Sender<Result<T, FmError>>;
@@ -196,6 +217,26 @@ impl Backend for Fake {
             }
             let _ = sender.try_send(event);
         }
+        receiver
+    }
+    fn search_under(&self, query: UnderQuery) -> Receiver<UnderEvent> {
+        if self.hold_under.load(Ordering::SeqCst) {
+            let (sender, receiver) = async_channel::unbounded();
+            self.held_under.lock().unwrap().push((query, sender));
+            return receiver;
+        }
+        self.demo.search_under(query)
+    }
+    fn seal(&self, plain: &[u8]) -> Option<Vec<u8>> {
+        self.demo.seal(plain)
+    }
+    fn unseal(&self, sealed: &[u8]) -> Option<Vec<u8>> {
+        self.demo.unseal(sealed)
+    }
+    fn connect_drive(&self) -> Reply<bool> {
+        self.connects.fetch_add(1, Ordering::SeqCst);
+        let (sender, receiver) = async_channel::unbounded();
+        let _ = sender.try_send(Ok(self.connected.load(Ordering::SeqCst)));
         receiver
     }
     fn watch(&self, folder: &Path) -> Receiver<WatchEvent> {
@@ -433,6 +474,7 @@ fn open_tuned(
     let mut options = Options {
         backend: fake.clone(),
         ops: can_change.then(|| ops.clone() as Arc<dyn fm_core::ops::FileOps>),
+        exchange: None,
         search: None,
         sizes: None,
         remote: None,
@@ -694,7 +736,7 @@ fn mouse_selection_open_and_blank(cx: &mut TestAppContext) {
         [Path::new(PROJECT).join("README.md")]
     );
     app.click_item("spec", ClickOptions::new().with_count(2));
-    assert_eq!(app.location(), r"D:\Project\file-manager\spec");
+    assert_eq!(app.location(), r"D:\專案\網站\spec");
 }
 
 #[gpui_kit::test]
@@ -749,7 +791,7 @@ fn cloud_only_file_is_never_read(cx: &mut TestAppContext) {
 fn backspace_goes_up_and_reselects_the_folder(cx: &mut TestAppContext) {
     let mut app = open(cx, PROJECT);
     app.keys("backspace");
-    assert_eq!(app.location(), r"D:\Project");
+    assert_eq!(app.location(), r"D:\專案");
     let cursor = app.read(|m| {
         m.ws.pane()
             .listing
@@ -758,7 +800,7 @@ fn backspace_goes_up_and_reselects_the_folder(cx: &mut TestAppContext) {
             .display
             .to_string()
     });
-    assert_eq!(cursor, "file-manager");
+    assert_eq!(cursor, "網站");
     app.keys("alt-left");
     assert_eq!(app.location(), PROJECT);
     app.keys("alt-right alt-up");
@@ -792,7 +834,7 @@ fn leaving_the_folder_clears_the_filter(cx: &mut TestAppContext) {
     app.keys("ctrl-f");
     app.type_text("spec");
     app.keys("enter enter");
-    assert_eq!(app.location(), r"D:\Project\file-manager\spec");
+    assert_eq!(app.location(), r"D:\專案\網站\spec");
     assert_eq!(app.filter_text(), "");
 }
 
@@ -900,7 +942,7 @@ fn tabs_keep_their_own_state(cx: &mut TestAppContext) {
     app.keys("backspace ctrl-tab");
     assert_eq!(app.location(), PROJECT);
     app.keys("ctrl-shift-tab");
-    assert_eq!(app.location(), r"D:\Project");
+    assert_eq!(app.location(), r"D:\專案");
     app.keys("ctrl-w");
     assert_eq!(app.location(), PROJECT);
     app.keys("ctrl-w");
@@ -935,12 +977,12 @@ fn dual_panes_act_independently(cx: &mut TestAppContext) {
     app.settle();
     assert_eq!(app.read(|m| m.ws.tab().active), 1);
     app.keys("alt-up");
-    assert_eq!(app.location(), r"D:\Project");
+    assert_eq!(app.location(), r"D:\專案");
     let left = app.read(|m| fm_core::path::text_of(&m.ws.tab().panes[0].location));
     assert_eq!(left, PROJECT);
     app.keys("f9");
     assert!(!app.read(|m| m.ws.tab().dual));
-    assert_eq!(app.location(), r"D:\Project");
+    assert_eq!(app.location(), r"D:\專案");
 }
 
 #[gpui_kit::test]
@@ -992,12 +1034,12 @@ fn copy_path_puts_full_paths_on_the_clipboard(cx: &mut TestAppContext) {
     app.click_item("README.md", ClickOptions::new());
     app.keys("ctrl-shift-c");
     let text = app.cx.read_from_clipboard().and_then(|item| item.text());
-    assert_eq!(text.as_deref(), Some(r"D:\Project\file-manager\README.md"));
+    assert_eq!(text.as_deref(), Some(r"D:\專案\網站\README.md"));
 }
 
 #[gpui_kit::test]
 fn compact_view_uses_dense_rows(cx: &mut TestAppContext) {
-    let mut app = open(cx, r"D:\Project\file-manager");
+    let mut app = open(cx, r"D:\專案\網站");
     app.click("view-compact");
     assert_eq!(app.read(|m| m.ws.pane().view), ViewMode::Compact);
     app.click_item("README.md", ClickOptions::new());
@@ -1060,7 +1102,7 @@ fn settings_are_saved_and_restored(cx: &mut TestAppContext) {
     );
     assert_eq!(again.location(), PROJECT);
     again.keys("backspace");
-    assert_eq!(again.location(), r"D:\Project");
+    assert_eq!(again.location(), r"D:\專案");
     again.click("pin-0");
     assert_eq!(again.location(), PROJECT);
 }
@@ -1117,11 +1159,11 @@ fn a_double_click_needs_the_same_item_twice(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_late_batch_keeps_what_the_user_selected(cx: &mut TestAppContext) {
     let fake = fake();
-    fake.hold.lock().unwrap().insert(r"D:\Project".into());
+    fake.hold.lock().unwrap().insert(r"D:\專案".into());
     let (child, others): (Vec<Entry>, Vec<Entry>) = fake
-        .entries(r"D:\Project")
+        .entries(r"D:\專案")
         .into_iter()
-        .partition(|e| e.name == "file-manager");
+        .partition(|e| e.name == "網站");
     let mut app = open_fake(cx, fake, Some(PROJECT), None);
     app.keys("backspace");
     let sender = app.fake.sender();
@@ -1205,7 +1247,7 @@ fn hidden_panes_relist_only_when_shown(cx: &mut TestAppContext) {
     app.settle();
     app.keys("f9");
     let before = app.listed();
-    app.fake.demo.touch(Path::new(r"D:\Project"));
+    app.fake.demo.touch(Path::new(r"D:\專案"));
     app.settle();
     assert_eq!(app.listed(), before);
     app.keys("f9");
@@ -1383,8 +1425,7 @@ fn empty_network_section_says_how_to_fill_it(cx: &mut TestAppContext) {
 /// 路徑列放不下時收起前面的層級；畫出來的每一層都是完整的寬度。
 #[gpui_kit::test]
 fn a_narrow_path_bar_keeps_whole_names(cx: &mut TestAppContext) {
-    let deep =
-        r"D:\Project\file-manager\一個名字很長的資料夾\另一個也很長的資料夾\目前所在的資料夾";
+    let deep = r"D:\專案\網站\一個名字很長的資料夾\另一個也很長的資料夾\目前所在的資料夾";
     let mut app = open(cx, deep);
     let crumbs = |app: &mut App| -> Vec<Option<Pixels>> {
         app.cx.run_until_parked();

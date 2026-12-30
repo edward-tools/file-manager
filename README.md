@@ -9,6 +9,10 @@
 ## 能做什麼
 
 - **分頁與雙欄**、拖放、復原、批次改名、整台電腦檔名搜尋；直接打字就跳到那個檔名。
+- **滑鼠框選與分組**：四種檢視都能拉框；依名稱、日期、類型、大小分組；改過顯示方式的資料夾會記住。
+- **跟別的程式互相拖檔案**，也能把郵件附件拖進來或貼上（還沒用滑鼠實際與郵件軟體、瀏覽器試過）。
+- **找得快**：含子資料夾搜尋與篩選、打路徑自動完成、側欄「最近」（可清除、可關掉）。
+- **連線網路磁碟機**：側欄一顆按鈕，用 Windows 自己的視窗。
 - **退出隨身碟、外接硬碟、記憶卡**：側欄按右鍵。
 - **預覽**：圖片、文字、Markdown、CSV、PDF、Word、Excel、PowerPoint（含舊的 .doc、.xls、.ppt）與網頁，不用裝 Office。
 - **遠端連線**：SFTP、FTPS、FTP，類型可以自動判斷；斷線可以接著傳（不准改名的伺服器除外）。
@@ -171,7 +175,7 @@ claude mcp add --scope user fm -- "$env:LOCALAPPDATA\Programs\FileManagerFm\fm-a
 2. 用發佈頁上的 SHA-256 核對檔案，一樣才往下裝（使用說明裡寫的中文檔名「檔案總管FM-…」是同一個檔案）：
 
    ```
-   Get-FileHash -LiteralPath .\file-manager-fm-1.4.0-x64.msi
+   Get-FileHash -LiteralPath .\file-manager-fm-1.4.1-x64.msi
    ```
 
 3. 點兩下安裝。支援 Windows 10、11（x64），只裝給目前的使用者，不需要系統管理員。

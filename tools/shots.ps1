@@ -132,7 +132,7 @@ function New-Config($name, $left, $right, $dual, $view = 'Details', $width = 110
     $tab = @{ panes = @((New-Pane $left $view), (New-Pane $right $view)); dual = $dual; active = 0 }
     $second = @{ panes = @((New-Pane 'C:\Users\demo\Downloads'), (New-Pane $null)); dual = $false; active = 0 }
     @{
-        pins = @(@{ Folder = 'D:\Project\file-manager' }, @{ Folder = 'D:\相片' })
+        pins = @(@{ Folder = 'D:\專案\網站' }, @{ Folder = 'D:\相片' })
         columns = @{ modified = 132; kind = 112; size = 84 }
         window = @{ width = $width; height = $height; maximized = $false }
         sites = $sites
@@ -143,7 +143,7 @@ function New-Config($name, $left, $right, $dual, $view = 'Details', $width = 110
     $folder
 }
 
-$project = 'D:\Project\file-manager'
+$project = 'D:\專案\網站'
 $actions = 'D:\動作測試'
 $dest = 'D:\動作測試\目的地'
 $down = 0x28
@@ -358,6 +358,20 @@ foreach ($look in 'light', 'dark') {
     }
 }
 
+# 視窗一出現就移到所有螢幕外（不改大小、不啟用、壓在最下面），使用者看不到；PrintWindow 照樣拍得到。
+function Get-Window($process, $name) {
+    foreach ($i in 1..3000) {
+        Start-Sleep -Milliseconds 5
+        $process.Refresh()
+        if ($process.MainWindowHandle -ne 0) {
+            [void][Shot]::SetWindowPos($process.MainWindowHandle, [IntPtr]1, -32000, -32000, 0, 0, 0x11)
+            return $process.MainWindowHandle
+        }
+    }
+    Stop-Process -Id $process.Id
+    throw "沒有開出視窗：$name"
+}
+
 foreach ($shot in $shots) {
     if ($Only -and $shot.name -notin $Only) { continue }
     $config = New-Config $shot.name $shot.left $shot.right ([bool]$shot.dual) ($shot.view ?? 'Compact') ($shot.width ?? 1100) ($shot.height ?? 760)
@@ -369,11 +383,8 @@ foreach ($shot in $shots) {
     }
     $env:FM_LOOK = $shot.look
     $process = Start-Process $exe -ArgumentList '--demo', $shot.theme, '--config-dir', "`"$config`"" -PassThru
+    $window = Get-Window $process $shot.name
     Start-Sleep -Seconds ($shot.wait ?? 2)
-    $process.Refresh()
-    $window = $process.MainWindowHandle
-    # 壓到最下面、不啟用：截圖用 PrintWindow，被蓋住也拍得到。
-    [void][Shot]::SetWindowPos($window, [IntPtr]1, 0, 0, 0, 0, 0x13)
     if ([Shot]::GetForegroundWindow() -eq $window) { Write-Warning "$($shot.name)：視窗拿到了焦點" }
     for ($i = 0; $i -lt $shot.downs; $i++) { Send-Key $window $down $true }
     if ($shot.space) { Send-Key $window 0x20 $false }

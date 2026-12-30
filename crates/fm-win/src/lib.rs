@@ -25,6 +25,7 @@ mod index;
 mod link;
 mod link_target;
 mod list;
+mod locale;
 mod meta;
 mod netdrive;
 mod open;
@@ -38,12 +39,14 @@ mod preview_worker;
 mod remote;
 mod reply;
 mod sched;
+mod seal;
 mod servers;
 mod shell;
 mod shell_menu;
 mod shell_new;
 mod sizes;
 mod thumbnail;
+mod under;
 mod walk;
 mod watch;
 
@@ -55,6 +58,7 @@ use fm_core::api::{
     Backend, Bitmap, DiskSpace, Document, DocumentRequest, IconKey, ListEvent, Location,
     NewFileType, Place, Preview, Receiver, Reply, WatchEvent,
 };
+use fm_core::search::{UnderEvent, UnderQuery};
 
 pub use crate::appearance::{LookWatcher, SystemLook, system_look, watch_look};
 pub use crate::archives::WindowsArchives;
@@ -71,6 +75,7 @@ pub use crate::shell::WindowsShell;
 #[doc(hidden)]
 pub use crate::shell_menu::{Provider as MenuProvider, run_with as run_shell_menu_worker_with};
 pub use crate::shell_menu::{WORKER_ARG as SHELL_MENU_WORKER_ARG, WindowsShellMenu};
+pub use locale::first_day_of_week;
 
 /// `fm.exe --shell-menu-worker` 的本體：讀並執行其他程式的右鍵項目。
 pub fn run_shell_menu_worker() -> i32 {
@@ -242,6 +247,22 @@ impl Backend for WindowsBackend {
 
     fn shortcut_find(&self, file: &Path) -> Reply<Option<(std::path::PathBuf, bool)>> {
         link_target::find(file.to_path_buf())
+    }
+
+    fn search_under(&self, query: UnderQuery) -> Receiver<UnderEvent> {
+        under::start(self.types.clone(), query)
+    }
+
+    fn connect_drive(&self) -> Reply<bool> {
+        netdrive::connect()
+    }
+
+    fn seal(&self, plain: &[u8]) -> Option<Vec<u8>> {
+        seal::protect(plain)
+    }
+
+    fn unseal(&self, sealed: &[u8]) -> Option<Vec<u8>> {
+        seal::unprotect(sealed)
     }
 
     fn eject_drive(&self, root: &Path) -> Reply<()> {

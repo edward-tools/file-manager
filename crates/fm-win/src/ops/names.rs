@@ -43,6 +43,11 @@ fn split(name: &OsStr, folder: bool) -> (Vec<u16>, Vec<u16>) {
 fn joined(name: &OsStr, folder: bool, tail: &str) -> OsString {
     let (mut stem, extension) = split(name, folder);
     let tail: Vec<u16> = tail.encode_utf16().collect();
+    let mut extension = extension;
+    // 「副檔名」本身就快佔滿長度上限：當成名稱的一部分一起縮短。
+    if tail.len() + extension.len() >= LONGEST {
+        stem.append(&mut extension);
+    }
     let room = LONGEST.saturating_sub(tail.len() + extension.len()).max(1);
     if stem.len() > room {
         stem.truncate(room);
@@ -54,6 +59,11 @@ fn joined(name: &OsStr, folder: bool, tail: &str) -> OsString {
     stem.extend(tail);
     stem.extend(extension);
     OsString::from_wide(&stem)
+}
+
+/// 太長就縮短主檔名（副檔名留著）。
+pub(crate) fn fit(name: &OsStr) -> OsString {
+    joined(name, false, "")
 }
 
 /// 「名稱 (2).副檔名」，`n` 從 2 起。

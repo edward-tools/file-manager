@@ -39,20 +39,50 @@ pub(crate) enum OnRelease {
 
 pub struct Drag {
     /// 來源的欄。
-    pane: u64,
+    pub(super) pane: u64,
     /// 按到的那一個。
     file: PathBuf,
     from: Point<Pixels>,
-    what: Dragged,
+    pub(super) what: Dragged,
     later: Option<OnRelease>,
     /// 按到沒選取的列：只拖它，起拖時選取也收成這一個。
     only_row: bool,
     /// 已經超過起拖距離。
-    active: bool,
+    pub(super) active: bool,
+    /// 游標在系統的拖放手上時的位置與按鍵（畫面收不到滑鼠事件）。
+    pub(super) pointer: Option<(Point<Pixels>, Keys)>,
+    /// 自己拖出視窗、交給系統了。
+    pub(super) outside: bool,
     /// 游標旁那句話目前是照哪個地方寫的。
     shown: Option<DropPlace>,
-    scroll: Option<Task<()>>,
+    pub(super) scroll: Option<Task<()>>,
     dwell: Option<(usize, Task<()>)>,
+}
+
+impl Drag {
+    /// 別的程式拖進來的。
+    pub(super) fn external(pane: u64, what: Dragged) -> Self {
+        Self {
+            pane,
+            file: PathBuf::new(),
+            from: Point::default(),
+            what,
+            later: None,
+            only_row: false,
+            active: true,
+            pointer: Some((super::external::away(), Keys::default())),
+            outside: false,
+            shown: None,
+            scroll: None,
+            dwell: None,
+        }
+    }
+
+    /// 現在游標在哪、按著什麼。
+    fn now(&self, window: &Window) -> (Point<Pixels>, Keys) {
+        self.pointer
+            .unwrap_or_else(|| (window.mouse_position(), keys_of(window.modifiers())))
+    }
 }
 
 /// 這一格畫面上可以放的範圍；後登記的蓋在前面。
@@ -76,6 +106,7 @@ pub(crate) fn zone(zones: &Zones, place: DropPlace) -> impl IntoElement + use<> 
 
 /// 拖曳時一個地方的樣子。
 pub(crate) struct DragView {
+    pub at: Point<Pixels>,
     pub text: SharedString,
     pub allowed: Option<Action>,
 }
@@ -126,6 +157,24 @@ impl Main {
                 };
                 Dragged::Remote { site, items }
             }
+            // 「最近」裡的遠端項目沒有本機路徑：一起選了也整批不能拖。
+            None if self.showing_results(pane)
+                && match was_selected {
+                    true => listing
+                        .selected_entries()
+                        .any(|e| site::is_key(&e.location)),
+                    false => listing
+                        .entry(row)
+                        .is_some_and(|e| site::is_key(&e.location)),
+                } =>
+            {
+                Dragged::Blocked {
+                    count: match was_selected {
+                        true => listing.selected_count(),
+                        false => 1,
+                    },
+                }
+            }
             None => {
                 let items = if was_selected {
                     fileops::targets(listing)
@@ -162,6 +211,8 @@ impl Main {
             later,
             only_row: !was_selected,
             active: false,
+            pointer: None,
+            outside: false,
             shown: None,
             scroll: None,
             dwell: None,
@@ -175,6 +226,11 @@ impl Main {
         }
     }
 
+    /// 別的程式（或自己拖出去又回來）正拖著。
+    pub(crate) fn drag_from_system(&self) -> bool {
+        self.drag.as_ref().is_some_and(|d| d.pointer.is_some())
+    }
+
     fn drag_moved(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(drag) = &self.drag else {
             return;
@@ -184,6 +240,10 @@ impl Main {
             return self.cancel_drag(cx);
         }
         if drag.active {
+            let inside = Bounds::new(Point::default(), window.viewport_size());
+            if !inside.contains(&event.position) {
+                self.hand_off(window, cx);
+            }
             cx.notify();
             return;
         }
@@ -204,17 +264,10 @@ impl Main {
         drag.active = true;
         drag.later = None;
         let (pane, file, only_row) = (drag.pane, drag.file.clone(), drag.only_row);
-        drag.scroll = Some(cx.spawn_in(window, async move |this, cx| {
-            loop {
-                cx.background_executor().timer(SCROLL_EVERY).await;
-                if this
-                    .update_in(cx, |main, window, cx| main.scroll_at_edge(window, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        }));
+        let scrolling = self.edge_scrolling(window, cx);
+        if let Some(drag) = &mut self.drag {
+            drag.scroll = Some(scrolling);
+        }
         if only_row && self.active_id() == pane {
             let listing = &mut self.ws.pane_mut().listing;
             if let Some(row) = listing.row_of_path(&file)
@@ -225,6 +278,21 @@ impl Main {
             }
         }
         cx.notify();
+    }
+
+    /// 拖曳期間停在清單邊緣就捲動。
+    pub(super) fn edge_scrolling(&self, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(SCROLL_EVERY).await;
+                if this
+                    .update_in(cx, |main, window, cx| main.scroll_at_edge(window, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
     }
 
     /// 放開左鍵。
@@ -249,7 +317,7 @@ impl Main {
         self.drop_on(drag.pane, drag.what, place, action, window, cx);
     }
 
-    fn drop_on(
+    pub(super) fn drop_on(
         &mut self,
         pane: u64,
         what: Dragged,
@@ -332,14 +400,14 @@ impl Main {
         self.sync_preview(cx);
     }
 
-    fn place_at(&self, at: Point<Pixels>) -> Option<DropPlace> {
+    pub(super) fn place_at(&self, at: Point<Pixels>) -> Option<DropPlace> {
         let zones = self.drop_zones.borrow();
         let found = zones.iter().rev().find(|(bounds, _)| bounds.contains(&at));
         found.map(|(_, place)| place.clone())
     }
 
     /// 對應到網路的磁碟代號也算 NAS。
-    fn mapped_drives(&self) -> Vec<PathBuf> {
+    pub(super) fn mapped_drives(&self) -> Vec<PathBuf> {
         self.places
             .iter()
             .filter(|p| p.kind == PlaceKind::Network)
@@ -379,13 +447,17 @@ impl Main {
     pub(crate) fn drag_view(&self, window: &Window) -> Option<DragView> {
         let drag = self.drag.as_ref().filter(|d| d.active)?;
         let place = drag.shown.as_ref();
-        let keys = keys_of(window.modifiers());
+        let (at, keys) = drag.now(window);
+        if at.x < px(0.) {
+            return None;
+        }
         let allowed = place.and_then(|p| drag::decide(&drag.what, p, keys, &self.mapped_drives()));
         let mut text = drag::label(&drag.what, place, allowed);
         if allowed.is_some() && place.is_some_and(|p| drag::cannot_copy(&drag.what, p, keys)) {
             text.push_str("（主機內不能複製）");
         }
         Some(DragView {
+            at,
             text: text.into(),
             allowed,
         })
@@ -397,6 +469,13 @@ impl Main {
         let Some(drag) = &self.drag else {
             return;
         };
+        if drag.pointer.is_none() {
+            self.watch_mouse(window, cx);
+        }
+        self.paint_place(accent, window, cx);
+    }
+
+    fn watch_mouse(&self, window: &mut Window, cx: &mut Context<Self>) {
         // 又按了一下：上一次的放開沒收到，舊的作廢（新的按下在這之後才記）。
         let this = cx.weak_entity();
         window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
@@ -416,13 +495,16 @@ impl Main {
                 let _ = this.update(cx, |main, cx| main.drag_released(event, window, cx));
             }
         });
-        if !drag.active {
+    }
+
+    /// 框出現在放得下的地方。
+    fn paint_place(&mut self, accent: Hsla, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag.as_ref().filter(|d| d.active) else {
             return;
-        }
-        let at = window.mouse_position();
+        };
+        let (at, keys) = drag.now(window);
         let zones = self.drop_zones.borrow();
         let found = zones.iter().rev().find(|(bounds, _)| bounds.contains(&at));
-        let keys = keys_of(window.modifiers());
         let mapped = self.mapped_drives();
         let action = found.and_then(|(_, place)| drag::decide(&drag.what, place, keys, &mapped));
         if let (Some((bounds, _)), Some(_)) = (found, action) {
@@ -486,7 +568,9 @@ impl Main {
         if !self.dragging() {
             return;
         }
-        let at = window.mouse_position();
+        let Some(at) = self.drag.as_ref().map(|d| d.now(window).0) else {
+            return;
+        };
         for pane in self.ws.tab().visible() {
             let Some(ui) = self.panes.get(&pane.id) else {
                 continue;

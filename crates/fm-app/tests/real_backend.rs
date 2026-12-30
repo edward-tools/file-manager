@@ -169,6 +169,7 @@ fn browsing_with_the_real_backend_changes_nothing(cx: &mut TestAppContext) {
     let previews = Arc::new(AtomicUsize::new(0));
     let options = Options {
         ops: None,
+        exchange: None,
         backend: Arc::new(Counting {
             real: WindowsBackend::new(),
             thumbs: thumbs.clone(),

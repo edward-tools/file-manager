@@ -240,6 +240,14 @@ impl Main {
                                 }),
                             }
                         }
+                        // 「最近」的內容只給使用者看，AI 工具拿不到。
+                        Location::Recent => StatePane {
+                            folder: None,
+                            selected: Vec::new(),
+                            selected_outside: 0,
+                            selected_partial: false,
+                            remote: None,
+                        },
                         _ => StatePane {
                             folder: path::folder(&pane.location)
                                 .map(|f| f.to_string_lossy().into_owned()),

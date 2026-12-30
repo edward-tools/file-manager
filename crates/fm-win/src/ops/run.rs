@@ -358,7 +358,22 @@ pub(crate) fn run(
         let _ = events.try_send(OpEvent::Finished(ended));
         return;
     }
+    // 要在動手前看：復原之後原位置的樣子就變了。
+    let remarks: Vec<_> = draft
+        .steps
+        .iter()
+        .map(|step| match step {
+            Step::Undo { undo, .. } => undo.remark(),
+            _ => None,
+        })
+        .collect();
     let mut ran = run_steps(shared, &draft, choices, &live);
+    let notes = remarks
+        .into_iter()
+        .zip(&ran.items)
+        .filter(|(_, item)| matches!(item.result, ItemResult::Done { .. }))
+        .filter_map(|(remark, _)| remark)
+        .collect();
     done.store(true, Ordering::Release);
     live.send();
     ran.items
@@ -377,7 +392,7 @@ pub(crate) fn run(
         items: ran.items,
         cancelled: cancel.load(Ordering::Acquire),
         undo,
-        notes: Vec::new(),
+        notes,
     }));
 }
 

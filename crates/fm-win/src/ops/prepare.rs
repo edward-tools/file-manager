@@ -332,6 +332,7 @@ fn one(
         duplicate: !moving && here,
         conflict: None,
         bytes: if copies { bytes } else { 0 },
+        origin: None,
         source,
     })
 }

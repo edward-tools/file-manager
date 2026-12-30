@@ -1,29 +1,153 @@
-//! 整機搜尋。結果借用作用欄原本的清單元件顯示：原本的清單先收起來，離開搜尋再放回去。
+//! 搜尋：整台電腦（索引）與「這個資料夾和子資料夾」（現場一層層找）。
+//! 結果借用作用欄原本的清單元件顯示：原本的清單先收起來，離開搜尋再放回去。
 
+use super::groups::week_start;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use fm_core::api::{ErrorKind, Location};
+use chrono::{Datelike as _, Days, Local, NaiveDate, TimeZone as _};
+use fm_core::api::{Entry, ErrorKind, Location};
 use fm_core::format::{error_text, group_digits};
 use fm_core::listing::Listing;
-use fm_core::pane::LoadState;
+use fm_core::pane::{LoadState, ThumbSize, ViewMode};
 use fm_core::path;
-use fm_core::search::{Found, IndexStatus, Query, Scope, Search};
+use fm_core::search::{
+    Found, IndexStatus, KindFilter, Query, Scope, Search, SizeFilter, UNDER_LIMIT, UnderEvent,
+    UnderQuery,
+};
 use gpui_kit::*;
 
 use super::Main;
 
 /// 停手這麼久才查，不會每打一個字查一次。
 const TYPING_PAUSE: Duration = Duration::from_millis(150);
+/// 子資料夾搜尋兩批之間隔這麼久才整理畫面，免得一直重排。
+const UNDER_PAUSE: Duration = Duration::from_millis(40);
 const LIMIT: usize = 1000;
 pub const NO_CHANGES_HERE: &str = "搜尋結果不能這樣做，請先「開啟所在資料夾」。";
+pub const NO_CHANGES_IN_RECENT: &str = "「最近」不能這樣做，請先開啟所在的資料夾。";
+pub const UNDER_REMOTE: &str = "遠端（SFTP、FTP）資料夾不能搜尋子資料夾，只能過濾目前這一層。";
+pub const UNDER_NOWHERE: &str = "先打開一個資料夾，才能搜尋它和子資料夾。";
+
+/// 搜尋框找哪裡。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchScope {
+    /// 只過濾目前這個資料夾。
+    Folder,
+    /// 目前資料夾和子資料夾。
+    Under,
+    Computer,
+}
+
+/// 修改日期的篩選。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DateChoice {
+    #[default]
+    Any,
+    Today,
+    Yesterday,
+    ThisWeek,
+    LastWeek,
+    ThisMonth,
+    LastMonth,
+    ThisYear,
+    LastYear,
+}
+
+impl DateChoice {
+    pub const ALL: [Self; 9] = [
+        Self::Any,
+        Self::Today,
+        Self::Yesterday,
+        Self::ThisWeek,
+        Self::LastWeek,
+        Self::ThisMonth,
+        Self::LastMonth,
+        Self::ThisYear,
+        Self::LastYear,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Any => "任何日期",
+            Self::Today => "今天",
+            Self::Yesterday => "昨天",
+            Self::ThisWeek => "本週",
+            Self::LastWeek => "上週",
+            Self::ThisMonth => "本月",
+            Self::LastMonth => "上個月",
+            Self::ThisYear => "今年",
+            Self::LastYear => "去年",
+        }
+    }
+
+    /// `[開始, 結束)` 的日期（本地）。`first` 是一週的第一天（見 [`week_start`]）。
+    fn days(self, today: NaiveDate, first: u32) -> Option<(NaiveDate, Option<NaiveDate>)> {
+        let back = |date: NaiveDate, days| date.checked_sub_days(Days::new(days));
+        let week = week_start(today, first);
+        let month = today.with_day(1)?;
+        let year = month.with_month(1)?;
+        Some(match self {
+            Self::Any => return None,
+            Self::Today => (today, None),
+            Self::Yesterday => (back(today, 1)?, Some(today)),
+            Self::ThisWeek => (week, None),
+            Self::LastWeek => (back(week, 7)?, Some(week)),
+            Self::ThisMonth => (month, None),
+            Self::LastMonth => (back(month, 1)?.with_day(1)?, Some(month)),
+            Self::ThisYear => (year, None),
+            Self::LastYear => (year.with_year(year.year() - 1)?, Some(year)),
+        })
+    }
+
+    pub(crate) fn range(
+        self,
+        today: NaiveDate,
+    ) -> (Option<std::time::SystemTime>, Option<std::time::SystemTime>) {
+        let start = |date: NaiveDate| {
+            let midnight = date.and_hms_opt(0, 0, 0)?;
+            Local
+                .from_local_datetime(&midnight)
+                .earliest()
+                .map(std::time::SystemTime::from)
+        };
+        match self.days(today, fm_win::first_day_of_week()) {
+            Some((from, to)) => (start(from), to.and_then(start)),
+            None => (None, None),
+        }
+    }
+}
+
+/// 子資料夾搜尋的篩選。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Filters {
+    pub kind: KindFilter,
+    pub date: DateChoice,
+    pub size: SizeFilter,
+}
+
+/// 一次子資料夾搜尋的進度。
+pub struct Under {
+    pub folder: PathBuf,
+    /// 看過幾個資料夾。
+    pub folders: u64,
+    pub skipped: u64,
+    pub truncated: bool,
+    pub running: bool,
+    /// 使用者按了停止。
+    pub stopped: bool,
+    /// 這一輪的結果已經換掉舊的清單了。
+    fresh: bool,
+}
 
 /// 一欄正在顯示搜尋結果時，要記住的事。
 pub struct Results {
     saved: Listing,
     saved_scroll: UniformListScrollHandle,
+    /// 原本資料夾的檢視與縮圖大小：在結果裡換的不帶回去。
+    saved_view: (ViewMode, ThumbSize),
     pub text: String,
     pub total: usize,
     /// 索引還沒建完時查到的。
@@ -33,16 +157,37 @@ pub struct Results {
     /// 清單是舊的字查到的：可以看，不可以對它動作。
     stale: bool,
     pub error: Option<SharedString>,
+    /// `Some`：找的是某個資料夾和子資料夾。
+    pub under: Option<Under>,
     /// 換掉它就丟掉舊查詢的 `Receiver`，晚到的結果蓋不到新的。
     task: Option<Task<()>>,
 }
 
 /// 照目前排序方式的空清單。
 fn empty_results(current: &Listing, show_hidden: bool) -> Listing {
-    if current.is_ranked() {
+    let mut listing = if current.is_ranked() {
         Listing::ranked(current.sort(), show_hidden)
     } else {
         Listing::new(current.sort(), show_hidden)
+    };
+    listing.group_like(current);
+    listing
+}
+
+/// 「位置」欄放在 `type_name`（排序也照它）。同一個資料夾的共用一份字串。
+fn show_places(entries: &mut [Entry]) {
+    let mut last: Option<(PathBuf, Arc<str>)> = None;
+    for entry in entries {
+        let folder = entry.location.parent().unwrap_or(&entry.location);
+        let text = match &last {
+            Some((seen, text)) if seen == folder => text.clone(),
+            _ => {
+                let text: Arc<str> = Arc::from(folder.to_string_lossy().as_ref());
+                last = Some((folder.to_path_buf(), text.clone()));
+                text
+            }
+        };
+        entry.type_name = text;
     }
 }
 
@@ -50,6 +195,9 @@ pub struct Finder {
     pub(crate) backend: Option<Arc<dyn Search>>,
     /// 範圍切到整台電腦的欄。
     computer: HashSet<u64>,
+    /// 範圍切到「這個資料夾和子資料夾」的欄。
+    under: HashSet<u64>,
+    filters: HashMap<u64, Filters>,
     pub results: HashMap<u64, Results>,
     pub status: IndexStatus,
     watching: Option<Task<()>>,
@@ -60,6 +208,8 @@ impl Finder {
         Self {
             backend,
             computer: HashSet::new(),
+            under: HashSet::new(),
+            filters: HashMap::new(),
             results: HashMap::new(),
             status: IndexStatus::Off,
             watching: None,
@@ -69,6 +219,15 @@ impl Finder {
     /// 存設定時要用原本清單的排序，不是搜尋結果的。
     pub(crate) fn saved_listing(&self, pane: u64) -> Option<&Listing> {
         self.results.get(&pane).map(|r| &r.saved)
+    }
+
+    /// 同上：原本資料夾的檢視與縮圖大小。
+    pub(crate) fn saved_view(&self, pane: u64) -> Option<(ViewMode, ThumbSize)> {
+        self.results.get(&pane).map(|r| r.saved_view)
+    }
+
+    pub fn filters(&self, pane: u64) -> Filters {
+        self.filters.get(&pane).copied().unwrap_or_default()
     }
 }
 
@@ -83,9 +242,32 @@ impl Main {
         self.finder.computer.contains(&pane) && self.remote_pane(pane).is_none()
     }
 
-    /// 這一欄現在顯示的是搜尋結果。
+    pub fn search_scope(&self, pane: u64) -> SearchScope {
+        if self.searches_computer(pane) {
+            SearchScope::Computer
+        } else if self.finder.under.contains(&pane) && self.under_folder(pane).is_some() {
+            SearchScope::Under
+        } else {
+            SearchScope::Folder
+        }
+    }
+
+    /// 可以「含子資料夾」搜尋的起點：本機與 `\\伺服器\共用`。
+    fn under_folder(&self, pane: u64) -> Option<PathBuf> {
+        if self.remote_pane(pane).is_some() {
+            return None;
+        }
+        let location = &self.ws.pane_by_id(pane)?.location;
+        match location {
+            Location::Folder(folder) if !fm_core::site::is_key(folder) => Some(folder.clone()),
+            _ => None,
+        }
+    }
+
+    /// 這一欄現在顯示的是搜尋結果（「最近」也算：同樣只能看與開啟）。
+    /// 要問的是「清單是借來的搜尋結果嗎」就直接看 `finder.results`。
     pub fn showing_results(&self, pane: u64) -> bool {
-        self.finder.results.contains_key(&pane)
+        self.finder.results.contains_key(&pane) || self.in_recent(pane)
     }
 
     /// 打的字已經變了而新結果還沒回來：Enter 之類的不可以開到舊的項目。
@@ -93,33 +275,67 @@ impl Main {
         self.finder.results.get(&pane).is_some_and(|r| r.stale)
     }
 
+    /// 只能看的清單上按了改檔案的動作時要說什麼。
+    pub(crate) fn no_changes_here(&self) -> &'static str {
+        let id = self.active_id();
+        match self.in_recent(id) && !self.finder.results.contains_key(&id) {
+            true => NO_CHANGES_IN_RECENT,
+            false => NO_CHANGES_HERE,
+        }
+    }
+
     pub(crate) fn active_showing_results(&self) -> bool {
         self.showing_results(self.active_id())
     }
 
-    /// 工具列的兩個範圍鈕。
+    /// 工具列的範圍鈕：只分「整台電腦」與否（Ctrl+F、Ctrl+Shift+F 用）。
     pub fn set_search_scope(
         &mut self,
         computer: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_search() || self.files.dialog.is_some() {
+        if computer {
+            self.set_scope(SearchScope::Computer, window, cx);
+        } else {
+            self.set_scope(SearchScope::Folder, window, cx);
+        }
+    }
+
+    pub fn set_scope(&mut self, scope: SearchScope, window: &mut Window, cx: &mut Context<Self>) {
+        if self.files.dialog.is_some() {
             return;
         }
         let id = self.active_id();
-        if computer && self.remote_pane(id).is_some() {
-            return self.say(super::net::NOT_HERE, cx);
+        match scope {
+            SearchScope::Computer if !self.can_search() => return,
+            SearchScope::Computer if self.remote_pane(id).is_some() => {
+                return self.say(super::net::NOT_HERE, cx);
+            }
+            SearchScope::Under if self.remote_pane(id).is_some() => {
+                return self.say(UNDER_REMOTE, cx);
+            }
+            SearchScope::Under if self.under_folder(id).is_none() => {
+                return self.say(UNDER_NOWHERE, cx);
+            }
+            _ => {}
         }
         let text = self.filter.read(cx).value().to_string();
-        if computer {
-            if self.finder.computer.insert(id) {
-                self.apply_filter("", cx);
-                self.search_input(&text, cx);
-            }
-        } else if self.finder.computer.contains(&id) {
+        if self.search_scope(id) != scope {
             self.leave_search(id, cx);
-            self.apply_filter(&text, cx);
+            match scope {
+                SearchScope::Folder => self.apply_filter(&text, cx),
+                SearchScope::Under => {
+                    self.apply_filter("", cx);
+                    self.finder.under.insert(id);
+                    self.search_input(&text, cx);
+                }
+                SearchScope::Computer => {
+                    self.apply_filter("", cx);
+                    self.finder.computer.insert(id);
+                    self.search_input(&text, cx);
+                }
+            }
         }
         self.sync_filter_input(window, cx);
         cx.notify();
@@ -138,12 +354,16 @@ impl Main {
     pub(crate) fn leave_search(&mut self, id: u64, cx: &mut Context<Self>) {
         self.restore_listing(id, cx);
         self.finder.computer.remove(&id);
+        self.finder.under.remove(&id);
+        self.finder.filters.remove(&id);
     }
 
     /// 關掉的分頁不留搜尋狀態。
     pub(crate) fn forget_search(&mut self, id: u64) {
         self.finder.results.remove(&id);
         self.finder.computer.remove(&id);
+        self.finder.under.remove(&id);
+        self.finder.filters.remove(&id);
     }
 
     /// 框裡的字變了（組字中不會走到這裡）。
@@ -168,6 +388,12 @@ impl Main {
         if self.finder.results.contains_key(&id) {
             return;
         }
+        let under = self
+            .finder
+            .under
+            .contains(&id)
+            .then(|| self.under_folder(id))
+            .flatten();
         let show_hidden = self.ws.show_hidden();
         let (Some(pane), Some(ui)) = (self.ws.pane_by_id_mut(id), self.panes.get_mut(&id)) else {
             return;
@@ -179,6 +405,7 @@ impl Main {
         ui.watch_lost = true;
         let ranked = Listing::ranked(pane.listing.sort(), show_hidden);
         let results = Results {
+            saved_view: (pane.view, pane.thumb),
             saved: std::mem::replace(&mut pane.listing, ranked),
             saved_scroll: std::mem::replace(&mut ui.scroll, UniformListScrollHandle::new()),
             text: String::new(),
@@ -187,6 +414,15 @@ impl Main {
             pending: true,
             stale: true,
             error: None,
+            under: under.map(|folder| Under {
+                folder,
+                folders: 0,
+                skipped: 0,
+                truncated: false,
+                running: false,
+                stopped: false,
+                fresh: false,
+            }),
             task: None,
         };
         self.finder.results.insert(id, results);
@@ -204,10 +440,15 @@ impl Main {
         };
         pane.listing = results.saved;
         pane.listing.set_show_hidden(show_hidden);
+        let changed = pane.view != results.saved_view.0;
+        (pane.view, pane.thumb) = results.saved_view;
         let loaded = !matches!(pane.state, LoadState::Idle);
         if let Some(ui) = self.panes.get_mut(&id) {
             ui.scroll = results.saved_scroll;
             ui.stale = false;
+            if changed {
+                ui.per_row = 1;
+            }
         }
         self.start_watch(id, cx);
         self.start_load(id, loaded, cx);
@@ -254,6 +495,14 @@ impl Main {
     }
 
     pub(crate) fn run_query(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self
+            .finder
+            .results
+            .get(&id)
+            .is_some_and(|r| r.under.is_some())
+        {
+            return self.run_under(id, cx);
+        }
         let Some(search) = self.finder.backend.clone() else {
             return;
         };
@@ -280,6 +529,173 @@ impl Main {
         cx.notify();
     }
 
+    /// 在資料夾和子資料夾裡重新找一次。
+    fn run_under(&mut self, id: u64, cx: &mut Context<Self>) {
+        let filters = self.finder.filters(id);
+        let show_hidden = self.ws.show_hidden();
+        let today = Local::now().date_naive();
+        let Some(results) = self.finder.results.get_mut(&id) else {
+            return;
+        };
+        let Some(under) = results.under.as_mut() else {
+            return;
+        };
+        (under.folders, under.skipped, under.truncated) = (0, 0, false);
+        under.running = true;
+        under.stopped = false;
+        under.fresh = false;
+        results.pending = true;
+        results.stale = true;
+        results.error = None;
+        let (after, before) = filters.date.range(today);
+        let query = UnderQuery {
+            folder: under.folder.clone(),
+            text: results.text.clone(),
+            kind: filters.kind,
+            size: filters.size,
+            after,
+            before,
+            show_hidden,
+        };
+        let backend = self.backend.clone();
+        results.task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TYPING_PAUSE).await;
+            let receiver = backend.search_under(query);
+            loop {
+                let Ok(first) = receiver.recv().await else {
+                    let _ = this.update(cx, |main, cx| {
+                        main.search_failed(id, "搜尋沒有回應。".to_owned(), cx);
+                    });
+                    break;
+                };
+                let mut events = vec![first];
+                while let Ok(event) = receiver.try_recv() {
+                    events.push(event);
+                }
+                let over = this
+                    .update(cx, |main, cx| main.under_events(id, events, cx))
+                    .unwrap_or(true);
+                if over {
+                    break;
+                }
+                cx.background_executor().timer(UNDER_PAUSE).await;
+            }
+        }));
+        cx.notify();
+    }
+
+    /// 回傳是否已經找完。
+    fn under_events(&mut self, id: u64, events: Vec<UnderEvent>, cx: &mut Context<Self>) -> bool {
+        let mut found: Vec<Entry> = Vec::new();
+        let (mut done, mut failed) = (false, None);
+        let show_hidden = self.ws.show_hidden();
+        let Some(results) = self.finder.results.get_mut(&id) else {
+            return true;
+        };
+        let Some(under) = results.under.as_mut() else {
+            return true;
+        };
+        for event in events {
+            match event {
+                UnderEvent::Found(batch) => found.extend(batch),
+                UnderEvent::Progress(folders) => under.folders = folders,
+                UnderEvent::Done {
+                    folders,
+                    skipped,
+                    truncated,
+                } => {
+                    (under.folders, under.skipped, under.truncated) = (folders, skipped, truncated);
+                    under.running = false;
+                    done = true;
+                }
+                UnderEvent::Failed(error) => {
+                    under.running = false;
+                    failed = Some(error_text(&error));
+                }
+            }
+        }
+        if let Some(why) = failed {
+            self.search_failed(id, why, cx);
+            return true;
+        }
+        let Some(pane) = self.ws.pane_by_id_mut(id) else {
+            return true;
+        };
+        if !found.is_empty() || done {
+            show_places(&mut found);
+            if !under.fresh {
+                under.fresh = true;
+                let selected = pane.listing.selected_paths();
+                let mut listing = empty_results(&pane.listing, show_hidden);
+                listing.append(std::mem::take(&mut found));
+                listing.refresh();
+                if !selected.is_empty() {
+                    listing.select_paths(&selected);
+                }
+                pane.listing = listing;
+                results.stale = false;
+            } else {
+                pane.listing.append(found);
+                pane.listing.refresh();
+            }
+            results.total = pane.listing.all_entries().len();
+            results.pending = under.running && results.total == 0;
+        }
+        self.fill_sizes(id);
+        self.sync_preview(cx);
+        cx.notify();
+        done
+    }
+
+    /// 停止子資料夾搜尋；找到的留著。
+    pub fn stop_search(&mut self, id: u64, cx: &mut Context<Self>) {
+        let show_hidden = self.ws.show_hidden();
+        let (Some(pane), Some(results)) =
+            (self.ws.pane_by_id_mut(id), self.finder.results.get_mut(&id))
+        else {
+            return;
+        };
+        let Some(under) = results.under.as_mut().filter(|u| u.running) else {
+            return;
+        };
+        under.running = false;
+        under.stopped = true;
+        // 這一輪還沒找到任何東西：畫面上是舊的字找到的，清掉。
+        if !under.fresh {
+            pane.listing = empty_results(&pane.listing, show_hidden);
+            results.total = 0;
+        }
+        results.pending = false;
+        results.stale = false;
+        results.task = None;
+        self.sync_preview(cx);
+        cx.notify();
+    }
+
+    /// 換篩選就重新找。
+    pub fn set_filter(&mut self, change: impl FnOnce(&mut Filters), cx: &mut Context<Self>) {
+        let id = self.active_id();
+        let mut filters = self.finder.filters(id);
+        change(&mut filters);
+        if filters == self.finder.filters(id) {
+            return;
+        }
+        self.finder.filters.insert(id, filters);
+        self.run_query(id, cx);
+    }
+
+    /// 顯示隱藏檔的開關變了：子資料夾搜尋要重找（要不要進隱藏資料夾不一樣）。
+    pub(crate) fn rerun_under(&mut self, cx: &mut Context<Self>) {
+        let running: Vec<u64> = self
+            .finder
+            .results
+            .iter()
+            .filter(|(_, r)| r.under.is_some())
+            .map(|(&id, _)| id)
+            .collect();
+        running.into_iter().for_each(|id| self.run_query(id, cx));
+    }
+
     /// 舊的字查到的列已經過期，清掉；畫面改顯示錯誤與重試。
     fn search_failed(&mut self, id: u64, why: String, cx: &mut Context<Self>) {
         let show_hidden = self.ws.show_hidden();
@@ -293,6 +709,9 @@ impl Main {
         results.total = 0;
         results.partial = false;
         results.error = Some(why.into());
+        if let Some(under) = results.under.as_mut() {
+            under.running = false;
+        }
         pane.listing = empty_results(&pane.listing, show_hidden);
         self.sync_preview(cx);
         cx.notify();
@@ -312,11 +731,7 @@ impl Main {
         results.partial = found.partial;
         let mut listing = empty_results(&pane.listing, show_hidden);
         let mut entries = found.entries;
-        for entry in &mut entries {
-            // 「類型」欄在搜尋結果裡改放所在資料夾，排序也照它。
-            let folder = entry.location.parent().unwrap_or(&entry.location);
-            entry.type_name = Arc::from(folder.to_string_lossy().as_ref());
-        }
+        show_places(&mut entries);
         let selected = pane.listing.selected_paths();
         listing.append(entries);
         listing.refresh();
@@ -342,7 +757,7 @@ impl Main {
     }
 
     /// 從結果走過去之後：目標已經不在就說明，並請索引拿掉。
-    pub(crate) fn check_jump(&mut self, id: u64) {
+    pub(crate) fn check_jump(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some((pane, target, itself)) = self.jump.clone().filter(|j| j.0 == id) else {
             return;
         };
@@ -361,11 +776,24 @@ impl Main {
         };
         self.jump = None;
         if gone {
-            self.gone(&target);
+            self.gone(&target, cx);
         }
     }
 
-    pub(crate) fn gone(&mut self, item: &Path) {
+    pub(crate) fn gone(&mut self, item: &Path, cx: &mut Context<Self>) {
+        if self.forget_recent(item, cx) {
+            self.notice = Some(
+                format!(
+                    "「{}」已經不在了，已從清單拿掉。",
+                    fm_core::fileops::file_name(item)
+                )
+                .into(),
+            );
+            if let Some(search) = &self.finder.backend {
+                search.forget(item);
+            }
+            return;
+        }
         if let Some(search) = &self.finder.backend {
             search.forget(item);
         }
@@ -380,7 +808,7 @@ impl Main {
 
     /// 開檔時才發現不在了：也從畫面上的結果拿掉。
     pub(crate) fn drop_result(&mut self, item: &Path, cx: &mut Context<Self>) {
-        self.gone(item);
+        self.gone(item, cx);
         let again: Vec<u64> = self.finder.results.keys().copied().collect();
         again.into_iter().for_each(|id| self.run_query(id, cx));
     }
@@ -390,6 +818,9 @@ impl Main {
         let results = self.finder.results.get(&id)?;
         if results.error.is_some() && !results.pending {
             return Some("搜尋失敗".into());
+        }
+        if let Some(under) = &results.under {
+            return Some(under_text(under, results.total, shown));
         }
         if results.pending && results.total == 0 {
             return Some("搜尋中…".into());
@@ -422,5 +853,85 @@ impl Main {
             IndexStatus::Failed(why) => Some(format!("清單建不起來：{why}")),
             IndexStatus::Off | IndexStatus::Ready { .. } => None,
         }
+    }
+}
+
+fn under_text(under: &Under, total: usize, shown: usize) -> String {
+    let count = group_digits(total as u64);
+    let folders = group_digits(under.folders);
+    let mut text = match under.running && total == 0 {
+        true => "搜尋中…".to_owned(),
+        false => format!("找到 {count} 個"),
+    };
+    if total > shown {
+        text.push_str(&format!("，顯示 {} 個", group_digits(shown as u64)));
+    }
+    if under.running {
+        if total > 0 {
+            text.push_str("　搜尋中…");
+        }
+        text.push_str(&format!("（已看 {folders} 個資料夾）"));
+    }
+    if under.stopped {
+        text.push_str("　已停止，結果不完整");
+    }
+    if under.truncated {
+        text.push_str(&format!(
+            "　超過 {} 個，只列出前面的",
+            group_digits(UNDER_LIMIT as u64)
+        ));
+    }
+    if under.skipped > 0 {
+        text.push_str(&format!(
+            "　{} 個資料夾讀不到，已略過",
+            group_digits(under.skipped)
+        ));
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DateChoice;
+    use chrono::NaiveDate;
+    use std::time::Duration;
+
+    #[test]
+    fn date_choices_cover_whole_local_days() {
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        // 2026-03-04 是星期三。
+        let today = day(2026, 3, 4);
+        // 6：一週從星期日開始。
+        let days = |choice: DateChoice| choice.days(today, 6);
+        // 從星期一開始的地區。
+        assert_eq!(
+            DateChoice::ThisWeek.days(today, 0),
+            Some((day(2026, 3, 2), None))
+        );
+        assert_eq!(days(DateChoice::Any), None);
+        assert_eq!(days(DateChoice::Today), Some((today, None)));
+        assert_eq!(
+            days(DateChoice::Yesterday),
+            Some((day(2026, 3, 3), Some(today)))
+        );
+        assert_eq!(days(DateChoice::ThisWeek), Some((day(2026, 3, 1), None)));
+        assert_eq!(
+            days(DateChoice::LastWeek),
+            Some((day(2026, 2, 22), Some(day(2026, 3, 1))))
+        );
+        assert_eq!(
+            days(DateChoice::LastMonth),
+            Some((day(2026, 2, 1), Some(day(2026, 3, 1))))
+        );
+        assert_eq!(days(DateChoice::ThisYear), Some((day(2026, 1, 1), None)));
+        assert_eq!(
+            days(DateChoice::LastYear),
+            Some((day(2025, 1, 1), Some(day(2026, 1, 1))))
+        );
+        let (after, before) = DateChoice::Yesterday.range(today);
+        assert_eq!(
+            before.unwrap().duration_since(after.unwrap()).unwrap(),
+            Duration::from_secs(86_400)
+        );
     }
 }

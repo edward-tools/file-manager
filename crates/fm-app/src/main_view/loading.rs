@@ -46,8 +46,18 @@ fn lost() -> ListEvent {
 impl Main {
     pub(crate) fn start_load(&mut self, id: u64, reload: bool, cx: &mut Context<Self>) {
         // 清單借給搜尋結果用的時候不重列，離開搜尋時補做。
-        if self.showing_results(id) {
+        if self.finder.results.contains_key(&id) {
             return;
+        }
+        if self.in_recent(id) {
+            self.show_recent(id, reload, cx);
+            // 別的視窗可能記了新的。
+            self.load_recent(cx);
+            return;
+        }
+        // 依日期分組的「今天」照這次列目錄的時間算。
+        if let Some(pane) = self.ws.pane_by_id_mut(id) {
+            pane.listing.set_date_cuts(super::groups::date_cuts());
         }
         // 前一次還沒回來的遠端清單不要了。
         self.drop_request(id);
@@ -173,10 +183,26 @@ impl Main {
             .and_then(|row| pane.listing.entry(row))
             .map(|entry| entry.name.clone());
         let had_rows = !pane.listing.is_empty();
+        let grouped_top = (!pane.listing.groups().is_empty())
+            .then(|| super::groups::top_row(pane, ui))
+            .flatten()
+            .and_then(|(row, part)| Some((pane.listing.entry(row)?.name.clone(), part)));
+        let was_grouped = !pane.listing.groups().is_empty();
 
         let applied = pane.apply(events);
 
         if applied.finished
+            && was_grouped
+            && let Some((name, part)) = grouped_top
+            && let Some(row) = pane.listing.row_of_name(&name)
+        {
+            let layout = super::groups::layout_for(pane, ui);
+            if let Some((start, _)) = layout.span(row) {
+                super::groups::set_offset(ui, layout.metrics.sideways, start + part);
+            }
+        }
+        if applied.finished
+            && !was_grouped
             && had_rows
             && let Some(row) = top.and_then(|name| pane.listing.row_of_name(&name))
         {
@@ -192,7 +218,7 @@ impl Main {
         if let Some(row) = applied.revealed
             && !std::mem::take(&mut ui.keep_scroll)
         {
-            super::actions::reveal(view, ui, row, ScrollStrategy::Center);
+            super::actions::reveal(pane, ui, row, ScrollStrategy::Center);
         }
         if applied.finished {
             // 失敗的話清單上已經寫了原因，不再自動重列，也不再多講一句。
@@ -214,10 +240,21 @@ impl Main {
                 }
             }
         }
+        // 走到一個資料夾並列出來了，記到「最近」。
+        let visited = (applied.finished
+            && matches!(pane.state, LoadState::Done)
+            && pane.navigation() > ui.noted)
+            .then(|| {
+                ui.noted = pane.navigation();
+                pane.location.clone()
+            });
+        if let Some(location) = visited {
+            self.note_recent(&location, false, cx);
+        }
         self.find_again(id, applied.finished);
         if applied.finished {
             self.fill_sizes(id);
-            self.check_jump(id);
+            self.check_jump(id, cx);
             self.refresh_git(id, cx);
         }
         if active {
@@ -233,7 +270,9 @@ impl Main {
             .pane_by_id(id)
             .and_then(|pane| path::folder(&pane.location));
         // 正在被改名、搬走或丟掉的資料夾先不監看，做完再接回。
-        if self.showing_results(id) || watched.is_some_and(|folder| self.is_held(folder)) {
+        if self.finder.results.contains_key(&id)
+            || watched.is_some_and(|folder| self.is_held(folder))
+        {
             if let Some(ui) = self.panes.get_mut(&id) {
                 ui.watch = None;
                 ui.watch_lost = true;
@@ -386,6 +425,10 @@ impl Main {
             self.sync_filter_input(window, cx);
             self.reload(id, cx);
             return;
+        }
+        // 「最近」不是資料夾，沒有東西可以先列列看，直接開。
+        if location == Location::Recent {
+            return self.go(location, window, cx);
         }
         self.probe_location(location, Arrive::Address, window, cx);
     }

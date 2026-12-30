@@ -88,8 +88,7 @@ impl Main {
     fn jump_to(&mut self, id: u64, row: usize) {
         self.ws.pane_mut().listing.click(row);
         if let Some(ui) = self.panes.get(&id) {
-            let view = self.ws.pane().view;
-            super::actions::reveal(view, ui, row, ScrollStrategy::Nearest);
+            super::actions::reveal(self.ws.pane(), ui, row, ScrollStrategy::Nearest);
         }
     }
 

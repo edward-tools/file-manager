@@ -72,9 +72,12 @@ impl Main {
     /// 選取的資料夾；`all` 是這裡的所有資料夾。
     pub(crate) fn folders_here(&self, all: bool) -> Vec<(PathBuf, Option<SystemTime>)> {
         let listing = &self.ws.pane().listing;
-        (0..listing.len())
-            .filter(|&row| all || listing.is_selected(row))
-            .filter_map(|row| listing.entry(row))
+        // 收合起來的組裡的資料夾也算「這裡的」；它們排在看得到的後面，不會是選取中。
+        listing
+            .matched_entries()
+            .enumerate()
+            .filter(|&(row, _)| all || listing.is_selected(row))
+            .map(|(_, entry)| entry)
             .filter(|e| e.kind == EntryKind::Folder && !fm_core::site::is_key(&e.location))
             .map(|e| (e.location.clone(), e.modified))
             .collect()

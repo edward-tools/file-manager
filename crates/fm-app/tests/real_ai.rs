@@ -225,6 +225,7 @@ impl App {
         remote.set_archives(Arc::new(WindowsArchives::with_worker(fm.clone())));
         let options = Options {
             ops: Some(ops.clone()),
+            exchange: None,
             backend,
             config_dir: Some(config),
             start: Some(Location::Folder(sandbox.path("work"))),

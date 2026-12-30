@@ -11,6 +11,8 @@ pub const LIST: &str = "FileList";
 pub const EDITING: &str = "FileListEditing";
 /// 選單與對話框。
 pub const OVERLAY: &str = "Overlay";
+/// Tab 走得到的按鈕：焦點在上面時，Enter、空白鍵是按它，不是開清單裡的檔案。
+pub const BUTTON: &str = "Button";
 /// 「看內容」視窗的清單。
 pub const ARCHIVE_LIST: &str = "ArchiveList";
 /// 右鍵選單（另外也帶 `OVERLAY`）。
@@ -67,6 +69,7 @@ actions!(
         FileDeleteForever,
         FileNewFolder,
         DismissOverlay,
+        LeaveButton,
         MenuUp,
         MenuDown,
         MenuLeft,
@@ -84,6 +87,11 @@ pub fn bind(cx: &mut App) {
     let app = Some(APP);
     let list = Some(LIST);
     cx.bind_keys([
+        KeyBinding::new("enter", NoAction, Some(BUTTON)),
+        KeyBinding::new("space", NoAction, Some(BUTTON)),
+        // 焦點在按鈕上：Esc 回清單；Backspace 不當成「上一層」。
+        KeyBinding::new("escape", LeaveButton, Some(BUTTON)),
+        KeyBinding::new("backspace", NoAction, Some(BUTTON)),
         KeyBinding::new("ctrl-l", EditAddress, app),
         KeyBinding::new("ctrl-f", FocusFilter, app),
         KeyBinding::new("ctrl-e", FocusFilter, app),

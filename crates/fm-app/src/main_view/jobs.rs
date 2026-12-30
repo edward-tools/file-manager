@@ -21,7 +21,7 @@ use super::files::{Dialog, Toast};
 use super::rename::NewFolder;
 
 /// 做超過這麼久才顯示進度。
-const SHOW_AFTER: Duration = Duration::from_secs(1);
+pub(super) const SHOW_AFTER: Duration = Duration::from_secs(1);
 /// 成功的那一行留多久。
 const TOAST_FOR: Duration = Duration::from_secs(8);
 /// 沒關掉的問題清單最多留幾份。
@@ -67,6 +67,8 @@ pub struct Op {
     pub(crate) typed: bool,
     /// AI 要求的。
     pub(crate) ai: Option<AiOp>,
+    /// 來源在暫存資料夾：這件丟掉時一起清。
+    pub(crate) staged: Option<super::external::Staged>,
 }
 
 impl Running {
@@ -166,6 +168,7 @@ impl Main {
             chain: None,
             typed: false,
             ai: None,
+            staged: None,
         }
     }
 
@@ -324,7 +327,7 @@ impl Main {
         !items.is_empty()
     }
 
-    fn after(
+    pub(super) fn after(
         &mut self,
         delay: Duration,
         cx: &mut Context<Self>,

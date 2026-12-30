@@ -60,7 +60,7 @@
 - `extract`、`compress`、`image`、`encode`、`split`、`join`、`mount`、`unmount` 在使用者要求的事需要它時做。
 - 使用者要的是蓋掉（取代、覆蓋）就直接帶 `--replace`（MCP 的 `replace`），沒要蓋掉就不帶。
 - 本機沒給 `--replace` 時，同名另外取名，舊檔不動（下載一律另外取名）。
-- 遠端沒給 `--replace` 時，上傳、搬移遇到同名的就略過（`skipped`）。只有上傳同名的資料夾是合併：裡面同名的檔略過，其他的傳上去；搬移遇到同名的資料夾整個略過。遠端帶 `--replace` 不必先在對話裡再問一次，檔案總管會跳視窗問使用者。
+- 遠端沒給 `--replace` 時，上傳、搬移遇到同名的就略過（`skipped`）。只有上傳同名的資料夾是合併：裡面同名的檔略過，其他的傳上去；搬移遇到同名的資料夾整個略過。遠端帶 `--replace` 不必先在對話裡再問一次，檔案總管會跳視窗問使用者（沒有東西可做時不跳）。
 - `open` 會切走使用者正在看的畫面，不是查詢：使用者要求看某個位置時才用。
 - `remote_sites` 可直接查；`remote_list` 會自己連線、可能跳出密碼或指紋視窗，使用者提到或要求看遠端時才用。`remote_add`、`remote_download`、`remote_upload`、`remote_rename`、`remote_delete`、`remote_move` 在使用者要求時做。改名、刪除、搬移、上傳時蓋掉同名檔：直接呼叫就好，檔案總管會跳視窗問使用者，按了才動手（沒有可做的就不跳視窗）。
 - 範圍外、連不上、或在等使用者回答時停下來，告訴使用者要做什麼。
@@ -114,7 +114,7 @@ fm-ai state
 | 欄位 | 意思 |
 |---|---|
 | `state.tabs[]` | 分頁；雙欄的分頁有兩個 `panes` |
-| `panes[].folder` | 那一欄開的資料夾。`null`：不在允許範圍，或不是資料夾（例如「本機」） |
+| `panes[].folder` | 那一欄開的資料夾。`null`：不在允許範圍，或不是資料夾（例如「本機」「最近」；「最近」的內容與選取一律拿不到） |
 | `panes[].remote` | 遠端分頁才有：`id`、`name`（連線已刪掉是 `null`）、`path`（還不知道位置是 `null`）。`list`、`search`、`open` 到不了遠端，用 `remote_list` |
 | `panes[].selected` | 範圍內的選取項目（完整路徑） |
 | `panes[].selected_outside` | 選取了但在範圍外的數量，只有數字 |
@@ -423,6 +423,8 @@ fm-ai remote-sites
 ```json
 {"sites":{"sites":[{"id":"18f3a2c4","name":"NAS","protocol":"sftp","host":"192.168.1.10","port":22,"user":"amy","login":"password","start":"","connected":false}]}}
 ```
+
+列的是使用者存的全部遠端連線：「允許的資料夾」只管本機路徑，不限制連線清單。
 
 `protocol`：`auto`（還沒連過，第一次連線時判斷）、`sftp`、`ftps_explicit`、`ftps_implicit`、`ftp`。`login`：`password`、`key`、`agent`。`start` 空的是帳號的起始資料夾。`port` 是 0：自動判斷。
 

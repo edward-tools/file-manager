@@ -2,6 +2,7 @@
 
 use fm_core::ai_job::{AiJob, JobStatus};
 use fm_core::fileops::{self, Report};
+use fm_core::ops::Progress;
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -16,6 +17,19 @@ fn percent(running: &Running) -> Option<u64> {
     (p.bytes_done.min(p.bytes_total) * 100)
         .checked_div(p.bytes_total)
         .or_else(|| (p.items_total > 1).then(|| (p.items_done * 100 / p.items_total) as u64))
+}
+
+fn fraction_of(progress: &Progress) -> Option<f32> {
+    (progress.bytes_total > 0)
+        .then(|| progress.bytes_done.min(progress.bytes_total) as f32 / progress.bytes_total as f32)
+}
+
+/// 接收到哪裡了；不知道總大小時只說在接收。
+fn received(progress: &Progress) -> String {
+    match fraction_of(progress) {
+        Some(fraction) => format!("{}%", (fraction * 100.) as u32),
+        None => "接收中".into(),
+    }
 }
 
 /// 一個工作現在的狀況。
@@ -83,19 +97,24 @@ impl Main {
         let shown: Vec<&Running> = self.files.running.iter().filter(|r| r.show).collect();
         let preparing = self.files.preparing.iter().find(|p| p.show);
         let ai = self.ai.rows.iter().find(|row| row.shown());
+        let receiving = self.files.receiving.iter().find(|r| r.show && !r.cancelled);
         let first = shown
             .iter()
             .find(|r| r.state != JobState::Queued)
             .or(shown.first());
-        let text = match (first, preparing, ai) {
+        let text = match (first, receiving, preparing, ai) {
             (Some(job), ..) => format!("正在{}：{}", job.title, job_status(job)),
-            (None, Some(check), _) => format!("正在檢查：{}", check.title),
-            (None, None, Some(row)) => {
+            (None, Some(receiving), ..) => {
+                format!("正在{}：{}", receiving.title, received(&receiving.progress))
+            }
+            (None, None, Some(check), _) => format!("正在檢查：{}", check.title),
+            (None, None, None, Some(row)) => {
                 format!("{PREFIX}{}：{}", row.job.title, ai_status(&row.job))
             }
-            (None, None, None) => return None,
+            (None, None, None, None) => return None,
         };
         let more = self.files.running.len()
+            + self.files.receiving.iter().filter(|r| !r.cancelled).count()
             + self.files.preparing.len()
             + self.ai.rows.iter().filter(|row| row.shown()).count();
         let label = match (self.files.jobs_open, more) {
@@ -177,6 +196,27 @@ impl Main {
                     .child(
                         text_button(("cancel-job", key as usize), "取消", false, colors)
                             .on_click(cx.listener(move |m, _, _, cx| m.cancel_job(key, cx)))
+                            .test_support(),
+                    ),
+            );
+        }
+        for receiving in self.files.receiving.iter().filter(|r| !r.cancelled) {
+            let key = receiving.key;
+            let progress = &receiving.progress;
+            let current = fileops::file_name(&progress.current);
+            list = list.child(
+                row()
+                    .child(line(receiving.title.clone()).flex_1())
+                    .child(line(current).w(px(140.)).text_color(colors.muted))
+                    .when_some(fraction_of(progress), |this, fraction| {
+                        this.child(progress_bar(90., Some(fraction), colors))
+                    })
+                    .child(div().flex_shrink_0().child(received(progress)))
+                    .child(
+                        text_button(("cancel-receive", key as usize), "取消", false, colors)
+                            .on_click(
+                                cx.listener(move |m, _, w, cx| m.cancel_receiving(key, w, cx)),
+                            )
                             .test_support(),
                     ),
             );

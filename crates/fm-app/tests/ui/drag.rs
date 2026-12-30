@@ -519,14 +519,16 @@ fn search_results_only_copy(cx: &mut TestAppContext) {
         search = Some(fake.clone());
         options.search = Some(fake);
     });
-    app.right_pane(r"D:\Project");
+    app.right_pane(r"D:\專案");
     app.keys("ctrl-shift-f");
     app.type_text("readme");
     app.advance(250);
-    let name = app.names()[0].clone();
-    let (from, to) = (app.at(0, &name), app.blank(1));
+    // 搜尋結果的名稱欄比較窄：列中間可能是「所在資料夾」欄，那裡拉是框選。
+    let row = app.bounds_of("item-0-0");
+    let from = point(row.left() + px(40.), row.center().y);
+    let to = app.blank(1);
     app.hold_drag(from, to, Modifiers::shift());
-    assert_eq!(app.drag_text().unwrap(), "複製 1 個項目到 Project");
+    assert_eq!(app.drag_text().unwrap(), "複製 1 個項目到 專案");
     app.up(to, Modifiers::shift());
     assert!(matches!(app.requests()[0], Request::Copy { .. }));
     // 搜尋結果那一欄本身不是目的地。

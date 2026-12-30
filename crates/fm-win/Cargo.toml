@@ -40,9 +40,11 @@ windows = { version = "=0.62.2", features = [
     "Win32_NetworkManagement_WNet",
     "Win32_Security",
     "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_Storage_Vhd",
     "Win32_System_Com",
+    "Win32_System_Com_Marshal",
     "Win32_System_Console",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_DataExchange",
@@ -62,6 +64,7 @@ windows = { version = "=0.62.2", features = [
     "Win32_System_Variant",
     "Win32_System_WindowsProgramming",
     "Win32_UI_Controls",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
     "Win32_UI_Shell_PropertiesSystem",
@@ -75,6 +78,8 @@ sevenz-rust2 = "0.30"
 sha2 = "0.11"
 tar = { version = "0.4.47", default-features = false }
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs", "aes-crypto", "time"] }
+# 測試資料夾用完自己清掉。
+tempfile = "3"
 
 # 測試用的假 Rar.exe（要寫檔，所以放在 tests 底下）。
 [[example]]

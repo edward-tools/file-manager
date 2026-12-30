@@ -646,6 +646,9 @@ impl Main {
         if entry.kind == EntryKind::File {
             return None;
         }
+        if let Some(location) = self.recent_remote(&entry.location) {
+            return Some(location);
+        }
         match &entry.remote {
             Some(target) => Some(site::location(
                 &self.remote_pane(pane)?,

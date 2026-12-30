@@ -11,6 +11,7 @@ mod services;
 mod shell;
 mod shell_menu;
 mod tools;
+mod under;
 mod world;
 
 use std::ffi::OsString;
@@ -23,6 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use fm_core::api::*;
 use fm_core::markdown;
 use fm_core::preview::{RichKind, extension, rich_kind};
+use fm_core::search::{UnderEvent, UnderQuery};
 
 pub use archive::{DEMO_ARCHIVES, DEMO_PASSWORD, DemoArchives, DemoDiscs};
 pub use ops::DemoOps;
@@ -250,7 +252,7 @@ impl Folder {
     }
 }
 
-const PROJECT: &str = r"D:\Project\file-manager";
+const PROJECT: &str = r"D:\專案\網站";
 const PHOTOS: &str = r"D:\相片";
 const HUGE: &str = r"D:\大量資料";
 const ACTIONS_NAME: &str = "動作測試";
@@ -326,7 +328,7 @@ fn folder(path: &str) -> Option<Vec<Entry>> {
         ]),
         r"D:\" => {
             f.dirs(&[
-                "Project",
+                "專案",
                 "大量資料",
                 "相片",
                 "空資料夾",
@@ -424,7 +426,7 @@ fn folder(path: &str) -> Option<Vec<Entry>> {
         r"D:\壓縮示範\照片資料" => {
             f.files(&[("海邊.jpg", 2_480_113), ("山上.jpg", 1_902_554)])
         }
-        r"D:\Project" => f.dirs(&["file-manager", "photo-tools", "website"]),
+        r"D:\專案" => f.dirs(&["網站", "photo-tools", "website"]),
         ACTIONS => {
             f.dirs(&["子資料夾", "目的地"]);
             f.files(&[
@@ -467,8 +469,8 @@ fn folder(path: &str) -> Option<Vec<Entry>> {
                 .flags
                 .cloud_only = true;
         }
-        r"D:\Project\file-manager\crates" => f.dirs(&["fm-app", "fm-core", "fm-win"]),
-        r"D:\Project\file-manager\spec" => f.files(&[("M1-唯讀版規格.md", 6_100)]),
+        r"D:\專案\網站\crates" => f.dirs(&["fm-app", "fm-core", "fm-win"]),
+        r"D:\專案\網站\spec" => f.files(&[("M1-唯讀版規格.md", 6_100)]),
         PHOTOS => {
             f.dirs(&["2025", "2026"]);
             for n in 1..=240u64 {
@@ -488,10 +490,8 @@ fn folder(path: &str) -> Option<Vec<Entry>> {
         }
         r"\\nas\home" | r"Z:\" => f.dirs(&["Drive", "Photos"]),
         r"\\slow-nas\公用" => f.files(&[("終於列出來了.txt", 10)]),
-        r"C:\Users\demo\Pictures"
-        | r"D:\空資料夾"
-        | r"D:\Project\file-manager\target"
-        | r"D:\連結到下載" => {}
+        r"C:\Users\demo\Pictures" | r"D:\空資料夾" | r"D:\專案\網站\target" | r"D:\連結到下載" =>
+            {}
         _ => return None,
     }
     Some(f.entries)
@@ -544,14 +544,14 @@ fn script(world: &World, location: &Location) -> Vec<(u64, ListEvent)> {
             .and_then(|p| p.strip_prefix(r"\\"))
             .and_then(|p| p.split('\\').next())
             .map(str::to_lowercase),
-        Location::ThisPc | Location::Site { .. } => None,
+        Location::ThisPc | Location::Site { .. } | Location::Recent => None,
     };
     let entries = match location {
         Location::ThisPc => Some(this_pc(world)),
         Location::Server(name) if ["nas", "slow-nas", "offline"].contains(&name.as_str()) => {
             Some(shares(name))
         }
-        Location::Server(_) | Location::Site { .. } => None,
+        Location::Server(_) | Location::Site { .. } | Location::Recent => None,
         Location::Folder(path) => world.entries(path),
     };
     match server.as_deref() {
@@ -637,6 +637,23 @@ impl Backend for DemoBackend {
             });
         }
         receiver
+    }
+
+    fn search_under(&self, query: UnderQuery) -> Receiver<UnderEvent> {
+        under::search_under(self, query)
+    }
+
+    /// 示範模式沒有 Windows 的視窗：當成按了取消。
+    fn connect_drive(&self) -> Reply<bool> {
+        self.reply(0, Ok(false))
+    }
+
+    fn seal(&self, plain: &[u8]) -> Option<Vec<u8>> {
+        Some(under::flip(plain))
+    }
+
+    fn unseal(&self, sealed: &[u8]) -> Option<Vec<u8>> {
+        Some(under::flip(sealed))
     }
 
     fn watch(&self, folder: &Path) -> Receiver<WatchEvent> {

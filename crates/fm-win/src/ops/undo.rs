@@ -45,6 +45,13 @@ pub(crate) enum Undo {
         /// 原本所在的資料夾；還原時要還是同一個。
         home: Known,
     },
+    /// 從暫存資料夾按 Shift 搬進來的。原資料夾還在就放回去；不在了照「複製」的復原。
+    Arrived {
+        from: PathBuf,
+        home: Known,
+        now: Known,
+        manifest: Option<tree::Manifest>,
+    },
     Replaced {
         new: Box<Undo>,
         old: Box<Undo>,
@@ -213,6 +220,15 @@ fn same_path(a: &Path, b: &Path) -> bool {
     names::same(a.as_os_str(), b.as_os_str())
 }
 
+/// 原本的資料夾還是當時那一個。
+fn still_there(home: &Known) -> bool {
+    identity::expect_folder(&home.path, &home.stamp).is_ok()
+}
+
+fn file_name(path: &Path) -> String {
+    fm_core::fileops::file_name(path)
+}
+
 /// 把 `now` 搬回 `from`。同磁碟用不取代的改名，跨磁碟交給 Windows。
 fn go_back(now: &Known, from: &Path, context: &Context) -> Result<(), FmError> {
     let folder = check::parent(from)?;
@@ -259,6 +275,9 @@ impl Undo {
                 (now.path.clone(), Some(from.clone()))
             }
             Undo::Recycled { original, bin, .. } => (bin.path.clone(), Some(original.clone())),
+            Undo::Arrived {
+                from, home, now, ..
+            } => (now.path.clone(), still_there(home).then(|| from.clone())),
             Undo::Replaced { new, .. } => new.planned(),
             Undo::PartialMove { top, made, .. } => (made.clone(), Some(top.path.clone())),
         }
@@ -267,6 +286,7 @@ impl Undo {
     pub(crate) fn heavy(&self) -> bool {
         match self {
             Undo::Moved { home, now, .. } => !same_volume(now, home),
+            Undo::Arrived { home, now, .. } => still_there(home) && !same_volume(now, home),
             Undo::Replaced { new, .. } => new.heavy(),
             Undo::PartialMove { .. } => true,
             _ => false,
@@ -275,7 +295,7 @@ impl Undo {
 
     pub(crate) fn bytes(&self) -> u64 {
         match self {
-            Undo::Moved { now, .. } if self.heavy() => now.stamp.size,
+            Undo::Moved { now, .. } | Undo::Arrived { now, .. } if self.heavy() => now.stamp.size,
             Undo::Replaced { new, .. } => new.bytes(),
             Undo::PartialMove { files, .. } => files.iter().map(|f| f.1.stamp.size).sum(),
             _ => 0,
@@ -286,7 +306,20 @@ impl Undo {
     fn discards(&self) -> Option<&Known> {
         match self {
             Undo::CreatedFolder(known) | Undo::Copied { now: known, .. } => Some(known),
+            Undo::Arrived { home, now, .. } => (!still_there(home)).then_some(now),
             Undo::Replaced { new, .. } => new.discards(),
+            _ => None,
+        }
+    }
+
+    /// 復原做完要多說的話。
+    pub(crate) fn remark(&self) -> Option<String> {
+        match self {
+            Undo::Arrived { home, now, .. } if !still_there(home) => Some(format!(
+                "原本的資料夾已經不在了，所以 {} 改丟到資源回收筒",
+                file_name(&now.path)
+            )),
+            Undo::Replaced { new, .. } => new.remark(),
             _ => None,
         }
     }
@@ -323,6 +356,19 @@ impl Undo {
                 in_bin(bin)?;
                 can_go_back(bin, original, home, cancelled)
             }
+            Undo::Arrived {
+                from,
+                home,
+                now,
+                manifest,
+            } => {
+                if still_there(home) {
+                    can_go_back(now, from, home, cancelled)
+                } else {
+                    untouched(now, manifest.as_ref(), cancelled)?;
+                    check::recyclable_after(now, binned, cancelled).map(|_| ())
+                }
+            }
             Undo::Replaced { new, old } => check_replaced(new, old, cancelled, binned),
             Undo::PartialMove {
                 top,
@@ -351,6 +397,18 @@ impl Undo {
                 restored(act::rename_no_replace(now, from).map(drop), from)
             }
             Undo::Moved { from, now, .. } => restored(go_back(now, from, context), from),
+            Undo::Arrived {
+                from, home, now, ..
+            } => {
+                if still_there(home) {
+                    restored(go_back(now, from, context), from)
+                } else {
+                    match act::recycle(now, context) {
+                        Ok(_) => Did::of(ItemResult::Done { now: None }),
+                        Err(result) => Did::of(result),
+                    }
+                }
+            }
             Undo::Recycled { original, bin, .. } => {
                 restored(act::rename_no_replace(bin, original).map(drop), original)
             }
@@ -484,7 +542,9 @@ fn check_replaced(
     in_bin(bin)?;
     identity::expect_folder(check::parent(original)?, &home.stamp)?;
     let occupant = match new {
-        Undo::Copied { now, .. } | Undo::Moved { now, .. } => Some(now.path.as_path()),
+        Undo::Copied { now, .. } | Undo::Moved { now, .. } | Undo::Arrived { now, .. } => {
+            Some(now.path.as_path())
+        }
         Undo::PartialMove { made, .. } => Some(made.as_path()),
         _ => None,
     };

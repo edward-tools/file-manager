@@ -6,12 +6,12 @@ use std::time::Duration;
 use fm_core::api::{Entry, EntryKind, ErrorKind, FmError, Location, Receiver};
 use fm_core::format::error_text;
 use fm_core::listing::{Sort, SortColumn};
-use fm_core::pane::{ThumbSize, ViewMode};
+use fm_core::pane::{Pane, ThumbSize, ViewMode};
 use fm_core::{path, site};
 use gpui_kit::*;
 
 use super::loading::{Arrive, gone_text};
-use super::{Main, PaneUi};
+use super::{Main, PaneUi, groups};
 use crate::theme::row_height;
 
 /// 捷徑的回覆超過這麼久就在狀態列寫在等哪裡。
@@ -111,7 +111,11 @@ pub(crate) fn scroll_extent(view: ViewMode, thumb: ThumbSize, ui: &PaneUi) -> (f
 }
 
 /// 捲到第 `row` 個項目看得見。
-pub(crate) fn reveal(view: ViewMode, ui: &PaneUi, row: usize, strategy: ScrollStrategy) {
+pub(crate) fn reveal(pane: &Pane, ui: &PaneUi, row: usize, strategy: ScrollStrategy) {
+    if !pane.listing.groups().is_empty() {
+        return groups::reveal(pane, ui, row, strategy);
+    }
+    let view = pane.view;
     let line = row / ui.per_row.max(1);
     if view != ViewMode::List {
         return ui.scroll.scroll_to_item(line, strategy);
@@ -158,6 +162,24 @@ impl Main {
         let bottom = offset + view;
         let listing = &pane.listing;
         let path = |row: usize| listing.entry(row).map(|e| e.location.clone());
+        if !listing.groups().is_empty() {
+            let layout = groups::layout_for(pane, ui);
+            let sideways = layout.metrics.sideways;
+            let now = groups::offset(ui, sideways);
+            let shown = f32::from(match sideways {
+                true => ui.size.width,
+                false => ui.size.height,
+            });
+            let cursor = listing
+                .cursor_row()
+                .filter(|&row| {
+                    let span = layout.span(row);
+                    span.is_some_and(|(start, end)| start < now + shown && end > now)
+                })
+                .and_then(path);
+            let top = groups::top_row(pane, ui).and_then(|(row, _)| path(row));
+            return Some(Anchor { cursor, top });
+        }
         let cursor = listing
             .cursor_row()
             .filter(|row| {
@@ -180,11 +202,11 @@ impl Main {
         let row =
             |path: &Option<PathBuf>| path.as_deref().and_then(|p| pane.listing.row_of_path(p));
         if let Some(row) = row(&anchor.cursor) {
-            reveal(pane.view, ui, row, ScrollStrategy::Nearest);
+            reveal(pane, ui, row, ScrollStrategy::Nearest);
         } else if anchor.top.is_some() {
             let row = row(&anchor.top).unwrap_or(0);
-            if pane.view == ViewMode::List {
-                reveal(pane.view, ui, row, ScrollStrategy::Top);
+            if pane.view == ViewMode::List || !pane.listing.groups().is_empty() {
+                reveal(pane, ui, row, ScrollStrategy::Top);
             } else {
                 ui.scroll
                     .scroll_to_item_strict(row / per_row, ScrollStrategy::Top);
@@ -201,6 +223,22 @@ impl Main {
             ui.watched_at = None;
             ui.later = None;
             ui.stale = false;
+        }
+        // 換了位置，原本開著的浮動清單就不算了。
+        if self.active_id() == id {
+            self.popup = None;
+        }
+        // 這個資料夾上次怎麼看的。「最近」照預設；搜尋結果沿用原本資料夾的。
+        if !self.finder.results.contains_key(&id)
+            && let Some(pane) = self.ws.pane_by_id_mut(id)
+        {
+            let view = pane.view;
+            pane.recall(&self.settings);
+            if pane.view != view
+                && let Some(ui) = self.panes.get_mut(&id)
+            {
+                ui.per_row = 1;
+            }
         }
         self.start_watch(id, cx);
         // 晚到的慢速路徑可能是別欄的：不清它的訊息，也不關任何編輯框。
@@ -240,7 +278,7 @@ impl Main {
     /// 正在看搜尋結果時，「上一頁、下一頁、上一層」只回到原本的資料夾。
     fn closes_results(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let id = self.active_id();
-        let showing = self.showing_results(id);
+        let showing = self.finder.results.contains_key(&id);
         self.leave_search(id, cx);
         self.sync_filter_input(window, cx);
         cx.notify();
@@ -287,7 +325,7 @@ impl Main {
         self.want(&self.ws.pane().location.clone());
         self.images.retry_failed();
         self.load_places(cx);
-        if self.active_showing_results() {
+        if self.finder.results.contains_key(&self.active_id()) {
             self.run_query(self.active_id(), cx);
         }
         let visible: Vec<(u64, Option<PathBuf>)> = self
@@ -475,6 +513,8 @@ impl Main {
             .filter_map(|&id| Some((id, self.anchor(id)?)))
             .collect();
         self.ws.set_show_hidden(show);
+        // 子資料夾搜尋要不要進隱藏資料夾變了，重找。
+        self.rerun_under(cx);
         for (id, anchor) in anchors {
             self.keep_in_view(id, anchor);
         }
@@ -535,6 +575,7 @@ impl Main {
         if let Some(anchor) = anchor {
             self.keep_in_view(id, anchor);
         }
+        self.remember_view();
         self.save_soon(cx);
         cx.notify();
     }
@@ -547,6 +588,7 @@ impl Main {
         if let Some(anchor) = anchor {
             self.keep_in_view(id, anchor);
         }
+        self.remember_view();
         self.save_soon(cx);
         cx.notify();
     }
@@ -567,6 +609,7 @@ impl Main {
             ui.scroll = UniformListScrollHandle::new();
             ui.per_row = 1;
         }
+        self.remember_view();
         self.save_soon(cx);
         cx.notify();
     }
@@ -575,14 +618,37 @@ impl Main {
     pub(crate) fn move_cursor(&mut self, delta: isize, extend: bool, cx: &mut Context<Self>) {
         let id = self.active_id();
         self.stop_typing();
-        let Some(row) = self.ws.pane_mut().listing.move_cursor(delta, extend) else {
+        let moved = match self.grouped_step(delta) {
+            Some(row) => {
+                self.ws.pane_mut().listing.go_to(row, extend);
+                Some(row)
+            }
+            None => self.ws.pane_mut().listing.move_cursor(delta, extend),
+        };
+        let Some(row) = moved else {
             return;
         };
         if let Some(ui) = self.panes.get(&id) {
-            reveal(self.ws.pane().view, ui, row, ScrollStrategy::Nearest);
+            reveal(self.ws.pane(), ui, row, ScrollStrategy::Nearest);
         }
         self.sync_preview(cx);
         cx.notify();
+    }
+
+    /// 分組時每組最後一行可能不滿：整行的移動要照版面走，不能直接加減列號。
+    fn grouped_step(&self, delta: isize) -> Option<usize> {
+        let pane = self.ws.pane();
+        let ui = self.panes.get(&pane.id)?;
+        let per = ui.per_row as isize;
+        let lines = matches!(pane.view, ViewMode::Thumbnails | ViewMode::List)
+            && per > 1
+            && !matches!(delta, isize::MIN | isize::MAX)
+            && delta % per == 0;
+        if pane.listing.groups().is_empty() || !lines {
+            return None;
+        }
+        let row = pane.listing.cursor_row()?;
+        Some(groups::layout_for(pane, ui).step(row, delta / per))
     }
 
     /// 上下鍵一次跨幾個項目、一頁有幾個項目。
@@ -638,7 +704,7 @@ impl Main {
         self.stop_typing();
         if self.preview_open {
             self.close_preview(cx);
-        } else if self.active_showing_results() {
+        } else if self.finder.results.contains_key(&self.active_id()) {
             self.leave_search(self.active_id(), cx);
             self.sync_filter_input(window, cx);
             cx.notify();
@@ -655,6 +721,9 @@ impl Main {
         let Some(entry) = self.ws.pane().listing.cursor_entry().cloned() else {
             return;
         };
+        if let Some(location) = self.recent_remote(&entry.location) {
+            return self.go(location, window, cx);
+        }
         if entry.remote.is_some() || site::is_key(&entry.location) {
             return self.open_remote(&entry, window, cx);
         }
@@ -807,10 +876,14 @@ impl Main {
         let receiver = self.backend.open(&file);
         let found = self.active_showing_results();
         cx.spawn(async move |this, cx| {
-            let Ok(Err(error)) = receiver.recv().await else {
+            let Ok(answer) = receiver.recv().await else {
                 return;
             };
             let _ = this.update(cx, |main, cx| {
+                let Err(error) = answer else {
+                    main.note_recent(&Location::Folder(file), true, cx);
+                    return;
+                };
                 if found && error.kind == ErrorKind::NotFound {
                     main.drop_result(&file, cx);
                     return;
@@ -829,7 +902,10 @@ impl Main {
             return;
         }
         self.want(&location);
+        // 新分頁不算一次導覽，這裡記。
+        self.note_recent(&location, false, cx);
         self.ws.open_tab(location, false);
+        self.settle_panes();
         self.save_soon(cx);
         cx.notify();
     }
@@ -845,7 +921,11 @@ impl Main {
 
     /// Ctrl+Enter、中鍵：資料夾（含指向資料夾的捷徑）開到新分頁。
     pub(crate) fn entry_to_new_tab(&mut self, entry: &Entry, cx: &mut Context<Self>) {
-        if let Some(location) = self.folder_location(self.active_id(), entry) {
+        if entry.kind == EntryKind::Folder
+            && let Some(location) = self.recent_remote(&entry.location)
+        {
+            self.open_in_new_tab(location, cx);
+        } else if let Some(location) = self.folder_location(self.active_id(), entry) {
             self.open_in_new_tab(location, cx);
         } else if entry.kind == EntryKind::File
             && entry.remote.is_none()
@@ -867,7 +947,17 @@ impl Main {
         }
         let pane = self.ws.pane();
         let folder = path::folder(&pane.location).map(Into::into);
-        self.copy_paths(pane.listing.selected_paths(), folder, cx);
+        let mut items = pane.listing.selected_paths();
+        if self.in_recent(pane.id) && !self.finder.results.contains_key(&pane.id) {
+            // 「最近」本身不是路徑：沒選就不複製。
+            if !items.is_empty() {
+                let items = self.recent_targets(items);
+                self.copy_paths(items, None, cx);
+            }
+            return;
+        }
+        items.retain(|p| !site::is_key(p));
+        self.copy_paths(items, folder, cx);
     }
 
     /// 沒有指定項目就複製 `folder`（「本機」與伺服器複製網址列文字）。
@@ -897,7 +987,7 @@ impl Main {
 
     pub fn toggle_pin(&mut self, cx: &mut Context<Self>) {
         let location = self.ws.pane().location.clone();
-        if location != Location::ThisPc {
+        if !matches!(location, Location::ThisPc | Location::Recent) {
             self.settings.toggle_pin(&location);
             self.save_soon(cx);
             cx.notify();

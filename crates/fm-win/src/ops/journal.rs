@@ -223,6 +223,16 @@ impl Journal {
         Ok(op)
     }
 
+    /// 只為了登記暫存項目的一件：沒做完也不列給使用者看（原檔沒有動）。
+    pub(crate) fn begin_quiet(&self, label: &str) -> Result<u64, FmError> {
+        let op = self.next.fetch_add(1, Ordering::Relaxed);
+        self.write(&json!({
+            "kind": "begin", "op": op, "time": seconds(SystemTime::now()),
+            "label": label, "items": [], "quiet": true,
+        }))?;
+        Ok(op)
+    }
+
     /// 單一項目中途的重要狀況（例如舊檔現在在回收筒的哪裡）。
     pub(crate) fn note(&self, op: u64, index: usize, note: &str) -> Result<(), FmError> {
         self.write(&json!({"kind": "note", "op": op, "item": index, "note": note}))
@@ -384,7 +394,7 @@ fn open_operations(
             continue;
         };
         match value["kind"].as_str() {
-            Some("begin") => {
+            Some("begin") if value["quiet"] != true => {
                 begun.insert(op, value);
             }
             Some("item") => {

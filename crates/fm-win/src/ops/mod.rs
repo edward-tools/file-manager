@@ -26,14 +26,18 @@
 
 mod act;
 mod archive;
+mod arrive;
 mod bin;
 mod check;
 mod clipboard;
+mod exchange;
 pub(crate) mod identity;
+mod incoming;
 mod journal;
 mod jump;
 mod make;
 pub(crate) mod names;
+mod origin;
 mod prepare;
 mod run;
 mod send;
@@ -56,6 +60,7 @@ use std::thread;
 use std::time::Duration;
 
 use fm_core::api::Reply;
+use fm_core::external::{Arrival, Exchange};
 use fm_core::ops::{Choice, Clip, FileOps, Job, Plan, Request, Target, Unfinished};
 
 use crate::{error, reply};
@@ -74,6 +79,10 @@ struct Shared {
     stall: Duration,
     /// 解壓、壓縮用的程式。
     tools: Mutex<Tools>,
+    /// 接收拖放內容的暫存資料夾。
+    stagings: incoming::Stagings,
+    /// 暫存資料夾裡的每一份是從哪裡來的（按 Shift 搬移時刪原檔用）。
+    origins: Mutex<std::collections::HashMap<PathBuf, Arc<origin::Origin>>>,
 }
 
 #[derive(Clone, Default)]
@@ -139,6 +148,8 @@ impl WindowsFileOps {
                 next_plan: AtomicU64::new(1),
                 stall: STALL,
                 tools: Mutex::default(),
+                stagings: Mutex::default(),
+                origins: Mutex::default(),
             }),
             clipboard: clipboard::Line::default(),
         }
@@ -146,6 +157,13 @@ impl WindowsFileOps {
 }
 
 impl WindowsFileOps {
+    /// 跟別的程式互相拖檔案；寫暫存檔與紀錄跟檔案動作用同一份。
+    pub fn exchange(&self) -> Arc<dyn Exchange> {
+        Arc::new(exchange::Windows {
+            shared: self.shared.clone(),
+        })
+    }
+
     /// 測試用：換掉工作行程、`Rar.exe`，或注入寫入錯誤。
     #[doc(hidden)]
     pub fn set_archive_tools(
@@ -204,6 +222,16 @@ impl FileOps for WindowsFileOps {
                     Request::Make(m) => make::prepare(m, &cancelled),
                     _ => prepare::draft(&request, &shared.undo, &cancelled),
                 };
+                let draft = draft.map(|mut draft| {
+                    for step in &mut draft.steps {
+                        if let step::Step::Transfer(t) = step
+                            && t.moving
+                        {
+                            t.origin = origin::find(&shared, &t.source.path);
+                        }
+                    }
+                    draft
+                });
                 if !cancelled() {
                     worker.send(draft.map(|draft| shared.keep(request, draft)));
                 }
@@ -277,5 +305,13 @@ impl FileOps for WindowsFileOps {
 
     fn clear_clipboard(&self, sequence: u32) -> Reply<()> {
         self.clipboard.run(move |_| clipboard::clear(sequence))
+    }
+
+    fn virtual_clipboard(&self) -> Reply<Option<Arrival>> {
+        arrive::paste(self.shared.clone())
+    }
+
+    fn discard_staging(&self, staging: &std::path::Path) {
+        incoming::discard(&self.shared, staging);
     }
 }

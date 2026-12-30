@@ -110,6 +110,7 @@ fn row_icon(row: &MenuRow) -> IconName {
             SubMenu::Extract => IconName::PackageOpen,
             SubMenu::Compress => IconName::Archive,
             SubMenu::Sort => IconName::ArrowUpDown,
+            SubMenu::Group => IconName::Layers,
             SubMenu::New => IconName::Plus,
             SubMenu::Tools => IconName::Wrench,
             SubMenu::SendTo => IconName::Send,
@@ -123,6 +124,14 @@ fn row_icon(row: &MenuRow) -> IconName {
         Some(MenuCommand::About) => IconName::Info,
         // 排序的兩種用勾選的圓點，不會走到這裡。
         Some(MenuCommand::SortBy(_) | MenuCommand::SortDirection(_)) => IconName::ArrowUpDown,
+        Some(
+            MenuCommand::Group(_)
+            | MenuCommand::CollapseGroup(_)
+            | MenuCommand::ExpandGroup(_)
+            | MenuCommand::CollapseAll
+            | MenuCommand::ExpandAll,
+        ) => IconName::Layers,
+        Some(MenuCommand::ViewEverywhere) => IconName::Layers,
         Some(MenuCommand::NewFile(_)) => IconName::FilePlus,
         Some(MenuCommand::DuplicateTab) => IconName::CopyPlus,
         Some(MenuCommand::CloseTab) => IconName::X,
@@ -777,6 +786,7 @@ impl Main {
             Dialog::ClosingDownloads => self.closing_downloads_card(colors, cx),
             Dialog::Site(form) => self.site_card(form, colors, cx),
             Dialog::RemoveSite(id) => self.remove_site_card(id, colors, cx),
+            Dialog::ClearRecent => self.clear_recent_card(colors, cx),
             Dialog::Disconnect(ask) => self.disconnect_card(ask, colors, cx),
             Dialog::Ask(form) => self.ask_card(form, colors, cx),
             Dialog::Identity { site, message } => self.identity_card(site, message, colors, cx),

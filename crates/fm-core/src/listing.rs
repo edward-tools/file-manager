@@ -1,7 +1,7 @@
 //! 一個資料夾的項目：排序、過濾、隱藏檔與選取。
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{self, AtomicU64};
@@ -9,6 +9,7 @@ use std::sync::atomic::{self, AtomicU64};
 use serde::{Deserialize, Serialize};
 
 use crate::api::{Entry, EntryKind};
+use crate::group::{self, DateCuts, GroupBy};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SortColumn {
@@ -32,6 +33,25 @@ impl Sort {
             column,
             descending: self.column == column && !self.descending,
         }
+    }
+}
+
+/// 分組後的一段：看得到的是 `rows[start..start + len]`，收合的項目在 `hidden`。
+pub struct Group {
+    pub title: String,
+    pub start: usize,
+    pub len: usize,
+    hidden: Vec<u32>,
+}
+
+impl Group {
+    pub fn is_collapsed(&self) -> bool {
+        !self.hidden.is_empty()
+    }
+
+    /// 這一組有幾項（收合的也算）。
+    pub fn count(&self) -> usize {
+        self.len + self.hidden.len()
     }
 }
 
@@ -59,6 +79,11 @@ pub struct Listing {
     epoch: u64,
     /// 顯示中的名稱每變一次換一個號碼（全程式不重複）。
     names_version: u64,
+    group: Option<GroupBy>,
+    cuts: DateCuts,
+    /// 收合的組（照標題記）。
+    collapsed: BTreeSet<String>,
+    groups: Vec<Group>,
 }
 
 /// 0 是空清單。
@@ -133,7 +158,8 @@ impl Listing {
             return;
         }
         entry.size = Some(size);
-        self.stale |= self.sort.column == SortColumn::Size && !self.ranked;
+        self.stale |= self.sort.column == SortColumn::Size && !self.ranked
+            || self.group == Some(GroupBy::Size);
         self.recount();
         self.refresh();
     }
@@ -172,9 +198,11 @@ impl Listing {
 
     /// 清掉全部項目（換資料夾），保留排序與隱藏檔設定。
     pub fn reset(&mut self) {
-        let epoch = self.epoch;
+        let (epoch, group, cuts) = (self.epoch, self.group, self.cuts);
         *self = Self::new(self.sort, self.show_hidden);
         self.epoch = epoch;
+        self.group = group;
+        self.cuts = cuts;
     }
 
     /// 顯示中的名稱有沒有變：量寬度之類的結果照它快取。
@@ -215,12 +243,200 @@ impl Listing {
 
     /// 重排。已排好的部分在前面，標準函式庫的排序遇到這種資料很快。
     pub fn refresh(&mut self) {
-        if !std::mem::take(&mut self.stale) || self.ranked {
+        if !std::mem::take(&mut self.stale) {
             return;
         }
-        let (entries, sort) = (&self.entries, self.sort);
+        match self.group {
+            // 重排、重新分組後可能有項目換到收合的組裡：看不到的不留在選取裡。
+            Some(by) => {
+                self.regroup(by);
+                self.drop_invisible();
+            }
+            // 照相關度（收到的順序）：取消分組後排回來。
+            None if self.ranked => self.rows.sort_unstable(),
+            None => {
+                let (entries, sort) = (&self.entries, self.sort);
+                self.rows
+                    .sort_by(|&a, &b| compare(&entries[a as usize], &entries[b as usize], sort));
+            }
+        }
+    }
+
+    /// 收合的放回來、照「組、欄位」排好，再把收合的組拿出畫面。
+    fn regroup(&mut self, by: GroupBy) {
+        self.ungroup();
+        let (entries, sort, cuts) = (&self.entries, self.sort, &self.cuts);
+        let ranked = self.ranked;
+        let key = |id: u32| group::key(&entries[id as usize], by, cuts);
+        // 排序欄就是分組欄時，組的順序跟著遞增遞減；否則照固定順序。
+        let same = matches!(
+            (by, sort.column),
+            (GroupBy::Name, SortColumn::Name)
+                | (GroupBy::Modified, SortColumn::Modified)
+                | (GroupBy::Kind, SortColumn::Kind)
+                | (GroupBy::Size, SortColumn::Size)
+        );
+        // 日期的固定順序是新到舊，等於遞減。
+        let reversed = !ranked && same && (sort.descending != (by == GroupBy::Modified));
+        self.rows.sort_by(|&a, &b| {
+            let groups = key(a).cmp(&key(b));
+            let groups = if reversed { groups.reverse() } else { groups };
+            groups.then_with(|| match ranked {
+                // 組裡面照相關度。
+                true => a.cmp(&b),
+                false => compare(&entries[a as usize], &entries[b as usize], sort),
+            })
+        });
+        let all = std::mem::take(&mut self.rows);
+        let mut at = 0;
+        while at < all.len() {
+            let here = key(all[at]);
+            let end = at + all[at..].iter().take_while(|&&id| key(id) == here).count();
+            let title = group::title(by, here);
+            let mut group = Group {
+                start: self.rows.len(),
+                len: 0,
+                hidden: Vec::new(),
+                title,
+            };
+            if self.collapsed.contains(&group.title) {
+                group.hidden = all[at..end].to_vec();
+            } else {
+                group.len = end - at;
+                self.rows.extend_from_slice(&all[at..end]);
+            }
+            self.groups.push(group);
+            at = end;
+        }
+    }
+
+    fn ungroup(&mut self) {
+        for group in &mut self.groups {
+            self.rows.append(&mut group.hidden);
+        }
+        self.groups.clear();
+    }
+
+    pub fn group_by(&self) -> Option<GroupBy> {
+        self.group
+    }
+
+    /// 分好的段；沒分組（或搜尋結果照相關度）時是空的。
+    pub fn groups(&self) -> &[Group] {
+        &self.groups
+    }
+
+    pub fn set_group(&mut self, group: Option<GroupBy>) {
+        if self.group == group {
+            return;
+        }
+        self.ungroup();
+        self.group = group;
+        self.collapsed.clear();
+        self.renamed();
+        self.stale = true;
+        self.refresh();
+    }
+
+    /// 日期分組的分界；換日之後重新列出時會傳新的。
+    pub fn set_date_cuts(&mut self, cuts: DateCuts) {
+        if self.cuts != cuts {
+            self.cuts = cuts;
+            if self.group == Some(GroupBy::Modified) {
+                self.stale = true;
+                self.refresh();
+            }
+        }
+    }
+
+    /// 收合或展開第 `index` 組。
+    pub fn set_collapsed(&mut self, index: usize, collapsed: bool) {
+        let Some(group) = self.groups.get(index) else {
+            return;
+        };
+        let title = group.title.clone();
+        let changed = match collapsed {
+            true => self.collapsed.insert(title),
+            false => self.collapsed.remove(&title),
+        };
+        if changed {
+            self.regrouped();
+        }
+    }
+
+    pub fn set_all_collapsed(&mut self, collapsed: bool) {
+        self.collapsed = match collapsed {
+            true => self.groups.iter().map(|g| g.title.clone()).collect(),
+            false => BTreeSet::new(),
+        };
+        self.regrouped();
+    }
+
+    fn regrouped(&mut self) {
+        self.renamed();
+        self.stale = true;
+        self.refresh();
+    }
+
+    /// 看不到的項目不留在選取裡，狀態列的數字才對得上畫面。
+    fn drop_invisible(&mut self) {
+        if self.selected.is_empty() && self.cursor.is_none() {
+            return;
+        }
+        let visible: HashSet<u32> = self.rows.iter().copied().collect();
+        self.selected.retain(|id| visible.contains(id));
+        self.cursor = self.cursor.filter(|id| visible.contains(id));
+        self.anchor = self.anchor.filter(|id| visible.contains(id));
+        self.recount();
+    }
+
+    /// 重新列出同一個資料夾時，收合的組要留著。
+    pub(crate) fn take_collapsed(&mut self) -> BTreeSet<String> {
+        std::mem::take(&mut self.collapsed)
+    }
+
+    pub(crate) fn keep_collapsed(&mut self, collapsed: BTreeSet<String>) {
+        self.collapsed = collapsed;
+    }
+
+    /// 換成另一批內容時（搜尋結果重找、「最近」重讀），分組與收合照舊。
+    pub fn group_like(&mut self, other: &Listing) {
+        self.group = other.group;
+        self.cuts = other.cuts;
+        self.collapsed = other.collapsed.clone();
+    }
+
+    /// 選取一整組（`add`：原本選的留著）。
+    pub fn select_group(&mut self, index: usize, add: bool) {
+        let Some(group) = self.groups.get(index) else {
+            return;
+        };
+        let range = group.start..group.start + group.len;
+        if range.is_empty() {
+            return;
+        }
+        self.touch();
+        if !add {
+            self.selected.clear();
+        }
+        self.cursor = Some(self.rows[range.start]);
+        self.anchor = self.cursor;
+        self.selected.extend(&self.rows[range]);
+        self.recount();
+    }
+
+    /// 符合過濾、沒被隱藏的全部項目數（收合起來的也算）。
+    pub fn matched(&self) -> usize {
+        self.rows.len() + self.groups.iter().map(|g| g.hidden.len()).sum::<usize>()
+    }
+
+    /// 同上，逐項；收合的排在後面。
+    pub fn matched_entries(&self) -> impl Iterator<Item = &Entry> {
+        let hidden = self.groups.iter().flat_map(|g| g.hidden.iter());
         self.rows
-            .sort_by(|&a, &b| compare(&entries[a as usize], &entries[b as usize], sort));
+            .iter()
+            .chain(hidden)
+            .map(|&id| &self.entries[id as usize])
     }
 
     pub fn set_sort(&mut self, sort: Sort) {
@@ -261,6 +477,7 @@ impl Listing {
     }
 
     fn rebuild(&mut self) {
+        self.groups.clear();
         self.renamed();
         let words = words(&self.filter);
         self.rows = (0..self.entries.len() as u32)
@@ -268,14 +485,7 @@ impl Listing {
             .collect();
         self.stale = true;
         self.refresh();
-        // 看不到的項目不留在選取裡，狀態列的數字才對得上畫面。
-        if !self.selected.is_empty() || self.cursor.is_some() {
-            let visible: HashSet<u32> = self.rows.iter().copied().collect();
-            self.selected.retain(|id| visible.contains(id));
-            self.cursor = self.cursor.filter(|id| visible.contains(id));
-            self.anchor = self.anchor.filter(|id| visible.contains(id));
-            self.recount();
-        }
+        self.drop_invisible();
     }
 
     pub fn row_of_id(&self, id: u32) -> Option<usize> {
@@ -300,9 +510,8 @@ impl Listing {
             return true;
         }
         let here: HashSet<&Path> = self
-            .rows
-            .iter()
-            .map(|&id| self.entries[id as usize].location.as_path())
+            .matched_entries()
+            .map(|entry| entry.location.as_path())
             .collect();
         paths.iter().all(|path| here.contains(path.as_path()))
     }
@@ -412,12 +621,17 @@ impl Listing {
             None if delta < 0 || delta == isize::MAX => last,
             None => 0,
         };
+        self.go_to(row, extend);
+        Some(row)
+    }
+
+    /// 鍵盤移到某一列（`extend`：Shift 連選）。
+    pub fn go_to(&mut self, row: usize, extend: bool) {
         if extend {
             self.extend_to(row, false);
         } else {
             self.click(row);
         }
-        Some(row)
     }
 
     pub fn select_all(&mut self) {
@@ -461,6 +675,26 @@ impl Listing {
     /// 程式替使用者選取（新增、改名、貼上之後）。一個都找不到就不動原本的選取。
     pub fn select_paths(&mut self, paths: &[PathBuf]) -> Option<usize> {
         let wanted: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        // 要選的項目在收合的組裡：先展開那一組。
+        let entries = &self.entries;
+        let folded: Vec<String> = self
+            .groups
+            .iter()
+            .filter(|g| {
+                g.hidden
+                    .iter()
+                    .any(|&id| wanted.contains(entries[id as usize].location.as_path()))
+            })
+            .map(|g| g.title.clone())
+            .collect();
+        if !folded.is_empty() {
+            for title in folded {
+                self.collapsed.remove(&title);
+            }
+            self.renamed();
+            self.stale = true;
+            self.refresh();
+        }
         let found: Vec<(usize, u32)> = self
             .rows
             .iter()
@@ -495,6 +729,33 @@ impl Listing {
             .iter()
             .filter_map(|&id| self.entries[id as usize].size)
             .sum();
+    }
+
+    /// 框選：原本要留的（按 Ctrl 加選）加上框到的這些列。`rows` 照列號排，
+    /// `up` 表示框是往上（或往左）拉的：游標停在離起點遠的那一頭。
+    /// `keep` 用完整位置認：搜尋結果裡不同資料夾可能有同名的。
+    pub fn select_frame(&mut self, keep: &HashSet<PathBuf>, rows: &[usize], up: bool) {
+        self.touch();
+        self.deselect();
+        if !keep.is_empty() {
+            for &id in &self.rows {
+                if keep.contains(&self.entries[id as usize].location) {
+                    self.selected.insert(id);
+                }
+            }
+        }
+        for &row in rows {
+            if let Some(&id) = self.rows.get(row) {
+                self.selected.insert(id);
+            }
+        }
+        let (from, to) = match up {
+            true => (rows.last(), rows.first()),
+            false => (rows.first(), rows.last()),
+        };
+        self.anchor = from.and_then(|&row| self.rows.get(row).copied());
+        self.cursor = to.and_then(|&row| self.rows.get(row).copied());
+        self.recount();
     }
 
     pub fn selection(&self) -> Selection {
@@ -725,11 +986,74 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn regrouping_drops_what_moved_into_a_collapsed_group() {
+        let mut listing = sample();
+        listing.set_group(Some(GroupBy::Size));
+        let path = |name: &str| PathBuf::from(r"C:\t").join(name);
+        let file = listing.row_of_path(&path("b.txt")).unwrap();
+        let small = listing
+            .groups()
+            .iter()
+            .position(|g| (g.start..g.start + g.len).contains(&file))
+            .unwrap();
+        listing.set_collapsed(small, true);
+        // 選著一個還沒算大小的資料夾；大小算出來後它進了收合的那一組。
+        listing.select_paths(&[path("alpha")]);
+        assert_eq!(listing.selected_count(), 1);
+        listing.set_size(&path("alpha"), 10);
+        assert_eq!(listing.row_of_path(&path("alpha")), None);
+        assert_eq!(listing.selected_count(), 0);
+        assert_eq!(listing.selected_size(), 0);
+        assert!(listing.cursor_entry().is_none());
+    }
+
+    #[test]
     fn filtering_drops_invisible_selection() {
         let mut listing = sample();
         listing.select_all();
         listing.set_filter("log");
         assert_eq!(listing.selected_count(), 1);
         assert_eq!(listing.selected_size(), 10);
+    }
+}
+
+#[cfg(test)]
+mod ranked_tests {
+    use super::tests::entry;
+    use super::*;
+    use crate::api::EntryKind;
+
+    fn names(listing: &Listing) -> Vec<String> {
+        (0..listing.len())
+            .map(|row| listing.entry(row).unwrap().display.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn ranked_results_group_in_relevance_order_and_go_back() {
+        let mut listing = Listing::ranked(Sort::default(), false);
+        let found = ["b2", "a2", "b1", "a1"];
+        listing.append(found.map(|n| entry(n, EntryKind::File, 1)).to_vec());
+        listing.refresh();
+        listing.set_group(Some(GroupBy::Name));
+        assert_eq!(names(&listing), ["a2", "a1", "b2", "b1"]);
+        // 之後來的排進自己那一組的後面。
+        listing.append(vec![entry("a0", EntryKind::File, 1)]);
+        listing.refresh();
+        assert_eq!(names(&listing), ["a2", "a1", "a0", "b2", "b1"]);
+        listing.set_group(None);
+        assert_eq!(names(&listing), ["b2", "a2", "b1", "a1", "a0"]);
+    }
+
+    #[test]
+    fn adding_to_a_box_keeps_only_the_very_item_among_same_names() {
+        let mut listing = Listing::ranked(Sort::default(), false);
+        let mut other = entry("同名", EntryKind::File, 1);
+        other.location = r"C:\另一個\同名".into();
+        listing.append(vec![entry("同名", EntryKind::File, 1), other]);
+        listing.refresh();
+        let keep = [PathBuf::from(r"C:\另一個\同名")].into();
+        listing.select_frame(&keep, &[], false);
+        assert_eq!(listing.selected_paths(), [PathBuf::from(r"C:\另一個\同名")]);
     }
 }

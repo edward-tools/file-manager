@@ -8,15 +8,21 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::api::Location;
+use crate::group::GroupBy;
 use crate::listing::Sort;
 use crate::net::{RemotePath, Site};
 use crate::pane::{ThumbSize, ViewMode};
+use crate::recent::{self, Recent, Seal};
 use crate::remote::RemoteSettings;
 
+/// 存檔時代表「最近」分頁。
+const RECENT_SAVED: &str = "::recent";
 const FILE_NAME: &str = "settings.json";
 const SITES_NAME: &str = "sites.json";
 const SITES_LOCK: &str = "sites.lock";
 const SETTINGS_LOCK: &str = "settings.lock";
+/// 最多記幾個資料夾的檢視方式；超過丟最久沒去的。
+pub const FOLDERS_MAX: usize = 500;
 const LOCK_WAIT: Duration = Duration::from_secs(1);
 const LOCK_RETRY: Duration = Duration::from_millis(25);
 
@@ -36,6 +42,8 @@ impl From<&Location> for SavedLocation {
     fn from(location: &Location) -> Self {
         match location {
             Location::ThisPc => Self::ThisPc,
+            // 用資料夾的寫法存：舊版讀得到整份設定，只是那個分頁開不了。
+            Location::Recent => Self::Folder(RECENT_SAVED.into()),
             Location::Server(server) => Self::Server(server.clone()),
             Location::Folder(path) => Self::Folder(path.to_string_lossy().into_owned()),
             Location::Site { id, path } => Self::Remote {
@@ -51,6 +59,7 @@ impl From<&SavedLocation> for Location {
         match saved {
             SavedLocation::ThisPc => Self::ThisPc,
             SavedLocation::Server(server) => Self::Server(server.clone()),
+            SavedLocation::Folder(path) if path == RECENT_SAVED => Self::Recent,
             SavedLocation::Folder(path) => Self::Folder(path.into()),
             SavedLocation::Remote { site, path } => Self::Site {
                 id: site.clone(),
@@ -69,6 +78,36 @@ pub struct SavedPane {
     /// 「清單」檢視另外記：舊版認不得新的 `view` 值，整份設定會讀不進去。
     #[serde(default)]
     pub list: bool,
+    #[serde(default)]
+    pub group: Option<GroupBy>,
+}
+
+impl SavedPane {
+    pub fn prefs(&self) -> ViewPrefs {
+        ViewPrefs {
+            sort: self.sort,
+            view: if self.list { ViewMode::List } else { self.view },
+            thumb: self.thumb,
+            group: self.group,
+        }
+    }
+}
+
+/// 一欄怎麼顯示。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ViewPrefs {
+    pub sort: Sort,
+    pub view: ViewMode,
+    pub thumb: ThumbSize,
+    #[serde(default)]
+    pub group: Option<GroupBy>,
+}
+
+/// 某個資料夾上次的顯示方式。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FolderView {
+    pub location: SavedLocation,
+    pub prefs: ViewPrefs,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -217,6 +256,12 @@ pub struct Settings {
     /// 讀得到是為了把開發版寫在這裡的搬過去。不含任何密碼（存在 Windows 認證管理員）。
     #[serde(skip_serializing)]
     pub sites: Vec<Site>,
+    /// 各資料夾的檢視、排序、分組；最近用的在後面。
+    pub folders: Vec<FolderView>,
+    /// 沒有個別紀錄的資料夾怎麼顯示。`None`：還沒定（見 [`Settings::fill_default_view`]）。
+    pub default_view: Option<ViewPrefs>,
+    /// 不記錄最近開過的檔案與去過的資料夾。
+    pub recent_off: bool,
 }
 
 impl Settings {
@@ -273,6 +318,30 @@ fn merged_list<T: Clone + PartialEq>(base: &[T], mine: &[T], theirs: &[T]) -> Ve
     out
 }
 
+/// 自己新記或改過的資料夾蓋到磁碟上那份的後面。
+fn merged_folders(base: &Settings, mine: &Settings, theirs: &Settings) -> Vec<FolderView> {
+    if theirs.folders == base.folders {
+        return mine.folders.clone();
+    }
+    let mut out = theirs.clone();
+    out.default_view = merged_default(base, mine, theirs);
+    for folder in &mine.folders {
+        if base.folder_view(&folder.location) != Some(folder.prefs) {
+            out.remember_folder(folder.clone());
+        }
+    }
+    for folder in &base.folders {
+        if mine.folder_view(&folder.location).is_none() {
+            out.folders.retain(|f| f.location != folder.location);
+        }
+    }
+    out.folders
+}
+
+fn merged_default(base: &Settings, mine: &Settings, theirs: &Settings) -> Option<ViewPrefs> {
+    pick(&base.default_view, &mine.default_view, &theirs.default_view).or(mine.default_view)
+}
+
 fn pick<T: Clone + PartialEq>(base: &T, mine: &T, theirs: &T) -> T {
     if mine == base { theirs } else { mine }.clone()
 }
@@ -319,7 +388,46 @@ impl Settings {
                 ),
             },
             sites: mine.sites.clone(),
+            folders: merged_folders(base, mine, theirs),
+            default_view: merged_default(base, mine, theirs),
+            recent_off: pick(&base.recent_off, &mine.recent_off, &theirs.recent_off),
         }
+    }
+
+    /// 還沒定預設顯示方式就定下來：舊版（1.4.0）升上來沿用最後用的那一欄，
+    /// 全新安裝是詳細、依名稱。
+    pub fn fill_default_view(&mut self) {
+        if self.default_view.is_none() {
+            let last = self.tabs.get(self.active_tab);
+            let last = last.map(|tab| tab.panes[tab.active.min(1)].prefs());
+            self.default_view = Some(last.unwrap_or_default());
+        }
+    }
+
+    pub fn default_prefs(&self) -> ViewPrefs {
+        self.default_view.unwrap_or_default()
+    }
+
+    pub fn folder_view(&self, location: &SavedLocation) -> Option<ViewPrefs> {
+        let found = self.folders.iter().find(|f| f.location == *location);
+        found.map(|f| f.prefs)
+    }
+
+    /// 目前的顯示方式套到所有資料夾：設成預設，個別紀錄清掉。
+    pub fn use_view_everywhere(&mut self, prefs: ViewPrefs) {
+        self.default_view = Some(prefs);
+        self.folders.clear();
+    }
+
+    /// 記下（或更新）一個資料夾；最近改的排最後面。改回預設就把那一筆拿掉。
+    pub fn remember_folder(&mut self, folder: FolderView) {
+        self.folders.retain(|f| f.location != folder.location);
+        if folder.prefs == self.default_prefs() {
+            return;
+        }
+        self.folders.push(folder);
+        let extra = self.folders.len().saturating_sub(FOLDERS_MAX);
+        self.folders.drain(..extra);
     }
 }
 
@@ -483,7 +591,11 @@ impl Store {
         let temp = self
             .folder
             .join(format!("{FILE_NAME}.{}.tmp", std::process::id()));
-        let json = serde_json::to_vec_pretty(settings).map_err(io::Error::other)?;
+        // 跟預設一樣的資料夾紀錄不用留（以前寫進去的也在這裡清掉）。
+        let mut settings = settings.clone();
+        let default = settings.default_prefs();
+        settings.folders.retain(|f| f.prefs != default);
+        let json = serde_json::to_vec_pretty(&settings).map_err(io::Error::other)?;
         fs::write(&temp, json)?;
         fs::rename(&temp, self.file())
     }
@@ -521,6 +633,50 @@ impl Store {
     }
 }
 
+impl Store {
+    /// 讀紀錄。沒有檔案、解不開、讀不懂都當成空的。
+    pub fn read_recent(&self, open: &Seal) -> io::Result<Recent> {
+        let bytes = match fs::read(self.folder().join(recent::FILE_NAME)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Recent::default()),
+            Err(error) => return Err(error),
+        };
+        Ok(open(&bytes)
+            .and_then(|plain| serde_json::from_slice(&plain).ok())
+            .unwrap_or_default())
+    }
+
+    /// 鎖住、重讀、套用 `change`、換檔。好幾個視窗共用同一份。回傳改完的內容。
+    pub fn update_recent(
+        &self,
+        seal: &Seal,
+        open: &Seal,
+        change: impl FnOnce(&mut Recent),
+    ) -> io::Result<Recent> {
+        let _lock = self.lock("recent.lock")?;
+        let before = self.read_recent(open)?;
+        let mut after = before.clone();
+        change(&mut after);
+        let file = self.folder().join(recent::FILE_NAME);
+        if after.items.is_empty() {
+            // 清除就是整個拿掉。
+            match fs::remove_file(file) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        } else if after != before {
+            let plain = serde_json::to_vec(&after).map_err(io::Error::other)?;
+            let sealed = seal(&plain).ok_or_else(|| io::Error::other("加密失敗"))?;
+            let temp =
+                self.folder()
+                    .join(format!("{}.{}.tmp", recent::FILE_NAME, std::process::id()));
+            fs::write(&temp, sealed)?;
+            fs::rename(&temp, file)?;
+        }
+        Ok(after)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -551,6 +707,7 @@ mod tests {
     fn view_modes_survive_and_old_files_still_load() {
         let store = Store::new(scratch("views"));
         let pane = |view| SavedPane {
+            group: None,
             location: SavedLocation::ThisPc,
             sort: Sort::default(),
             view,
@@ -651,6 +808,11 @@ mod tests {
         let json = serde_json::to_string(&saved).unwrap();
         let again: SavedLocation = serde_json::from_str(&json).unwrap();
         assert_eq!(Location::from(&again), location);
+        // 沒有 `recent_off` 就是照記；「最近」分頁存成舊版也讀得懂的寫法。
+        assert!(!settings.recent_off);
+        let saved = SavedLocation::from(&Location::Recent);
+        assert!(matches!(&saved, SavedLocation::Folder(_)));
+        assert_eq!(Location::from(&saved), Location::Recent);
     }
 
     #[test]
@@ -927,5 +1089,164 @@ mod tests {
         settings.move_pin(0, -1);
         settings.toggle_pin(&b);
         assert_eq!(settings.pins, vec![(&a).into()]);
+    }
+
+    fn flip(bytes: &[u8]) -> Option<Vec<u8>> {
+        Some(bytes.iter().map(|b| !b).collect())
+    }
+
+    fn item(name: &str, file: bool) -> crate::recent::RecentItem {
+        crate::recent::RecentItem {
+            at: SavedLocation::Folder(name.into()),
+            file,
+            opened: 1,
+        }
+    }
+
+    #[test]
+    fn recent_is_saved_sealed_and_cleared() {
+        let folder = scratch("recent");
+        let store = Store::new(&folder);
+        assert_eq!(store.read_recent(&flip).unwrap(), Recent::default());
+        store
+            .update_recent(&flip, &flip, |r| r.push(item("secret-name", true)))
+            .unwrap();
+        let bytes = fs::read(folder.join(recent::FILE_NAME)).unwrap();
+        assert!(!bytes.windows(11).any(|w| w == b"secret-name"));
+        assert_eq!(store.read_recent(&flip).unwrap().items.len(), 1);
+        // 解不開當成空的。
+        assert_eq!(store.read_recent(&|_| None).unwrap(), Recent::default());
+        store
+            .update_recent(&flip, &flip, |r| r.items.clear())
+            .unwrap();
+        assert!(!folder.join(recent::FILE_NAME).exists());
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    fn folder(name: &str, view: ViewMode) -> FolderView {
+        FolderView {
+            location: SavedLocation::Folder(name.into()),
+            prefs: ViewPrefs {
+                view,
+                ..ViewPrefs::default()
+            },
+        }
+    }
+
+    #[test]
+    fn old_settings_without_folders_or_groups_still_load() {
+        let old = r#"{"tabs":[{"panes":[
+            {"location":"ThisPc","sort":{"column":"Name","descending":false},"view":"Details","thumb":"Medium"},
+            {"location":"ThisPc","sort":{"column":"Name","descending":false},"view":"Details","thumb":"Medium"}
+        ],"dual":false,"active":0}]}"#;
+        let settings: Settings = serde_json::from_str(old).unwrap();
+        assert_eq!(settings.tabs[0].panes[0].group, None);
+        assert!(settings.folders.is_empty());
+        assert!(!settings.recent_off, "1.4.0 沒有這一項：照記");
+    }
+
+    #[test]
+    fn only_the_most_recent_folders_are_kept() {
+        let mut settings = Settings::default();
+        for n in 0..FOLDERS_MAX + 3 {
+            settings.remember_folder(folder(&n.to_string(), ViewMode::Compact));
+        }
+        assert_eq!(settings.folders.len(), FOLDERS_MAX);
+        assert_eq!(settings.folders[0], folder("3", ViewMode::Compact));
+    }
+
+    #[test]
+    fn a_folder_put_back_to_default_is_forgotten() {
+        let mut base = Settings::default();
+        base.remember_folder(folder("a", ViewMode::Compact));
+        let mut mine = base.clone();
+        mine.remember_folder(folder("a", ViewMode::Details));
+        assert!(mine.folders.is_empty());
+        // 另一個視窗同時記了別的資料夾：拿掉的不會被帶回來。
+        let mut theirs = base.clone();
+        theirs.remember_folder(folder("b", ViewMode::List));
+        let merged = Settings::merged(&base, &mine, &theirs);
+        assert_eq!(merged.folders, [folder("b", ViewMode::List)]);
+    }
+
+    #[test]
+    fn upgrading_keeps_the_last_used_view_as_the_default() {
+        let old = r#"{"tabs":[{"panes":[
+            {"location":"ThisPc","sort":{"column":"Name","descending":false},"view":"Details","thumb":"Medium"},
+            {"location":"ThisPc","sort":{"column":"Size","descending":true},"view":"Details","thumb":"Medium","list":true}
+        ],"dual":true,"active":1}],"active_tab":0}"#;
+        let mut settings: Settings = serde_json::from_str(old).unwrap();
+        settings.fill_default_view();
+        let used = settings.default_prefs();
+        assert_eq!(used.view, ViewMode::List);
+        assert!(used.sort.descending);
+        // 定下來以後不再跟著分頁變。
+        settings.tabs.clear();
+        settings.fill_default_view();
+        assert_eq!(settings.default_prefs(), used);
+
+        let mut fresh = Settings::default();
+        fresh.fill_default_view();
+        assert_eq!(fresh.default_view, Some(ViewPrefs::default()));
+    }
+
+    #[test]
+    fn a_view_used_everywhere_replaces_the_folder_records() {
+        let mut base = Settings::default();
+        base.fill_default_view();
+        base.remember_folder(folder("a", ViewMode::Compact));
+        let mut mine = base.clone();
+        mine.use_view_everywhere(folder("", ViewMode::List).prefs);
+        assert!(mine.folders.is_empty());
+        // 跟新的預設一樣就不記；舊的預設反而要記。
+        mine.remember_folder(folder("b", ViewMode::List));
+        assert!(mine.folders.is_empty());
+        mine.remember_folder(folder("c", ViewMode::Details));
+        assert_eq!(mine.folders, [folder("c", ViewMode::Details)]);
+        // 磁碟上那份還是舊的（或舊版寫的，沒有預設）：我的不被蓋掉。
+        let mut theirs = base.clone();
+        theirs.default_view = None;
+        let merged = Settings::merged(&base, &mine, &theirs);
+        assert_eq!(merged.default_view, mine.default_view);
+        assert_eq!(merged.folders, mine.folders);
+    }
+
+    #[test]
+    fn saving_clears_old_records_that_equal_the_default() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/testdata/settings")
+            .join(format!("defaults-{}", std::process::id()));
+        let store = Store::new(path);
+        let settings = Settings {
+            folders: vec![folder("a", ViewMode::Details), folder("b", ViewMode::List)],
+            ..Settings::default()
+        };
+        store.save(&settings).unwrap();
+        assert_eq!(
+            store.load().unwrap().0.folders,
+            [folder("b", ViewMode::List)]
+        );
+    }
+
+    #[test]
+    fn two_processes_keep_each_others_folders() {
+        let mut base = Settings::default();
+        base.remember_folder(folder("a", ViewMode::List));
+        let mut mine = base.clone();
+        mine.remember_folder(folder("b", ViewMode::Thumbnails));
+        let mut theirs = base.clone();
+        theirs.remember_folder(folder("a", ViewMode::Compact));
+        let merged = Settings::merged(&base, &mine, &theirs);
+        assert_eq!(
+            merged.folders,
+            [
+                folder("a", ViewMode::Compact),
+                folder("b", ViewMode::Thumbnails)
+            ]
+        );
     }
 }

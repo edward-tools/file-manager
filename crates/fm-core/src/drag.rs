@@ -24,6 +24,15 @@ pub enum Dragged {
         site: String,
         items: Vec<RemoteTarget>,
     },
+    /// 「最近」裡的遠端項目：看得到在拖，但哪裡都不能放，也不交給別的程式。
+    Blocked { count: usize },
+    /// 別的程式拖來的。
+    External {
+        count: usize,
+        /// 還不是檔案的東西沒有路徑。
+        paths: Vec<PathBuf>,
+        copy_only: bool,
+    },
 }
 
 /// 放的地方。
@@ -65,6 +74,7 @@ impl Dragged {
         match self {
             Dragged::Local { items, .. } => items.len(),
             Dragged::Remote { items, .. } => items.len(),
+            Dragged::External { count, .. } | Dragged::Blocked { count } => *count,
         }
     }
 }
@@ -123,7 +133,29 @@ pub fn decide(
         return None;
     }
     let (items, copy_only, into, volume, link) = match (dragged, place) {
-        (_, DropPlace::Tab(_)) => return None,
+        (_, DropPlace::Tab(_)) | (Dragged::Blocked { .. }, _) => return None,
+        // 照 Windows 的說法：一般是複製，按 Shift 是搬移。
+        (
+            Dragged::External {
+                paths, copy_only, ..
+            },
+            DropPlace::Folder { path: into, .. },
+        ) => {
+            let there = !paths.is_empty()
+                && paths.iter().all(|p| {
+                    p.parent()
+                        .is_some_and(|parent| is_under(parent, into) && is_under(into, parent))
+                });
+            let inside = paths.iter().any(|p| is_under(into, p));
+            let action = match keys.shift && !keys.ctrl && !copy_only {
+                true => Action::Move,
+                false => Action::Copy,
+            };
+            return (!there && !inside).then_some(action);
+        }
+        (Dragged::External { .. }, DropPlace::Remote { path, live, .. }) => {
+            return (*live && path.is_some()).then_some(Action::Copy);
+        }
         (Dragged::Local { .. }, DropPlace::Remote { path, live, .. }) => {
             return (*live && path.is_some()).then_some(Action::Copy);
         }
@@ -171,8 +203,13 @@ pub fn decide(
 
 /// 本機項目放到本機資料夾時要做的事。遠端的項目沒有這種要求。
 pub fn request(dragged: Dragged, into: PathBuf, action: Action) -> Option<Request> {
-    let Dragged::Local { items, .. } = dragged else {
-        return None;
+    let items = match dragged {
+        Dragged::Local { items, .. } => items,
+        Dragged::External { paths, .. } => paths
+            .into_iter()
+            .map(|path| Target { path, id: None })
+            .collect(),
+        Dragged::Remote { .. } | Dragged::Blocked { .. } => return None,
     };
     Some(match action {
         Action::Move => Request::Move { items, into },
@@ -183,6 +220,9 @@ pub fn request(dragged: Dragged, into: PathBuf, action: Action) -> Option<Reques
 /// 跟著游標的那句話。`place` 是游標底下的地方。
 pub fn label(dragged: &Dragged, place: Option<&DropPlace>, action: Option<Action>) -> String {
     let count = dragged.count();
+    if matches!(dragged, Dragged::Blocked { .. }) {
+        return "遠端項目不能從這裡拖放".to_owned();
+    }
     let Some(place) = place else {
         return format!("{count} 個項目");
     };

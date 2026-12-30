@@ -66,26 +66,31 @@ pub(crate) fn start(
     location: Location,
     timing: Timing,
 ) -> Receiver<ListEvent> {
-    let key = match &location {
+    // 判定排哪個佇列要問 Windows 這個磁碟代號是什麼，離線的網路磁碟可能卡住：
+    // 不在呼叫端（畫面）的執行緒做。
+    let routed = location.clone();
+    let route = move || match &routed {
         Location::ThisPc => Key::Local,
         Location::Server(name) => Key::server(OsStr::new(name.trim_matches('\\'))),
         Location::Folder(folder) => path::server_key(folder),
-        Location::Site { .. } => Key::Local,
+        Location::Site { .. } | Location::Recent => Key::Local,
     };
     let types = types.clone();
-    run(scheduler, &key, timing, move |sink| match &location {
+    run(scheduler, route, timing, move |sink| match &location {
         Location::ThisPc => places::list_drives(sink),
         Location::Server(name) => shares(name.trim_matches('\\'), &types, sink),
         Location::Folder(folder) => directory(folder, &types, sink),
         // 遠端資料夾由畫面向 `net::Servers` 要，不會走到這裡。
         Location::Site { .. } => Err(error::new(ErrorKind::Unsupported, "這裡讀不到遠端資料夾。")),
+        // 「最近」由畫面自己組。
+        Location::Recent => Err(error::new(ErrorKind::Unsupported, "這裡沒有「最近」清單。")),
     })
 }
 
 /// 排進佇列並管批次、「等待回應」與逾時。`work` 可換成假工作來測。
 fn run(
-    scheduler: &Scheduler,
-    key: &Key,
+    scheduler: &Arc<Scheduler>,
+    route: impl FnOnce() -> Key + Send + 'static,
     timing: Timing,
     work: impl FnOnce(&Sink) -> Result<(), FmError> + Send + 'static,
 ) -> Receiver<ListEvent> {
@@ -107,19 +112,19 @@ fn run(
         }),
         cancelled: Box::new(move || watched.load(Ordering::Relaxed)),
     };
-    let timeout = key.is_network().then_some(timing.network_timeout);
     let relay_events = events.clone();
+    let scheduler = scheduler.clone();
     let spawned = thread::Builder::new()
         .name("fm-list".into())
         .spawn(move || {
+            let key = route();
+            let timeout = key.is_network().then_some(timing.network_timeout);
+            scheduler.submit(&key, Priority::High, job);
             relay(&incoming, &relay_events, timing.slow, timeout);
             cancel.store(true, Ordering::Relaxed);
         });
-    match spawned {
-        Ok(_) => scheduler.submit(key, Priority::High, job),
-        Err(failure) => {
-            let _ = events.try_send(ListEvent::Failed(error::from_io(&failure)));
-        }
+    if let Err(failure) = spawned {
+        let _ = events.try_send(ListEvent::Failed(error::from_io(&failure)));
     }
     receiver
 }
@@ -542,10 +547,10 @@ mod tests {
 
     #[test]
     fn slow_then_unreachable_and_late_result_dropped() {
-        let scheduler = Scheduler::new(Duration::from_secs(60));
+        let scheduler = Arc::new(Scheduler::new(Duration::from_secs(60)));
         let (release, hold) = mpsc::channel::<()>();
         let start = Instant::now();
-        let events = run(&scheduler, &server(), FAST, move |sink| {
+        let events = run(&scheduler, server, FAST, move |sink| {
             let _ = hold.recv();
             sink.push(fake_entry(0));
             Ok(())
@@ -563,13 +568,18 @@ mod tests {
 
     #[test]
     fn first_batch_does_not_wait_for_the_rest() {
-        let scheduler = Scheduler::new(Duration::from_secs(60));
+        let scheduler = Arc::new(Scheduler::new(Duration::from_secs(60)));
         let (release, hold) = mpsc::channel::<()>();
-        let events = run(&scheduler, &Key::Local, FAST, move |sink| {
-            sink.push(fake_entry(0));
-            let _ = hold.recv();
-            Ok(())
-        });
+        let events = run(
+            &scheduler,
+            || Key::Local,
+            FAST,
+            move |sink| {
+                sink.push(fake_entry(0));
+                let _ = hold.recv();
+                Ok(())
+            },
+        );
         assert!(matches!(events.recv_blocking(), Ok(ListEvent::Batch(b)) if b.len() == 1));
         assert!(matches!(events.recv_blocking(), Ok(ListEvent::Slow)));
         drop(release);
@@ -577,14 +587,40 @@ mod tests {
     }
 
     #[test]
+    fn deciding_the_queue_does_not_block_the_caller() {
+        let scheduler = Arc::new(Scheduler::new(Duration::from_secs(60)));
+        let (release, hold) = mpsc::channel::<()>();
+        let began = Instant::now();
+        // 判定卡住（離線的網路磁碟）。
+        let events = run(
+            &scheduler,
+            move || {
+                let _ = hold.recv();
+                Key::Local
+            },
+            FAST,
+            |_| Ok(()),
+        );
+        assert!(began.elapsed() < Duration::from_secs(1));
+        drop(release);
+        loop {
+            match events.recv_blocking() {
+                Ok(ListEvent::Done) => break,
+                Ok(ListEvent::Slow) => {}
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn full_server_answers_busy() {
-        let scheduler = Scheduler::new(Duration::from_secs(60));
+        let scheduler = Arc::new(Scheduler::new(Duration::from_secs(60)));
         let gate = Arc::new(std::sync::RwLock::new(()));
         let closed = gate.write().unwrap();
         let waiting: Vec<_> = (0..68)
             .map(|_| {
                 let gate = gate.clone();
-                let events = run(&scheduler, &server(), TIMING_LONG, move |_| {
+                let events = run(&scheduler, server, TIMING_LONG, move |_| {
                     drop(gate.read());
                     Ok(())
                 });
@@ -593,7 +629,7 @@ mod tests {
                 events
             })
             .collect();
-        let extra = run(&scheduler, &server(), TIMING_LONG, |_| Ok(()));
+        let extra = run(&scheduler, server, TIMING_LONG, |_| Ok(()));
         match extra.recv_blocking() {
             Ok(ListEvent::Failed(failure)) => assert_eq!(failure.kind, ErrorKind::Busy),
             other => panic!("{other:?}"),
@@ -611,15 +647,20 @@ mod tests {
 
     #[test]
     fn dropping_the_receiver_stops_the_worker() {
-        let scheduler = Scheduler::new(Duration::from_secs(60));
+        let scheduler = Arc::new(Scheduler::new(Duration::from_secs(60)));
         let (stopped, wait) = mpsc::channel();
-        let events = run(&scheduler, &Key::Local, FAST, move |sink| {
-            while sink.push(fake_entry(0)) {
-                thread::sleep(Duration::from_millis(1));
-            }
-            let _ = stopped.send(());
-            Ok(())
-        });
+        let events = run(
+            &scheduler,
+            || Key::Local,
+            FAST,
+            move |sink| {
+                while sink.push(fake_entry(0)) {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                let _ = stopped.send(());
+                Ok(())
+            },
+        );
         // 先確定工作已經開始；還沒開始就丟掉的話，工作根本不會跑。
         assert!(matches!(events.recv_blocking(), Ok(ListEvent::Batch(_))));
         drop(events);

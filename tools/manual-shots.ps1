@@ -133,6 +133,20 @@ function Save-Window($window, [string]$name, $crop = $null) {
     "${name}: print=$printed size=$($r.Rt - $r.L)x$($r.B - $r.T) dpi=$([Shot]::GetDpiForWindow($window))"
 }
 
+# 視窗一出現就移到所有螢幕外（不改大小、不啟用、壓在最下面），使用者看不到；PrintWindow 照樣拍得到。
+function Get-Window($process, $name) {
+    foreach ($i in 1..3000) {
+        Start-Sleep -Milliseconds 5
+        $process.Refresh()
+        if ($process.MainWindowHandle -ne 0) {
+            [void][Shot]::SetWindowPos($process.MainWindowHandle, [IntPtr]1, -32000, -32000, 0, 0, 0x11)
+            return $process.MainWindowHandle
+        }
+    }
+    Stop-Process -Id $process.Id
+    throw "沒有開出視窗：$name"
+}
+
 function New-Pane($path, $view = 'Details') {
     # 字串是本機資料夾；物件（遠端位置）原樣寫進去。
     $location = if ($path -is [string]) { @{ Folder = $path } } elseif ($path) { $path } else { 'ThisPc' }
@@ -154,12 +168,13 @@ $sites = @(
 
 function New-Config($name, $left, $right, $dual, $view, $shot) {
     $folder = Join-Path $out "config\$name"
+    if ($shot.neutral) { $folder = Join-Path $neutral "config\$name" }
     if (Test-Path $folder) { Remove-Item -Recurse -Force $folder }
     New-Item -ItemType Directory -Force $folder | Out-Null
     $tab = @{ panes = @((New-Pane $left $view), (New-Pane $right)); dual = $dual; active = 0 }
     $second = @{ panes = @((New-Pane 'C:\Users\demo\Downloads'), (New-Pane $null)); dual = $false; active = 0 }
     $settings = @{
-        pins = @(@{ Folder = 'D:\Project\file-manager' }, @{ Folder = 'D:\相片' })
+        pins = @(@{ Folder = 'D:\專案\網站' }, @{ Folder = 'D:\相片' })
         columns = @{ modified = 132; kind = 112; size = 84 }
         window = @{ width = 1100; height = 700; maximized = $false }
         sites = $sites
@@ -170,6 +185,23 @@ function New-Config($name, $left, $right, $dual, $view, $shot) {
     if ($shot.real) { $settings.pins = @(); $settings.sites = @(); $settings.tabs = @($tab); $settings.window.height = 760 }
     if ($shot.preview) { $settings.preview_width = $shot.preview }
     if ($shot.width) { $settings.window.width = $shot.width }
+    # "group"：左欄那個資料夾照什麼分組（Name、Modified、Kind、Size）。
+    if ($shot.group) {
+        $settings.folders = @(@{ location = @{ Folder = $left }; prefs = @{ sort = @{ column = 'Name'; descending = $false }; view = $view; thumb = 'Medium'; group = $shot.group } })
+        $settings.tabs[0].panes[0].group = $shot.group
+    }
+    # "recent": true：先放幾筆虛構的「最近」。示範模式的「加密」是每個位元組 XOR 0x5A（`demo\under.rs`）。
+    if ($shot.recent) {
+        $hour = 0
+        $items = foreach ($entry in @(
+            @('D:\專案\網站\spec\M1-唯讀版規格.md', $true), @('D:\相片', $false), @('C:\Users\demo\Documents\預算 2027.xlsx', $true),
+            @('D:\專案\網站', $false), @('D:\專案\網站\README.md', $true), @('\\nas\backup', $false))) {
+            $hour += 3
+            @{ at = @{ Folder = $entry[0] }; file = $entry[1]; opened = [DateTimeOffset]::Now.AddHours(-$hour).ToUnixTimeSeconds() }
+        }
+        $bytes = [Text.Encoding]::UTF8.GetBytes((@{ items = @($items) } | ConvertTo-Json -Depth 6 -Compress))
+        [IO.File]::WriteAllBytes((Join-Path $folder 'recent.dat'), [byte[]]($bytes | ForEach-Object { $_ -bxor 0x5A }))
+    }
     $settings | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $folder 'settings.json') -Encoding utf8NoBOM
     $folder
 }
@@ -191,22 +223,37 @@ if (-not (Test-Path $samples) -and @($shots | Where-Object { $_.real -and (-not 
     } finally { Pop-Location }
 }
 
+$neutral = Join-Path $env:PUBLIC 'FileManagerFm'
+$neutralExisted = Test-Path $neutral
+
 foreach ($shot in $shots) {
     if ($Only -and $shot.name -notin $Only) { continue }
     if ($shot.real -and -not $shot.crop) { throw "$($shot.name): real 的圖一定要有 crop" }
     $view = if ($shot.view) { $shot.view } else { 'Details' }
-    $left = if ($shot.real) { $samples } else { $shot.left }
+    $left = $shot.left
+    if ($shot.real) {
+        # 預覽窗格會寫出檔案的位置：把示範文件搬到同一個中性的資料夾再開。
+        $left = Join-Path $neutral '示範文件'
+        if (-not (Test-Path $left)) {
+            New-Item -ItemType Directory -Force $neutral | Out-Null
+            Copy-Item -Recurse $samples $left
+        }
+    }
     $config = New-Config $shot.name $left $shot.right ([bool]$shot.dual) $view $shot
     $theme = if ($shot.dark) { '--dark' } else { '--light' }
     $mode = @($theme, '--config-dir', "`"$config`"")
     if (-not $shot.real) { $mode = @('--demo') + $mode }
-    $process = Start-Process $exe -ArgumentList $mode -PassThru
+    # "neutral": true：畫面上會寫出程式與設定的位置，從一個不含任何人名、開發路徑的資料夾開。
+    $program = $exe
+    if ($shot.neutral) {
+        New-Item -ItemType Directory -Force $neutral | Out-Null
+        $program = Join-Path $neutral 'fm.exe'
+        if (-not (Test-Path $program)) { Copy-Item $exe $program }
+    }
+    $process = Start-Process $program -ArgumentList $mode -PassThru
     try {
+        $window = Get-Window $process $shot.name
         Start-Sleep -Seconds 2
-        $process.Refresh()
-        $window = $process.MainWindowHandle
-        # 壓到最下面、不啟用：截圖用 PrintWindow，被蓋住也拍得到。
-        [void][Shot]::SetWindowPos($window, [IntPtr]1, 0, 0, 0, 0, 0x13)
         foreach ($step in $shot.steps) {
             switch ($step[0]) {
                 'key' { Send-Key $window ([int]$step[1]) ([bool]$step[2]) }
@@ -229,6 +276,9 @@ foreach ($shot in $shots) {
         if (-not $process.WaitForExit(3000)) { Stop-Process -Id $process.Id; "$($shot.name): stopped pid $($process.Id)" }
     }
 }
+
+# 只清自己建的資料夾；原本就有的話不動。
+if (-not $neutralExisted -and (Test-Path $neutral)) { Remove-Item -Recurse -Force $neutral }
 
 # 其他的圖沿用 shots.ps1 的步驟與座標（新外觀只在那裡維護一份），截完照說明裡的名稱搬過來。
 # 左邊是說明裡的名稱，右邊是 shots.ps1 的名稱。

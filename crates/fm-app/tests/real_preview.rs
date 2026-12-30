@@ -83,6 +83,7 @@ fn fifty_mixed_files_then_close_leaves_nothing_running(cx: &mut TestAppContext) 
 
     let options = Options {
         ops: None,
+        exchange: None,
         backend: Arc::new(
             WindowsBackend::new()
                 .preview_program(PathBuf::from(env!("CARGO_BIN_EXE_fm")))

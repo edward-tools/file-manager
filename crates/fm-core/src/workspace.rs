@@ -1,9 +1,10 @@
 //! 分頁與雙欄。
 
 use crate::api::Location;
+use crate::group::DateCuts;
 use crate::listing::Sort;
 use crate::pane::{LoadState, Pane, ViewMode};
-use crate::settings::{SavedPane, SavedTab};
+use crate::settings::{SavedPane, SavedTab, Settings};
 
 pub const LEFT: usize = 0;
 pub const RIGHT: usize = 1;
@@ -40,6 +41,7 @@ impl Tab {
         if self.dual && other.location == Location::ThisPc && matches!(other.state, LoadState::Idle)
         {
             other.location = location;
+            other.unsettle();
         }
     }
 }
@@ -81,12 +83,11 @@ impl Workspace {
 
     fn restore_pane(&mut self, saved: &SavedPane) -> Pane {
         let mut pane = self.make_pane((&saved.location).into(), saved.sort);
-        pane.view = if saved.list {
-            ViewMode::List
-        } else {
-            saved.view
-        };
-        pane.thumb = saved.thumb;
+        let prefs = saved.prefs();
+        pane.view = prefs.view;
+        pane.thumb = prefs.thumb;
+        pane.listing.set_group(prefs.group);
+        pane.restored();
         pane
     }
 
@@ -142,18 +143,16 @@ impl Workspace {
             .find(|p| p.id == id)
     }
 
-    /// 在最後面開新分頁，沿用目前這一欄的檢視方式。
-    pub fn open_tab(&mut self, location: Location, switch: bool) {
-        let (view, thumb, sort) = {
-            let pane = self.pane();
-            (pane.view, pane.thumb, pane.listing.sort())
-        };
-        let mut tab = self.fresh_tab(location);
-        for pane in &mut tab.panes {
-            pane.view = view;
-            pane.thumb = thumb;
-            pane.listing.set_sort(sort);
+    /// 剛建立的欄（新分頁、另開的雙欄、上次的分頁）套用顯示方式。
+    pub fn settle(&mut self, settings: &Settings, cuts: DateCuts) {
+        for pane in self.tabs.iter_mut().flat_map(|t| &mut t.panes) {
+            pane.settle(settings, cuts);
         }
+    }
+
+    /// 在最後面開新分頁；顯示方式由 [`Workspace::settle`] 照資料夾決定。
+    pub fn open_tab(&mut self, location: Location, switch: bool) {
+        let tab = self.fresh_tab(location);
         self.tabs.push(tab);
         if switch {
             self.active = self.tabs.len() - 1;
@@ -197,17 +196,12 @@ impl Workspace {
         let (dual, active) = (source.dual, source.active);
         let kept = [LEFT, RIGHT].map(|side| {
             let pane = &source.panes[side];
-            (
-                pane.location.clone(),
-                pane.listing.sort(),
-                pane.view,
-                pane.thumb,
-            )
+            (pane.location.clone(), pane.prefs())
         });
-        let panes = kept.map(|(location, sort, view, thumb)| {
-            let mut pane = self.make_pane(location, sort);
-            pane.view = view;
-            pane.thumb = thumb;
+        let panes = kept.map(|(location, prefs)| {
+            let mut pane = self.make_pane(location, prefs.sort);
+            pane.set_prefs(prefs);
+            pane.copied();
             pane
         });
         self.tabs.insert(
@@ -254,6 +248,7 @@ impl Workspace {
             },
             thumb: pane.thumb,
             list: pane.view == ViewMode::List,
+            group: pane.listing.group_by(),
         };
         self.tabs
             .iter()

@@ -10,6 +10,7 @@ use std::time::SystemTime;
 use fm_core::api::{Entry, EntryKind, Location};
 use fm_core::fileops::{self, Report, UndoStack};
 use fm_core::format::error_text;
+use fm_core::group::GroupBy;
 use fm_core::listing::{Sort, SortColumn};
 use fm_core::net::{Answer, Command, RemoteTarget};
 use fm_core::ops::{
@@ -30,11 +31,12 @@ use super::menu::{self, ArchiveItem, ArchiveRequest, MenuNav, SendList};
 use super::net_forms::{AskForm, SiteForm};
 use super::net_work::{Fetch, NameForm, NetDialog};
 use super::rename::{NewFolder, Rename};
-use super::search::NO_CHANGES_HERE;
 use super::toolbox::{ToolDialog, ToolItem, is_part, maybe_text};
 use super::tools::{HashForm, HoldersForm};
 
 pub(crate) const CLOSING: &str = "正在關閉，不開始新的動作。";
+/// 關視窗時等接收清乾淨最久多久。
+const RECEIVE_CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 pub const UNAVAILABLE: &str = "這個版本還不能改動檔案，沒有做任何事。";
 
 /// 擋在畫面中間、要使用者回答的事。
@@ -65,6 +67,8 @@ pub enum Dialog {
     /// 遠端連線設定。
     Site(Box<SiteForm>),
     RemoveSite(String),
+    /// 清除「最近」。
+    ClearRecent,
     /// 中斷網路磁碟或共用之前要先問的事。
     Disconnect(DisconnectAsk),
     /// 連線時要密碼，或要確認主機身分。
@@ -192,6 +196,15 @@ pub enum MenuCommand {
     /// 「排序方式」。
     SortBy(SortColumn),
     SortDirection(bool),
+    /// 「分組方式」。
+    Group(Option<GroupBy>),
+    /// 收合目前游標所在的那一組。
+    CollapseGroup(usize),
+    ExpandGroup(usize),
+    CollapseAll,
+    ExpandAll,
+    /// 「所有資料夾都用這個顯示方式」。
+    ViewEverywhere,
     /// 「新增」裡的文件：0 是文字文件，之後是這台電腦登記的類型。
     NewFile(usize),
     /// 分頁右鍵選單。
@@ -242,6 +255,23 @@ pub enum MenuCommand {
     Disconnect,
 }
 
+impl MenuCommand {
+    /// 只改清單怎麼排：哪一種資料夾都能用。
+    fn arranges(self) -> bool {
+        matches!(
+            self,
+            Self::SortBy(_)
+                | Self::SortDirection(_)
+                | Self::Group(_)
+                | Self::CollapseGroup(_)
+                | Self::ExpandGroup(_)
+                | Self::CollapseAll
+                | Self::ExpandAll
+                | Self::ViewEverywhere
+        )
+    }
+}
+
 /// 對話框收掉後要回到哪個打字框。
 #[derive(Clone, Copy)]
 pub(crate) enum TypingIn {
@@ -270,6 +300,13 @@ pub struct Files {
     pub(crate) rename_box: Rc<Cell<Bounds<Pixels>>>,
     pub preparing: Vec<Preparing>,
     pub running: Vec<Running>,
+    /// 放下了、內容還在背景讀的。
+    pub receiving: Vec<super::external::Receiving>,
+    /// 關視窗時等接收清乾淨的計時。
+    receive_close: Option<Task<()>>,
+    receive_timed_out: bool,
+    /// 按了「直接關」。
+    quitting: bool,
     pub toast: Option<Toast>,
     pub reports: Vec<Report>,
     pub undo: UndoStack,
@@ -307,6 +344,10 @@ impl Files {
             rename_box: Rc::default(),
             preparing: Vec::new(),
             running: Vec::new(),
+            receiving: Vec::new(),
+            receive_close: None,
+            receive_timed_out: false,
+            quitting: false,
             toast: None,
             reports: Vec::new(),
             undo: UndoStack::default(),
@@ -362,7 +403,8 @@ impl Main {
         // 「停止後關閉」之後，還沒動手的都不會做了。
         let coming =
             !self.files.stopping && (!self.files.preparing.is_empty() || self.files.pasting > 0);
-        !self.files.running.is_empty() || coming || asking
+        let receiving = self.files.receiving.iter().any(|r| !r.cancelled);
+        !self.files.running.is_empty() || receiving || coming || asking
     }
 
     /// 能不能開始一個檔案動作；不能就說明。
@@ -390,7 +432,10 @@ impl Main {
     }
 
     fn selected_targets(&self) -> Vec<Target> {
-        fileops::targets(&self.ws.pane().listing)
+        let mut targets = fileops::targets(&self.ws.pane().listing);
+        // 「最近」裡的遠端資料夾沒有本機路徑，不可以放進剪貼簿。
+        targets.retain(|t| !fm_core::site::is_key(&t.path));
+        targets
     }
 
     /// Ctrl+C／Ctrl+X。
@@ -412,12 +457,14 @@ impl Main {
     fn refused_in_results(&mut self, cx: &mut Context<Self>) -> bool {
         let results = self.active_showing_results();
         if results {
-            self.say(NO_CHANGES_HERE, cx);
+            self.say(self.no_changes_here(), cx);
         }
         results
     }
 
-    fn put_on_clipboard(&mut self, targets: Vec<Target>, cut: bool, cx: &mut Context<Self>) {
+    fn put_on_clipboard(&mut self, mut targets: Vec<Target>, cut: bool, cx: &mut Context<Self>) {
+        // 遠端項目的鍵不是本機路徑。
+        targets.retain(|t| !fm_core::site::is_key(&t.path));
         let Some(ops) = self.ready(cx) else {
             return;
         };
@@ -542,7 +589,7 @@ impl Main {
                 }
                 Ok(Ok(_)) => {
                     main.files.pasting -= 1;
-                    main.say("剪貼簿裡沒有檔案。", cx);
+                    main.paste_virtual(op, folder, window, cx);
                 }
                 Ok(Err(error)) => {
                     main.files.pasting -= 1;
@@ -835,7 +882,11 @@ impl Main {
         }
         let change = self.can_change_files();
         let some = !menu.targets.is_empty();
-        if menu.results && !matches!(command, Open | OpenContaining | Copy | CopyPath) {
+        // 排序與分組只動畫面，結果與「最近」也可以用。
+        if menu.results
+            && !command.arranges()
+            && !matches!(command, Open | OpenContaining | Copy | CopyPath)
+        {
             return false;
         }
         let shell = menu.shell;
@@ -843,11 +894,19 @@ impl Main {
             .single()
             .filter(|(_, kind)| *kind == EntryKind::File)
             .map(|(path, _)| path);
-        if matches!(
-            command,
-            MenuCommand::SortBy(_) | MenuCommand::SortDirection(_)
-        ) {
+        if command.arranges() {
             return true;
+        }
+        // 「最近」裡的遠端項目沒有本機路徑：開所在資料夾、複製都不能。
+        let key = |path: &Path| fm_core::site::is_key(path);
+        if command == OpenContaining && menu.clicked.as_ref().is_some_and(|(p, _)| key(p))
+            || command == Copy && menu.results && some && menu.targets.iter().all(|t| key(&t.path))
+        {
+            return false;
+        }
+        // 「最近」本身不是路徑：沒選東西時沒有路徑可以複製。
+        if command == CopyPath && !some && menu.clicked.is_none() && self.in_recent(menu.pane) {
+            return self.finder.results.contains_key(&menu.pane);
         }
         if let Some(remote) = &menu.remote {
             let some = remote.live && !remote.items.is_empty();
@@ -870,7 +929,8 @@ impl Main {
         match command {
             Download | Manual | WhatsNew | About => false,
             DuplicateTab | CloseTab | CloseOtherTabs | CloseTabsRight => false,
-            SortBy(_) | SortDirection(_) => true,
+            SortBy(_) | SortDirection(_) | Group(_) | CollapseGroup(_) | ExpandGroup(_)
+            | CollapseAll | ExpandAll | ViewEverywhere => true,
             NewFile(_) => change && menu.folder.is_some(),
             Open | OpenContaining => menu.clicked.is_some(),
             CopyPath => true,
@@ -1005,10 +1065,8 @@ impl Main {
         if let Some(side) = menu.side {
             return self.run_side_menu(command, side, window, cx);
         }
-        if !matches!(
-            command,
-            MenuCommand::SortBy(_) | MenuCommand::SortDirection(_)
-        ) && let Some(remote) = menu.remote
+        if !command.arranges()
+            && let Some(remote) = menu.remote
         {
             return self.run_remote_menu(command, pane, remote, window, cx);
         }
@@ -1031,6 +1089,12 @@ impl Main {
                 let column = self.ws.pane().listing.sort().column;
                 self.set_order(Sort { column, descending }, cx);
             }
+            MenuCommand::Group(group) => self.set_group(group, cx),
+            MenuCommand::CollapseGroup(index) => self.set_collapsed(index, true, cx),
+            MenuCommand::ExpandGroup(index) => self.set_collapsed(index, false, cx),
+            MenuCommand::CollapseAll => self.set_all_collapsed(true, cx),
+            MenuCommand::ExpandAll => self.set_all_collapsed(false, cx),
+            MenuCommand::ViewEverywhere => self.use_view_everywhere(cx),
             MenuCommand::NewFile(index) => self.new_file(index, window, cx),
             // 只在「說明」選單上，走 `run_side_menu`。
             MenuCommand::Manual | MenuCommand::WhatsNew | MenuCommand::About => {}
@@ -1129,6 +1193,12 @@ impl Main {
             }
             MenuCommand::Open => {
                 if let Some((path, kind)) = menu.clicked {
+                    // 「最近」裡的遠端項目沒有本機路徑，照它記的位置走。
+                    if let Some(location) = self.recent_remote(&path)
+                        && self.in_recent(menu.pane)
+                    {
+                        return self.go(location, window, cx);
+                    }
                     match kind {
                         EntryKind::File => self.open_file(path, cx),
                         _ => self.open_folder(path, window, cx),
@@ -1169,6 +1239,7 @@ impl Main {
             },
             MenuCommand::Recycle => self.recycle(pane, menu.targets, window, cx),
             MenuCommand::NewFolder => self.new_folder(window, cx),
+            MenuCommand::CopyPath if self.in_recent(menu.pane) => self.copy_path(cx),
             MenuCommand::CopyPath => {
                 // 磁碟機與共用資料夾不在 `targets` 裡，複製它們自己的路徑（跟 Ctrl+Shift+C 一樣）。
                 let paths = if menu.results {
@@ -1386,7 +1457,7 @@ impl Main {
             if matches!(self.files.dialog, Some(Dialog::Browse(_) | Dialog::Pack(_))) {
                 self.cancel_dialog(window, cx);
             }
-            if self.wait_for_disc(window, cx) {
+            if self.wait_for_disc(window, cx) || self.wait_for_receiving(window, cx) {
                 self.files.closing = true;
                 return false;
             }
@@ -1447,6 +1518,7 @@ impl Main {
             }
         }
         self.files.rename = None;
+        self.cancel_all_receiving();
         // 後排的先取消：前一個讓出位置時，它已經知道不用做了。
         let keys: Vec<u64> = self.files.running.iter().rev().map(|r| r.key).collect();
         keys.into_iter().for_each(|key| self.cancel_job(key, cx));
@@ -1479,10 +1551,9 @@ impl Main {
             return;
         }
         self.stop_everything(window, cx);
-        if self.close_after_saving(window, true, cx) {
-            window.remove_window();
-            cx.quit();
-        }
+        self.files.closing = true;
+        self.files.quitting = true;
+        self.close_if_done(window, cx);
     }
 
     pub(crate) fn has_stalled_job(&self) -> bool {
@@ -1493,17 +1564,42 @@ impl Main {
     }
 
     pub(crate) fn close_if_done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.files.closing && !self.file_work() {
-            if self.wait_for_disc(window, cx) {
+        let quit = self.files.quitting;
+        if self.files.closing && (quit || !self.file_work()) {
+            if self.wait_for_disc(window, cx) || self.wait_for_receiving(window, cx) {
                 return;
             }
-            if !self.may_close_remote(window, cx) || !self.may_close_downloads(window, cx) {
+            // 「直接關」不再為遠端與下載停下來問。
+            if !quit
+                && (!self.may_close_remote(window, cx) || !self.may_close_downloads(window, cx))
+            {
                 return;
             }
-            if self.close_after_saving(window, false, cx) {
+            if self.close_after_saving(window, quit, cx) {
                 window.remove_window();
+                if quit {
+                    cx.quit();
+                }
             }
         }
+    }
+
+    /// 取消掉的接收還在清暫存檔：等它清完，最多 [`RECEIVE_CLOSE_WAIT`]。
+    /// 超過就照樣關，剩下的下次啟動時依操作紀錄清掉。
+    fn wait_for_receiving(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.files.receiving.is_empty() || self.files.receive_timed_out {
+            return false;
+        }
+        if self.files.receive_close.is_none() {
+            self.files.receive_close = Some(cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(RECEIVE_CLOSE_WAIT).await;
+                let _ = this.update_in(cx, |main, window, cx| {
+                    main.files.receive_timed_out = true;
+                    main.close_if_done(window, cx);
+                });
+            }));
+        }
+        true
     }
 
     fn wait_for_disc(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use fm_core::api::{Backend, Location};
 use fm_core::archive::{Archives, Discs};
 use fm_core::download::Downloads;
+use fm_core::external::Exchange;
 use fm_core::net::Servers;
 use fm_core::ops::FileOps;
 use fm_core::remote::Remote;
@@ -34,6 +35,8 @@ pub struct Options {
     pub backend: Arc<dyn Backend>,
     /// 改檔案的那一半。`None`：這次只能看，檔案動作都不能用。
     pub ops: Option<Arc<dyn FileOps>>,
+    /// 跟別的程式互相拖檔案。`None`：拖放只在視窗裡。
+    pub exchange: Option<Arc<dyn Exchange>>,
     /// 以下五個是 `None` 時，那個功能的按鈕與選單就不出現。
     pub search: Option<Arc<dyn Search>>,
     pub sizes: Option<Arc<dyn Sizes>>,

@@ -221,6 +221,7 @@ impl App {
         });
         let options = Options {
             ops: Some(ops.clone()),
+            exchange: None,
             backend: Arc::new(WindowsBackend::new()),
             config_dir: Some(sandbox.root.join(".config")),
             start: Some(Location::Folder(sandbox.left())),

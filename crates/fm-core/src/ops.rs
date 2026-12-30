@@ -4,13 +4,14 @@
 //! 丟掉 `prepare` 的 `Receiver` 就是取消檢查；丟掉 `Job` **不會**停止動作，要停一定要呼叫 `cancel`。
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 use crate::api::{FileId, FmError, Receiver, Reply};
 use crate::archive::{Compress, Extract, Need};
+use crate::external::Arrival;
 use crate::tools::Make;
 
 /// 使用者按下的當下，畫面上那一列。
@@ -259,4 +260,15 @@ pub trait FileOps: Send + Sync + 'static {
     fn set_clipboard(&self, items: Vec<Target>, cut: bool) -> Reply<Clip>;
     /// 剪下的東西貼上成功後呼叫；內容已經換過就不動。
     fn clear_clipboard(&self, sequence: u32) -> Reply<()>;
+
+    /// 剪貼簿裡「還不是檔案」的內容（郵件附件）：寫進暫存資料夾再交出來
+    /// （多半是 [`Arrival::Coming`]，可看進度、可取消）。沒有這種內容時是 `None`。
+    fn virtual_clipboard(&self) -> Reply<Option<Arrival>> {
+        let (send, receive) = async_channel::bounded(1);
+        let _ = send.try_send(Ok(None));
+        receive
+    }
+
+    /// `Incoming::staging` 用完了。
+    fn discard_staging(&self, _staging: &Path) {}
 }

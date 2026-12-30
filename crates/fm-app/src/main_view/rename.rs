@@ -12,7 +12,6 @@ use gpui_kit::*;
 use super::Main;
 use super::files::Dialog;
 use super::jobs::Op;
-use super::search::NO_CHANGES_HERE;
 
 pub struct Rename {
     pub pane: u64,
@@ -92,7 +91,7 @@ impl Main {
     /// F2：剛好選一個時改游標那一個。
     pub fn rename_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.active_showing_results() {
-            return self.say(NO_CHANGES_HERE, cx);
+            return self.say(self.no_changes_here(), cx);
         }
         if self.active_remote().is_some() {
             return self.rename_remote(window, cx);
@@ -130,7 +129,7 @@ impl Main {
         let original = entry.name.to_string_lossy().into_owned();
         let selected = 0..fileops::stem_len(&original, folder);
         if let (Some(ui), Some(state)) = (self.panes.get(&pane), self.ws.pane_by_id(pane)) {
-            super::actions::reveal(state.view, ui, row, ScrollStrategy::Nearest);
+            super::actions::reveal(state, ui, row, ScrollStrategy::Nearest);
         }
         self.files.rename = Some(Rename {
             pane,
@@ -287,7 +286,7 @@ impl Main {
             && let Some(row) = pane.listing.row_of_path(&rename.target.path)
             && let Some(ui) = self.panes.get(&rename.pane)
         {
-            super::actions::reveal(pane.view, ui, row, ScrollStrategy::Nearest);
+            super::actions::reveal(pane, ui, row, ScrollStrategy::Nearest);
         }
         self.rename_input
             .update(cx, |input, cx| input.focus(window, cx));

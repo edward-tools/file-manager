@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use fm_core::api::{EntryKind, Location};
+use fm_core::group::GroupBy;
 use fm_core::listing::SortColumn;
 use fm_core::shell::SendTarget;
 use gpui_kit::*;
@@ -75,6 +76,8 @@ pub enum SubMenu {
     CopyPath,
     /// 「排序方式」。
     Sort,
+    /// 「分組方式」。
+    Group,
     /// 「新增」。
     New,
     /// 「顯示其他選項」。
@@ -92,6 +95,7 @@ impl SubMenu {
             Self::SendTo => "傳送到",
             Self::CopyPath => "複製路徑",
             Self::Sort => "排序方式",
+            Self::Group => "分組方式",
             Self::New => "新增",
             Self::Others => "顯示其他選項",
             Self::Nested(_) => "",
@@ -353,7 +357,7 @@ impl Main {
                 None => menu.clicked.is_none(),
             };
             if blank {
-                groups.insert(0, vec![Self::opener(SubMenu::Sort)]);
+                groups.insert(0, self.arrange_rows(menu));
             }
             return groups;
         }
@@ -398,6 +402,17 @@ impl Main {
             ));
         }
         drop_empty(groups)
+    }
+
+    /// 空白處選單的排序與分組；資料夾再多一項「套到所有資料夾」。
+    fn arrange_rows(&self, menu: &Menu) -> Vec<MenuRow> {
+        let mut rows = vec![Self::opener(SubMenu::Sort), Self::opener(SubMenu::Group)];
+        let folder = self.ws.pane_by_id(menu.pane).is_some_and(|p| p.is_folder());
+        if folder && !menu.results {
+            let command = MenuCommand::ViewEverywhere;
+            rows.push(self.row(menu, command, "所有資料夾都用這個顯示方式", ""));
+        }
+        rows
     }
 
     fn plain_groups(&self, menu: &Menu) -> Groups {
@@ -463,11 +478,7 @@ impl Main {
                 make.push(Self::opener(SubMenu::New));
             }
             make.extend(self.usable(menu, &[(Terminal, "在終端機開啟", "")]));
-            let mut groups = vec![
-                vec![Self::opener(SubMenu::Sort)],
-                self.usable(menu, &[paste]),
-                make,
-            ];
+            let mut groups = vec![self.arrange_rows(menu), self.usable(menu, &[paste]), make];
             let mut last = Vec::new();
             if !self.tool_rows(menu, &folded).is_empty() {
                 last.push(Self::opener(SubMenu::Tools));
@@ -657,8 +668,9 @@ impl Main {
         };
         let columns = [
             (SortColumn::Name, "名稱"),
-            (SortColumn::Modified, "修改日期"),
-            (SortColumn::Kind, "類型"),
+            (SortColumn::Modified, self.modified_label(menu.pane)),
+            // 搜尋結果與「最近」的這一欄放的是位置。
+            (SortColumn::Kind, if menu.results { "位置" } else { "類型" }),
             (SortColumn::Size, "大小"),
         ];
         vec![
@@ -670,6 +682,69 @@ impl Main {
                 row(SortDirection(true), "遞減", now.descending),
             ],
         ]
+    }
+
+    /// 「最近」的日期欄放的是開啟時間。
+    fn modified_label(&self, pane: u64) -> &'static str {
+        match self.in_recent(pane) && !self.finder.results.contains_key(&pane) {
+            true => "開啟時間",
+            false => "修改日期",
+        }
+    }
+
+    /// 分組的欄位（目前的打點），分組中再加收合與展開。
+    fn group_rows(&self, menu: &Menu) -> Groups {
+        use MenuCommand::*;
+        let Some(pane) = self.ws.pane_by_id(menu.pane) else {
+            return Vec::new();
+        };
+        let listing = &pane.listing;
+        let now = listing.group_by();
+        let choices = [
+            (None, "（不分組）"),
+            (Some(GroupBy::Name), "名稱"),
+            (Some(GroupBy::Modified), self.modified_label(menu.pane)),
+            (
+                Some(GroupBy::Kind),
+                if menu.results { "位置" } else { "類型" },
+            ),
+            (Some(GroupBy::Size), "大小"),
+        ];
+        let rows = choices.map(|(group, label)| {
+            let mut row = self.row(menu, Group(group), label, "");
+            row.id = format!("group-by-{label}").into();
+            row.art = Some(Art {
+                icon: None,
+                checked: now == group,
+                radio: true,
+                drawn: None,
+            });
+            row
+        });
+        let mut out: Groups = vec![rows.into()];
+        let groups = listing.groups();
+        if groups.is_empty() {
+            return out;
+        }
+        let mut fold = Vec::new();
+        let cursor = listing.cursor_row();
+        let here = cursor.and_then(|row| {
+            groups
+                .iter()
+                .position(|g| (g.start..g.start + g.len).contains(&row))
+        });
+        if let Some(index) = here {
+            fold.push(self.row(menu, CollapseGroup(index), "收合目前這一組", ""));
+        }
+        fold.push(self.row(menu, CollapseAll, "全部收合", ""));
+        fold.push(self.row(menu, ExpandAll, "全部展開", ""));
+        // 鍵盤走不到組標題：收合起來的組在這裡一組一組打開。
+        for (index, group) in groups.iter().enumerate().filter(|(_, g)| g.is_collapsed()) {
+            let label = format!("展開「{}」", crate::ui::fit_middle(&group.title, 160.));
+            fold.push(self.row(menu, ExpandGroup(index), &label, ""));
+        }
+        out.push(fold);
+        out
     }
 
     fn extract_rows(&self, menu: &Menu) -> Vec<MenuRow> {
@@ -740,12 +815,15 @@ impl Main {
         if sub == SubMenu::Sort {
             return self.sort_rows(menu);
         }
+        if sub == SubMenu::Group {
+            return self.group_rows(menu);
+        }
         if menu.results || menu.remote.is_some() {
             return Vec::new();
         }
         let (_, folded) = self.local_menu(menu);
         match sub {
-            SubMenu::Sort => Vec::new(),
+            SubMenu::Sort | SubMenu::Group => Vec::new(),
             SubMenu::New => {
                 let mut rows = self.usable(
                     menu,

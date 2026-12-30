@@ -7,7 +7,7 @@ description: 用使用者電腦上的「檔案總管 FM」查看與處理檔案�
 
 經由使用者正在用的檔案總管查看與處理他允許的資料夾裡的檔案，以及經他的遠端連線（SFTP、FTPS、FTP）列出、下載、上傳，與經使用者確認後改名、刪除、搬移、覆蓋。
 
-只看的（`state`、`list`、`search`、`archive_list`、`hash`、`compare`、`duplicates`、`git_status`、`who_locks`）可以直接做。`extract`、`compress`、`image`、`encode`、`split`、`join`、`mount`、`unmount` 在使用者要求的事需要時做。`remote_sites` 可直接查；`remote_list` 會連線、可能跳出密碼或指紋視窗，使用者提到或要求看遠端時才用；`remote_add`、`remote_download`、`remote_upload`、`remote_rename`、`remote_delete`、`remote_move` 在使用者要求時做。`open` 會切走使用者的畫面，不是查詢：使用者要求看某個位置時才用。範圍外、連不上或在等使用者時停下來告訴使用者。用你自己的工具做刪除、覆寫、大量搬移等難復原的動作前，先問使用者。
+只看的（`state`、`list`、`search`、`archive_list`、`hash`、`compare`、`duplicates`、`git_status`、`who_locks`）可以直接做。`extract`、`compress`、`image`、`encode`、`split`、`join`、`mount`、`unmount` 在使用者要求的事需要時做。`remote_sites` 可直接查（列出使用者存的全部連線，不受「允許的資料夾」限制）；`remote_list` 會連線、可能跳出密碼或指紋視窗，使用者提到或要求看遠端時才用；`remote_add`、`remote_download`、`remote_upload`、`remote_rename`、`remote_delete`、`remote_move` 在使用者要求時做。`open` 會切走使用者的畫面，不是查詢：使用者要求看某個位置時才用。範圍外、連不上或在等使用者時停下來告訴使用者。用你自己的工具做刪除、覆寫、大量搬移等難復原的動作前，先問使用者。
 
 | 要做的事 | MCP 工具 | 命令列 |
 |---|---|---|
@@ -50,7 +50,7 @@ description: 用使用者電腦上的「檔案總管 FM」查看與處理檔案�
 
 - 20 秒內做完直接回結果；否則回 `job.id`，隔幾秒用 `job` 查。
 - `status` 是 `waiting_user`：檔案總管視窗在問使用者（密碼，或要不要繼續）。請使用者到那裡回答。不要向使用者要密碼，也沒有參數可以帶密碼。
-- 同名怎麼處理，本機與遠端不一樣。本機（解壓縮、壓縮、轉檔、下載等）：另外取名，以回覆裡的實際路徑（`outputs`、`output`）為準。遠端（上傳、搬移）：略過，列在 `skipped`；只有上傳同名的資料夾是合併，裡面同名的檔略過。
+- 同名怎麼處理，本機與遠端不一樣。本機（解壓縮、壓縮、轉檔、下載等）：另外取名，以回覆裡的實際路徑（`outputs`、`output`）為準。遠端（上傳、搬移）：預設略過，列在 `skipped`；只有上傳同名的資料夾是合併，裡面同名的檔略過。
 - 使用者要的是蓋掉就直接帶 `replace`（`--replace`），沒要蓋掉就不帶。遠端的檔案總管會跳視窗讓使用者確認，不必先在對話裡再問一次（本機的舊檔丟資源回收筒，不跳視窗；回收筒快滿時會問）。
 - `complete` 是 `false` 時把 `failed` 裡沒解、沒壓進去的項目告訴使用者。
 - 沒收到回覆時先看目的地，再決定要不要重做。

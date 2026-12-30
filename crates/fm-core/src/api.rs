@@ -13,6 +13,7 @@ use std::time::SystemTime;
 pub use async_channel::Receiver;
 
 use crate::net::{RemotePath, RemoteTarget};
+use crate::search::{UnderEvent, UnderQuery};
 
 /// 可以瀏覽的位置。
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -28,6 +29,8 @@ pub enum Location {
         id: String,
         path: Option<RemotePath>,
     },
+    /// 側欄的「最近」。內容由畫面自己組，不向後端要。
+    Recent,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -321,6 +324,25 @@ pub trait Backend: Send + Sync + 'static {
     fn disconnect(&self, _root: &Path, _force: bool) -> Reply<()> {
         async_channel::bounded(1).1
     }
+    /// 在資料夾和子資料夾裡找名稱，邊找邊送；丟掉 `Receiver` 就停。
+    /// 沒實作的後端丟掉通道。
+    fn search_under(&self, _query: UnderQuery) -> Receiver<UnderEvent> {
+        async_channel::bounded(1).1
+    }
+    /// Windows 自己的「連線網路磁碟機」視窗；回有沒有連上（取消是 `false`）。
+    /// 密碼由 Windows 處理。沒實作的後端丟掉通道。
+    fn connect_drive(&self) -> Reply<bool> {
+        async_channel::bounded(1).1
+    }
+    /// 把「最近」紀錄加密、解密（Windows 上是目前使用者的 DPAPI）。
+    /// 做不到回 `None`：紀錄就只留在記憶體裡。
+    fn seal(&self, _plain: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+    fn unseal(&self, _sealed: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+
     /// 退出 `root` 會一起消失的磁碟代號（同一顆磁碟的其他分割區，含自己）。
     fn drive_group(&self, root: &Path) -> Reply<Vec<PathBuf>> {
         let (sender, receiver) = async_channel::bounded(1);

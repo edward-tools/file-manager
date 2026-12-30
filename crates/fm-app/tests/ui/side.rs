@@ -469,7 +469,7 @@ fn a_small_window_keeps_room_for_the_list(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_cut_off_name_gets_a_tip(cx: &mut TestAppContext) {
-    let long = r"D:\Project\這是一個很長很長很長很長很長很長很長很長很長的資料夾名稱";
+    let long = r"D:\專案\這是一個很長很長很長很長很長很長很長很長很長的資料夾名稱";
     let mut app = open_at(cx, PROJECT);
     app.main.update(&mut app.cx, |m, cx| {
         m.settings.toggle_pin(&Location::Folder(long.into()));
@@ -652,4 +652,19 @@ fn jobs_on_the_mapped_share_count_for_the_drive(cx: &mut TestAppContext) {
         "還有 1 個工作正在用這個位置，中斷後會失敗。"
     );
     assert!(app.disconnect_calls().is_empty());
+}
+
+#[gpui_kit::test]
+fn the_plus_opens_windows_own_dialog_and_rereads_only_after_connecting(cx: &mut TestAppContext) {
+    let mut app = open(cx, PROJECT);
+    assert!(app.has("connect-drive"));
+    let before = app.fake.places_asked.load(Ordering::SeqCst);
+    // 使用者在 Windows 的視窗按取消：不重讀。
+    app.click("connect-drive");
+    assert_eq!(app.fake.connects.load(Ordering::SeqCst), 1);
+    assert_eq!(app.fake.places_asked.load(Ordering::SeqCst), before);
+    app.fake.connected.store(true, Ordering::SeqCst);
+    app.click("connect-drive");
+    assert_eq!(app.fake.connects.load(Ordering::SeqCst), 2);
+    assert_eq!(app.fake.places_asked.load(Ordering::SeqCst), before + 1);
 }

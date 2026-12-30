@@ -16,7 +16,7 @@ const SCAN_TIME: Duration = Duration::from_secs(8);
 /// 假索引收哪些地方（十萬列那個資料夾太慢，不收）。
 const ROOTS: [&str; 5] = [
     r"D:\動作測試",
-    r"D:\Project",
+    r"D:\專案",
     r"D:\相片",
     r"D:\一萬個檔案",
     r"C:\Users",

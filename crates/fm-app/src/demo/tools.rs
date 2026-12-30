@@ -15,7 +15,7 @@ use super::world::World;
 /// 示範工具用的資料夾。
 pub const DEMO_TOOLS: &str = r"D:\工具示範";
 
-const PROJECT: &str = r"D:\Project\file-manager";
+const PROJECT: &str = r"D:\專案\網站";
 
 /// 空的相對路徑不接上去：接了會多一個結尾的反斜線。
 fn under(root: &Path, relative: &Path) -> PathBuf {

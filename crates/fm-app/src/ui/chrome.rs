@@ -16,10 +16,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::overlay::MENU_WIDTH;
-use super::{icon, icon_button, line, side_header, side_row, text_button};
+use super::{icon, icon_button, line, side_header, side_row, tabbable, text_button};
 use crate::art::{self, Art};
 use crate::main_view::drag::zone;
-use crate::main_view::{Main, Resizing, SIDEBAR_EDGE, Side, UNAVAILABLE};
+use crate::main_view::search::{UNDER_NOWHERE, UNDER_REMOTE};
+use crate::main_view::{Main, PopupKind, Resizing, SIDEBAR_EDGE, SearchScope, Side, UNAVAILABLE};
 use crate::theme::{self, Palette, SMALL, TEXT, UI_FONT};
 
 const SIDEBAR_WIDTH: f32 = 220.;
@@ -28,7 +29,9 @@ const STACKED: f32 = 700.;
 /// 視窗窄的時候側欄收窄一點。
 const SIDEBAR_NARROW: f32 = 180.;
 const FILTER_WIDTH: f32 = 190.;
-/// 內容卡片窄於這個寬度，搜尋框與範圍鈕用短的。
+/// 內容卡片窄於這個寬度，三顆範圍鈕收成一顆下拉，省下的寬度給網址列。
+const SCOPE_ROW: f32 = 1200.;
+/// 內容卡片窄於這個寬度，搜尋框與範圍下拉用短的。
 const NARROW: f32 = 1000.;
 /// 內容卡片窄於這個寬度，工具列一排放不下路徑列，讓它自己一排。
 const TWO_ROWS: f32 = 820.;
@@ -235,6 +238,7 @@ pub(super) fn stacked(window: &Window) -> bool {
 fn location_icon(location: &Location) -> IconName {
     match location {
         Location::ThisPc => IconName::Monitor,
+        Location::Recent => IconName::Clock,
         Location::Server(_) => IconName::Server,
         Location::Folder(path) if path.parent().is_none() => IconName::HardDrive,
         Location::Folder(_) => IconName::Folder,
@@ -487,11 +491,7 @@ impl Main {
         let narrow = width < NARROW;
         let two_rows = width < TWO_ROWS;
         let wrap = width < WRAP;
-        let filter_width = if narrow && self.can_search() {
-            150.
-        } else {
-            FILTER_WIDTH
-        };
+        let filter_width = if narrow { 150. } else { FILTER_WIDTH };
         let row = || {
             div()
                 .h(px(match (wrap, two_rows) {
@@ -530,7 +530,7 @@ impl Main {
                     "up",
                     IconName::ArrowUp,
                     "上一層 (Alt+↑)",
-                    pane.location != Location::ThisPc,
+                    !matches!(pane.location, Location::ThisPc | Location::Recent),
                 )
                 .on_click(cx.listener(|m, _, w, cx| m.go_up(w, cx))),
             )
@@ -557,15 +557,17 @@ impl Main {
                     } else {
                         "把目前資料夾釘選到常用位置"
                     },
-                    pane.location != Location::ThisPc,
+                    !matches!(pane.location, Location::ThisPc | Location::Recent),
                     pinned,
                     colors,
                 )
                 .test_support()
                 .on_click(cx.listener(|m, _, _, cx| m.toggle_pin(cx))),
             )
-            .when(self.can_search(), |this| {
-                this.child(self.scope_buttons(narrow, colors, cx))
+            .child(if width < SCOPE_ROW {
+                self.scope_menu(narrow, colors, cx).into_any_element()
+            } else {
+                self.scope_buttons(colors, cx).into_any_element()
             })
             .child(
                 div()
@@ -694,6 +696,7 @@ impl Main {
             move |bounds, _, cx| {
                 this.update(cx, |main, cx| {
                     let width = f32::from(bounds.size.width);
+                    main.address_box.set(bounds);
                     if main.address_width != width {
                         main.address_width = width;
                         let entity = cx.entity_id();
@@ -707,32 +710,66 @@ impl Main {
         .size_full()
     }
 
-    fn scope_buttons(
+    /// 寬度不夠時的範圍鈕：寫目前的範圍，點開三選一。
+    fn scope_menu(
         &self,
         narrow: bool,
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let computer = self.searches_computer(self.active_id());
-        let remote = self.active_remote().is_some();
-        let (here, all) = if narrow {
-            ("資料夾", "整台")
-        } else {
-            ("這個資料夾", "整台電腦")
+        let label = match self.search_scope(self.active_id()) {
+            SearchScope::Folder => "資料夾",
+            SearchScope::Under => "子資料夾",
+            SearchScope::Computer => "整台",
         };
-        let pick = |id: &'static str, label: &'static str, value: bool| {
-            text_button(id, label, computer == value, colors)
+        tabbable(text_button("scope-menu", label, false, colors), colors)
+            .flex_shrink_0()
+            .px(px(if narrow { 6. } else { 8. }))
+            .gap(px(4.))
+            .child(icon(IconName::ChevronDown, 12., colors.muted))
+            // 清單開著的時候不浮提示，免得蓋住清單。
+            .when(self.popup.is_none(), |this| {
+                this.tooltip(super::tip("搜尋範圍"))
+            })
+            .on_click(cx.listener(|m, event: &ClickEvent, _, cx| {
+                let at = event.position() + point(px(-40.), px(16.));
+                m.open_filter_list(PopupKind::Scope, at, cx);
+            }))
+            .test_support()
+    }
+
+    fn scope_buttons(&self, colors: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = self.active_id();
+        let scope = self.search_scope(id);
+        let remote = self.active_remote().is_some();
+        // 「本機」、伺服器清單這類地方沒有「子資料夾」可以搜。
+        let folder = !remote && path::folder(&self.ws.pane().location).is_some();
+        let tip = match (remote, folder) {
+            (true, _) => UNDER_REMOTE,
+            (false, false) => UNDER_NOWHERE,
+            (false, true) => "搜尋這個資料夾和子資料夾",
+        };
+        let pick = |id: &'static str, label: &'static str, value: SearchScope| {
+            tabbable(text_button(id, label, scope == value, colors), colors)
                 .h(px(28.))
                 .px(px(8.))
-                .when(computer != value, |this| {
+                .when(scope != value, |this| {
                     this.bg(transparent_black())
                         .border_color(transparent_black())
                 })
-                .when(computer == value, |this| this.bg(colors.selected))
+                .when(scope == value, |this| this.bg(colors.selected))
                 // 遠端資料夾只能過濾目前這一層。
-                .when(remote && value, |this| this.opacity(0.4))
+                .when(remote && value != SearchScope::Folder, |this| {
+                    this.opacity(0.4)
+                })
+                .when(!folder && value == SearchScope::Under, |this| {
+                    this.opacity(0.4)
+                })
+                .when(value == SearchScope::Under, |this| {
+                    this.tooltip(super::tip(tip))
+                })
                 .on_click(cx.listener(move |m, _, w, cx| {
-                    m.set_search_scope(value, w, cx);
+                    m.set_scope(value, w, cx);
                     m.focus_filter_box(w, cx);
                 }))
                 .test_support()
@@ -747,8 +784,11 @@ impl Main {
             .when(colors.high_contrast, |this| {
                 this.border_1().border_color(colors.outline)
             })
-            .child(pick("scope-folder", here, false))
-            .child(pick("scope-computer", all, true))
+            .child(pick("scope-folder", "這個資料夾", SearchScope::Folder))
+            .child(pick("scope-under", "含子資料夾", SearchScope::Under))
+            .when(self.can_search(), |this| {
+                this.child(pick("scope-computer", "整台電腦", SearchScope::Computer))
+            })
     }
 
     fn new_folder_button(&self, colors: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -815,6 +855,7 @@ impl Main {
         if self.address_editing {
             return frame
                 .border_color(colors.accent)
+                .child(self.measure_address(cx))
                 .child(
                     div()
                         .flex_1()
@@ -865,6 +906,7 @@ impl Main {
         };
         let (skipped, dots) = elided(&widths, ellipsis, budget);
         let last = crumbs.len() - 1;
+        let remote = self.active_remote().is_some();
         let mut shown = Vec::new();
         for (index, (label, location)) in crumbs.into_iter().enumerate() {
             if skipped.contains(&index) {
@@ -876,7 +918,12 @@ impl Main {
                             .child("…")
                             .into_any_element(),
                     );
-                    shown.push(icon(IconName::ChevronRight, 12., colors.muted).into_any_element());
+                    // 「…」後面的箭頭列出下一格（看得到的第一格）的同層資料夾。
+                    shown.push(if remote {
+                        icon(IconName::ChevronRight, 12., colors.muted).into_any_element()
+                    } else {
+                        crumb_chevron(skipped.end - 1, colors, cx)
+                    });
                 }
                 continue;
             }
@@ -905,7 +952,11 @@ impl Main {
                     .into_any_element(),
             );
             if index != last {
-                shown.push(icon(IconName::ChevronRight, 12., colors.muted).into_any_element());
+                shown.push(if remote {
+                    icon(IconName::ChevronRight, 12., colors.muted).into_any_element()
+                } else {
+                    crumb_chevron(index, colors, cx)
+                });
             }
         }
         frame
@@ -1035,6 +1086,13 @@ impl Main {
             .gap(px(1.))
             .pb_2()
             .child(header("常用位置"));
+        list = list.child(item(
+            "recent".into(),
+            IconName::Clock,
+            path::RECENT.into(),
+            Location::Recent,
+            cx,
+        ));
 
         let pins = self.settings.pins.len();
         for (index, saved) in self.settings.pins.iter().enumerate() {
@@ -1100,7 +1158,32 @@ impl Main {
             (PlaceKind::Network, "網路位置"),
         ];
         for (kind, title) in sections {
-            if !title.is_empty() {
+            if kind == PlaceKind::Network {
+                list = list.child(
+                    div()
+                        .flex()
+                        .items_end()
+                        .justify_between()
+                        .pr(px(12.))
+                        .child(header(title))
+                        .child(
+                            tabbable(
+                                icon_button(
+                                    "connect-drive",
+                                    IconName::Plus,
+                                    "連線網路磁碟機",
+                                    true,
+                                    false,
+                                    colors,
+                                ),
+                                colors,
+                            )
+                            .size(px(20.))
+                            .test_support()
+                            .on_click(cx.listener(|m, _, _, cx| m.connect_drive(cx))),
+                        ),
+                );
+            } else if !title.is_empty() {
                 list = list.child(header(title));
             }
             if kind == PlaceKind::Drive {
@@ -1157,16 +1240,16 @@ impl Main {
     pub fn status_text(&self) -> String {
         let pane = self.ws.pane();
         let listing = &pane.listing;
-        if let Some(mut text) = self.results_text(pane.id, listing.len()) {
+        if let Some(mut text) = self.results_text(pane.id, listing.matched()) {
             if listing.selected_count() > 0 {
                 text.push_str(&format!("，選取 {} 個", listing.selected_count()));
             }
             return text;
         }
         let mut text = if listing.filter().is_empty() {
-            format!("{} 個項目", listing.len())
+            format!("{} 個項目", listing.matched())
         } else {
-            format!("顯示 {}／{} 個項目", listing.len(), listing.total())
+            format!("顯示 {}／{} 個項目", listing.matched(), listing.total())
         };
         let selected = listing.selected_count();
         if selected > 0 {
@@ -1311,6 +1394,27 @@ impl Main {
                 ),
             )
     }
+}
+
+/// 箭頭：列出第 `index` 格裡面的資料夾，直接換到旁邊那一個。
+fn crumb_chevron(index: usize, colors: Palette, cx: &mut Context<Main>) -> AnyElement {
+    div()
+        .id(("chevron", index))
+        .test_support()
+        .flex_shrink_0()
+        .w(px(CHEVRON))
+        .h(px(26.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .hover(|s| s.bg(colors.hover))
+        .on_click(cx.listener(move |m, event: &ClickEvent, _, cx| {
+            let x = event.position().x - px(20.);
+            m.open_crumb_list(index, x, cx);
+        }))
+        .child(icon(IconName::ChevronRight, 12., colors.muted))
+        .into_any_element()
 }
 
 #[cfg(test)]

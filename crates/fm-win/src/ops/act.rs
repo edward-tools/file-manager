@@ -10,6 +10,7 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use fm_core::api::{ErrorKind, FmError};
@@ -21,6 +22,7 @@ use windows::Win32::Storage::FileSystem::{
 
 use super::identity::{self, Stamp};
 use super::journal::Journal;
+use super::origin::Origin;
 use super::shell::{self, Control, Report, Verb};
 use super::step::{Known, PerVolume, Transfer};
 use super::undo::{self, Undo};
@@ -368,7 +370,11 @@ fn place(item: &Transfer, name: &OsStr, context: &Context) -> Result<Did, FmErro
         check::length(&item.source.path).max(check::length(&target)) > check::LONGEST_PATH;
     if item.moving && !item.cross && too_long {
         identity::expect_folder(into, &item.into.stamp)?;
-        return Ok(moved_by_rename(item, target));
+        let did = moved_by_rename(item, target);
+        return Ok(match &item.origin {
+            Some(origin) => from_origin(origin, stamp.folder, did, context),
+            None => did,
+        });
     }
     let verb = if item.moving {
         Verb::Move { into, name }
@@ -380,7 +386,100 @@ fn place(item: &Transfer, name: &OsStr, context: &Context) -> Result<Did, FmErro
         identity::expect_folder(into, &item.into.stamp)
     };
     let report = shell::perform(verb, &item.source.path, context.control.clone(), &verify)?;
-    Ok(judge(item, before.as_ref(), report))
+    let did = judge(item, before.as_ref(), report);
+    Ok(match &item.origin {
+        Some(origin) => from_origin(origin, stamp.folder, did, context),
+        None => did,
+    })
+}
+
+/// 訊息裡列檔名；太多就只講前幾個與總數。
+fn names(paths: &[PathBuf], under: &Path) -> String {
+    const SHOWN: usize = 5;
+    let mut out = paths
+        .iter()
+        .take(SHOWN)
+        .map(|p| p.strip_prefix(under).unwrap_or(p).display().to_string())
+        .collect::<Vec<_>>()
+        .join("、");
+    if paths.len() > SHOWN {
+        out.push_str(&format!(" 等 {} 個", paths.len()));
+    }
+    out
+}
+
+/// 搬的是另存的那一份：確認放好了才刪原檔；復原照原檔的位置算。
+fn from_origin(origin: &Arc<Origin>, folder: bool, did: Did, context: &Context) -> Did {
+    // `judge` 的復原記的是暫存資料夾裡的位置，那裡用完就清掉了。
+    let made = match &did.undo {
+        Some(Undo::Moved { now, .. }) => Some(now.clone()),
+        Some(Undo::Copied { now, .. }) => Some(now.clone()),
+        Some(Undo::PartialMove { made, .. }) => identity::stamp(made).ok().map(|stamp| Known {
+            path: made.clone(),
+            stamp,
+        }),
+        _ => None,
+    };
+    let Some(made) = made else {
+        return Did {
+            undo: None,
+            result: did.result,
+        };
+    };
+    let manifest = folder
+        .then(|| tree::scan(&made.path, &|| false).ok().map(|t| t.manifest))
+        .flatten();
+    let copied = Undo::Copied {
+        now: made.clone(),
+        manifest: manifest.clone(),
+    };
+    if !matches!(did.result, ItemResult::Done { .. }) {
+        let result = match did.result {
+            ItemResult::Failed(mut failure) => {
+                failure.message = format!(
+                    "沒有全部放進去，原本的檔案沒有動。放到一半的在 {}。",
+                    made.path.display()
+                );
+                ItemResult::Failed(failure)
+            }
+            other => other,
+        };
+        return Did {
+            result,
+            undo: Some(copied),
+        };
+    }
+    match origin.clear(&made.path, context) {
+        Ok(()) => Did {
+            result: did.result,
+            undo: Some(Undo::Arrived {
+                from: origin.path.clone(),
+                home: origin.home.clone(),
+                now: made,
+                manifest,
+            }),
+        },
+        // 一個原檔都沒丟掉：復原照舊（拿掉放好的那一份）。
+        Err(left) if left.binned.is_empty() => Did {
+            result: ItemResult::Failed(other(format!(
+                "已經放到 {}；原本的沒有刪乾淨，還留著（{}）。",
+                made.path.display(),
+                left.why
+            ))),
+            undo: Some(copied),
+        },
+        // 丟了一部分：復原只會拿掉放好的那一份、回收筒裡的不會回來，所以不給復原。
+        Err(left) => Did {
+            result: ItemResult::Failed(other(format!(
+                "已經放到 {}。原本的沒有刪乾淨：{} 已經在資源回收筒；{} 還留著（{}）。這一項不能復原。",
+                made.path.display(),
+                names(&left.binned, &origin.home.path),
+                names(&left.kept, &origin.home.path),
+                left.why
+            ))),
+            undo: None,
+        },
+    }
 }
 
 fn moved_by_rename(item: &Transfer, target: PathBuf) -> Did {
@@ -694,6 +793,7 @@ mod tests {
             duplicate: false,
             conflict: None,
             bytes: 1,
+            origin: None,
         };
         let report = Report {
             new: Some(r"\\localhost\fm-no-such-share\x".into()),

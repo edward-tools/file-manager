@@ -5,8 +5,10 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::api::{FmError, ListEvent, Location};
+use crate::group::DateCuts;
 use crate::history::{History, Visit};
 use crate::listing::{Listing, Sort};
+use crate::settings::{FolderView, SavedLocation, Settings, ViewPrefs};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ViewMode {
@@ -50,7 +52,18 @@ pub enum LoadState {
     Failed(FmError),
 }
 
+/// 這一欄的顯示方式定下來了沒。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Settled {
+    /// 剛給位置的新欄：照資料夾記住的或預設。
+    Fresh,
+    /// 上次留下的分頁：資料夾有記住的就照它，沒有的照存著的樣子。
+    Restored,
+    Done,
+}
+
 pub struct Pane {
+    settled: Settled,
     /// 整個程式裡唯一，畫面用它對應自己的狀態。
     pub id: u64,
     pub location: Location,
@@ -78,6 +91,7 @@ pub struct Applied {
 impl Pane {
     pub fn new(id: u64, location: Location, sort: Sort, show_hidden: bool) -> Self {
         Self {
+            settled: Settled::Fresh,
             id,
             location,
             navigation: 0,
@@ -88,6 +102,86 @@ impl Pane {
             state: LoadState::Idle,
             pending: None,
             reveal: Vec::new(),
+        }
+    }
+
+    pub fn prefs(&self) -> ViewPrefs {
+        ViewPrefs {
+            sort: self.listing.sort(),
+            view: self.view,
+            thumb: self.thumb,
+            group: self.listing.group_by(),
+        }
+    }
+
+    pub fn set_prefs(&mut self, prefs: ViewPrefs) {
+        self.view = prefs.view;
+        self.thumb = prefs.thumb;
+        // 搜尋結果照相關度排，不動它。
+        if !self.listing.is_ranked() {
+            self.listing.set_sort(prefs.sort);
+            self.listing.set_group(prefs.group);
+        }
+    }
+
+    /// 這個位置要不要記顯示方式：只記資料夾（本機、NAS、遠端）。
+    fn remembered_as(&self) -> Option<SavedLocation> {
+        match self.location {
+            Location::Folder(_) | Location::Site { .. } => Some((&self.location).into()),
+            Location::ThisPc | Location::Server(_) | Location::Recent => None,
+        }
+    }
+
+    /// 這一欄現在看的是不是會記顯示方式的資料夾。
+    pub fn is_folder(&self) -> bool {
+        self.remembered_as().is_some()
+    }
+
+    /// 走進一個位置：改過的照上次，沒改過的照預設。只讀設定，不寫。
+    pub fn recall(&mut self, settings: &Settings) {
+        self.settled = Settled::Done;
+        let known = self
+            .remembered_as()
+            .and_then(|key| settings.folder_view(&key));
+        self.set_prefs(known.unwrap_or(settings.default_prefs()));
+    }
+
+    /// 這一欄剛建立（或剛給位置）時套用顯示方式；定過的不動。
+    pub fn settle(&mut self, settings: &Settings, cuts: DateCuts) {
+        let settled = std::mem::replace(&mut self.settled, Settled::Done);
+        if settled == Settled::Done {
+            return;
+        }
+        self.listing.set_date_cuts(cuts);
+        if settled == Settled::Fresh {
+            self.recall(settings);
+        } else if let Some(known) = self
+            .remembered_as()
+            .and_then(|key| settings.folder_view(&key))
+        {
+            self.set_prefs(known);
+        }
+    }
+
+    /// 剛換上一個不算導覽的位置。
+    pub(crate) fn unsettle(&mut self) {
+        self.settled = Settled::Fresh;
+    }
+
+    pub(crate) fn restored(&mut self) {
+        self.settled = Settled::Restored;
+    }
+
+    /// 顯示方式是照抄別欄的，不用再套。
+    pub(crate) fn copied(&mut self) {
+        self.settled = Settled::Done;
+    }
+
+    /// 使用者改了檢視、排序或分組。
+    pub fn chose(&mut self, settings: &mut Settings) {
+        if let Some(location) = self.remembered_as() {
+            let prefs = self.prefs();
+            settings.remember_folder(FolderView { location, prefs });
         }
     }
 
@@ -226,7 +320,9 @@ impl Pane {
         };
         let selection = self.listing.selection();
         let filter = self.listing.filter().to_owned();
+        let collapsed = self.listing.take_collapsed();
         self.listing.reset();
+        self.listing.keep_collapsed(collapsed);
         self.listing.set_filter(&filter);
         self.listing.append(pending);
         self.listing.refresh();

@@ -10,6 +10,7 @@ use std::time::Duration;
 use fm_core::api::{ErrorKind, FmError, Reply};
 use fm_core::ops::{Clip, Target};
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
+use windows::Win32::System::Com::IDataObject;
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
     IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
@@ -17,7 +18,7 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
-use windows::Win32::System::Ole::CF_HDROP;
+use windows::Win32::System::Ole::{CF_HDROP, OleGetClipboard};
 use windows::Win32::UI::Shell::{DROPFILES, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
@@ -82,8 +83,20 @@ fn busy() -> FmError {
 
 /// 只問格式在不在，不用打開剪貼簿，不會被別的程式卡住。
 pub(crate) fn has_files() -> bool {
-    // SAFETY: 只傳格式編號。
-    unsafe { IsClipboardFormatAvailable(u32::from(CF_HDROP.0)) }.is_ok()
+    // SAFETY: 只傳格式編號；固定的 0 結尾字串。
+    unsafe {
+        let described = RegisterClipboardFormatW(w!("FileGroupDescriptorW"));
+        IsClipboardFormatAvailable(u32::from(CF_HDROP.0)).is_ok()
+            || IsClipboardFormatAvailable(described).is_ok()
+    }
+}
+
+/// 剪貼簿現在的資料物件與序號。在 `OleInitialize` 過的執行緒呼叫。
+pub(super) fn data_object() -> Result<(IDataObject, u32), FmError> {
+    // SAFETY: 呼叫端的執行緒已經 OleInitialize。
+    let data = unsafe { OleGetClipboard() }.map_err(|e| error::from_windows(&e))?;
+    // SAFETY: 沒有參數。
+    Ok((data, unsafe { GetClipboardSequenceNumber() }))
 }
 
 /// 放資料需要一個擁有者視窗；只收訊息、看不到。
@@ -169,7 +182,7 @@ fn put(format: u32, bytes: &[u8]) -> Result<(), FmError> {
 }
 
 /// `DROPFILES` 後面接每個路徑（0 結尾），最後再一個 0。
-fn drop_files(paths: &[PathBuf]) -> Vec<u8> {
+pub(super) fn drop_files(paths: &[PathBuf]) -> Vec<u8> {
     let header = size_of::<DROPFILES>();
     let mut bytes = vec![0u8; header];
     bytes[..4].copy_from_slice(&(header as u32).to_le_bytes());

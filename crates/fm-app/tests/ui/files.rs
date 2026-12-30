@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime};
 use fm_app::demo::DemoOps;
 use fm_app::main_view::{Dialog, JobState, MenuCommand, UNAVAILABLE};
 use fm_core::api::Reply;
+use fm_core::external::{Arrival, Incoming};
 use fm_core::ops::*;
 use gpui_kit::MouseButton;
 
@@ -46,6 +47,9 @@ pub(super) struct FakeOps {
     /// 剪貼簿的內容先不回（模擬它晚到）。
     pub(super) hold_clipboard: AtomicBool,
     clipboards: Mutex<Vec<ClipSender>>,
+    /// 剪貼簿裡「還不是檔案」的內容。
+    attachment: Mutex<Option<Incoming>>,
+    discarded: Mutex<Vec<PathBuf>>,
 }
 
 impl FakeOps {
@@ -59,7 +63,17 @@ impl FakeOps {
             jobs: Mutex::default(),
             hold_clipboard: AtomicBool::new(false),
             clipboards: Mutex::default(),
+            attachment: Mutex::default(),
+            discarded: Mutex::default(),
         }
+    }
+
+    pub(super) fn offer_virtual(&self, content: Incoming) {
+        *self.attachment.lock().unwrap() = Some(content);
+    }
+
+    pub(super) fn discarded(&self) -> Vec<PathBuf> {
+        self.discarded.lock().unwrap().clone()
     }
 
     pub(super) fn prepared(&self) -> Vec<Request> {
@@ -144,6 +158,17 @@ impl FileOps for FakeOps {
 
     fn has_clipboard(&self) -> bool {
         self.demo.has_clipboard()
+    }
+
+    fn virtual_clipboard(&self) -> Reply<Option<Arrival>> {
+        let (send, receive) = async_channel::unbounded();
+        let found = self.attachment.lock().unwrap().clone();
+        let _ = send.try_send(Ok(found.map(Arrival::Ready)));
+        receive
+    }
+
+    fn discard_staging(&self, staging: &std::path::Path) {
+        self.discarded.lock().unwrap().push(staging.to_path_buf());
     }
 
     fn clipboard(&self) -> Reply<Option<Clip>> {

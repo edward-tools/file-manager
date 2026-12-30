@@ -91,7 +91,12 @@ impl Main {
 
     /// 狀態列上的那一段。
     pub fn git_text(&self, pane: u64) -> Option<String> {
-        let status = self.git.get(&pane)?.status.as_ref()?;
+        let view = self.git.get(&pane)?;
+        // 「最近」、「本機」這類不是資料夾的頁面不沿用上一個資料夾的。
+        if self.folder_of(pane).as_ref() != Some(&view.folder) {
+            return None;
+        }
+        let status = view.status.as_ref()?;
         let mut parts = vec![if status.detached {
             format!("Git：分離於 {}", status.branch)
         } else {

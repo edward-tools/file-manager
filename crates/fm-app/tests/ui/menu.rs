@@ -237,6 +237,8 @@ fn empty_space_offers_the_folder_itself(cx: &mut TestAppContext) {
         app.menu(),
         [
             "排序方式 >",
+            "分組方式 >",
+            "所有資料夾都用這個顯示方式",
             "-",
             "新增 >",
             "在終端機開啟",
@@ -247,7 +249,7 @@ fn empty_space_offers_the_folder_itself(cx: &mut TestAppContext) {
         ]
     );
     // 空白處開的選單，鍵盤也要在選單上。
-    app.keys("down down down");
+    app.keys("down down down down down");
     assert_eq!(app.cursor().0.as_deref(), Some("在終端機開啟"));
     assert_eq!(app.selected(), 0);
     app.keys("escape");

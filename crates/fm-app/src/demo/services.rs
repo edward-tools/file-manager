@@ -63,10 +63,10 @@ impl DemoRemote {
     fn sample_log(&self) {
         let lines = [
             ("目前狀態", None),
-            (r"列出 D:\Project\file-manager", None),
+            (r"列出 D:\專案\網站", None),
             ("搜尋：報價單", None),
             (r"列出 C:\Users\demo\Documents", Some("不在允許的資料夾")),
-            (r"開啟 D:\Project\file-manager\README.md", None),
+            (r"開啟 D:\專案\網站\README.md", None),
         ];
         for (what, refused) in lines {
             self.emit(RemoteEvent::Log(LogLine {
