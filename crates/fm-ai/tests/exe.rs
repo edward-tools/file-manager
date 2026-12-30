@@ -17,7 +17,9 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 fn command(pipe: &str, args: &[&str]) -> Command {
     let mut command = Command::new(EXE);
+    // 這裡比的是中文字；英文 Windows（例如 GitHub 的機器）預設會回英文。
     command
+        .args(["--lang", "zh"])
         .args(args)
         .env("FM_AI_PIPE", pipe)
         .creation_flags(CREATE_NO_WINDOW);

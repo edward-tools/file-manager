@@ -15,10 +15,10 @@ use fm_dl::job::Tuning;
 const SIZE: usize = 128 << 20;
 
 /// 每條連線的限速。要求的倍數不變；GitHub 的機器起停連線的固定時間比較長，
-/// 限速調低讓理論時間變長（32 條從 1 秒變 4 秒），固定時間才不會主導結果。
+/// 限速調低讓理論時間變長（32 條從 1 秒變 8 秒），固定時間才不會主導結果。
 fn per_connection() -> u64 {
     if std::env::var_os("GITHUB_ACTIONS").is_some() {
-        1 << 20
+        1 << 19
     } else {
         4 << 20
     }
@@ -50,8 +50,8 @@ fn more_connections_are_proportionally_faster() {
     let many = run(&server, &data, Connections::Fixed(32));
     let auto = run(&server, &data, Connections::Auto);
     println!(
-        "128 MB、每條 {} MB/s：1 條 {one:.2} 秒、8 條 {eight:.2} 秒、32 條 {many:.2} 秒、自動 {auto:.2} 秒",
-        rate >> 20
+        "128 MB、每條 {} KB/s：1 條 {one:.2} 秒、8 條 {eight:.2} 秒、32 條 {many:.2} 秒、自動 {auto:.2} 秒",
+        rate >> 10
     );
     assert!(eight <= one / (8.0 * 0.8), "8 條只有 {:.1} 倍", one / eight);
     assert!(many <= one / (32.0 * 0.8), "32 條只有 {:.1} 倍", one / many);
