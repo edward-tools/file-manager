@@ -556,3 +556,37 @@ fn a_state_from_a_newer_version_only_marks_its_row(cx: &mut TestAppContext) {
     assert!(!app.has("dl-resume-0") && !app.has("dl-cancel-0"));
     assert!(app.has("dl-resume-1") && app.has("dl-cancel-1"));
 }
+
+/// 量 500 筆時畫一次要多久：`cargo test --release -p fm-app --test ui bench_500 -- --ignored --nocapture`
+#[gpui_kit::test]
+#[ignore = "量時間用"]
+fn bench_500_rows(cx: &mut TestAppContext) {
+    let (mut app, engine) = open_downloads(cx);
+    for n in 0..500 {
+        let mut one = item(ItemState::Paused);
+        one.id = format!("i{n}");
+        one.name = format!("檔案-{n}.zip");
+        engine.set(one);
+    }
+    app.main.update(&mut app.cx, |m, cx| {
+        m.loads.open = true;
+        cx.notify();
+    });
+    app.settle();
+    assert!(app.has("downloads"), "清單沒打開");
+    assert_eq!(app.read(|m| m.loads.items.len()), 500);
+    let mut times = Vec::new();
+    for _ in 0..120 {
+        app.main.update(&mut app.cx, |_, cx| cx.notify());
+        let start = std::time::Instant::now();
+        app.cx.update(|window, cx| window.render_frame(cx));
+        times.push(start.elapsed().as_secs_f64() * 1000.);
+    }
+    times.sort_by(f64::total_cmp);
+    println!(
+        "500 筆每格（毫秒）：最小 {:.2}　中位 {:.2}　最大 {:.2}",
+        times[0],
+        times[times.len() / 2],
+        times[times.len() - 1]
+    );
+}

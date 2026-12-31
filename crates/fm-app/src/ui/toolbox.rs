@@ -405,11 +405,14 @@ impl Main {
             ));
         }
         if !report.files.is_empty() {
+            // 位置那一欄大約多寬：卡片扣掉大小、名稱（34%）與開啟鈕。
+            let card = (f32::from(window.viewport_size().width) - 80.).min(720.);
+            let place_width = card * 0.66 - 190.;
             let list = uniform_list(
                 "largest-list",
                 report.files.len(),
                 cx.processor(move |main, range: Range<usize>, _, cx| {
-                    main.largest_rows(range, colors, cx)
+                    main.largest_rows(range, place_width, colors, cx)
                 }),
             )
             .h(list_height(report.files.len(), window, 280.));
@@ -443,6 +446,7 @@ impl Main {
     fn largest_rows(
         &mut self,
         range: Range<usize>,
+        place_width: f32,
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -452,14 +456,23 @@ impl Main {
         let Load::Ready(view) = &form.state else {
             return Vec::new();
         };
+        // 位置寫相對於起點的路徑；選了好幾個資料夾時相對於它們所在的那一層。
+        let base = match form.roots.as_slice() {
+            [one] => Some(one.as_path()),
+            many => many.first().and_then(|p| p.parent()),
+        };
         range
             .filter_map(|at| view.report.files.get(at).map(|file| (at, file)))
             .map(|(at, file)| {
                 let folder = file
                     .path
                     .parent()
-                    .map(|p| p.display().to_string())
+                    .map(|p| {
+                        let shown = base.and_then(|base| p.strip_prefix(base).ok());
+                        shown.unwrap_or(p).display().to_string()
+                    })
                     .unwrap_or_default();
+                let folder = super::pane::fit_middle(&folder, place_width);
                 let target = file.path.clone();
                 let open = icon_button(
                     SharedString::from(format!("largest-open-{at}")),
@@ -495,7 +508,14 @@ impl Main {
                         .w(relative(0.34))
                         .flex_shrink_0(),
                 )
-                .child(line(folder).flex_1().min_w_0().text_color(colors.muted))
+                .child(
+                    line(folder)
+                        .id(("largest-place", at))
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(colors.muted)
+                        .test_support(),
+                )
                 .child(open)
                 .test_support()
                 .into_any_element()

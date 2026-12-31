@@ -17,6 +17,7 @@ mod downloads;
 mod eject;
 mod eject_card;
 mod error;
+mod far;
 mod file_icon;
 mod hash;
 mod holders;

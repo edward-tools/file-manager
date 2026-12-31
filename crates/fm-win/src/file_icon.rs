@@ -11,8 +11,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use fm_core::api::{Bitmap, ErrorKind, FmError, Reply};
-use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
+use fm_core::api::{Bitmap, ErrorKind, FmError, IconKey, Reply};
+use windows::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, WIN32_FIND_DATAW,
+};
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, IPersistFile, STGM_READ};
 use windows::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetThreadErrorMode};
 use windows::Win32::System::WindowsProgramming::DRIVE_FIXED;
@@ -29,7 +31,7 @@ use windows::core::{Interface, PCWSTR};
 use crate::path::{self, wide};
 use crate::reply::Once;
 use crate::sched::{Job, Key, Priority, Scheduler, Verdict};
-use crate::{bitmap, error, icons, link, reply, thumbnail};
+use crate::{bitmap, error, far, icons, link, reply, thumbnail};
 
 /// `.url` 只讀這麼多。
 const URL_LIMIT: u64 = 64 * 1024;
@@ -133,12 +135,22 @@ impl FileIcons {
         let (once, receiver) = reply::channel();
         let own = spot(&folder);
         let work: Work = Box::new(move || {
+            custom_index(&folder)?;
             let index = icons::custom_folder(&folder)?;
             icons::draw_index(index, pixels).map(Step::Done)
         });
         self.queues.run(own, once, work);
         receiver
     }
+}
+
+/// 自訂圖示寫在別台電腦上的資料夾不向系統問。
+fn custom_index(folder: &Path) -> Result<(), FmError> {
+    if far::folder_reaches(folder, far::server_of(folder).as_deref()) {
+        return Err(unsupported(fm_core::t!(win::icon::no_own)));
+    }
+    far::touch(folder);
+    Ok(())
 }
 
 impl Queues {
@@ -221,6 +233,8 @@ enum Source {
     /// 控制台項目、市集程式這類沒有路徑的目標。
     Virtual(Pidl),
     Generic,
+    /// 指到別台電腦：不去讀，用這個類型的圖示。
+    Far(IconKey),
 }
 
 struct Plan {
@@ -229,6 +243,8 @@ struct Plan {
     extension: String,
     /// 左下角畫捷徑小箭頭。
     arrow: bool,
+    /// 這個檔案所在的伺服器：指到同一台的照舊讀。
+    home: Option<String>,
 }
 
 impl Plan {
@@ -238,7 +254,7 @@ impl Plan {
             Source::Item(file) | Source::Resource(file, _) => {
                 Some(file.as_path()).filter(|f| path::server_key(f).is_network())
             }
-            Source::Virtual(_) | Source::Generic => None,
+            Source::Virtual(_) | Source::Generic | Source::Far(_) => None,
         }
     }
 }
@@ -271,15 +287,17 @@ fn plan(file: &Path) -> Result<Plan, FmError> {
     }
     link::refuse(&absolute.verbatim())?;
     let extension = extension_of(file);
+    let home = far::server_of(file);
     let (source, arrow) = match extension.as_str() {
-        "lnk" => (shortcut_source(&absolute.plain())?, true),
-        "url" => (url_source(&absolute.verbatim())?, true),
+        "lnk" => (shortcut_source(&absolute.plain(), home.as_deref())?, true),
+        "url" => (url_source(&absolute.verbatim(), home.as_deref())?, true),
         _ => (Source::Item(absolute.plain()), false),
     };
     Ok(Plan {
         source,
         extension,
         arrow,
+        home,
     })
 }
 
@@ -289,7 +307,7 @@ fn text_of(buffer: &[u16]) -> String {
 }
 
 /// 換掉 `%名稱%`；查不到的原樣留著。
-fn expand(text: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
+pub(crate) fn expand(text: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some(start) = rest.find('%') {
@@ -317,11 +335,11 @@ pub(crate) fn expanded(text: &str) -> PathBuf {
     PathBuf::from(expand(text, |name| std::env::var(name).ok()))
 }
 
-/// 讀捷徑檔裡記的圖示位置或目標。`Load` 只讀檔，不呼叫 `Resolve`。
-fn shortcut_source(file: &Path) -> Result<Source, FmError> {
+/// 打開捷徑檔。`Load` 只讀檔，不呼叫 `Resolve`。
+fn loaded(file: &Path) -> Result<IShellLinkW, FmError> {
     let failed = |e: windows::core::Error| error::from_windows(&e);
     let name = wide(file);
-    // SAFETY: 本執行緒是 STA；name 以 0 結尾；緩衝區由綁定帶長度。
+    // SAFETY: 本執行緒是 STA；name 以 0 結尾。
     unsafe {
         let shortcut: IShellLinkW =
             CoCreateInstance(&ShellLink, None, CLSCTX_ALL).map_err(failed)?;
@@ -329,15 +347,45 @@ fn shortcut_source(file: &Path) -> Result<Source, FmError> {
         persist
             .Load(PCWSTR(name.as_ptr()), STGM_READ)
             .map_err(failed)?;
+        Ok(shortcut)
+    }
+}
+
+/// 捷徑檔裡寫的目標（沒有一般路徑是 `None`）與它的屬性。
+fn recorded_target(shortcut: &IShellLinkW) -> (Option<PathBuf>, u32) {
+    let mut buffer = [0u16; 1024];
+    let mut data = WIN32_FIND_DATAW::default();
+    // SAFETY: 緩衝區由綁定帶長度。
+    let found = unsafe { shortcut.GetPath(&mut buffer, &mut data, SLGP_RAWPATH.0 as u32) };
+    let target = (found.is_ok() && buffer[0] != 0).then(|| far::written(&text_of(&buffer)));
+    (target, data.dwFileAttributes)
+}
+
+/// 讀捷徑檔裡記的圖示位置或目標。
+fn shortcut_source(file: &Path, home: Option<&str>) -> Result<Source, FmError> {
+    let shortcut = loaded(file)?;
+    // 捷徑記的目標與它是不是資料夾；只讀檔裡寫的。
+    let (target, attributes) = recorded_target(&shortcut);
+    // SAFETY: 本執行緒是 STA；緩衝區由綁定帶長度。
+    unsafe {
         let mut buffer = [0u16; 1024];
+        let kind = || match &target {
+            Some(_) if attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 => IconKey::Folder,
+            Some(target) => IconKey::Extension(extension_of(target)),
+            None => IconKey::Extension("lnk".into()),
+        };
         let mut index = 0;
         if shortcut.GetIconLocation(&mut buffer, &mut index).is_ok() && buffer[0] != 0 {
-            return Ok(Source::Resource(expanded(&text_of(&buffer)), index));
+            let icon = far::written(&text_of(&buffer));
+            return Ok(match far::allowed(&icon, home) {
+                true => Source::Resource(icon, index),
+                false => Source::Far(kind()),
+            });
         }
-        buffer.fill(0);
-        let found = shortcut.GetPath(&mut buffer, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32);
-        if found.is_ok() && buffer[0] != 0 {
-            let target = expanded(&text_of(&buffer));
+        if let Some(target) = target.clone() {
+            if !far::allowed(&target, home) {
+                return Ok(Source::Far(kind()));
+            }
             // 捷徑指到捷徑：不追下去。
             return Ok(if extension_of(&target) == "lnk" {
                 Source::Generic
@@ -359,10 +407,26 @@ fn shortcut_source(file: &Path) -> Result<Source, FmError> {
             name
         });
         Ok(match parsing {
-            Ok(name) if !name.starts_with(r"\\") => Source::Virtual(list),
+            Ok(name) if !reaches_out(&name) => Source::Virtual(list),
             _ => Source::Generic,
         })
     }
+}
+
+/// 沒有路徑的目標裡，「網路」底下的項目與網址型的問圖示可能連出去。
+fn reaches_out(name: &str) -> bool {
+    let name = name.to_lowercase();
+    name.contains(r"\\")
+        || name.contains("://")
+        || name.contains("{f02c1a0d-be21-4350-88b0-7367fc96ef3c}")
+}
+
+/// 資料夾捷徑的 `target.lnk` 是不是指到不該讀的地方。系統會跟著目標走，
+/// 所以查不出目標（打不開、只有 PIDL、又指到另一個捷徑）也當成是。
+pub(crate) fn shortcut_reaches(file: &Path, home: Option<&str>) -> bool {
+    let target = loaded(file).ok().and_then(|s| recorded_target(&s).0);
+    let plain = target.is_some_and(|t| extension_of(&t) != "lnk" && far::allowed(&t, home));
+    !plain || matches!(shortcut_source(file, home), Err(_) | Ok(Source::Far(_)))
 }
 
 /// `.url` 裡的 `IconFile`／`IconIndex`。網址上的圖示不抓。
@@ -379,7 +443,8 @@ fn url_icon(text: &str) -> Option<(String, i32)> {
             continue;
         };
         if key.trim().eq_ignore_ascii_case("IconFile") {
-            file = Some(value.trim().to_owned()).filter(|v| !v.is_empty() && !v.contains("://"));
+            let value = value.trim().trim_matches('"').trim();
+            file = Some(value.to_owned()).filter(|v| !v.is_empty() && !v.contains("://"));
         } else if key.trim().eq_ignore_ascii_case("IconIndex") {
             index = value.trim().parse().unwrap_or(0);
         }
@@ -387,13 +452,8 @@ fn url_icon(text: &str) -> Option<(String, i32)> {
     file.map(|file| (file, index))
 }
 
-fn url_source(file: &Path) -> Result<Source, FmError> {
-    let mut bytes = Vec::new();
-    link::open(file)?
-        .take(URL_LIMIT)
-        .read_to_end(&mut bytes)
-        .map_err(|e| error::from_io(&e))?;
-    let text = match bytes.strip_prefix(&[0xFF, 0xFE]) {
+pub(crate) fn decoded(bytes: &[u8]) -> String {
+    match bytes.strip_prefix(&[0xFF, 0xFE]) {
         Some(rest) => {
             let units: Vec<u16> = rest
                 .as_chunks::<2>()
@@ -403,15 +463,30 @@ fn url_source(file: &Path) -> Result<Source, FmError> {
                 .collect();
             String::from_utf16_lossy(&units)
         }
-        None => String::from_utf8_lossy(&bytes).into_owned(),
-    };
-    Ok(match url_icon(&text) {
-        Some((icon, index)) => Source::Resource(expanded(&icon), index),
+        None => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+fn url_source(file: &Path, home: Option<&str>) -> Result<Source, FmError> {
+    let mut bytes = Vec::new();
+    link::open(file)?
+        .take(URL_LIMIT)
+        .read_to_end(&mut bytes)
+        .map_err(|e| error::from_io(&e))?;
+    Ok(match url_icon(&decoded(&bytes)) {
+        Some((icon, index)) => {
+            let icon = far::written(&icon);
+            match far::allowed(&icon, home) {
+                true => Source::Resource(icon, index),
+                false => Source::Far(IconKey::Extension("url".into())),
+            }
+        }
         None => Source::Generic,
     })
 }
 
 fn extracted(file: &Path, index: i32, pixels: u32) -> Result<Bitmap, FmError> {
+    far::touch(file);
     let name = wide(file);
     let mut large = HICON::default();
     // SAFETY: name 以 0 結尾；large 可寫，拿到的圖示交給 OwnedIcon 釋放。
@@ -434,7 +509,8 @@ fn extracted(file: &Path, index: i32, pixels: u32) -> Result<Bitmap, FmError> {
     bitmap::from_icon(large.0, pixels)
 }
 
-fn item_icon(target: &Path, pixels: u32) -> Result<Bitmap, FmError> {
+fn item_icon(target: &Path, home: Option<&str>, pixels: u32) -> Result<Bitmap, FmError> {
+    far::touch(target);
     let stat = thumbnail::stat(target)?;
     if stat.cloud_only {
         return Err(error::new(
@@ -442,13 +518,17 @@ fn item_icon(target: &Path, pixels: u32) -> Result<Bitmap, FmError> {
             fm_core::t!(win::icon::target_cloud_only),
         ));
     }
+    // 系統會照檔案內容（`.url`、`.msc`、資料夾的 `desktop.ini`）再去讀別的位置。
+    if far::item_reaches(target, stat.directory, home) {
+        return Err(unsupported(fm_core::t!(win::icon::no_own)));
+    }
     let index = icons::file_info(&wide(target), FILE_ATTRIBUTE_NORMAL, SHGFI_SYSICONINDEX)?;
     icons::draw_index(index, pixels)
 }
 
 fn draw(plan: &Plan, pixels: u32) -> Result<Bitmap, FmError> {
     let found = match &plan.source {
-        Source::Item(target) => item_icon(target, pixels),
+        Source::Item(target) => item_icon(target, plan.home.as_deref(), pixels),
         Source::Resource(file, index) => extracted(file, *index, pixels),
         Source::Virtual(list) => icons::file_info_of(
             PCWSTR(list.0.cast_const().cast()),
@@ -456,17 +536,18 @@ fn draw(plan: &Plan, pixels: u32) -> Result<Bitmap, FmError> {
             SHGFI_SYSICONINDEX | SHGFI_PIDL,
         )
         .and_then(|index| icons::draw_index(index, pixels)),
-        Source::Generic => Err(unsupported(fm_core::t!(win::icon::no_own))),
+        Source::Generic | Source::Far(_) => Err(unsupported(fm_core::t!(win::icon::no_own))),
     };
     // 目標不見了、圖示檔不見了：用通用圖示，不去找。
     let mut icon = match found {
         Ok(icon) => icon,
         Err(_) => {
-            let extension = match &plan.source {
-                Source::Item(target) if plan.arrow => extension_of(target),
-                _ => plan.extension.clone(),
+            let key = match &plan.source {
+                Source::Far(key) => key.clone(),
+                Source::Item(target) if plan.arrow => IconKey::Extension(extension_of(target)),
+                _ => IconKey::Extension(plan.extension.clone()),
             };
-            icons::load(&fm_core::api::IconKey::Extension(extension), pixels)?
+            icons::load(&key, pixels)?
         }
     };
     if plan.arrow
@@ -562,6 +643,7 @@ mod tests {
             source,
             extension: "lnk".into(),
             arrow: true,
+            home: None,
         };
         let far = plan(Source::Item(r"\\nas\share\app.exe".into()));
         assert_eq!(far.server().map(spot).unwrap().queue, r"\\nas");
@@ -633,5 +715,289 @@ mod tests {
         let own = spot(Path::new(&format!(r"{windows}\a.exe")));
         assert_eq!(own.queue, windows);
         assert_eq!(own.cool, format!(r"{windows}\a.exe"));
+    }
+
+    use std::fs;
+    use std::sync::atomic::AtomicUsize;
+
+    use windows::Win32::UI::Shell::IShellLinkW as Link;
+
+    /// 在自己的測試資料夾做捷徑：目標，加上（可有可無的）圖示位置。
+    fn save_shortcut(at: &Path, target: &str, icon: Option<&str>) {
+        let at = wide(at);
+        let target = wide(Path::new(target));
+        // SAFETY: 字串都以 0 結尾且活到呼叫結束。
+        unsafe {
+            let link: Link = CoCreateInstance(&ShellLink, None, CLSCTX_ALL).unwrap();
+            link.SetPath(PCWSTR(target.as_ptr())).unwrap();
+            if let Some(icon) = icon {
+                let icon = wide(Path::new(icon));
+                link.SetIconLocation(PCWSTR(icon.as_ptr()), 0).unwrap();
+            }
+            let file: IPersistFile = link.cast().unwrap();
+            file.Save(PCWSTR(at.as_ptr()), true).unwrap();
+        }
+    }
+
+    fn folder_for(name: &str) -> PathBuf {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(r"..\..\target\testdata")
+            .join(format!("far-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        fs::canonicalize(&folder)
+            .map(|f| path::absolute(&f).unwrap().plain())
+            .unwrap()
+    }
+
+    #[test]
+    fn a_folder_shortcut_whose_target_is_not_a_plain_local_path_gets_no_icon() {
+        let _com = crate::com::init_sta();
+        let folder = folder_for("folder-target");
+        let windows = std::env::var("SystemRoot").unwrap();
+        let ask = |name: &str, target: &str| {
+            let file = folder.join(name);
+            save_shortcut(&file, target, None);
+            shortcut_reaches(&file, None)
+        };
+        assert!(!ask("plain.lnk", &windows), "一般本機資料夾照舊");
+        assert!(ask("far.lnk", r"\\127.0.0.1\fm-far-share\x"));
+        // 指到另一個捷徑（內容不是真的捷徑，系統才不會在存檔時換成它的目標）。
+        fs::write(folder.join("later.lnk"), b"x").unwrap();
+        assert!(ask(
+            "chain.lnk",
+            &folder.join("later.lnk").to_string_lossy()
+        ));
+        // 本機（虛擬資料夾）：只有 PIDL、沒有路徑。
+        let pidl = folder.join("pidl.lnk");
+        let computer = wide(Path::new("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"));
+        let (name, at) = (computer.as_ptr(), wide(&pidl));
+        // SAFETY: 字串以 0 結尾；清單由 Pidl 釋放。
+        unsafe {
+            let mut list = std::ptr::null_mut();
+            windows::Win32::UI::Shell::SHParseDisplayName(PCWSTR(name), None, &mut list, 0, None)
+                .unwrap();
+            let list = Pidl(list);
+            let link: Link = CoCreateInstance(&ShellLink, None, CLSCTX_ALL).unwrap();
+            link.SetIDList(list.0).unwrap();
+            let file: IPersistFile = link.cast().unwrap();
+            file.Save(PCWSTR(at.as_ptr()), true).unwrap();
+        }
+        assert!(shortcut_reaches(&pidl, None));
+        assert!(shortcut_reaches(&folder.join("missing.lnk"), None));
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// 捷徑裡記的位置帶引號、前面有空白，一樣認得出是別台電腦。
+    #[test]
+    fn a_quoted_or_padded_place_in_a_shortcut_is_still_elsewhere() {
+        let _com = crate::com::init_sta();
+        let folder = folder_for("quoted");
+        let windows = std::env::var("SystemRoot").unwrap();
+        let notepad = format!(r"{windows}\notepad.exe");
+        for (name, icon) in [
+            ("quoted.lnk", r#""\\127.0.0.1\fm-far-share\a.ico""#),
+            ("padded.lnk", r"  \\127.0.0.1\fm-far-share\a.ico"),
+        ] {
+            let file = folder.join(name);
+            save_shortcut(&file, &notepad, Some(icon));
+            let source = shortcut_source(&file, None).unwrap();
+            assert!(matches!(source, Source::Far(_)), "{name}");
+        }
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    fn touched(marker: &str) -> Vec<String> {
+        let all = far::TOUCHED.lock().unwrap();
+        all.iter().filter(|p| p.contains(marker)).cloned().collect()
+    }
+
+    fn icon_of(file: &Path) -> Bitmap {
+        draw(&plan(file).unwrap(), 32).unwrap()
+    }
+
+    /// 只瀏覽：捷徑、`.url`、`.msc`、自訂資料夾圖示寫著別台電腦時，一次都不交給系統讀。
+    #[test]
+    fn browsing_never_reads_what_is_on_another_computer() {
+        let _com = crate::com::init_sta();
+        let folder = folder_for("browse");
+        let far_file = r"\\127.0.0.1\fm-far-share\app.exe";
+        let far_icon = r"\\127.0.0.1\fm-far-share\app.ico";
+        let windows = std::env::var("SystemRoot").unwrap();
+        let notepad = format!(r"{windows}\notepad.exe");
+
+        save_shortcut(&folder.join("icon.lnk"), &notepad, Some(far_icon));
+        save_shortcut(&folder.join("target.lnk"), far_file, None);
+        for (name, icon) in [
+            ("unc", far_icon),
+            ("web", "file://127.0.0.1/fm-far-share/a.ico"),
+        ] {
+            let text =
+                format!("[InternetShortcut]\r\nURL=https://example.com\r\nIconFile={icon}\r\n");
+            fs::write(folder.join(format!("{name}.url")), text).unwrap();
+        }
+        let msc =
+            format!("<?xml version=\"1.0\"?>\r\n<X><Icon Index=\"0\" File=\"{far_icon}\"/></X>");
+        fs::write(folder.join("a.msc"), msc).unwrap();
+        // 指到本機資料夾的捷徑，那個資料夾的圖示寫在別台。
+        let custom = folder.join("custom");
+        fs::create_dir(&custom).unwrap();
+        let ini = format!("[.ShellClassInfo]\r\nIconResource={far_icon},0\r\n");
+        fs::write(custom.join("desktop.ini"), ini).unwrap();
+        save_shortcut(&folder.join("folder.lnk"), &custom.to_string_lossy(), None);
+
+        for name in [
+            "icon.lnk",
+            "target.lnk",
+            "unc.url",
+            "web.url",
+            "a.msc",
+            "folder.lnk",
+        ] {
+            assert_eq!(icon_of(&folder.join(name)).width, 32, "{name}");
+        }
+        assert!(custom_index(&custom).is_err());
+        assert_eq!(touched("fm-far-share"), Vec::<String>::new());
+        // 同一台伺服器上的捷徑照舊。
+        let same = shortcut_source(&folder.join("target.lnk"), Some("127.0.0.1")).unwrap();
+        assert!(matches!(same, Source::Item(_)));
+        // 一般捷徑照舊讀它寫的圖示。
+        let marker = format!("near-{}.lnk", std::process::id());
+        let ico = format!(r"{windows}\System32\shell32.dll");
+        save_shortcut(&folder.join(&marker), &notepad, Some(&ico));
+        let near = plan(&folder.join(&marker)).unwrap();
+        assert!(matches!(near.source, Source::Resource(..)));
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// 本機假伺服器：只數連線、一律回找不到，不要求登入。
+    fn listener() -> (u16, Arc<AtomicUsize>) {
+        use std::io::Write;
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = socket.local_addr().unwrap().port();
+        let count = Arc::new(AtomicUsize::new(0));
+        let seen = count.clone();
+        std::thread::spawn(move || {
+            for mut peer in socket.incoming().flatten() {
+                seen.fetch_add(1, Ordering::SeqCst);
+                let _ = peer.set_read_timeout(Some(Duration::from_secs(2)));
+                let _ = peer.read(&mut [0; 4096]);
+                let _ = peer.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        (port, count)
+    }
+
+    /// 實機確認用（要 Windows 的 WebClient 服務在跑）：`\\127.0.0.1@埠` 的存取會變成
+    /// 對本機假伺服器的 HTTP 連線，數得出有沒有嘗試。
+    #[test]
+    #[ignore = "手動：要先讓 WebClient 服務跑起來"]
+    fn on_this_machine_browsing_makes_no_connection() {
+        let _com = crate::com::init_sta();
+        let folder = folder_for("webdav");
+        let windows = std::env::var("SystemRoot").unwrap();
+        let notepad = format!(r"{windows}\notepad.exe");
+        // `make` 準備好檔案、回傳要量的動作。
+        let measure = |label: &str, make: &dyn Fn(&str) -> Box<dyn Fn()>| {
+            let (port, count) = listener();
+            let act = make(&format!(r"\\127.0.0.1@{port}\DavWWWRoot"));
+            std::thread::sleep(Duration::from_secs(1));
+            let before = count.load(Ordering::SeqCst);
+            act();
+            std::thread::sleep(Duration::from_secs(2));
+            let made = count.load(Ordering::SeqCst) - before;
+            println!("{label}: 準備時 {before}，動作時 {made}");
+            made
+        };
+        let lnk = |name: &str, host: &str, far_target: bool| {
+            let file = folder.join(name);
+            match far_target {
+                true => save_shortcut(&file, &format!(r"{host}\a\app.exe"), None),
+                false => save_shortcut(&file, &notepad, Some(&format!(r"{host}\a\app.ico"))),
+            }
+            file
+        };
+        let custom = |name: &str, host: &str| {
+            let custom = folder.join(name);
+            fs::create_dir(&custom).unwrap();
+            let ini = format!("[.ShellClassInfo]\r\nIconResource={host}\\a\\i.ico,0\r\n");
+            fs::write(custom.join("desktop.ini"), ini).unwrap();
+            let mut rights = fs::metadata(&custom).unwrap().permissions();
+            rights.set_readonly(true);
+            fs::set_permissions(&custom, rights).unwrap();
+            custom
+        };
+
+        let control = measure("對照：直接讀", &|host| {
+            let path = format!(r"{host}\a\x.ico");
+            Box::new(move || {
+                let _ = fs::metadata(&path);
+            })
+        });
+        measure("對照：舊做法取捷徑圖示", &|host| {
+            let path = PathBuf::from(format!(r"{host}\a\old.ico"));
+            Box::new(move || {
+                let _ = extracted(&path, 0, 32);
+            })
+        });
+        measure("對照：舊做法取資料夾圖示", &|host| {
+            let folder = custom("old-folder", host);
+            Box::new(move || {
+                let _ = icons::custom_folder(&folder).and_then(|i| icons::draw_index(i, 32));
+            })
+        });
+        let mut new = Vec::new();
+        for (name, far_target) in [("icon.lnk", false), ("target.lnk", true)] {
+            new.push(measure(name, &|host| {
+                let file = lnk(name, host, far_target);
+                Box::new(move || {
+                    icon_of(&file);
+                })
+            }));
+        }
+        new.push(measure("icon.url", &|host| {
+            let file = folder.join("icon.url");
+            let text = format!("[InternetShortcut]\r\nIconFile={host}\\a\\u.ico\r\n");
+            fs::write(&file, text).unwrap();
+            Box::new(move || {
+                icon_of(&file);
+            })
+        }));
+        new.push(measure("desktop.ini", &|host| {
+            let folder = custom("new-folder", host);
+            Box::new(move || {
+                let _ = custom_index(&folder);
+            })
+        }));
+        // 只靠捷徑檔本身的兩步：讀檔、縮圖被拒絕。
+        new.push(measure("IShellLinkW::Load", &|host| {
+            let file = lnk("load.lnk", host, true);
+            Box::new(move || {
+                let _ = shortcut_source(&file, None);
+            })
+        }));
+        new.push(measure("捷徑的縮圖", &|host| {
+            let file = lnk("thumb.lnk", host, false);
+            Box::new(move || {
+                let _ = thumbnail::load(&file, 96, false);
+            })
+        }));
+        for name in ["a.library-ms", "a.searchConnector-ms"] {
+            measure(name, &|host| {
+                let file = folder.join(name);
+                let text = format!(
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<libraryDescription xmlns=\"http://schemas.microsoft.com/windows/2009/library\"><iconReference>{host}\\a\\l.ico,0</iconReference></libraryDescription>"
+                );
+                fs::write(&file, text).unwrap();
+                Box::new(move || {
+                    let _ = thumbnail::load(&file, 96, false);
+                })
+            });
+        }
+        assert!(control > 0, "對照組沒有連線，這樣量不出來");
+        println!("新做法：{new:?}");
+        assert!(new.iter().all(|&made| made == 0), "{new:?}");
     }
 }

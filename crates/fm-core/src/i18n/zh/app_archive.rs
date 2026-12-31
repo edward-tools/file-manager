@@ -160,6 +160,29 @@ pub fn band_doing(title: &str, status: &str) -> String {
     format!("正在{title}：{status}")
 }
 
+pub fn band_paused(title: &str, percent: Option<u64>) -> String {
+    match percent {
+        Some(n) => format!("已暫停：{title}：{n}%"),
+        None => format!("已暫停：{title}"),
+    }
+}
+
+pub fn queued_count(count: usize) -> String {
+    format!("{count} 個排隊中")
+}
+
+pub fn panel_jobs(count: usize) -> String {
+    format!("檔案動作（{count}）")
+}
+
+pub fn panel_transfers(count: usize) -> String {
+    format!("傳輸（{count}）")
+}
+
+pub fn panel_downloads(count: usize) -> String {
+    format!("下載（{count}）")
+}
+
 pub fn band_checking(title: &str) -> String {
     format!("正在檢查：{title}")
 }

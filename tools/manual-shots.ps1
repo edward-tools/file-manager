@@ -46,6 +46,7 @@ public class Shot {
 }
 "@
 [void][Shot]::SetProcessDpiAwarenessContext([IntPtr](-4))
+. (Join-Path $PSScriptRoot 'shot-dpi.ps1')
 # 視窗開起來不拿焦點，不蓋到使用者正在看的畫面。
 $env:FM_QUIET_WINDOW = '1'
 
@@ -148,9 +149,11 @@ function Save-Window($window, [string]$name, $crop = $null) {
         $w = [Math]::Min([int]($crop[2] * $scale), $bitmap.Width - $x)
         $h = [Math]::Min([int]($crop[3] * $scale), $bitmap.Height - $y)
         $part = $bitmap.Clone((New-Object System.Drawing.Rectangle $x, $y, $w, $h), $bitmap.PixelFormat)
+        $part = Resize-Shot $part $window
         $part.Save((Join-Path $out "$name.png"))
         $part.Dispose()
     } else {
+        $bitmap = Resize-Shot $bitmap $window
         $bitmap.Save((Join-Path $out "$name.png"))
     }
     $graphics.Dispose(); $bitmap.Dispose()
@@ -321,6 +324,9 @@ foreach ($shot in $shots) {
         try { [Taskbar]::Hide($window) } catch { }  # 隱藏桌面沒有工作列
         Start-Sleep -Seconds 2
         try { [Taskbar]::Hide($window) } catch { }  # 隱藏桌面沒有工作列
+        $size = (Get-Content -Raw (Join-Path $config 'settings.json') | ConvertFrom-Json).window
+        "$($shot.name): client $([ShotSize]::Set($window, $size.width, $size.height))"
+        Start-Sleep -Seconds 1
         foreach ($step in $shot.steps) {
             switch ($step[0]) {
                 'key' { Send-Key $window ([int]$step[1]) ([bool]$step[2]) }
@@ -381,6 +387,10 @@ if ($wanted) {
         @('$root = Split-Path $PSScriptRoot -Parent', "`$root = '$root'"),
         # 示範模式一直假裝剪貼簿裡有下載網址，別的圖不要那一列。
         @('show_hidden = $false', 'show_hidden = $false; downloads = @{ no_clipboard = $true }'))
+    $dpiTool = Join-Path $PSScriptRoot 'shot-dpi.ps1'
+    $changes += @(
+        @('$window = Get-Window $process $shot.name', "`$window = Get-Window `$process `$shot.name; . '$dpiTool'; Start-Sleep -Seconds 2; [void][ShotSize]::Set(`$window, (`$shot.width ?? 1100), (`$shot.height ?? 760))"),
+        @('$bitmap.Save((Join-Path $out "$($shot.name).png"))', '$bitmap = Resize-Shot $bitmap $window; $bitmap.Save((Join-Path $out "$($shot.name).png"))'))
     if ($en) {
         $shotsOut = Join-Path $root 'target\shots\en'
         $changes += @(
@@ -399,8 +409,14 @@ if ($wanted) {
             @('Send-Click $w $rowX (Tool-Row 16); Send-Shift-Down $w 1; Send-Click $w $rowX (Tool-Row 16) -Right', 'Send-Click $w $rowX (Tool-Row 12); Send-Shift-Down $w 1; Send-Click $w $rowX (Tool-Row 12) -Right'),
             @('On-Rows $w 2 11 0', 'On-Rows $w 2 15 0'),
             @('On-Rows $w 16 2 0', 'On-Rows $w 12 2 0'),
-            @('On-Row $w 17 3 }', 'On-Row $w 7 3 }'),
-            @('On-Row $w 13 3', 'On-Row $w 17 3'),
+            @('On-Row $w 17 2 }', 'On-Row $w 7 2 }'),
+            @('On-Row $w 13 2', 'On-Row $w 17 2'),
+            # 遠端主機：報告那一列與大影片那一列。
+            @('Send-Click $w 300 (Far-Y 6) -Right', 'Send-Click $w 300 (Far-Y 8) -Right'),
+            @('Pick-Far $w 6; Send-Key $w 0x2E', 'Pick-Far $w 8; Send-Key $w 0x2E'),
+            @('Fetch-Now $w 6 }', 'Fetch-Now $w 8 }'),
+            @('Fetch-Now $w 7; Start-Sleep -Seconds 2', 'Fetch-Now $w 10; Start-Sleep -Seconds 2'),
+            @('Fetch-Now $w 7; Send-Click', 'Fetch-Now $w 10; Send-Click'),
             @("name = 'light-preview-csv'; theme = '--light'; left = `$project; downs = 11", "name = 'light-preview-csv'; theme = '--light'; left = `$project; downs = 14"))
     }
     foreach ($change in $changes) {

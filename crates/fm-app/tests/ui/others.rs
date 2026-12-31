@@ -248,7 +248,7 @@ fn a_failed_command_is_reported_and_other_items_release(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
-fn the_first_level_stays_within_fourteen_rows(cx: &mut TestAppContext) {
+fn the_first_level_stays_within_fifteen_rows(cx: &mut TestAppContext) {
     let (mut app, _) = open_others(cx, PROJECT);
     app.pick("main.rs");
     app.keys("ctrl-c f9");
@@ -259,7 +259,7 @@ fn the_first_level_stays_within_fourteen_rows(cx: &mut TestAppContext) {
     app.settle();
     app.right_click_item("Cargo.toml");
     let menu = app.menu();
-    assert!(menu.iter().filter(|l| *l != "-").count() <= 14, "{menu:?}");
+    assert!(menu.iter().filter(|l| *l != "-").count() <= 15, "{menu:?}");
     assert!(menu.contains(&"顯示其他選項 >".to_owned()), "{menu:?}");
 }
 

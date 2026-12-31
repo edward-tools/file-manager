@@ -2,8 +2,11 @@
 //!
 //! `judge` 是純邏輯；`facts` 只讀登錄檔與磁碟資訊，不改任何設定。
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use fm_core::api::{ErrorKind, FmError};
 use windows::Win32::Storage::FileSystem::{
@@ -133,9 +136,55 @@ pub fn pretend_recycle_bin(folder: &Path, capacity: u64, used: u64) {
     pretend.push((folder.to_path_buf(), capacity, used));
 }
 
+/// Windows 算回收筒用量要把裡面整個看一遍，項目越多越慢；每丟一個都問一次，
+/// 幾千個就要好幾分鐘。這麼久之內沿用上次問到的，加上這之後自己丟進去的。
+const USED_FOR: Duration = Duration::from_secs(1);
+
+struct Used {
+    at: Instant,
+    used: u64,
+    /// 問的時候這次動作已經丟進去多少。
+    binned: u64,
+}
+
+thread_local! {
+    static USED: RefCell<HashMap<String, Used>> = RefCell::default();
+}
+
+/// 忘掉問到的用量：一次動作的開始與結束，或丟進去多少算不準的時候。
+pub(crate) fn forget_used() {
+    USED.with_borrow_mut(HashMap::clear);
+}
+
+fn used_now(guid: &str, root: &[u16], binned: u64) -> u64 {
+    USED.with_borrow_mut(|seen| {
+        if let Some(last) = seen.get(guid)
+            && last.at.elapsed() < USED_FOR
+            && binned >= last.binned
+        {
+            return last.used.saturating_add(binned - last.binned);
+        }
+        let mut info = SHQUERYRBINFO {
+            cbSize: size_of::<SHQUERYRBINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: root 以 0 結尾；info 大小正確。只查詢，不清空。
+        let asked = unsafe { SHQueryRecycleBinW(PCWSTR(root.as_ptr()), &mut info) };
+        if asked.is_err() {
+            return 0;
+        }
+        let size = info.i64Size;
+        let used = size.max(0) as u64;
+        let at = Instant::now();
+        seen.insert(guid.to_string(), Used { at, used, binned });
+        used
+    })
+}
+
 /// `folder` 是要丟的項目所在的資料夾（一般寫法）。`network` 由呼叫端判斷。
-pub(crate) fn facts(folder: &Path, network: bool) -> BinFacts {
-    let mut facts = real_facts(folder, network);
+/// `binned`：這次動作已經丟進這個磁碟區的大小。
+pub(crate) fn facts(folder: &Path, network: bool, binned: u64) -> BinFacts {
+    let mut facts = real_facts(folder, network, binned);
     let pretend = PRETEND.lock().unwrap_or_else(PoisonError::into_inner);
     for (under, capacity, used) in pretend.iter() {
         if fm_core::fileops::is_under(folder, under) {
@@ -146,7 +195,7 @@ pub(crate) fn facts(folder: &Path, network: bool) -> BinFacts {
     facts
 }
 
-fn real_facts(folder: &Path, network: bool) -> BinFacts {
+fn real_facts(folder: &Path, network: bool, binned: u64) -> BinFacts {
     let mut facts = BinFacts {
         network,
         ..BinFacts::default()
@@ -169,15 +218,7 @@ fn real_facts(folder: &Path, network: bool) -> BinFacts {
         policy_disables() || registry_dword(HKEY_CURRENT_USER, &key, "NukeOnDelete") == Some(1);
     facts.capacity = registry_dword(HKEY_CURRENT_USER, &key, "MaxCapacity")
         .map(|megabytes| u64::from(megabytes) << 20);
-    let mut info = SHQUERYRBINFO {
-        cbSize: size_of::<SHQUERYRBINFO>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: root 以 0 結尾；info 大小正確。只查詢，不清空。
-    if unsafe { SHQueryRecycleBinW(PCWSTR(root.as_ptr()), &mut info) }.is_ok() {
-        let size = info.i64Size;
-        facts.used = size.max(0) as u64;
-    }
+    facts.used = used_now(&guid, &root, binned);
     facts
 }
 

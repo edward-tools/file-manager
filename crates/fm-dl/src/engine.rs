@@ -738,7 +738,8 @@ fn blank(new: NewDownload) -> Record {
 fn validate(record: &mut Record) -> Result<(), String> {
     let url = Url::parse(&record.url)?;
     record.host.clone_from(&url.host);
-    record.name = url.host;
+    // 還不知道伺服器給的檔名之前，用網址裡的；網址沒有才用主機名稱。
+    record.name = crate::name::clean(&url.last_segment()).unwrap_or(url.host);
     record.plain = !url.secure;
     let good = |s: &String| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
     if record.sha256.as_ref().is_some_and(|s| !good(s)) {

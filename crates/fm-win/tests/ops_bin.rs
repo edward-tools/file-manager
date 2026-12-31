@@ -223,3 +223,38 @@ fn nothing_outside_the_bin_can_be_purged_or_restored() {
     }
     assert_eq!((read(&fake).as_str(), read(&plain).as_str()), ("x", "y"));
 }
+
+/// 一次丟很多個是整批交給 Windows 的：中間有丟不掉的，其他照丟、各自回報，也各自救得回來。
+#[test]
+fn many_at_once_report_and_restore_each_item() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    let sandbox = Sandbox::new("bin-many");
+    let files: Vec<_> = (0..120)
+        .map(|i| sandbox.file(&format!("{i:03}.txt"), &format!("內容 {i}")))
+        .collect();
+    let paths: Vec<&Path> = files.iter().map(|f| f.as_path()).collect();
+    // 不分享給別人：這一個刪不掉。
+    let held = std::fs::File::options()
+        .read(true)
+        .share_mode(0)
+        .open(&files[60])
+        .unwrap();
+    let outcome = sandbox.recycle(&paths);
+    drop(held);
+    assert_eq!(outcome.items.len(), files.len());
+    for (index, item) in outcome.items.iter().enumerate() {
+        assert_eq!(item.source, files[index]);
+        let done = matches!(item.result, ItemResult::Done { .. });
+        assert_eq!(done, index != 60, "{index}: {:?}", item.result);
+        assert_eq!(exists(&files[index]), index == 60, "{index}");
+    }
+    assert_eq!(mine(&sandbox).len(), 119);
+
+    let (_, undone) = sandbox.undo(&outcome);
+    all_done(&undone);
+    for (index, file) in files.iter().enumerate() {
+        assert_eq!(read(file), format!("內容 {index}"));
+    }
+    assert!(mine(&sandbox).is_empty());
+}

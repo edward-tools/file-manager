@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>File Manager FM 1.5.0 user guide</title>
+<title>File Manager FM 1.5.1 user guide</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath fill='%230d7580' d='M32 48H122L144 24H224Q240 24 240 40V200H16V64Q16 48 32 48Z'/%3E%3Crect x='8' y='76' width='240' height='156' rx='20' fill='%231fb5a8'/%3E%3Crect x='44' y='112' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='112' width='124' height='32' rx='10' fill='%23fff'/%3E%3Crect x='44' y='170' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='170' width='92' height='32' rx='10' fill='%23fff'/%3E%3C/svg%3E">
 <style>
 :root{color-scheme:light dark;--bg:#fdfeff;--side:#f3f6fa;--card:#f7f9fc;--fg:#1b2430;--dim:#56627a;--line:#dfe4ec;--accent:#1f66d8;--soft:#dbe9ff;--warn:#fdf3dd;--warnline:#b36b00;--mark:#d6336c}
@@ -97,11 +97,11 @@ dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;b
 <div class="layout">
 <nav aria-label="Contents">
 <p class="brand">File Manager FM</p>
-<small>Version 1.5.0 user guide</small>
+<small>Version 1.5.1 user guide</small>
 <input id="q" type="search" placeholder="Search the guide" aria-label="Search the guide" autocomplete="off">
 <div id="hits" aria-live="polite"></div>
 <ol>
-<li><a href="#new">What's new (1.5.0)</a></li>
+<li><a href="#new">What's new (1.5.1)</a></li>
 <li><a href="#install">1&ensp;Install, upgrade, remove</a></li>
 <li class="sub"><a href="#upgrade">Upgrade</a></li>
 <li class="sub"><a href="#portable">Portable version</a></li>
@@ -158,24 +158,24 @@ dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;b
 </nav>
 <main>
 <h1>File Manager FM user guide</h1>
-<p class="lead">Version 1.5.0. A file manager that can take the place of Windows File Explorer. Click a picture to enlarge it. Files, servers and connections in the pictures are sample data.</p>
-<h2 id="new">What's new (1.5.0)</h2>
+<p class="lead">Version 1.5.1. A file manager that can take the place of Windows File Explorer. Click a picture to enlarge it. Files, servers and connections in the pictures are sample data.</p>
+<h2 id="new">What's new (1.5.1)</h2>
 <ul>
-<li><b>Tabs and getting around.</b> Reopen a closed tab; hold a dragged file over a folder to open it; press <kbd>Ctrl</kbd>+<kbd>P</kbd> to go anywhere. <a href="#tabs">Tabs</a>, <a href="#quick">Go to</a></li>
-<li><b>Search inside files.</b> Find words written in Word, Excel, PowerPoint and text files. <a href="#content-search">How</a></li>
-<li><b>Tidying up.</b> Batch rename now adds dates, uses regular expressions, edits the whole list and saves presets; find the largest files and see what takes space; collect files on the shelf over several visits. <a href="#rename">Rename</a>, <a href="#largest">Largest files</a>, <a href="#shelf">Shelf</a></li>
-<li><b>Copies and transfers can be paused,</b> and copies to the same disk wait their turn. <a href="#pause">Details</a></li>
-<li><b>Edit remote files directly.</b> After you save, you're asked whether to send them back. <a href="#remote-editfile">Details</a></li>
-<li><b>More capable downloads.</b> Schedule them, extract when done, paste many addresses, limit the speed, change the address, and paste a cookie for files that need a sign-in. <a href="#download">Downloads</a></li>
-<li><b>AI can propose renaming, moving and deleting, and ask to download.</b> Nothing happens until you press OK, and what AI did is logged. <a href="#ai-propose">Details</a></li>
-<li><b>AI putting files into a Startup folder now asks you first</b> (before, it was always refused). <a href="#ai-startup">Details</a></li>
+<li><b>Much faster:</b> extracting many small files, moving within one disk and sending things to the Recycle Bin; batch rename and a long download list are much smoother.</li>
+<li><b>Sorting by date modified</b> now mixes folders and files by time. <a href="#view">Details</a></li>
+<li><b>Paused and waiting jobs are easier to see</b> on the status bar. <a href="#pause">Details</a></li>
+<li><b>Short windows work better:</b> the panels at the bottom fold into one line with Show more.</li>
+<li><b>Go to</b> now finds Desktop, Downloads and the other Quick access places. <a href="#quick">Go to</a></li>
+<li><b>Add to shelf</b> is always on the first level of the right-click menu. <a href="#shelf">Shelf</a></li>
+<li><b>Icons that point to another computer are no longer fetched on their own;</b> a plain icon is shown. <a href="#shortcut">Details</a></li>
+<li>Largest files shows which subfolder each one is in; a failed download keeps its file name.</li>
 </ul>
 
 <h2 id="install">1&ensp;Install, upgrade, remove</h2>
 <ol start="0">
 <li><b>Check the file first.</b> Open PowerShell in the folder that holds the installer and type:
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.5.0-x64.msi | Format-List</pre></div>
-The <code>Hash</code> shown must be exactly the same as the line for <code>file-manager-fm-1.5.0-x64.msi</code> in <code>SHA256SUMS.txt</code> on the GitHub release page (upper or lower case doesn't matter). If it isn't, don't install.</li>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.5.1-x64.msi | Format-List</pre></div>
+The <code>Hash</code> shown must be exactly the same as the line for <code>file-manager-fm-1.5.1-x64.msi</code> in <code>SHA256SUMS.txt</code> on the GitHub release page (upper or lower case doesn't matter). If it isn't, don't install.</li>
 <li>Double-click the <code>.msi</code> file. The first screen asks for the language.</li>
 <li>When it finishes, "File Manager FM" is in the Start menu and on the desktop.</li>
 </ol>
@@ -195,10 +195,10 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <h4 id="attest">Optional: confirm where the installer was built</h4>
 <p>Since 1.4.2, the installer and portable version on the release page are built by GitHub's machines from the public source code and come with a provenance attestation. To check it you need GitHub CLI, installed and signed in; the command is on the project's GitHub page under "How to verify a download". It only proves where the file came from. It isn't a Windows digital signature, so the warnings above still appear.</p>
 <h3 id="upgrade">Upgrade</h3>
-<p>Just run the 1.5.0 installer over the old version; there's no need to remove it first, and your settings, pins, tabs and remote connections are kept (only a very old copy under <code>C:\Program Files\FileManagerFm\</code> has to be removed first). You can install <b>while File Manager FM is open</b>; it isn't forced to close. <b>Close every window and open it again</b> to get the new version. Installing an older version is blocked.</p>
+<p>Just run the 1.5.1 installer over the old version; there's no need to remove it first, and your settings, pins, tabs and remote connections are kept (only a very old copy under <code>C:\Program Files\FileManagerFm\</code> has to be removed first). You can install <b>while File Manager FM is open</b>; it isn't forced to close. <b>Close every window and open it again</b> to get the new version. Installing an older version is blocked.</p>
 <p>If an old window later shows a line asking you to reopen File Manager, close it and open it again. To check the version, select the help button on the toolbar, then <b class="ui">About</b>. Upgrading from 1.4.2 or earlier, you're asked for the language once.</p>
 <h3 id="portable">Portable version</h3>
-<p>Extract the whole <code>file-manager-fm-1.5.0-x64-portable.zip</code> and run <code>fm.exe</code>. Nothing is installed. The first time it starts, it asks which language to use.</p>
+<p>Extract the whole <code>file-manager-fm-1.5.1-x64-portable.zip</code> and run <code>fm.exe</code>. Nothing is installed. The first time it starts, it asks which language to use.</p>
 <div class="box warn"><b>Keep it in a folder of its own,</b> for example <code>Downloads\FM</code>. AI isn't allowed to write into the folder the program is in (see <a href="#ai-keepout">places AI can't write to</a>), so if you put the files straight into <b class="ui">Downloads</b>, AI can't save anything anywhere under Downloads.</div>
 <!--shot:lang-first|A small window titled Language with choices for Same as Windows, Traditional Chinese and English|The question the portable version asks on first start.-->
 <h3 id="language">Language</h3>
@@ -275,6 +275,7 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 </ul>
 <h4 id="shortcut">Folder shortcuts</h4>
 <p>Double-clicking (or pressing <kbd>Enter</kbd> on) a shortcut to a folder opens that folder in File Manager; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> or middle-click opens it in a new tab. If the folder was moved, the program tries to find it and tells you why if it can't. A shortcut to a NAS that doesn't answer shows "Waiting for a response" for up to 10 seconds. Shortcuts to files and programs are handed to Windows as usual.</p>
+<p><b>Icons:</b> while you browse, if a shortcut, <code>.url</code> file or custom folder icon points to another computer, the program doesn't read it and shows a plain icon. Icons on the same server as the file, network drives with a drive letter and servers currently connected under Network locations show their icons as usual. Opening something yourself isn't affected.</p>
 <h3 id="sidebar">3.2 Navigation pane and folder tree</h3>
 <div class="how">
 <p><b>For</b>Seeing the next level of folders on the left without clicking through one at a time.</p>
@@ -318,7 +319,7 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 </ul>
 <!--shot:recent|The Recent page listing files opened and folders visited, with Record and Clear buttons|Recent.-->
 <h4 id="quick">Go to</h4>
-<p>Press <kbd>Ctrl</kbd>+<kbd>P</kbd> and type a few letters to find a place: open tabs, pinned folders, recent folders, remote connections and drives. Anything whose name contains the letters matches; case is ignored.</p>
+<p>Press <kbd>Ctrl</kbd>+<kbd>P</kbd> and type a few letters to find a place: open tabs, Quick access places (Desktop, Downloads, Documents and so on), pinned folders, recent folders, remote connections and drives. Anything whose name contains the letters matches; case is ignored.</p>
 <ul>
 <li><kbd>&uarr;</kbd><kbd>&darr;</kbd> choose, <kbd>Enter</kbd> goes, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> opens a new tab, <kbd>Esc</kbd> cancels. You can also click.</li>
 </ul>
@@ -334,7 +335,9 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <li>Light or dark follows the Windows setting.</li>
 <li>Each disk in the navigation pane has a usage bar. The pane updates by itself when you plug in or remove a USB drive or card, or mount an ISO. If a network drive is slow, local disks still update.</li>
 <li>In a very narrow window the tab bar scrolls, and if two panes plus preview don't fit, the preview is hidden until there's room.</li>
+<li>In a very short window the panels at the bottom (file tasks, transfers, downloads) fold into one line each; choose <b class="ui">Show more</b> to open one at a time.</li>
 <li>Click <b class="ui">Name</b>, <b class="ui">Date modified</b>, <b class="ui">Type</b> or <b class="ui">Size</b> to sort, again to reverse (search results and Recent have <b class="ui">Location</b> instead of Type). Drag to change a column's width; <b>double-click</b> the line between columns to fit the contents.</li>
+<li>Sorting by date modified mixes folders and files by time; sorting by name, type or size still puts folders first.</li>
 <li>List and Thumbnails have no column headers: right-click the empty area and choose <b class="ui">Sort by</b> (works in every view).</li>
 <li>A folder <a href="#remember">remembers</a> the view and sorting you give it. To use the same for all folders, right-click the empty area and choose <b class="ui">Apply view to all folders</b>.</li>
 <li>Show or hide hidden files with <b class="ui">Hidden</b> or <kbd>Ctrl</kbd>+<kbd>H</kbd>.</li>
@@ -548,6 +551,8 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <li>Copies, moves and remote uploads and downloads have <b class="ui">Pause</b> and <b class="ui">Resume</b> in the task bar. A large file can be paused halfway.</li>
 <li>When several jobs write to the same disk, the later ones show "Waiting" and start when the earlier ones finish. To go now, choose <b class="ui">Start now</b>.</li>
 <li>Moves within one disk, deletions and new folders are quick and don't wait.</li>
+<li>A paused job reads "Paused: …" on the status bar, and waiting jobs are counted as "N queued". The destination shows the folder name only; point at it to see the full path.</li>
+<li>If you close the window when only paused or waiting jobs are left, it says how many aren't finished; with paused ones you can choose <b class="ui">Resume and finish</b>, <b class="ui">Stop and close</b> or <b class="ui">Don't close</b>.</li>
 </ul>
 <!--shot:pause|The task bar with one job paused and one waiting, with Resume and Start now|Pause and waiting in line.-->
 <p>If the destination already has items with the same names, you're asked. For each:</p>
@@ -590,7 +595,7 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <h4 id="shelf">Shelf: collect first, act once</h4>
 <p>When the files you need are spread over several folders, put them on the shelf and handle them together.</p>
 <ul>
-<li>Add: right-click an item and choose <b class="ui">Add to shelf</b> (in long menus it is under <b class="ui">Tools</b>), or drag it to "Drop here to add to the shelf" at the bottom of the window. Change folders and add more.</li>
+<li>Add: right-click an item and choose <b class="ui">Add to shelf</b>, or drag it to "Drop here to add to the shelf" at the bottom of the window. Change folders and add more.</li>
 <li>Act: go to the destination and choose <b class="ui">Copy all here</b>, <b class="ui">Move here</b> or <b class="ui">Compress&hellip;</b>. <b class="ui">Empty shelf</b> clears it (the files themselves stay).</li>
 <li>The shelf keeps only locations and doesn't touch the files. Items that are gone are marked "(missing)".</li>
 <li>All windows share one shelf, and it empties when File Manager FM is completely closed.</li>
@@ -655,6 +660,7 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <li><b>Deleting on a remote server can't be undone.</b> <kbd>Delete</kbd> in a remote folder asks first, then deletes permanently.</li>
 <li>If the Recycle Bin can't take something, nothing is touched: network locations, drives without a Recycle Bin, a bin set to delete immediately, paths over 260 characters, or items larger than the bin's capacity (or over 1 GB when the capacity is unknown).</li>
 <li>If the bin is nearly full and older items would be purged, you're warned first.</li>
+<li>When many items are deleted at once, the operation log is written after each batch of up to 50. If the program crashes midway, up to 50 items can be missing from the operation log; you can restore them from the Recycle Bin.</li>
 </ul>
 <!--shot:toast|Notice that 1 item was moved to the Recycle Bin, with an Undo button|Undo right after deleting.-->
 <p>Anything that didn't get done stays at the bottom with the reason; if it isn't clear whether something finished, you're told so, and should check both places.</p>
@@ -707,6 +713,7 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <ol>
 <li>Right-click a folder (or the empty area), then <b class="ui">Tools &gt; Find largest files</b>.</li>
 <li>The 200 largest files are listed with their locations; you can cancel while it scans.</li>
+<li>The location is the path from the folder you started in, shortened in the middle if long.</li>
 <li>Choose <b class="ui">Open file location</b> to go there, or check items and move them to the Recycle Bin (you're asked first).</li>
 </ol>
 <p>Folders that can't be opened, folder links and online-only files aren't counted; the number is shown below.</p>
@@ -983,6 +990,7 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <h3 id="download-list">The download list</h3>
 <ul>
 <li><b class="ui">Pause</b> and <b class="ui">Resume</b> work. <b class="ui">Cancel</b> deletes the temporary files. At the top are <b class="ui">Pause all</b>, <b class="ui">Resume all</b> and <b class="ui">Clear finished</b>.</li>
+<li>A failed download shows the file name from the address and the reason, for example "The server says this file doesn't exist (404)."</li>
 <li>Waiting items can be moved with <b class="ui">Move up</b> and <b class="ui">Move down</b>, or dragged. Scheduled ones can <b class="ui">Start now</b>.</li>
 <li>For an expired address (common with time-limited links) choose <b class="ui">New URL</b> and paste a new one for the same file. The size is compared and a small piece of what's already downloaded is always checked; it continues only if they match, and if that can't be confirmed, you're asked.</li>
 <li>A download waiting for sign-in data shows "Sign-in data needed"; choose <b class="ui">Paste sign-in</b>.</li>
@@ -1357,7 +1365,7 @@ omit_skill_descriptions = false</pre></div>
 </table>
 <h2 id="version">13&ensp;Version and license</h2>
 <ul>
-<li><b>Current version: 1.5.0</b>. Help button, then <b class="ui">About</b>, shows it and can copy version info for whoever helps you.</li>
+<li><b>Current version: 1.5.1</b>. Help button, then <b class="ui">About</b>, shows it and can copy version info for whoever helps you.</li>
 <li><b>License: MIT.</b> The other packages used and their licenses are listed from the <b class="ui">About</b> window and in the <code>docs</code> folder of the installation.</li>
 <li>There are no automatic updates; install new versions yourself. The installer isn't digitally signed yet.</li>
 </ul>
@@ -1365,6 +1373,7 @@ omit_skill_descriptions = false</pre></div>
 <!--shot:help|The help button menu with User guide, What's new, About and Language|The help button.-->
 <table>
 <tr><th style="white-space:nowrap">Version</th><th>Highlights</th></tr>
+<tr><td style="white-space:nowrap">1.5.1</td><td>Faster extracting, moving and recycling; date sorting mixes folders and files; clearer paused and waiting jobs and a better short-window layout; icons on other computers are no longer fetched.</td></tr>
 <tr><td style="white-space:nowrap">1.5.0</td><td>Search inside files; largest files, shelf, dates in batch rename; pause and queue; edit remote files; scheduled, extracting and speed-limited downloads; AI can propose renaming, moving, deleting and downloading.</td></tr>
 <tr><td style="white-space:nowrap">1.4.3</td><td>English interface; much faster copying of small files; faster automatic downloads on poor networks; safer AI access and security fixes.</td></tr>
 <tr><td style="white-space:nowrap">1.4.2</td><td>Folder tree; Recycle Bin; separate AI permissions; undo fix for short-name paths; installer built by GitHub.</td></tr>

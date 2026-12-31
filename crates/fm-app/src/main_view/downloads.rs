@@ -42,6 +42,8 @@ pub struct Form {
     pub extract: bool,
     pub cookie: Entity<InputState>,
     pub headers: Entity<TextareaState>,
+    /// 「進階」捲到哪裡（畫捲軸用）。
+    pub scroll: ScrollHandle,
     /// 預填的存放位置；沒改過才依類型分資料夾。
     prefill: String,
     _subscriptions: Vec<Subscription>,
@@ -50,6 +52,8 @@ pub struct Form {
 pub struct Loads {
     pub(crate) backend: Option<Arc<dyn Downloads>>,
     pub items: Vec<Item>,
+    /// 清單捲到哪裡、每一列多高：只畫看得到的那幾列。
+    pub(crate) list: ListState,
     pub open: bool,
     /// 按了暫停或取消、正在那一列問「確定嗎」的指令。
     pub asking: Option<Command>,
@@ -74,6 +78,7 @@ impl Loads {
         Self {
             backend,
             items: Vec::new(),
+            list: ListState::new(0, ListAlignment::Top, px(300.)).with_uniform_item_height(px(52.)),
             open: false,
             asking: None,
             asked: None,
@@ -254,6 +259,9 @@ impl Main {
         let empty = self.loads.items.is_empty();
         if !empty {
             self.loads.open = !self.loads.open;
+            if self.loads.open {
+                self.panel_pick = Some(crate::ui::Panel::Downloads);
+            }
             cx.notify();
             if !self.loads.open {
                 return;
@@ -354,6 +362,7 @@ impl Main {
             extract: false,
             cookie,
             headers,
+            scroll: ScrollHandle::new(),
             prefill: folder,
             _subscriptions: subscriptions,
         };

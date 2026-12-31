@@ -7,6 +7,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::panels::{Fold, Panel};
 use super::{icon, line, progress_bar, text_button};
 use crate::main_view::Main;
 use crate::main_view::download_url::clock_text;
@@ -271,6 +272,7 @@ fn tag(text: &'static str, colors: Palette) -> Div {
 impl Main {
     pub(super) fn download_panel(
         &self,
+        fold: Fold,
         colors: Palette,
         window: &Window,
         cx: &mut Context<Self>,
@@ -278,6 +280,18 @@ impl Main {
         let hint = self.download_hint(colors, cx);
         if !self.loads.open || (self.loads.items.is_empty() && self.loads.trouble.is_none()) {
             return hint.map(IntoElement::into_any_element);
+        }
+        if fold.closed(Panel::Downloads) {
+            let line = self.panel_line(Panel::Downloads, colors, cx);
+            return Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_shrink_0()
+                    .children(hint)
+                    .child(line)
+                    .into_any_element(),
+            );
         }
         let any = |wanted: fn(&Item) -> bool| self.loads.items.iter().any(wanted);
         let busy = any(|i| {
@@ -362,17 +376,48 @@ impl Main {
             );
         let narrow = f32::from(window.viewport_size().width) < NARROW;
         // 小視窗只佔一部分，清單還看得到。
-        let height = (f32::from(window.viewport_size().height) * 0.3).clamp(96., 210.);
-        let mut list = div()
+        let mut height = (f32::from(window.viewport_size().height) * 0.3).clamp(96., 210.);
+        if let Some(room) = fold.cap(Panel::Downloads) {
+            height = height.min((room - 40.).max(56.));
+        }
+        // 只畫看得到的那幾列：筆數變了就補上或拿掉，列高每格重量（只量畫得到的）。
+        let state = self.loads.list.clone();
+        let (known, count) = (state.item_count(), self.loads.items.len());
+        if known < count {
+            state.splice(known..known, count - known);
+        } else if known > count {
+            state.splice(count..known, 0);
+        }
+        state.remeasure_items(0..count);
+        let rows = list(
+            state,
+            cx.processor(move |main, index: usize, _, cx| {
+                let row = main
+                    .loads
+                    .items
+                    .get(index)
+                    .map(|item| main.download_row(index, item, narrow, colors, cx));
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .children(row)
+                    .into_any_element()
+            }),
+        )
+        .with_sizing_behavior(ListSizingBehavior::Infer)
+        .min_h_0()
+        .max_h(px(height));
+        let list = div()
             .id("dl-list")
             .min_h_0()
+            // 外層也要限高：版面估內容高度時不看清單自己的上限。
             .max_h(px(height))
-            .overflow_y_scroll()
+            .overflow_hidden()
             .flex()
-            .flex_col();
-        for (index, item) in self.loads.items.iter().enumerate() {
-            list = list.child(self.download_row(index, item, narrow, colors, cx));
-        }
+            .flex_col()
+            .child(rows)
+            .test_support();
         Some(
             div()
                 .id("downloads")

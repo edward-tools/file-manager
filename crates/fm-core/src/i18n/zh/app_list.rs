@@ -1072,6 +1072,16 @@ pub mod overlay {
         format!("還有 {count} 個動作在做，要怎麼關？")
     }
 
+    /// 沒有一件正在跑：都暫停或排隊中。
+    pub fn closing_unfinished(count: usize, paused: usize, queued: usize) -> String {
+        let parts: Vec<String> = [(paused, "暫停"), (queued, "排隊中")]
+            .iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, what)| format!("{n} 個{what}"))
+            .collect();
+        format!("{count} 個動作還沒做完（{}），要怎麼關？", parts.join("、"))
+    }
+
     pub fn stalled() -> &'static str {
         "有動作沒有回應。直接關閉的話，還不確定有沒有做完，下次打開會列出來。"
     }
@@ -1086,6 +1096,10 @@ pub mod overlay {
 
     pub fn stop_close() -> &'static str {
         "停止後關閉"
+    }
+
+    pub fn resume_close() -> &'static str {
+        "繼續並做完"
     }
 
     pub fn wait_close() -> &'static str {

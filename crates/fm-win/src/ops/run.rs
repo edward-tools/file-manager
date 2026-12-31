@@ -1,7 +1,7 @@
 //! 一個動作的執行：排隊、進度、「沒有回應」、紀錄、結果。
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -15,8 +15,9 @@ use fm_core::ops::{Choice, Gate, ItemOutcome, ItemResult, OpEvent, Outcome, Prog
 
 use super::Shared;
 use super::act::{self, Context, Did};
+use super::bin;
 use super::shell::Control;
-use super::step::{Draft, Step};
+use super::step::{Draft, Known, Step};
 use super::undo::Undo;
 use crate::error;
 
@@ -270,6 +271,9 @@ fn act_on(step: &Step, choices: &[Choice], context: &Context) -> Did {
     }
 }
 
+/// 一次最多交幾項給 Windows 丟：進度與操作紀錄最多落後這麼多項。
+const BATCH: usize = 50;
+
 fn summary(result: &ItemResult) -> String {
     match result {
         ItemResult::Done { now } => match now {
@@ -314,13 +318,34 @@ fn run_steps(shared: &Shared, draft: &Draft, choices: &[Choice], live: &Rc<Live>
         done: 0,
     };
     let mut broken: Option<FmError> = op.as_ref().err().cloned();
+    bin::forget_used();
     let binned = RefCell::default();
     let mut halted: Option<FmError> = None;
     let mut olds = draft.olds.clone();
+    // 整批丟掉時先拿到的結果，跟接下來的步驟對齊。
+    let mut batch: VecDeque<Option<Did>> = VecDeque::new();
     for (index, step) in draft.steps.iter().enumerate() {
         live.step.set(step.bytes());
-        live.current(&planned[index].0);
+        if batch.is_empty() && broken.is_none() && !draft.stop_on_failure && olds.is_empty() {
+            let sources: Vec<&Known> = draft.steps[index..]
+                .iter()
+                .take(BATCH)
+                .map_while(|step| match step {
+                    Step::Recycle { source } => Some(source),
+                    _ => None,
+                })
+                .collect();
+            if sources.len() > 1 {
+                batch = act::recycle_many(&sources, live.clone(), &binned).into();
+            }
+        }
+        let ready = batch.pop_front().flatten();
+        if ready.is_none() {
+            live.current(&planned[index].0);
+        }
+        // 整批時已經丟掉的，不管之後按了取消或紀錄寫不進去，都照實回報。
         let did = match (&broken, &op) {
+            _ if let Some(did) = ready => did,
             (Some(failure), _) => Did::failed(failure.clone()),
             _ if live.cancel.load(Ordering::Acquire) => Did::of(ItemResult::Skipped),
             _ if halted.is_some() => Did::failed(halted.clone().unwrap_or_else(not_done)),
@@ -375,6 +400,7 @@ fn run_steps(shared: &Shared, draft: &Draft, choices: &[Choice], live: &Rc<Live>
     {
         let _ = shared.journal.end(op);
     }
+    bin::forget_used();
     ran
 }
 

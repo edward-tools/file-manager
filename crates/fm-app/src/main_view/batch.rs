@@ -1,7 +1,8 @@
 //! 批次改名視窗：打規則、看預覽、送出。
 
+use std::collections::HashMap;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use chrono::{Datelike as _, Timelike as _};
@@ -235,10 +236,15 @@ impl Main {
         let Some(listing) = self.ws.pane_by_id(pane).map(|p| &p.listing) else {
             return;
         };
+        // 先建對照表：幾千個一個一個從頭找，視窗會卡半秒。
+        let here: HashMap<&Path, _> = listing
+            .matched_entries()
+            .map(|entry| (entry.location.as_path(), entry))
+            .collect();
         let found: Vec<(Item, Option<Stamp>)> = targets
             .iter()
             .filter_map(|t| {
-                let entry = listing.entry(listing.row_of_path(&t.path)?)?;
+                let entry = here.get(t.path.as_path())?;
                 let item = Item {
                     name: entry.name.clone(),
                     folder: entry.kind == EntryKind::Folder,

@@ -1263,3 +1263,17 @@ fn a_shown_name_is_kept_even_when_the_content_is_a_web_page() {
     engine.until("a", |i| i.state == ItemState::Done);
     assert_eq!(folder.names(), ["shown.exe"]);
 }
+
+/// 失敗時那一列寫網址裡的檔名，不是主機名稱。
+#[test]
+fn a_failed_download_keeps_the_name_from_the_url() {
+    let server = Server::start(Site::new(payload(SIZE)));
+    server.fault([Fault::Status(404, None)]);
+    let folder = Folder::new();
+    let mut engine = Harness::start(folder.state());
+    let url = server.url("a/missing%20file.zip");
+    engine.send(Command::Start(new_download("a", url, &folder, FOUR)));
+    let item = engine.settled();
+    assert_eq!(item.name, "missing file.zip");
+    assert_eq!(message(&item), "伺服器說沒有這個檔案（404）。");
+}

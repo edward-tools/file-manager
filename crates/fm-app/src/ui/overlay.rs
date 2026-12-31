@@ -1107,12 +1107,32 @@ impl Main {
             )
     }
 
-    fn closing_card(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
+    /// 「還有動作沒做完」那張卡的那一句，與主按鈕上的字。
+    pub fn closing_words(&self) -> (String, &'static str) {
         // 只剩等你回答的問題時，沒有正在跑的工作，也算一個。
         let count = self.files.running.len().max(1);
+        let (paused, queued) = self.waiting_jobs();
+        // 沒有一件真的在跑：講清楚是停在哪裡。
+        let message = match paused + queued {
+            n if n > 0 && n == self.files.running.len() => {
+                fm_core::t!(app_list::overlay::closing_unfinished(n, paused, queued))
+            }
+            _ => fm_core::t!(app_list::overlay::closing_count(count)),
+        };
+        // 按下去會繼續暫停的那幾件，字要說出來。
+        let wait = match paused {
+            0 => fm_core::t!(app_list::overlay::wait_close),
+            _ => fm_core::t!(app_list::overlay::resume_close),
+        };
+        (message, wait)
+    }
+
+    fn closing_card(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
+        // 只剩等你回答的問題時，沒有正在跑的工作，也算一個。
         let stalled = self.has_stalled_job();
+        let (message, wait) = self.closing_words();
         card(fm_core::t!(app_list::overlay::closing_title), colors)
-            .child(fm_core::t!(app_list::overlay::closing_count(count)))
+            .child(message)
             .when(stalled, |this| {
                 this.child(
                     div()
@@ -1155,14 +1175,9 @@ impl Main {
                         .test_support(),
                     )
                     .child(
-                        button(
-                            "close-wait",
-                            fm_core::t!(app_list::overlay::wait_close),
-                            true,
-                            colors,
-                        )
-                        .on_click(cx.listener(|m, _, w, cx| m.close_when_done(false, w, cx)))
-                        .test_support(),
+                        button("close-wait", wait, true, colors)
+                            .on_click(cx.listener(|m, _, w, cx| m.close_when_done(false, w, cx)))
+                            .test_support(),
                     ),
             )
     }

@@ -12,6 +12,7 @@ mod edit;
 mod net;
 mod overlay;
 mod pane;
+mod panels;
 mod popup;
 mod preview;
 mod quick;
@@ -40,10 +41,11 @@ use crate::theme::{self, Palette, SMALL, TEXT, UI_FONT};
 /// 檔案清單最少的高度：欄名加三列。
 const LIST_MIN: f32 = 104.;
 
-pub use activity::job_status;
+pub use activity::{JobWords, job_status};
 pub use downloads::{download_buttons, web_page_help};
 pub use net::transfer_status;
 pub(crate) use pane::{GRID_PAD, SCROLLBAR, cell_height, cell_width, fit_middle};
+pub use panels::Panel;
 
 pub(crate) fn icon(name: impl IconNamed, pixels: f32, color: Hsla) -> Icon {
     Icon::new(name)
@@ -570,7 +572,9 @@ impl Render for Main {
             .warning
             .clone()
             .map(|text| warning_bar(text, colors, cx));
-        let activity = self.activity(colors, cx);
+        // 矮視窗放不下時下方面板各收成一行。
+        let fold = self.fold_panels(window);
+        let activity = self.activity(fold, colors, cx);
         let menu = self.menu_layer(colors, window, cx);
         // 對話框或選單跳出來，浮動清單就收起來。
         if self.files.dialog.is_some() || self.files.menu.is_some() {
@@ -578,8 +582,20 @@ impl Render for Main {
         }
         let popup = self.popup_layer(colors, window, cx);
         let dialog = self.dialog_layer(colors, window, cx);
-        let downloads = self.download_panel(colors, window, cx);
-        let transfers = self.transfers(colors, cx);
+        let downloads = self.download_panel(fold, colors, window, cx);
+        let transfers = match fold.closed(panels::Panel::Transfers) {
+            true => self
+                .has_transfers()
+                .then(|| self.panel_line(panels::Panel::Transfers, colors, cx))
+                .into_iter()
+                .collect(),
+            false => self.transfers(fold.cap(panels::Panel::Transfers), colors, cx),
+        };
+        let shelf = match fold.closed(panels::Panel::Shelf) {
+            true => (!self.shelf.items.is_empty())
+                .then(|| self.panel_line(panels::Panel::Shelf, colors, cx)),
+            false => self.shelf_bar(colors, cx),
+        };
         root.relative()
             .child(self.title_bar(colors, window, cx))
             .children(over)
@@ -610,7 +626,7 @@ impl Render for Main {
                             .children(activity)
                             .children(downloads)
                             .children(transfers)
-                            .children(self.shelf_bar(colors, cx))
+                            .children(shelf)
                             .child(self.status_bar(colors, window, cx)),
                     )
                     .child(self.edge_handle(SIDEBAR_EDGE, sides.sidebar - 3., cx)),

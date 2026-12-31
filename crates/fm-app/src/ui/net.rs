@@ -1233,8 +1233,23 @@ impl Main {
             )
     }
 
+    /// 下面有沒有傳輸的清單或原因。
+    pub(super) fn has_transfers(&self) -> bool {
+        self.net
+            .jobs
+            .iter()
+            .any(|j| j.stage != Stage::Asking && !j.hidden())
+            || self.net.ai.iter().any(|j| j.shown())
+            || !self.net.reports.is_empty()
+    }
+
     /// 傳輸中的清單與沒成功的原因。
-    pub(super) fn transfers(&self, colors: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn transfers(
+        &self,
+        cap: Option<f32>,
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let mut parts = Vec::new();
         let shown: Vec<&Transfer> = self
             .net
@@ -1246,7 +1261,7 @@ impl Main {
         if !shown.is_empty() || !ai.is_empty() {
             let mut list = band(colors)
                 .id("transfers")
-                .max_h(px(132.))
+                .max_h(px(cap.map_or(132., |room| (room - 6.).min(132.))))
                 .overflow_y_scroll();
             for job in shown {
                 let id = job.id;
@@ -1421,6 +1436,18 @@ impl Main {
                     .test_support()
                     .into_any_element(),
             );
+        }
+        // 矮視窗：進行中的和錯誤列一起限高，放不下用捲的。
+        if let Some(room) = cap
+            && !self.net.reports.is_empty()
+        {
+            let all = div()
+                .id("transfer-errors")
+                .flex_shrink_0()
+                .max_h(px(room))
+                .overflow_y_scroll()
+                .children(parts);
+            return vec![all.test_support().into_any_element()];
         }
         parts
     }

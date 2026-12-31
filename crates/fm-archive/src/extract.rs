@@ -14,7 +14,7 @@ use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -30,6 +30,8 @@ use crate::{long_path, staging, suspicious, zone};
 
 /// 不超過這個大小的檔交給寫檔執行緒。
 const SMALL: usize = 1 << 20;
+/// 排隊等寫的小檔最多幾個。
+const WAITING: usize = 16;
 const REPARSE_POINT: u32 = 0x400;
 
 /// 跟呼叫端的往來。
@@ -184,36 +186,32 @@ enum Work {
     Barrier(Arc<std::sync::Barrier>),
 }
 
+/// 寫小檔的執行緒：讀壓縮檔與寫檔分開跑。
+///
+/// 只開一條。開多條時大家在同一個資料夾裡建檔、改名，互相卡住（加上防毒），
+/// 5,000 個小檔用 16 條要 30 秒以上，一條 2 秒。
 struct Pool {
     send: Option<SyncSender<Work>>,
-    workers: Vec<thread::JoinHandle<()>>,
+    worker: Option<thread::JoinHandle<()>>,
 }
 
 impl Pool {
     fn new(common: &Arc<Common>) -> Self {
-        let count = thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 16));
-        let (send, receive) = mpsc::sync_channel::<Work>(count * 4);
-        let receive: Arc<Mutex<Receiver<Work>>> = Arc::new(Mutex::new(receive));
-        let workers = (0..count)
-            .map(|_| {
-                let (receive, common) = (receive.clone(), common.clone());
-                thread::spawn(move || {
-                    loop {
-                        let work = receive.lock().unwrap().recv();
-                        match work {
-                            Ok(Work::File(pending, data)) => write_small(&common, pending, &data),
-                            Ok(Work::Barrier(barrier)) => {
-                                barrier.wait();
-                            }
-                            Err(_) => break,
-                        }
+        let (send, receive) = mpsc::sync_channel::<Work>(WAITING);
+        let common = common.clone();
+        let worker = thread::spawn(move || {
+            for work in receive {
+                match work {
+                    Work::File(pending, data) => write_small(&common, pending, &data),
+                    Work::Barrier(barrier) => {
+                        barrier.wait();
                     }
-                })
-            })
-            .collect();
+                }
+            }
+        });
         Self {
             send: Some(send),
-            workers,
+            worker: Some(worker),
         }
     }
 
@@ -225,16 +223,14 @@ impl Pool {
 
     /// 等排隊的都寫完。
     fn drain(&self) {
-        let barrier = Arc::new(std::sync::Barrier::new(self.workers.len() + 1));
-        for _ in &self.workers {
-            self.push(Work::Barrier(barrier.clone()));
-        }
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        self.push(Work::Barrier(barrier.clone()));
         barrier.wait();
     }
 
     fn finish(&mut self) {
         self.send = None;
-        for worker in self.workers.drain(..) {
+        if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
     }

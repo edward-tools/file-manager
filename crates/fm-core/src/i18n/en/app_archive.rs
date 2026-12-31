@@ -164,6 +164,29 @@ pub fn band_doing(title: &str, status: &str) -> String {
     format!("{title}: {status}")
 }
 
+pub fn band_paused(title: &str, percent: Option<u64>) -> String {
+    match percent {
+        Some(n) => format!("Paused: {title}: {n}%"),
+        None => format!("Paused: {title}"),
+    }
+}
+
+pub fn queued_count(count: usize) -> String {
+    format!("{count} queued")
+}
+
+pub fn panel_jobs(count: usize) -> String {
+    format!("File tasks ({count})")
+}
+
+pub fn panel_transfers(count: usize) -> String {
+    format!("Transfers ({count})")
+}
+
+pub fn panel_downloads(count: usize) -> String {
+    format!("Downloads ({count})")
+}
+
 pub fn band_checking(title: &str) -> String {
     format!("Checking: {title}")
 }

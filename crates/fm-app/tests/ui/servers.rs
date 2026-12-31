@@ -1854,7 +1854,9 @@ fn the_list_stays_visible_under_the_edit_bar_shelf_and_downloads(cx: &mut TestAp
             .cx
             .simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(height)));
         net.app.settle();
-        assert!(net.has(("edit-upload", 0)) && net.app.has("shelf"));
+        // 矮視窗時暫存籃收成一行。
+        assert!(net.has(("edit-upload", 0)));
+        assert!(net.app.has("shelf") || net.app.has("panel-line-shelf"));
         let pane = net
             .app
             .cx

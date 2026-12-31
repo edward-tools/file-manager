@@ -1141,6 +1141,23 @@ pub mod overlay {
         }
     }
 
+    /// Nothing is running: everything is paused or queued.
+    pub fn closing_unfinished(count: usize, paused: usize, queued: usize) -> String {
+        let parts: Vec<String> = [(paused, "paused"), (queued, "queued")]
+            .iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, what)| format!("{n} {what}"))
+            .collect();
+        let tasks = match count {
+            1 => "1 task isn't".to_owned(),
+            _ => format!("{count} tasks aren't"),
+        };
+        format!(
+            "{tasks} finished ({}). How do you want to close?",
+            parts.join(", ")
+        )
+    }
+
     pub fn stalled() -> &'static str {
         "A task isn't responding. If you close now, it's unclear whether it finished; it will be listed next time."
     }
@@ -1155,6 +1172,10 @@ pub mod overlay {
 
     pub fn stop_close() -> &'static str {
         "Stop and close"
+    }
+
+    pub fn resume_close() -> &'static str {
+        "Resume and finish"
     }
 
     pub fn wait_close() -> &'static str {

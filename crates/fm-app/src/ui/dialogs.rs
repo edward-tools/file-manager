@@ -5,8 +5,10 @@ use std::ops::Range;
 use fm_core::remote::AiSwitch;
 use fm_core::rename_many::DatePlace;
 use gpui_kit::assets::IconName;
+use gpui_kit::base::ScrollbarMode;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Input, InputState, Textarea};
+use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -894,13 +896,16 @@ impl Main {
         let times = |label: &'static str, index: usize| {
             field(label, &form.inputs[index]).flex_1().min_w_0()
         };
-        div()
+        let body = div()
             .id("dl-advanced-body")
+            .track_scroll(&form.scroll)
             .flex()
             .flex_col()
             .min_h(px(60.))
             .max_h(px(room.clamp(90., 320.)))
             .overflow_y_scroll()
+            // 右邊留給捲軸。
+            .pr(px(12.))
             .gap(px(8.))
             .child(
                 check(
@@ -963,6 +968,23 @@ impl Main {
                     ),
             )
             .child(note(fm_core::t!(app_downloads_more::login_note), colors))
+            .test_support();
+        // 捲軸一直顯示：矮視窗才看得出下面還有欄位。
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .child(body)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .bottom_0()
+                    .w(px(12.))
+                    .child(Scrollbar::vertical(&form.scroll).mode(ScrollbarMode::Always)),
+            )
             .into_any_element()
     }
 

@@ -3,6 +3,8 @@
 //! `IFileOperation` 一次只交一項，每一項的啟動成本比複製小檔本身大得多。
 //! `CopyFile2` 也是 Windows 自己的複製函式，一定帶 `COPY_FILE_FAIL_IF_EXISTS`，不會覆蓋。
 //! 做不成（取消除外）回 `None`，呼叫端照舊交給 `IFileOperation`。
+//!
+//! 同磁碟搬移同理：`renamable` 的項目直接改名（`act` 裡做）。
 
 use std::ffi::c_void;
 use std::fs;
@@ -10,7 +12,9 @@ use std::os::windows::fs::MetadataExt as _;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS};
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, HLOCAL, LocalFree};
+use windows::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+use windows::Win32::Security::{ACL, DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
 use windows::Win32::Storage::FileSystem::{
     COPY_FILE_FAIL_IF_EXISTS, COPYFILE2_CALLBACK_CHUNK_FINISHED, COPYFILE2_CALLBACK_STREAM_STARTED,
     COPYFILE2_EXTENDED_PARAMETERS, COPYFILE2_MESSAGE, COPYFILE2_MESSAGE_ACTION,
@@ -20,25 +24,77 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::core::{HRESULT, PCWSTR};
 
-use super::identity;
 use super::shell::{Control, Report};
+use super::{check, identity};
 use crate::path::wide;
 
 /// 這個來源能不能走這條路。資料夾、連結、雲端未下載、加密、捷徑都不走。
 pub(super) fn eligible(source: &Path) -> bool {
-    let shortcut = source
+    !shortcut(source) && ordinary(source).is_some_and(|m| m.is_file())
+}
+
+/// 同一個磁碟區的搬移能不能直接改名：結果要跟交給 Windows 完全一樣。
+/// 改名不會重算繼承來的權限（Windows 搬移會），所以只在兩邊資料夾權限相同時做。
+pub(super) fn renamable(source: &Path, into: &Path) -> bool {
+    let Some(from) = source.parent() else {
+        return false;
+    };
+    let special = |folder: &Path| ordinary(folder).is_none_or(|m| !m.is_dir());
+    // 只有一般檔案；資料夾交給 Windows（整棵樹的繼承權限由它重算）。
+    eligible(source)
+        && !check::is_network(from)
+        && !check::is_network(into)
+        && !special(into)
+        && permissions(from).is_some_and(|p| permissions(into).is_some_and(|q| p == q))
+}
+
+fn shortcut(source: &Path) -> bool {
+    source
         .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("lnk") || e.eq_ignore_ascii_case("url"));
+        .is_some_and(|e| e.eq_ignore_ascii_case("lnk") || e.eq_ignore_ascii_case("url"))
+}
+
+/// 不是連結、雲端未下載、加密的東西。
+fn ordinary(path: &Path) -> Option<fs::Metadata> {
     let special = FILE_ATTRIBUTE_ENCRYPTED
         | FILE_ATTRIBUTE_OFFLINE
         | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
         | FILE_ATTRIBUTE_RECALL_ON_OPEN
         | FILE_ATTRIBUTE_REPARSE_POINT;
-    !shortcut
-        && identity::verbatim(source)
-            .ok()
-            .and_then(|real| fs::symlink_metadata(real).ok())
-            .is_some_and(|m| m.is_file() && m.file_attributes() & special.0 == 0)
+    identity::verbatim(path)
+        .ok()
+        .and_then(|real| fs::symlink_metadata(real).ok())
+        .filter(|m| m.file_attributes() & special.0 == 0)
+}
+
+/// 存取權限清單（DACL）的原始內容。
+fn permissions(folder: &Path) -> Option<Vec<u8>> {
+    let name = wide(identity::verbatim(folder).ok()?);
+    let mut list: *mut ACL = std::ptr::null_mut();
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: 名稱以 0 結尾；只要 DACL，兩個輸出指標有效。
+    let status = unsafe {
+        GetNamedSecurityInfoW(
+            PCWSTR(name.as_ptr()),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            None,
+            None,
+            Some(&mut list),
+            None,
+            &mut descriptor,
+        )
+    };
+    if status.is_err() {
+        return None;
+    }
+    // SAFETY: 成功時 `list`（可能是空指標）指在 `descriptor` 裡，長度是 `AclSize`。
+    let bytes = (!list.is_null()).then(|| unsafe {
+        std::slice::from_raw_parts(list.cast::<u8>(), usize::from((*list).AclSize)).to_vec()
+    });
+    // SAFETY: `descriptor` 由 Windows 配置，只釋放一次。
+    unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
+    bytes
 }
 
 struct Watch<'a> {
@@ -146,7 +202,7 @@ mod tests {
     use windows::core::PCWSTR;
 
     use super::super::shell::{self, Control, Report, Verb};
-    use super::{copy, eligible};
+    use super::{copy, eligible, renamable};
     use crate::path::wide;
 
     #[derive(Default)]
@@ -197,6 +253,202 @@ mod tests {
             assert!(report.cancelled, "{folder}");
             assert!(!into.join("a.txt").exists(), "{folder}");
         }
+    }
+
+    /// 搬過去以後的樣子：自己與裡面每一層。連結不往裡走。
+    fn snapshot(root: &Path, at: &Path, seen: &mut Vec<String>) {
+        let meta = fs::symlink_metadata(at).unwrap();
+        let reparse = meta.file_attributes() & 0x400 != 0;
+        let file = meta.is_file() && !reparse;
+        let streams = if reparse { Vec::new() } else { streams(at) };
+        let contents: Vec<Vec<u8>> = streams
+            .iter()
+            .map(|(name, _)| {
+                let name = name.trim_end_matches(":$DATA").trim_end_matches(':');
+                let colon = if name.is_empty() { "" } else { ":" };
+                fs::read(format!("{}{colon}{name}", at.display())).unwrap_or_default()
+            })
+            .collect();
+        seen.push(format!(
+            "{} attr {:#x} mtime {} ctime {} file {file} streams {streams:?} {contents:?} {}",
+            at.strip_prefix(root).unwrap().display(),
+            meta.file_attributes(),
+            // 連結是當場建的，兩份時間本來就差一點。
+            if reparse { 0 } else { meta.last_write_time() },
+            if reparse { 0 } else { meta.creation_time() },
+            acl(at),
+        ));
+        if meta.is_dir() && !reparse {
+            let mut inside: Vec<PathBuf> = fs::read_dir(at)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .collect();
+            inside.sort();
+            for path in inside {
+                snapshot(root, &path, seen);
+            }
+        }
+    }
+
+    /// 建立與修改時間都調成固定的舊時間，兩份才能直接比。
+    fn aged(path: &Path) {
+        use std::os::windows::fs::FileTimesExt as _;
+        const WRITE_ATTRIBUTES: u32 = 0x100;
+        const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        fs::File::options()
+            .access_mode(WRITE_ATTRIBUTES)
+            .custom_flags(BACKUP_SEMANTICS)
+            .open(path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(then).set_created(then))
+            .unwrap();
+    }
+
+    fn samples(dir: &Path) -> Vec<PathBuf> {
+        let file = |name: &str, content: &[u8]| {
+            let path = dir.join(name);
+            fs::write(&path, content).unwrap();
+            path
+        };
+        let at = |path: &Path| path.display().to_string();
+        let plain = file("一般.txt", b"plain");
+        let empty = file("empty.bin", b"");
+        let marked = file("marked.exe", b"MZ");
+        fs::write(
+            format!("{}:Zone.Identifier", at(&marked)),
+            "[ZoneTransfer]\r\nZoneId=3\r\n",
+        )
+        .unwrap();
+        fs::write(format!("{}:note", at(&marked)), "其他資料流").unwrap();
+        let locked = file("readonly.txt", b"r");
+        let hidden = file("hidden.txt", b"h");
+        let own = file("explicit.txt", b"e");
+        run("icacls", &[&at(&own), "/grant", "*S-1-5-32-545:W"]);
+        let protected = file("protected.txt", b"p");
+        run("icacls", &[&at(&protected), "/inheritance:d"]);
+
+        let folder = dir.join("資料夾");
+        let deep = folder.join("deep");
+        fs::create_dir_all(&deep).unwrap();
+        fs::create_dir(folder.join("空的")).unwrap();
+        fs::write(deep.join("in.txt"), b"in").unwrap();
+        fs::write(format!("{}:note", at(&deep.join("in.txt"))), "x").unwrap();
+        fs::write(folder.join("ro.txt"), b"ro").unwrap();
+        fs::write(folder.join("short.lnk"), b"not really").unwrap();
+        run("icacls", &[&at(&deep), "/grant", "*S-1-5-32-545:(OI)(CI)W"]);
+        let outside = dir.parent().unwrap().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        run(
+            "cmd",
+            &[
+                "/c",
+                "mklink",
+                "/J",
+                &at(&folder.join("junction")),
+                &at(&outside),
+            ],
+        );
+
+        for path in [&plain, &empty, &marked, &locked, &hidden, &own, &protected] {
+            aged(path);
+        }
+        for path in [
+            deep.join("in.txt"),
+            folder.join("ro.txt"),
+            folder.join("short.lnk"),
+        ] {
+            aged(&path);
+        }
+        for path in [folder.join("空的"), deep, folder.clone()] {
+            aged(&path);
+        }
+        run("attrib", &["+r", &at(&locked)]);
+        run("attrib", &["+r", &at(&folder.join("ro.txt"))]);
+        run("attrib", &["+h", "+s", &at(&hidden)]);
+        vec![plain, empty, marked, locked, hidden, own, protected, folder]
+    }
+
+    fn known(path: &Path) -> super::super::step::Known {
+        super::super::step::Known {
+            path: path.to_path_buf(),
+            stamp: super::super::identity::stamp(path).unwrap(),
+        }
+    }
+
+    /// 同磁碟搬移直接改名，跟交給 `IFileOperation` 搬，結果逐項一樣。
+    #[test]
+    fn renaming_leaves_the_same_thing_as_a_shell_move() {
+        let sandbox = Sandbox::new("move");
+        let [old_from, new_from, old_into, new_into] =
+            ["old-from", "new-from", "old-into", "new-into"].map(|n| sandbox.folder(n));
+        let mut wrong = Vec::new();
+        for (a, b) in samples(&old_from).into_iter().zip(samples(&new_from)) {
+            let name = a.file_name().unwrap().to_owned();
+            // 資料夾不直接改名。
+            if fs::symlink_metadata(&b).unwrap().is_dir() {
+                assert!(!renamable(&b, &new_into), "{}", b.display());
+                continue;
+            }
+            assert!(renamable(&b, &new_into), "{}", b.display());
+            let verb = Verb::Move {
+                into: &old_into,
+                name: &name,
+            };
+            let report = shell::perform(verb, &a, Rc::new(Plain::default()), &|| Ok(())).unwrap();
+            assert!(report.new.is_some() && !a.exists(), "{report:?}");
+            super::super::act::rename_no_replace(&known(&b), &new_into.join(&name)).unwrap();
+            let (mut before, mut after) = (Vec::new(), Vec::new());
+            snapshot(&old_into, &old_into.join(&name), &mut before);
+            snapshot(&new_into, &new_into.join(&name), &mut after);
+            if before != after {
+                wrong.push(format!("舊 {before:#?}\n新 {after:#?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// 改名結果會跟 Windows 搬移不一樣的，不走這條路。
+    #[test]
+    fn moves_that_a_rename_would_get_wrong_are_left_to_windows() {
+        let sandbox = Sandbox::new("move-not");
+        let [from, same, other] = ["from", "same", "other"].map(|n| sandbox.folder(n));
+        run(
+            "icacls",
+            &[&other.display().to_string(), "/grant", "*S-1-1-0:(OI)(CI)R"],
+        );
+        let file = from.join("a.txt");
+        fs::write(&file, b"a").unwrap();
+        assert!(renamable(&file, &same));
+        let folder = from.join("folder");
+        fs::create_dir(&folder).unwrap();
+        assert!(!renamable(&folder, &same), "資料夾");
+        assert!(!renamable(&file, &other), "繼承的權限不一樣");
+        for name in ["a.lnk", "a.URL"] {
+            fs::write(from.join(name), b"a").unwrap();
+            assert!(!renamable(&from.join(name), &same), "{name}");
+        }
+        let junction = from.join("junction");
+        run(
+            "cmd",
+            &[
+                "/c",
+                "mklink",
+                "/J",
+                &junction.display().to_string(),
+                &same.display().to_string(),
+            ],
+        );
+        assert!(!renamable(&junction, &same), "連結");
+        let offline = from.join("offline.txt");
+        fs::write(&offline, b"o").unwrap();
+        run("attrib", &["+o", &offline.display().to_string()]);
+        assert!(!renamable(&offline, &same), "雲端未下載");
+        let share = format!(
+            r"\\localhost\{}",
+            same.display().to_string().replacen(':', "$", 1)
+        );
+        assert!(!renamable(&file, Path::new(&share)), "網路位置");
     }
 
     struct Sandbox(PathBuf);

@@ -121,7 +121,10 @@ pub fn server_error_status(status: u16) -> String {
 }
 
 pub fn server_refused_status(status: u16) -> String {
-    format!("伺服器拒絕（{status}）。")
+    match status {
+        404 => "伺服器說沒有這個檔案（404）。".to_owned(),
+        _ => format!("伺服器拒絕（{status}）。"),
+    }
 }
 
 pub fn bad_gzip() -> &'static str {

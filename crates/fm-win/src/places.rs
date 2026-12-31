@@ -475,6 +475,22 @@ fn places() -> Vec<Place> {
     places
 }
 
+/// 側欄「網路位置」裡的伺服器（小寫）：對應的磁碟與連著的共用。只查本機的連線表。
+pub(crate) fn servers() -> Vec<String> {
+    let mapped = letters()
+        .filter(|&letter| path::drive_type(letter) == DRIVE_REMOTE)
+        .filter_map(path::mapped_target)
+        .map(|target| target.to_string_lossy().into_owned());
+    let shares = connections().into_iter().filter(|t| !t.ends_with('$'));
+    mapped
+        .chain(shares)
+        .filter_map(|share| {
+            let server = share.trim_start_matches('\\').split('\\').next()?;
+            Some(server.to_lowercase())
+        })
+        .collect()
+}
+
 /// 目前連著、沒有磁碟代號的磁碟共用。只查本機的連線表。
 fn connections() -> Vec<String> {
     let mut found = Vec::new();

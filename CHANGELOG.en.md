@@ -2,6 +2,30 @@
 
 [繁體中文](CHANGELOG.md)
 
+## 1.5.1 (2026-12-31)
+
+**Faster**
+
+- Extracting many small files, moving many files within one disk and sending things to the Recycle Bin are much faster (in our test, extracting 5,000 small files went from 32.8 s to 5.6 s, and moving 2,000 files within one disk from 21.8 s to 1.6 s).
+- Batch rename opens quickly with thousands of files, and a long download list is much smoother.
+
+**Improved**
+
+- Sorting by date modified mixes folders and files by time (sorting by name, type or size still puts folders first).
+- In a very short window the panels at the bottom fold into one line each; choose Show more to open one.
+- The status bar shows what is paused and how many are queued; when closing with paused jobs you can choose "Resume and finish".
+- Ctrl+P (Go to) now finds Desktop, Downloads and the other Quick access places.
+- "Add to shelf" is always on the first level of the right-click menu.
+- Largest files shows which subfolder each one is in; a failed download keeps its file name, and 404 says the server doesn't have the file.
+
+**Security**
+
+- While you browse, shortcuts, `.url` files and custom folder icons that point to another computer are no longer read on their own; a plain icon is shown. Icons on the same server as the file, network drives with a drive letter and servers currently connected under Network locations work as before.
+
+**Note**
+
+- When many files are sent to the Recycle Bin, the operation log is written after each batch of up to 50. If the program crashes midway, up to 50 items can be missing from the operation log; look for them in the Recycle Bin.
+
 ## 1.5.0 (2026-12-31)
 
 **New**

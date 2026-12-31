@@ -5,9 +5,11 @@ use fm_core::fileops::{self, Report};
 use fm_core::ops::Progress;
 use fm_core::t;
 use gpui_kit::assets::IconName;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::panels::{Fold, Panel};
 use super::{icon, line, progress_bar, text_button};
 use crate::main_view::ai_jobs::prefix;
 use crate::main_view::{JobState, Main, Running};
@@ -94,14 +96,18 @@ pub(super) fn row() -> Div {
         .py(px(3.))
 }
 
+/// 狀態列上那一段的字。
+pub struct JobWords {
+    pub text: String,
+    /// 目的地被縮短時的完整那一句（滑鼠停上去看）。
+    pub full: Option<SharedString>,
+    /// 字裡那一件以外，還有幾件在排隊。
+    pub queued: usize,
+}
+
 impl Main {
-    /// 有超過一秒的工作時，狀態列上的摘要。
-    pub(super) fn job_summary(
-        &self,
-        tight: bool,
-        colors: Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<[AnyElement; 2]> {
+    /// 有超過一秒的工作時，狀態列要寫什麼。
+    pub fn job_words(&self) -> Option<JobWords> {
         let shown: Vec<&Running> = self.files.running.iter().filter(|r| r.show).collect();
         let preparing = self.files.preparing.iter().find(|p| p.show);
         let ai = self.ai.rows.iter().find(|row| row.shown());
@@ -110,8 +116,36 @@ impl Main {
             .iter()
             .find(|r| r.state != JobState::Queued)
             .or(shown.first());
+        // 排隊中的幾件（字裡那一件不重複算）。
+        let queued = self
+            .files
+            .running
+            .iter()
+            .filter(|r| r.state == JobState::Queued && !r.cancelling)
+            .count()
+            - first.map_or(0, |r| {
+                usize::from(r.state == JobState::Queued && !r.cancelling)
+            });
+        // 目的地被縮短時，滑鼠停上去看得到完整的那一句。
+        let mut full = None;
         let text = match (first, receiving, preparing, ai) {
-            (Some(job), ..) => t!(app_archive::band_doing(&job.title, &job_status(job))),
+            (Some(job), ..) => {
+                let say = |title: &str| {
+                    if job.paused() && !job.cancelling {
+                        t!(app_archive::band_paused(
+                            title,
+                            percent(job).filter(|&n| n > 0)
+                        ))
+                    } else {
+                        t!(app_archive::band_doing(title, &job_status(job)))
+                    }
+                };
+                let short = job.short_title();
+                if short != job.title.as_ref() {
+                    full = Some(SharedString::from(say(&job.title)));
+                }
+                say(&short)
+            }
             (None, Some(receiving), ..) => {
                 t!(app_archive::band_doing(
                     &receiving.title,
@@ -128,6 +162,17 @@ impl Main {
             }
             (None, None, None, None) => return None,
         };
+        Some(JobWords { text, full, queued })
+    }
+
+    /// 有超過一秒的工作時，狀態列上的摘要。
+    pub(super) fn job_summary(
+        &self,
+        tight: bool,
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<AnyElement>> {
+        let JobWords { text, full, queued } = self.job_words()?;
         let more = self.files.running.len()
             + self.files.receiving.iter().filter(|r| !r.cancelled).count()
             + self.files.preparing.len()
@@ -142,35 +187,72 @@ impl Main {
             (false, _) => t!(app_archive::expand).to_owned(),
         };
         // 字與按鈕分開放進狀態列：放不下時只有字截尾，按鈕一直按得到。
-        Some([
-            line(text)
-                .max_w(px(420.))
-                .min_w(px(if tight { 0. } else { 24. }))
-                .text_color(colors.accent)
-                .into_any_element(),
+        let text = line(text)
+            .id("job-line")
+            .max_w(px(420.))
+            .min_w(px(if tight { 0. } else { 24. }))
+            .text_color(colors.accent)
+            .when_some(full, |this, full| {
+                this.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+            })
+            .test_support()
+            .into_any_element();
+        let waiting = (queued > 0).then(|| {
             div()
+                .id("job-queued")
                 .flex_shrink_0()
-                .child(
-                    text_button("jobs-toggle", label, self.files.jobs_open, colors)
-                        .on_click(cx.listener(|m, _, _, cx| {
-                            m.files.jobs_open = !m.files.jobs_open;
-                            cx.notify();
-                        }))
-                        .test_support(),
-                )
-                .into_any_element(),
-        ])
+                .text_color(colors.accent)
+                .child(t!(app_archive::queued_count(queued)))
+                .test_support()
+                .into_any_element()
+        });
+        let toggle = div()
+            .flex_shrink_0()
+            .child(
+                text_button("jobs-toggle", label, self.files.jobs_open, colors)
+                    .on_click(cx.listener(|m, _, _, cx| {
+                        m.files.jobs_open = !m.files.jobs_open;
+                        // 自己打開的，矮視窗也要看得到。
+                        m.panel_pick = m.files.jobs_open.then_some(Panel::Jobs);
+                        cx.notify();
+                    }))
+                    .test_support(),
+            )
+            .into_any_element();
+        Some(
+            std::iter::once(text)
+                .chain(waiting)
+                .chain([toggle])
+                .collect(),
+        )
     }
 
     /// 進度清單、結果面板、成功的那一行。
-    pub(super) fn activity(&self, colors: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn activity(
+        &self,
+        fold: Fold,
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let mut parts = Vec::new();
         if self.files.jobs_open && self.job_summary(false, colors, cx).is_some() {
-            parts.push(self.job_list(colors, cx));
+            parts.push(match fold.closed(Panel::Jobs) {
+                true => self.panel_line(Panel::Jobs, colors, cx),
+                false => self.job_list(fold.cap(Panel::Jobs), colors, cx),
+            });
         }
         parts.extend(self.edit_bands(colors, cx));
-        for (index, report) in self.files.reports.iter().enumerate() {
-            parts.push(report_panel(index, report, colors, cx));
+        if fold.closed(Panel::Reports) && !self.files.reports.is_empty() {
+            parts.push(self.panel_line(Panel::Reports, colors, cx));
+        } else {
+            // 限高時幾份結果分著用。
+            let each = fold
+                .cap(Panel::Reports)
+                .map(|room| (room / self.files.reports.len().max(1) as f32 - 36.).max(40.));
+            for (index, report) in self.files.reports.iter().enumerate() {
+                let height = each.unwrap_or(108.).min(108.);
+                parts.push(report_panel(index, report, height, colors, cx));
+            }
         }
         if let Some(toast) = &self.files.toast {
             let undo = toast.undo.filter(|&id| self.files.undo.contains(id));
@@ -195,10 +277,10 @@ impl Main {
         parts
     }
 
-    fn job_list(&self, colors: Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn job_list(&self, cap: Option<f32>, colors: Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut list = band(colors)
             .id("job-list")
-            .max_h(px(160.))
+            .max_h(px(cap.map_or(160., |room| (room - 6.).min(160.))))
             .overflow_y_scroll();
         for running in &self.files.running {
             let key = running.key;
@@ -334,12 +416,13 @@ impl Main {
 fn report_panel(
     index: usize,
     report: &Report,
+    height: f32,
     colors: Palette,
     cx: &mut Context<Main>,
 ) -> AnyElement {
     let mut lines = div()
         .id(("report-lines", index))
-        .max_h(px(108.))
+        .max_h(px(height))
         .overflow_y_scroll()
         .px(px(30.))
         .pb(px(4.));

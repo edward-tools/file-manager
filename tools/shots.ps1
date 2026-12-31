@@ -101,7 +101,7 @@ $expandX = 820
 # 選單從按下的地方展開；這是各項相對於上緣的位置。
 $menuCopyOther = 140
 # 全選之後少一列「用其他程式開啟」。
-$menuCopyOtherMany = 114
+$menuCopyOtherMany = 154
 $menuRecycle = 226
 
 # 示範的遠端連線：主機名稱開頭決定會遇到什麼（`demo\servers.rs`）。
@@ -319,11 +319,11 @@ foreach ($look in 'light', 'dark') {
         @{ name = 'batch'; steps = { param($w) & $fold $w; Send-Click $w $rowX (Tool-Row 2); Send-Shift-Down $w 6; Send-Key $w 0x71 $false; Start-Sleep -Milliseconds 700 } }
         @{ name = 'compare'; left = "$toolFolder\左邊"; right = "$toolFolder\右邊"; dual = $true; steps = { param($w) & $fold $w; Send-Click $w $rowX 600 -Right; Menu-Keys $w $up, $up, $up, $up, $right, $enter; Start-Sleep -Milliseconds 700 } }
         @{ name = 'diff'; steps = { param($w) On-Rows $w 16 2 0 } }
-        @{ name = 'images'; steps = { param($w) On-Row $w 13 3 } }
-        @{ name = 'encode'; steps = { param($w) On-Row $w 17 3 } }
-        @{ name = 'split'; steps = { param($w) On-Row $w 6 3 } }
-        @{ name = 'join'; steps = { param($w) On-Row $w 2 3 } }
-        @{ name = 'join-missing'; steps = { param($w) On-Row $w 14 3 } }
+        @{ name = 'images'; steps = { param($w) On-Row $w 13 2 } }
+        @{ name = 'encode'; steps = { param($w) On-Row $w 17 2 } }
+        @{ name = 'split'; steps = { param($w) On-Row $w 6 2 } }
+        @{ name = 'join'; steps = { param($w) On-Row $w 2 2 } }
+        @{ name = 'join-missing'; steps = { param($w) On-Row $w 14 2 } }
         @{ name = 'git'; left = $project; wait = 3 }
     )
     foreach ($entry in $toolShots) { $entry.name = "tools-$look-$($entry.name)"; $entry.theme = "--$look"; if (-not $entry.left) { $entry.left = $toolFolder }; $shots += $entry }

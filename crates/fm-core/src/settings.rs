@@ -1586,9 +1586,13 @@ mod shelf_tests {
                     let plain = |bytes: &[u8]| Some(bytes.to_vec());
                     for n in 0..25 {
                         let item = ShelfItem::Local(format!("D:\\{who}{n}").into());
-                        store
-                            .update_shelf(&plain, &plain, |list| list.push(item))
-                            .unwrap();
+                        // 這裡是連著寫、中間不停，忙碌的機器上另一邊偶爾整秒搶不到鎖。
+                        // 逾時是整筆沒寫（畫面會報錯），再試一次；要看的是寫進去的不會被蓋掉。
+                        while let Err(error) =
+                            store.update_shelf(&plain, &plain, |list| list.push(item.clone()))
+                        {
+                            assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}");
+                        }
                     }
                 })
             })

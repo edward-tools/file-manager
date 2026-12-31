@@ -19,6 +19,10 @@ fn label(kind: QuickKind) -> (IconName, &'static str) {
     match kind {
         QuickKind::Tab => (IconName::AppWindow, fm_core::t!(app_main::quick::tab)),
         QuickKind::Pinned => (IconName::Pin, fm_core::t!(app_main::quick::pinned)),
+        QuickKind::Known => (
+            IconName::Folder,
+            fm_core::t!(app_list::chrome::quick_access),
+        ),
         QuickKind::Recent => (IconName::Clock, fm_core::t!(app_main::quick::recent)),
         QuickKind::Remote => (IconName::Server, fm_core::t!(app_main::quick::remote)),
         QuickKind::Network => (

@@ -30,7 +30,7 @@ mod ui;
 pub use main_view::Main;
 pub use main_view::language::LanguageContext;
 pub use theme::ThemeChoice;
-pub use ui::{download_buttons, job_status, transfer_status, web_page_help};
+pub use ui::{JobWords, download_buttons, job_status, transfer_status, web_page_help};
 
 pub struct Options {
     pub backend: Arc<dyn Backend>,

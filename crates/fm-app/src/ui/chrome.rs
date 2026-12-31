@@ -1730,6 +1730,7 @@ impl Main {
                 (thumbs, 100.),
                 (true, 64.),
                 (job.is_some(), 150.),
+                (job.as_ref().is_some_and(|parts| parts.len() > 2), 80.),
             ]
             .iter()
             .filter_map(|&(shown, width)| shown.then_some(width))

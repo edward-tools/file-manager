@@ -125,7 +125,15 @@ fn what(items: &[Target]) -> String {
 
 /// 進度上的那一句。
 pub fn describe(request: &Request) -> String {
-    let into = |folder: &Path| folder.to_string_lossy().into_owned();
+    describe_with(request, |folder| folder.to_string_lossy().into_owned())
+}
+
+/// 狀態列上的那一句：目的地只寫資料夾名稱。
+pub fn describe_short(request: &Request) -> String {
+    describe_with(request, file_name)
+}
+
+fn describe_with(request: &Request, into: fn(&Path) -> String) -> String {
     match request {
         Request::CreateFolder { name, .. } => {
             crate::t!(core::fileops::create_folder(&name.to_string_lossy()))

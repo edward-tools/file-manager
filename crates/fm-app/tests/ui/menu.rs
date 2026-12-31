@@ -179,6 +179,7 @@ fn a_folder_has_tab_window_terminal_and_pin(cx: &mut TestAppContext) {
             "-",
             "剪下",
             "複製",
+            "加到暫存籃",
             "-",
             "改名",
             "丟到資源回收筒",
@@ -192,11 +193,10 @@ fn a_folder_has_tab_window_terminal_and_pin(cx: &mut TestAppContext) {
             "內容",
         ]
     );
-    assert!(rows(&menu) <= 14, "{menu:?}");
+    assert!(rows(&menu) <= 15, "{menu:?}");
     assert_eq!(
         app.submenu(SubMenu::Tools),
         [
-            "加到暫存籃",
             "開新視窗",
             "-",
             "建立捷徑",
@@ -222,7 +222,7 @@ fn several_items_drop_the_single_item_actions(cx: &mut TestAppContext) {
         assert!(!menu.contains(&gone.to_owned()), "{gone}");
     }
     assert!(menu.contains(&"內容".to_owned()));
-    assert!(rows(&menu) <= 14, "{menu:?}");
+    assert!(rows(&menu) <= 15, "{menu:?}");
     let tools = app.submenu(SubMenu::Tools);
     assert!(!tools.contains(&"SHA-256".to_owned()));
     assert!(!tools.contains(&"誰占用這個檔案".to_owned()));
@@ -304,7 +304,7 @@ fn archive_items_follow_the_selection(cx: &mut TestAppContext) {
     app.right_click_item("旅遊照片.zip");
     let menu = app.menu();
     assert_eq!(menu[..2], ["解壓縮", "解壓縮到 >"]);
-    assert!(rows(&menu) <= 14, "{menu:?}");
+    assert!(rows(&menu) <= 15, "{menu:?}");
     assert_eq!(
         app.submenu(SubMenu::Extract),
         ["到這裡", "到「旅遊照片」資料夾", "選擇位置…", "看內容"]
@@ -320,7 +320,7 @@ fn archive_items_follow_the_selection(cx: &mut TestAppContext) {
     let menu = app.menu();
     assert!(!menu.contains(&"解壓縮".to_owned()));
     assert!(menu.contains(&"壓縮…".to_owned()) || menu.contains(&"壓縮 >".to_owned()));
-    assert!(rows(&menu) <= 14, "{menu:?}");
+    assert!(rows(&menu) <= 15, "{menu:?}");
 
     // 多個一起壓：用所在資料夾的名字。
     app.keys("escape ctrl-a");
@@ -347,13 +347,13 @@ fn iso_files_offer_mount_and_unpack(cx: &mut TestAppContext) {
     app.right_click_item("簡報 (1).iso");
     let menu = app.menu();
     assert_eq!(menu[..2], ["掛載", "解開到「簡報 (1)」資料夾"]);
-    assert!(rows(&menu) <= 14, "{menu:?}");
+    assert!(rows(&menu) <= 15, "{menu:?}");
     app.main.update(&mut app.cx, |m, _| {
         m.files.menu.as_mut().unwrap().mounted = true;
     });
     let menu = app.menu();
     assert_eq!(menu[..2], ["開啟光碟", "退出"]);
-    assert!(rows(&menu) <= 14, "{menu:?}");
+    assert!(rows(&menu) <= 15, "{menu:?}");
 }
 
 #[gpui_kit::test]
@@ -369,7 +369,7 @@ fn several_archives_are_extracted_one_by_one(cx: &mut TestAppContext) {
 /// 雙欄、剪貼簿有東西：第一層不超過 14 列，原有的項目都留在第一層。
 /// 壓縮類顯示與不顯示兩種都驗。
 #[gpui_kit::test]
-fn the_first_level_never_exceeds_fourteen_rows(cx: &mut TestAppContext) {
+fn the_first_level_never_exceeds_fifteen_rows(cx: &mut TestAppContext) {
     let (mut app, _) = open_shell_with(cx, renamed_to(".iso"), DOWNLOADS);
     app.pick("setup.exe");
     app.keys("ctrl-c f9");
@@ -388,6 +388,7 @@ fn the_first_level_never_exceeds_fourteen_rows(cx: &mut TestAppContext) {
         "改名",
         "丟到資源回收筒",
         "新增資料夾",
+        "加到暫存籃",
     ];
     for archive in [false, true] {
         app.main
@@ -402,7 +403,7 @@ fn the_first_level_never_exceeds_fourteen_rows(cx: &mut TestAppContext) {
                 app.right_click_item(name);
             }
             let menu = app.menu();
-            assert!(rows(&menu) <= 14, "{archive} {name}: {menu:?}");
+            assert!(rows(&menu) <= 15, "{archive} {name}: {menu:?}");
             for kept in originals {
                 assert!(
                     menu.contains(&kept.to_owned()),
@@ -449,11 +450,11 @@ fn the_new_folder_items_fold_first(cx: &mut TestAppContext) {
     app.settle();
     app.right_click_item("子資料夾");
     let menu = app.menu();
-    for stays in ["新增資料夾", "複製到另一欄", "搬移到另一欄", "在新分頁開啟"]
+    for stays in ["新增資料夾", "複製到另一欄", "搬移到另一欄", "加到暫存籃"]
     {
         assert!(menu.contains(&stays.to_owned()), "{stays}: {menu:?}");
     }
-    assert_eq!(app.submenu(SubMenu::Tools)[..2], ["加到暫存籃", "開新視窗"]);
+    assert_eq!(app.submenu(SubMenu::Tools)[..2], ["開新視窗", "釘選到側欄"]);
 }
 
 /// 「貼上」要在選單打開的那一刻就在位置上，之後不插進來。

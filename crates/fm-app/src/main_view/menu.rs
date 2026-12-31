@@ -19,7 +19,7 @@ use super::{Main, Menu, MenuCommand, Side};
 pub const ARCHIVE_MENU: bool = true;
 
 /// 第一層最多幾列。
-pub const MAX_ROWS: usize = 14;
+pub const MAX_ROWS: usize = 15;
 
 /// 滑鼠停多久展開子選單。
 pub const HOVER_OPEN: Duration = Duration::from_millis(250);
@@ -801,21 +801,7 @@ impl Main {
         ));
 
         let mut groups = vec![top, open, clipboard, other, change, compress, last];
-        // 放不下時「加到暫存籃」最先收進「工具」，原本的排法不動。
-        if count(&groups) > MAX_ROWS {
-            let taken = take(&mut groups, |c| c == AddToShelf);
-            if !taken.is_empty() {
-                folded.tools.extend(taken);
-                let has_tools = groups
-                    .iter()
-                    .flatten()
-                    .any(|r| r.sub == Some(SubMenu::Tools));
-                if !has_tools {
-                    groups[6].insert(0, Self::opener(SubMenu::Tools));
-                }
-            }
-        }
-        // 超過上限時只收這次新加的；原本就有的（新增資料夾、另一欄……）留在第一層。
+        // 「加到暫存籃」一律留在第一層。超過上限時只收這次新加的；原本就有的（新增資料夾、另一欄……）留在第一層。
         if count(&groups) > MAX_ROWS {
             folded.compress = take(&mut groups, |c| {
                 matches!(

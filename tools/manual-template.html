@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>檔案總管 FM 1.5.0 安裝與使用說明</title>
+<title>檔案總管 FM 1.5.1 安裝與使用說明</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath fill='%230d7580' d='M32 48H122L144 24H224Q240 24 240 40V200H16V64Q16 48 32 48Z'/%3E%3Crect x='8' y='76' width='240' height='156' rx='20' fill='%231fb5a8'/%3E%3Crect x='44' y='112' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='112' width='124' height='32' rx='10' fill='%23fff'/%3E%3Crect x='44' y='170' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='170' width='92' height='32' rx='10' fill='%23fff'/%3E%3C/svg%3E">
 <style>
 :root{color-scheme:light dark;--bg:#fdfeff;--side:#f3f6fa;--card:#f7f9fc;--fg:#1b2430;--dim:#56627a;--line:#dfe4ec;--accent:#1f66d8;--soft:#dbe9ff;--warn:#fdf3dd;--warnline:#b36b00;--mark:#d6336c}
@@ -97,11 +97,11 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <div class="layout">
 <nav aria-label="目錄">
 <p class="brand">檔案總管 FM</p>
-<small>版本 1.5.0 安裝與使用說明</small>
+<small>版本 1.5.1 安裝與使用說明</small>
 <input id="q" type="search" placeholder="搜尋說明" aria-label="搜尋說明" autocomplete="off">
 <div id="hits" aria-live="polite"></div>
 <ol>
-<li><a href="#new">這一版更新了什麼（1.5.0）</a></li>
+<li><a href="#new">這一版更新了什麼（1.5.1）</a></li>
 <li><a href="#install">1　安裝、升級、移除</a></li>
 <li class="sub"><a href="#upgrade">升級</a></li>
 <li class="sub"><a href="#portable">免安裝版</a></li>
@@ -158,26 +158,26 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 </nav>
 <main>
 <h1>檔案總管 FM 安裝與使用說明</h1>
-<p class="lead">版本 1.5.0。取代 Windows 檔案總管的檔案管理程式。圖片點一下可以放大。圖裡的檔案、主機與連線都是示範資料。</p>
-<h2 id="new">這一版更新了什麼（1.5.0）</h2>
+<p class="lead">版本 1.5.1。取代 Windows 檔案總管的檔案管理程式。圖片點一下可以放大。圖裡的檔案、主機與連線都是示範資料。</p>
+<h2 id="new">這一版更新了什麼（1.5.1）</h2>
 <ul>
-<li><b>分頁與導覽。</b>關掉的分頁找得回來；拖著檔案停在資料夾上會自動打開；按 <kbd>Ctrl</kbd>+<kbd>P</kbd> 快速前往。<a href="#tabs">分頁</a>、<a href="#quick">快速前往</a></li>
-<li><b>找檔案內容。</b>可以搜尋 Word、Excel、PowerPoint 和文字檔裡面寫的字。<a href="#content-search">怎麼用</a></li>
-<li><b>整理檔案。</b>批次改名多了加日期、規則運算式、整批編輯和常用組合；可以找出最大的檔案、看誰佔空間；暫存籃讓你分幾次挑檔案。<a href="#rename">改名</a>、<a href="#largest">找大檔</a>、<a href="#shelf">暫存籃</a></li>
-<li><b>複製與傳輸可以暫停。</b>寫進同一顆磁碟的複製會排隊。<a href="#pause">說明</a></li>
-<li><b>遠端檔案可以直接編輯。</b>存檔後問你要不要傳回去。<a href="#remote-editfile">說明</a></li>
-<li><b>下載更完整。</b>可以定時、下載完解壓、一次貼很多網址、限速、換網址，登入才能下載的檔案也能貼上 Cookie。<a href="#download">下載</a></li>
-<li><b>AI 可以提出改名、搬移、刪除，和要求下載。</b>一定要你按「確定」才做；AI 做過什麼留有紀錄。<a href="#ai-propose">說明</a></li>
-<li><b>AI 要放檔案進「啟動」資料夾，改成先問你</b>（之前一律拒絕）。<a href="#ai-startup">說明</a></li>
+<li><b>快很多。</b>解壓縮很多小檔、同一顆磁碟裡搬移、丟資源回收筒都變快；批次改名、很長的下載清單順很多。</li>
+<li><b>照修改日期排序</b>時，資料夾和檔案混在一起照時間排。<a href="#view">說明</a></li>
+<li><b>暫停與排隊看得清楚。</b>狀態列寫出「已暫停」和幾個在排隊。<a href="#pause">說明</a></li>
+<li><b>視窗很矮也能用：</b>下方面板收成一行，按「展開」打開。</li>
+<li><b>快速前往</b>找得到「下載」「桌面」這些常用位置。<a href="#quick">快速前往</a></li>
+<li><b>加到暫存籃</b>固定在右鍵選單第一層。<a href="#shelf">暫存籃</a></li>
+<li><b>圖示指到別台電腦時不自動去讀</b>，顯示一般圖示。<a href="#shortcut">說明</a></li>
+<li>找最大的檔案寫出所在的子資料夾；下載失敗那一列寫檔名。</li>
 </ul>
 
 <h2 id="install">1　安裝、升級、移除</h2>
 <ol start="0">
 <li><b>先核對檔案。</b>在安裝檔所在的資料夾開 PowerShell，打：
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.5.0-x64.msi | Format-List</pre></div>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.5.1-x64.msi | Format-List</pre></div>
 拿到的是中文檔名的安裝檔，改打這一行：
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\檔案總管FM-1.5.0-x64.msi | Format-List</pre></div>
-畫面的 <code>Hash</code> 要跟 GitHub 發佈頁上 <code>SHA256SUMS.txt</code> 裡 <code>file-manager-fm-1.5.0-x64.msi</code> 那一串一模一樣（大小寫不拘）。中文檔名只是名字不同，比對同一串。不一樣就不要裝。</li>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\檔案總管FM-1.5.1-x64.msi | Format-List</pre></div>
+畫面的 <code>Hash</code> 要跟 GitHub 發佈頁上 <code>SHA256SUMS.txt</code> 裡 <code>file-manager-fm-1.5.1-x64.msi</code> 那一串一模一樣（大小寫不拘）。中文檔名只是名字不同，比對同一串。不一樣就不要裝。</li>
 <li>點兩下那個 <code>.msi</code> 安裝檔。第一個畫面會問要用哪種語言。</li>
 <li>裝完後，開始功能表和桌面會有「檔案總管 FM」。</li>
 </ol>
@@ -197,10 +197,10 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <h4 id="attest">想再確認安裝檔是哪裡編出來的（選做）</h4>
 <p>從 1.4.2 起，發佈頁上的安裝檔與免安裝版是 GitHub 的機器從公開的原始碼編譯的，附有「來源證明」。要核對的話，需要另外裝 GitHub CLI 並登入，指令寫在 GitHub 專案首頁的「怎麼驗證安裝檔」。它只證明檔案從哪裡來，不是 Windows 的數位簽章，上面的警告還是會出現。</p>
 <h3 id="upgrade">升級</h3>
-<p>從舊版直接執行 1.5.0 的安裝檔就好，不用先移除，設定、圖釘、分頁、遠端連線都會留著（只有很早以前裝在 <code>C:\Program Files\FileManagerFm\</code> 的那種要先移除）。檔案總管<b>開著也能裝</b>，不會被強制關掉；<b>全部關掉再開</b>，才會用到新版。裝舊版會被擋下。</p>
+<p>從舊版直接執行 1.5.1 的安裝檔就好，不用先移除，設定、圖釘、分頁、遠端連線都會留著（只有很早以前裝在 <code>C:\Program Files\FileManagerFm\</code> 的那種要先移除）。檔案總管<b>開著也能裝</b>，不會被強制關掉；<b>全部關掉再開</b>，才會用到新版。裝舊版會被擋下。</p>
 <p>升級後如果舊的視窗某一列寫「請重新開啟檔案總管」，把視窗關掉再開就好。要確認是不是新版，按工具列的說明 → <b class="ui">關於</b>。從 1.4.2 以前的版本升級，會問一次要用哪種語言。</p>
 <h3 id="portable">免安裝版</h3>
-<p>把 <code>file-manager-fm-1.5.0-x64-portable.zip</code> 整個解壓縮，執行裡面的 <code>fm.exe</code>，不用安裝。第一次打開會問要用哪種語言。</p>
+<p>把 <code>file-manager-fm-1.5.1-x64-portable.zip</code> 整個解壓縮，執行裡面的 <code>fm.exe</code>，不用安裝。第一次打開會問要用哪種語言。</p>
 <div class="box warn"><b>請放在自己的一個資料夾裡</b>，例如 <code>下載\FM</code>。AI 不能寫進程式所在的資料夾（見<a href="#ai-keepout">AI 不能寫進的位置</a>），所以如果直接把檔案放在「下載」裡，AI 就不能存檔到整個「下載」資料夾。</div>
 <!--shot:lang-first|標題是語言的小視窗，有跟 Windows 一樣、繁體中文、English 三個選項|免安裝版第一次打開時的詢問。-->
 <h3 id="language">語言</h3>
@@ -277,6 +277,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 </ul>
 <h4 id="shortcut">資料夾捷徑</h4>
 <p>點兩下（或按 <kbd>Enter</kbd>）指向資料夾的捷徑，直接在檔案總管裡打開那個資料夾；<kbd>Ctrl</kbd>+<kbd>Enter</kbd> 或中鍵點開在新分頁。指向的資料夾被搬走時會試著找一下，找不到就寫原因。指向 NAS 的捷徑很久沒回應時，下面寫「等待回應」，最久等 10 秒。指向檔案、程式的捷徑跟以前一樣交給 Windows。</p>
+<p><b>圖示：</b>瀏覽資料夾時，捷徑、<code>.url</code>、自訂資料夾圖示如果指到別台電腦，程式不去讀，顯示一般圖示。跟檔案放在同一台伺服器的、用磁碟機代號掛起來的網路磁碟、側欄「網路位置」裡目前連著的伺服器，圖示照常顯示。你自己按開啟時不受影響。</p>
 <h3 id="sidebar">3.2 側欄與資料夾樹</h3>
 <div class="how">
 <p><b>做什麼</b>在左邊直接看到下一層資料夾，不用一層一層點進去。</p>
@@ -320,7 +321,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 </ul>
 <!--shot:recent|最近頁面，列出最近開過的檔案與去過的資料夾，上方有記錄與清除|「最近」。-->
 <h4 id="quick">快速前往</h4>
-<p>按 <kbd>Ctrl</kbd>+<kbd>P</kbd>，打幾個字找要去的地方：開著的分頁、釘選、最近去過的資料夾、遠端連線、磁碟。名字裡有那幾個字就算，不分大小寫。</p>
+<p>按 <kbd>Ctrl</kbd>+<kbd>P</kbd>，打幾個字找要去的地方：開著的分頁、常用位置（桌面、下載、文件這些）、釘選、最近去過的資料夾、遠端連線、磁碟。名字裡有那幾個字就算，不分大小寫。</p>
 <ul>
 <li><kbd>↑</kbd><kbd>↓</kbd> 選，<kbd>Enter</kbd> 前往，<kbd>Ctrl</kbd>+<kbd>Enter</kbd> 開在新分頁，<kbd>Esc</kbd> 取消。也可以用滑鼠點。</li>
 </ul>
@@ -336,7 +337,9 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li>深色或淺色跟著 Windows 的設定。</li>
 <li>側欄的磁碟下面有使用量長條。插拔隨身碟、記憶卡，或掛載 ISO 之後，側欄自己更新，不用按 <kbd>F5</kbd>。網路磁碟一時沒回應時，本機磁碟照常更新，網路那幾項先沿用上次的。</li>
 <li>視窗很窄時：分頁列可以左右捲動；雙欄加預覽放不下時，預覽先收起來，寬度夠了自己回來。收起時按<kbd>空白鍵</kbd>只會提示「拉寬看預覽」。</li>
+<li>視窗很矮時：下方的面板（檔案動作、傳輸、下載）收成一行，按 <b class="ui">展開</b> 打開，一次開一個。</li>
 <li>點欄位標題 <b class="ui">名稱</b>、<b class="ui">修改日期</b>、<b class="ui">類型</b>、<b class="ui">大小</b> 排序，再點一次反過來（搜尋結果與「最近」沒有「類型」欄，換成 <b class="ui">位置</b>；排序與分組選單也一樣列「位置」）。欄寬可以拖；<b>點兩下</b>欄與欄中間的線，欄寬調成剛好放得下內容。</li>
+<li>照修改日期排序時，資料夾和檔案混在一起照時間排；照名稱、類型、大小排序時，資料夾仍在前面。</li>
 <li>清單和縮圖沒有欄位標題：在空白處按右鍵 → <b class="ui">排序方式</b>（每一種檢視都可以用）。</li>
 <li>檢視、排序改了之後，這個資料夾會<a href="#remember">記住</a>；想全部資料夾都一樣，在空白處按右鍵 → <b class="ui">所有資料夾都用這個顯示方式</b>。</li>
 <li>隱藏檔：按右下角的 <b class="ui">隱藏檔</b>，或 <kbd>Ctrl</kbd>+<kbd>H</kbd>，顯示或收起。</li>
@@ -553,6 +556,8 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li>複製、搬移、上傳、下載遠端檔案時，工作列上有 <b class="ui">暫停</b> 和 <b class="ui">繼續</b>。抄到一半的大檔也停得住。</li>
 <li>好幾件工作要寫進同一顆磁碟時，後面的顯示「排隊中」，前面做完就接著做。不想等可以按 <b class="ui">立刻開始</b>。</li>
 <li>同一顆磁碟裡的搬移、刪除、新增資料夾很快，不用排隊。</li>
+<li>暫停時狀態列寫「已暫停：…」，有在排隊的寫「N 個排隊中」。目的地只寫資料夾名稱，滑鼠停在上面看完整路徑。</li>
+<li>關視窗時如果只剩暫停或排隊中的動作，視窗寫還有幾個沒做完；有暫停的，可以按 <b class="ui">繼續並做完</b>，或 <b class="ui">停止後關閉</b>、<b class="ui">不關了</b>。</li>
 </ul>
 <!--shot:pause|下方工作列：一件已暫停、一件排隊中，旁邊有繼續與立刻開始|暫停與排隊。-->
 <p>目的地已經有同名的，會先問你。每一項可以選：</p>
@@ -595,7 +600,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <h4 id="shelf">暫存籃：先收集，再一次處理</h4>
 <p>要處理的檔案散在好幾個資料夾時，先放進暫存籃，最後一次做完。</p>
 <ul>
-<li>放進去：在項目上按右鍵 → <b class="ui">加到暫存籃</b>（選單項目多時收在 <b class="ui">工具</b> 裡）；或直接拖到視窗下方出現的「拖到這裡放進暫存籃」。可以換資料夾繼續加。</li>
+<li>放進去：在項目上按右鍵 → <b class="ui">加到暫存籃</b>；或直接拖到視窗下方出現的「拖到這裡放進暫存籃」。可以換資料夾繼續加。</li>
 <li>處理：走到目的地，按 <b class="ui">全部複製到這裡</b>、<b class="ui">搬到這裡</b> 或 <b class="ui">壓縮…</b>。按 <b class="ui">全部移出</b> 清空（檔案本身不動）。</li>
 <li>暫存籃只記位置，不會動到檔案。已經不在的項目寫「找不到」。</li>
 <li>開幾個視窗看到的是同一個暫存籃；檔案總管全部關掉就清空。</li>
@@ -660,6 +665,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li><b>遠端刪除救不回來。</b>遠端資料夾按 <kbd>Delete</kbd> 會先問你，再永久刪除。</li>
 <li>資源回收筒收不下的情況，程式會拒絕、不動原檔：網路位置、沒有回收筒的磁碟、回收筒設成直接刪除、路徑超過 260 字、超過回收筒容量（或容量查不出來且超過 1 GB）。</li>
 <li>如果回收筒快滿、舊的東西會被清掉，會先提醒。</li>
+<li>一次丟很多個時，一批（最多 50 個）丟完才寫操作紀錄；程式中途當掉的話，操作紀錄最多可能少記 50 個，檔案可以從資源回收筒還原。</li>
 </ul>
 <!--shot:toast|下方提示：已丟到資源回收筒 1 個，旁邊有復原按鈕|刪除後可以立刻復原。-->
 <p>沒做成的會留在畫面下方寫原因；不確定有沒有做完的也會直說，請自己看一下兩邊。</p>
@@ -714,7 +720,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li>掃完列出最大的 200 個檔案和位置；中途可以取消。</li>
 <li>按 <b class="ui">開啟所在位置</b> 過去看，或勾選後丟到資源回收筒（會先問）。</li>
 </ol>
-<p>打不開的資料夾、捷徑式連結、只在雲端的檔案沒有算進去，下方寫幾個。</p>
+<p>位置寫的是從那個資料夾算起的路徑，太長時中間省略。打不開的資料夾、捷徑式連結、只在雲端的檔案沒有算進去，下方寫幾個。</p>
 <!--shot:largest|找最大的檔案的結果：大小、名稱與位置|最大的檔案。-->
 <h4>比較兩邊資料夾</h4>
 <p>開雙欄（<kbd>F9</kbd>），兩邊各開一個資料夾，右鍵 → <b class="ui">工具 → 比較兩邊資料夾</b>。分成只在左、只在右、內容不同、相同。勾選後按 <b class="ui">← 複製到左邊</b> 或 <b class="ui">複製到右邊 →</b>。不勾 <b class="ui">比對內容</b> 時只比大小與修改時間。</p>
@@ -988,6 +994,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <h3 id="download-list">下載清單</h3>
 <ul>
 <li>可以 <b class="ui">暫停</b>、<b class="ui">繼續</b>。<b class="ui">取消</b> 會刪掉暫存檔。上方有 <b class="ui">全部暫停</b>、<b class="ui">全部繼續</b>、<b class="ui">清掉已完成</b>。</li>
+<li>下載失敗時那一列寫網址裡的檔名和原因，例如「伺服器說沒有這個檔案（404）」。</li>
 <li>排隊中的可以按 <b class="ui">往前排</b>、<b class="ui">往後排</b>，或用滑鼠拖著換順序。設了時間的可以按 <b class="ui">現在開始</b>。</li>
 <li>網址過期了（常見於限時連結）按 <b class="ui">換網址</b>，貼上同一個檔案的新網址；程式比對大小，並一定抽查一小段已經下載的內容，一樣才接著下載，確認不了會問你。</li>
 <li>要登入的下載停在「要重貼登入資料」時，按 <b class="ui">重貼登入資料</b>。</li>
@@ -1361,7 +1368,7 @@ omit_skill_descriptions = false</pre></div>
 </table>
 <h2 id="version">13　版本與授權</h2>
 <ul>
-<li><b>目前版本：1.5.0</b>。在工具列的說明 → <b class="ui">關於</b> 看得到版本，也可以複製版本資訊給協助你的人。</li>
+<li><b>目前版本：1.5.1</b>。在工具列的說明 → <b class="ui">關於</b> 看得到版本，也可以複製版本資訊給協助你的人。</li>
 <li><b>授權：MIT。</b>程式用到的其他套件與它們的授權，在 <b class="ui">關於</b> 視窗可以打開清單，也放在安裝資料夾的 <code>docs</code> 裡。</li>
 <li>沒有自動更新，新版要自己裝。安裝檔還沒有數位簽章，安裝時會有警告。</li>
 </ul>
@@ -1369,6 +1376,7 @@ omit_skill_descriptions = false</pre></div>
 <!--shot:help|按下說明按鈕出現使用說明、這一版更新了什麼、關於、語言（Language）|說明按鈕。-->
 <table>
 <tr><th style="white-space:nowrap">版本</th><th>重點</th></tr>
+<tr><td style="white-space:nowrap">1.5.1</td><td>解壓縮、搬移、丟回收筒變快；照日期排序時資料夾和檔案混排；暫停與排隊的顯示、矮視窗的版面改善；圖示指到別台電腦時不自動讀取。</td></tr>
 <tr><td style="white-space:nowrap">1.5.0</td><td>搜尋檔案內容；找大檔、暫存籃、批次改名加日期；暫停與排隊；直接編輯遠端檔案；下載定時、解壓、限速；AI 可提出改名、搬移、刪除與下載。</td></tr>
 <tr><td style="white-space:nowrap">1.4.3</td><td>英文介面；複製小檔快很多；網路不好時自動下載較快；AI 操作更安全、安全性修正。</td></tr>
 <tr><td style="white-space:nowrap">1.4.2</td><td>側欄資料夾樹；資源回收筒；AI 權限分開勾；短檔名路徑的復原修正；安裝檔改由 GitHub 編譯。</td></tr>

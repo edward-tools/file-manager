@@ -812,28 +812,30 @@ fn is_container(kind: EntryKind) -> bool {
     kind != EntryKind::File
 }
 
-/// 資料夾永遠在前面；相同值再比名稱。
+/// 照名稱、類型、大小排時資料夾永遠在前面；照修改日期時資料夾與檔案混在一起。相同值再比名稱。
 fn compare(a: &Entry, b: &Entry, sort: Sort) -> Ordering {
     let by_name = || {
         a.sort_key
             .cmp(&b.sort_key)
             .then_with(|| a.name.cmp(&b.name))
     };
-    is_container(b.kind)
-        .cmp(&is_container(a.kind))
-        .then_with(|| {
-            let order = match sort.column {
-                SortColumn::Name => by_name(),
-                SortColumn::Modified => a.modified.cmp(&b.modified).then_with(by_name),
-                SortColumn::Kind => a.type_name.cmp(&b.type_name).then_with(by_name),
-                SortColumn::Size => a.size.cmp(&b.size).then_with(by_name),
-            };
-            if sort.descending {
-                order.reverse()
-            } else {
-                order
-            }
-        })
+    let containers_first = match sort.column {
+        SortColumn::Modified => Ordering::Equal,
+        _ => is_container(b.kind).cmp(&is_container(a.kind)),
+    };
+    containers_first.then_with(|| {
+        let order = match sort.column {
+            SortColumn::Name => by_name(),
+            SortColumn::Modified => a.modified.cmp(&b.modified).then_with(by_name),
+            SortColumn::Kind => a.type_name.cmp(&b.type_name).then_with(by_name),
+            SortColumn::Size => a.size.cmp(&b.size).then_with(by_name),
+        };
+        if sort.descending {
+            order.reverse()
+        } else {
+            order
+        }
+    })
 }
 
 #[cfg(test)]
@@ -866,6 +868,48 @@ pub(crate) mod tests {
             let after = start.elapsed();
             println!("{count} 個：改前 {before:?}，改後 {after:?}");
         }
+    }
+
+    #[test]
+    fn sorting_by_date_mixes_folders_with_files() {
+        let at = |name: &str, kind, seconds| {
+            let mut one = entry(name, kind, 1);
+            one.modified = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
+            one
+        };
+        let mut listing = Listing::new(Sort::default(), false);
+        listing.append(vec![
+            at("新檔.txt", EntryKind::File, 300),
+            at("舊資料夾", EntryKind::Folder, 100),
+            at("新資料夾", EntryKind::Folder, 400),
+        ]);
+        let names = |listing: &Listing| -> Vec<String> {
+            (0..listing.len())
+                .map(|row| listing.entry(row).unwrap().display.to_string())
+                .collect()
+        };
+        for (descending, wanted) in [
+            (false, ["舊資料夾", "新檔.txt", "新資料夾"]),
+            (true, ["新資料夾", "新檔.txt", "舊資料夾"]),
+        ] {
+            listing.set_sort(Sort {
+                column: SortColumn::Modified,
+                descending,
+            });
+            listing.refresh();
+            assert_eq!(names(&listing), wanted);
+        }
+        // 開著的清單多了一項：插在它的時間該在的地方。
+        listing.append(vec![at("中間.txt", EntryKind::File, 200)]);
+        listing.refresh();
+        assert_eq!(
+            names(&listing),
+            ["新資料夾", "新檔.txt", "中間.txt", "舊資料夾"]
+        );
+        // 照名稱排還是資料夾在前。
+        listing.set_sort(Sort::default());
+        listing.refresh();
+        assert_eq!(names(&listing)[2..], ["中間.txt", "新檔.txt"]);
     }
 
     pub(crate) fn entry(name: &str, kind: EntryKind, size: u64) -> Entry {

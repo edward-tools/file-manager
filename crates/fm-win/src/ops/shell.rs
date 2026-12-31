@@ -373,6 +373,180 @@ pub(crate) fn perform(
     Ok(report)
 }
 
+/// 整批丟回收筒時，Windows 對其中一項的回報。
+pub(crate) struct Binned {
+    pub source: PathBuf,
+    /// 在回收筒裡的位置；沒丟成是 `None`。
+    pub new: Option<PathBuf>,
+}
+
+/// 動手每一項之前的最後核對。
+pub(crate) type Verify = Box<dyn Fn(&Path) -> bool>;
+
+#[implement(IFileOperationProgressSink)]
+struct BatchSink {
+    done: Rc<RefCell<Vec<Binned>>>,
+    control: Rc<dyn Control>,
+    verify: Verify,
+}
+
+/// 一批只交一次：逐項啟動的成本比丟一個小檔本身大得多。
+///
+/// 任何一項不對（取消、核對不過、進不了回收筒、失敗）整批就停在那裡；
+/// 呼叫端看回報與磁碟實況，剩下的逐項照舊處理。
+pub(crate) fn recycle_all(
+    sources: &[&Path],
+    control: Rc<dyn Control>,
+    verify: Verify,
+) -> Result<Vec<Binned>, FmError> {
+    let fail = |e: windows::core::Error| error::from_windows(&e);
+    let done: Rc<RefCell<Vec<Binned>>> = Rc::default();
+    let sink: IFileOperationProgressSink = BatchSink {
+        done: done.clone(),
+        control: control.clone(),
+        verify,
+    }
+    .into();
+    let dialog: IOperationsProgressDialog = Silent { control }.into();
+    // SAFETY: COM 由呼叫端的 STA 初始化；傳入的介面在呼叫期間有效。
+    unsafe {
+        let operation: IFileOperation =
+            CoCreateInstance(&FileOperation, None, CLSCTX_ALL).map_err(fail)?;
+        operation
+            .SetOperationFlags(flags(Verb::Recycle))
+            .map_err(fail)?;
+        operation.SetProgressDialog(&dialog).map_err(fail)?;
+        for source in sources {
+            operation.DeleteItem(&item(source)?, &sink).map_err(fail)?;
+        }
+        // 中途停下的原因不在這裡看：剩下的逐項再做一次，各自得到自己的結果。
+        let _ = operation.PerformOperations();
+    }
+    Ok(done.take())
+}
+
+#[allow(non_snake_case)]
+impl IFileOperationProgressSink_Impl for BatchSink_Impl {
+    fn PreDeleteItem(&self, flags: u32, item: Ref<IShellItem>) -> windows::core::Result<()> {
+        if flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 == 0 {
+            return Err(E_ABORT.into());
+        }
+        let Some(path) = path_of(&item) else {
+            return Err(E_ABORT.into());
+        };
+        if !self.control.cancelled().load(Ordering::Acquire) {
+            self.control.current(&path);
+        }
+        // `current` 在暫停中會停著；按取消解除等待後，這一項不可以照做。
+        if self.control.cancelled().load(Ordering::Acquire) {
+            return Err(COPYENGINE_E_USER_CANCELLED.into());
+        }
+        if !(self.verify)(&path) {
+            return Err(E_ABORT.into());
+        }
+        Ok(())
+    }
+    fn PostDeleteItem(
+        &self,
+        _: u32,
+        item: Ref<IShellItem>,
+        result: HRESULT,
+        new: Ref<IShellItem>,
+    ) -> windows::core::Result<()> {
+        if let Some(source) = path_of(&item) {
+            let new = path_of(&new).filter(|_| result.is_ok());
+            self.done.borrow_mut().push(Binned { source, new });
+        }
+        Ok(())
+    }
+    fn StartOperations(&self) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn FinishOperations(&self, _: HRESULT) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PreRenameItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PostRenameItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+        _: HRESULT,
+        _: Ref<IShellItem>,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PreMoveItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PostMoveItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+        _: HRESULT,
+        _: Ref<IShellItem>,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PreCopyItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PostCopyItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+        _: HRESULT,
+        _: Ref<IShellItem>,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PreNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PostNewItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+        _: &PCWSTR,
+        _: u32,
+        _: HRESULT,
+        _: Ref<IShellItem>,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn UpdateProgress(&self, _: u32, _: u32) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn ResetTimer(&self) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PauseTimer(&self) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn ResumeTimer(&self) -> windows::core::Result<()> {
+        Ok(())
+    }
+}
+
 /// 複製引擎的錯誤碼 → 給使用者看的說明。
 pub(crate) fn explain(result: Option<HRESULT>) -> FmError {
     let Some(code) = result else {

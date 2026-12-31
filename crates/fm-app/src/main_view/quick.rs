@@ -22,6 +22,8 @@ pub struct QuickForm {
 pub enum QuickKind {
     Tab,
     Pinned,
+    /// 側欄「常用位置」。
+    Known,
     Recent,
     Remote,
     /// 網路磁碟與 NAS，跟側欄叫同一個名字。
@@ -106,8 +108,39 @@ impl Main {
             .items
             .iter()
             .map(|item| (QuickKind::Recent, &item.at, item.file));
-        for (kind, at, file) in pinned.chain(recent) {
+        // 側欄「常用位置」排在釘選後面、最近前面。
+        let pinned: Vec<_> = pinned.collect();
+        let known: Vec<QuickItem> = self
+            .places
+            .iter()
+            .filter(|place| place.kind == PlaceKind::Known)
+            .filter(|place| {
+                !seen.contains(&place.location)
+                    && !pinned
+                        .iter()
+                        .any(|(_, at, _)| Location::from(*at) == place.location)
+            })
+            .map(|place| QuickItem {
+                kind: QuickKind::Known,
+                name: place.display.to_string(),
+                detail: path::folder(&place.location)
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
+                to: QuickTo::Place(place.location.clone(), None),
+            })
+            .collect();
+        let mut known = Some(known);
+        for (kind, at, file) in pinned.into_iter().chain(recent) {
             let location = Location::from(at);
+            if kind == QuickKind::Recent
+                && let Some(known) = known.take()
+            {
+                seen.extend(known.iter().filter_map(|item| match &item.to {
+                    QuickTo::Place(location, _) => Some(location.clone()),
+                    _ => None,
+                }));
+                items.extend(known);
+            }
             if location == Location::Recent || seen.contains(&location) {
                 continue;
             }
@@ -141,6 +174,13 @@ impl Main {
                 detail,
                 to,
             });
+        }
+        if let Some(known) = known.take() {
+            seen.extend(known.iter().filter_map(|item| match &item.to {
+                QuickTo::Place(location, _) => Some(location.clone()),
+                _ => None,
+            }));
+            items.extend(known);
         }
         items.extend(self.settings.sites.iter().map(|found| QuickItem {
             kind: QuickKind::Remote,

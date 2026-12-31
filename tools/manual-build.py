@@ -4,7 +4,7 @@
 （圖在 target/manual-shots/ 與 target/manual-shots/en/），最後：
     python tools/manual-build.py
 安裝檔語言畫面不能從這裡拍，放在 tools/manual-images/。
-圖片裁掉視窗外的黑邊、轉成無損 WebP、用 base64 內嵌。
+圖片裁掉視窗外的黑邊、降到 256 色、轉成無損 WebP、用 base64 內嵌。
 """
 import base64
 import html
@@ -85,6 +85,8 @@ def data_uri(lang, name):
         # 左右與底下各裁掉視窗外的框（隨螢幕縮放比例不同）。
         edge = round(12 * image.width / 1949) if image.width < 1949 else 12
         image = image.crop((edge, 0, image.width - edge, image.height - edge))
+    # 降到 256 色再無損壓：介面截圖看不出差別，檔案小兩成。
+    image = image.quantize(256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).convert("RGB")
     buffer = io.BytesIO()
     image.save(buffer, "WEBP", lossless=True, quality=100, method=6)
     encoded = base64.b64encode(buffer.getvalue()).decode("ascii")

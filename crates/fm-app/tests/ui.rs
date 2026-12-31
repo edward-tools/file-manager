@@ -58,6 +58,8 @@ mod merged;
 mod narrow;
 #[path = "ui/others.rs"]
 mod others;
+#[path = "ui/polish.rs"]
+mod polish;
 #[path = "ui/preview_docs.rs"]
 mod preview_docs;
 #[path = "ui/recent.rs"]

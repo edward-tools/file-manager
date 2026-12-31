@@ -43,8 +43,16 @@ fn a_web_page_asks_no_name_server() {
         load_large: false,
         web: false,
     };
-    let reply = backend.document(&folder.join("網頁.html"), request);
-    reply.recv_blocking().unwrap().unwrap();
+    // 第一次啟動瀏覽器在忙碌的機器上偶爾超過時限：再試兩次。
+    let mut tries = 0;
+    loop {
+        let reply = backend.document(&folder.join("網頁.html"), request);
+        match reply.recv_blocking().unwrap() {
+            Ok(_) => break,
+            Err(error) if tries == 2 => panic!("{error:?}"),
+            Err(_) => tries += 1,
+        }
+    }
     std::thread::sleep(Duration::from_secs(1));
 
     // 第一行是常數表，之後一行一筆事件（行程結束得早，檔尾可能不完整）。

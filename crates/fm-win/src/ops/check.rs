@@ -7,9 +7,10 @@ use fm_core::ops::{Side, Target};
 use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetVolumeInformationW};
 use windows::core::PCWSTR;
 
+use super::bin::{self, BinFacts};
 use super::identity::{self, Stamp};
 use super::step::{Known, PerVolume};
-use super::{bin, tree};
+use super::tree;
 use crate::error;
 use crate::path::{self, wide};
 
@@ -57,7 +58,7 @@ pub(crate) fn recyclable(
     earlier: u64,
     cancelled: Cancelled,
 ) -> Result<(u64, bool), FmError> {
-    inspect(item, earlier, false, cancelled)
+    inspect(item, earlier, 0, false, cancelled)
 }
 
 /// 動手時用：`binned` 是這次動作已經丟進去的，回收筒的用量裡已經有了。
@@ -66,20 +67,38 @@ pub(crate) fn recyclable_after(
     binned: &PerVolume,
     cancelled: Cancelled,
 ) -> Result<(u64, bool), FmError> {
-    let earlier = binned.get(&item.volume()).copied().unwrap_or(0);
-    inspect(item, earlier, true, cancelled)
+    recyclable_behind(item, binned, &PerVolume::new(), cancelled)
+}
+
+/// 整批丟時用：`pending` 是同一批排在前面、還沒丟的，回收筒的用量裡還沒有。
+pub(crate) fn recyclable_behind(
+    item: &Known,
+    binned: &PerVolume,
+    pending: &PerVolume,
+    cancelled: Cancelled,
+) -> Result<(u64, bool), FmError> {
+    let of = |sizes: &PerVolume| sizes.get(&item.volume()).copied().unwrap_or(0);
+    inspect(item, of(binned), of(pending), true, cancelled)
+}
+
+/// `item` 所在回收筒現在的狀況；`binned` 是這次動作已經丟進去的。
+pub(crate) fn bin_facts(item: &Known, binned: u64) -> Result<BinFacts, FmError> {
+    let folder = parent(&item.path)?;
+    let real = identity::final_path(folder).and_then(|p| identity::plain(&p))?;
+    Ok(bin::facts(&real, is_network(folder), binned))
 }
 
 fn inspect(
     item: &Known,
     earlier: u64,
+    pending: u64,
     in_used: bool,
     cancelled: Cancelled,
 ) -> Result<(u64, bool), FmError> {
     let folder = parent(&item.path)?;
     let network = is_network(folder);
     let real = identity::final_path(folder).and_then(|p| identity::plain(&p))?;
-    let facts = bin::facts(&real, network);
+    let facts = bin::facts(&real, network, if in_used { earlier } else { 0 });
     // 網路、沒有回收筒的先擋掉，不必掃整個資料夾。
     bin::judge(&facts, 0, 0, 0)?;
     // 一定看現在的大小：準備之後變大的檔案，用舊的大小會判錯而永久刪除。
@@ -93,10 +112,11 @@ fn inspect(
     if item.stamp.link {
         size = 0;
     }
-    let mut purges = bin::judge(&facts, size, earlier, longest)?;
+    let mut purges = bin::judge(&facts, size, earlier.saturating_add(pending), longest)?;
     if in_used {
-        // 這批加起來仍不可超過上限（上面擋過）；清不清舊的只看現在的用量，不重複加。
-        purges = bin::judge(&facts, size, 0, longest)?;
+        // 這批加起來仍不可超過上限（上面擋過）；清不清舊的看現在的用量加還沒丟的，
+        // 已經丟進去的在用量裡了，不重複加。
+        purges = bin::judge(&facts, size, pending, longest)?;
     }
     Ok((size, purges))
 }

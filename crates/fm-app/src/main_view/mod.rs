@@ -237,6 +237,8 @@ pub struct Main {
     inputs: Rc<RefCell<Vec<WeakEntity<InputState>>>>,
     /// 狀態列的訊息（錯誤、提示）。
     pub notice: Option<SharedString>,
+    /// 矮視窗時使用者自己展開的下方面板。
+    pub panel_pick: Option<crate::ui::Panel>,
     /// 一定要讓使用者看到的話（設定檔出問題），按掉才消失。
     pub warning: Option<SharedString>,
     /// 上一下按在哪一欄的哪個項目，兩下要同一個才算雙擊。
@@ -517,6 +519,7 @@ impl Main {
             jump: None,
             inputs,
             notice: None,
+            panel_pick: None,
             warning,
             last_press: None,
             images: Images::default(),

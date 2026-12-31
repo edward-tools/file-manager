@@ -33,7 +33,7 @@ impl Main {
                 text_button((id, index), label, false, colors)
             };
             let local = item.edit.local.clone();
-            let mut buttons = row().pt_0().justify_end().when(!gone, |this| {
+            let mut buttons = div().flex().gap(px(8.)).when(!gone, |this| {
                 this.child(
                     button("edit-upload", fm_core::t!(app_remote::edit_upload))
                         .on_click(cx.listener(move |m, _, _, cx| m.upload_edit(&local, cx)))
@@ -64,11 +64,14 @@ impl Main {
             parts.push(
                 band(colors)
                     .id(("edit-band", index))
-                    .flex()
-                    .flex_col()
-                    // 長的名稱與路徑換行，不截掉。
-                    .child(row().child(div().flex_1().min_w_0().child(text)))
-                    .child(buttons)
+                    // 字與按鈕同一行；放不下時按鈕換到下一行。長的名稱與路徑換行，不截掉。
+                    .child(
+                        row()
+                            .flex_wrap()
+                            .justify_end()
+                            .child(div().flex_auto().min_w_0().child(text))
+                            .child(buttons),
+                    )
                     .test_support()
                     .into_any_element(),
             );

@@ -15,7 +15,7 @@ A home-grown file manager for Windows, written in Rust (the interface uses [GPUI
 - **Tidy up**: batch rename (dates, regular expressions, edit the whole list, presets), find the largest files, a shelf to collect files.
 - **Pause copies and transfers**; copies to the same disk wait their turn.
 - **Folder tree in the navigation pane**: expand disks, pins and network locations.
-- **Recycle Bin**: view, restore, delete permanently and empty inside the program (always asks first).
+- **Recycle Bin**: view and restore inside the program; deleting permanently and emptying ask first.
 - **Box selection and grouping** in all four views; group by name, date, type or size; folders remember how you set them up.
 - **Drag and drop with other programs**, including mail attachments (not yet tried with mouse dragging into mail programs or browsers).
 - **Find things fast**: search subfolders with filters, path autocomplete, a Recent list you can clear or turn off.
@@ -95,7 +95,7 @@ The program doesn't phone home: no update check, no usage reporting. It only con
 - AI can't write into File Manager's settings folder, `%LOCALAPPDATA%\Programs\` or the program's own folder; writing into a Windows Startup folder asks you first.
 - Clicks and keys in the first 0.8 seconds after an AI prompt appears don't count.
 - With no allowed folders, AI sees no local files but can still use remote connections; turn "AI access" off to stop everything.
-- Renaming, moving and deleting local files can only be proposed, and happens when you press OK (deletion goes to the Recycle Bin); when extracting or compressing asks to replace, the old file goes to the Recycle Bin (you're asked first if the bin is nearly full).
+- Renaming, moving and deleting local files can only be proposed, and happen when you press OK (deletion goes to the Recycle Bin); when AI chooses to replace files while extracting or compressing, the old file goes to the Recycle Bin (you're asked first if the bin is nearly full).
 - Passwords never pass through AI; File Manager asks you.
 - Six categories can be switched separately (the last two, proposals and downloads, are off by default), and each remote connection can be withheld or limited to one folder. See [agent/en/AGENT-GUIDE.md](agent/en/AGENT-GUIDE.md).
 - AI can't see the Recycle Bin page.
@@ -119,7 +119,7 @@ For the portable version use the folder you extracted to. For Codex and Antigrav
 2. Check it against the SHA-256 on the release page before installing (see also [How to verify a download](#how-to-verify-a-download)):
 
    ```powershell
-   Get-FileHash -LiteralPath .\file-manager-fm-1.5.0-x64.msi
+   Get-FileHash -LiteralPath .\file-manager-fm-1.5.1-x64.msi
    ```
 
 3. Double-click to install. Windows 10 or 11 (x64), current user only, no administrator rights. The first screen asks for the language; for silent installs use `FMLANG=en` or `FMLANG=zh`.
@@ -132,13 +132,13 @@ See the [user guide](docs/user-guide.html) (download and open in a browser; afte
 
 ## How to verify a download
 
-Starting with 1.4.2, the `.msi` and `-portable.zip` on the Releases page are built from the source in this repository on GitHub's own machines, and come with a build provenance attestation. Install the [GitHub CLI](https://cli.github.com/), sign in with `gh auth login`, then run this in PowerShell from your download folder (replace `1.5.0` with the version you downloaded):
+Starting with 1.4.2, the `.msi` and `-portable.zip` on the Releases page are built from the source in this repository on GitHub's own machines, and come with a build provenance attestation. Install the [GitHub CLI](https://cli.github.com/), sign in with `gh auth login`, then run this in PowerShell from your download folder (replace `1.5.1` with the version you downloaded):
 
 ```powershell
-gh attestation verify .\file-manager-fm-1.5.0-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.5.0 --deny-self-hosted-runners
+gh attestation verify .\file-manager-fm-1.5.1-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.5.1 --deny-self-hosted-runners
 ```
 
-A successful check means this project's release workflow built that exact file from the source at tag `v1.5.0`, and it has not been changed since. If the check fails, do not install it. The four programs inside (`fm.exe`, `fm-ai.exe`, `fm-dl.exe`, `fm-net.exe`) are attested too.
+A successful check means this project's release workflow built that exact file from the source at tag `v1.5.1`, and it has not been changed since. If the check fails, do not install it. The four programs inside (`fm.exe`, `fm-ai.exe`, `fm-dl.exe`, `fm-net.exe`) are attested too.
 
 It proves where the file came from. It does not prove the program is free of problems, and it is not a Windows code signature. Without the GitHub CLI you can compare the SHA-256 with `SHA256SUMS.txt` on the same page (this only shows that the download is not damaged).
 

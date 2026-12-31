@@ -1062,6 +1062,33 @@ impl Main {
     }
 }
 
+impl Running {
+    /// 狀態列上的字：目的地只寫資料夾名稱。
+    pub(crate) fn short_title(&self) -> String {
+        let title = fileops::describe_short(&self.op.request);
+        match self.op.ai {
+            Some(_) => format!("{}{title}", prefix()),
+            None => title,
+        }
+    }
+}
+
+impl Main {
+    /// 沒在做事的工作：暫停的幾件、排隊中的幾件。
+    pub(crate) fn waiting_jobs(&self) -> (usize, usize) {
+        let idle = self
+            .files
+            .running
+            .iter()
+            .filter(|r| r.state != JobState::Stalled && !r.cancelling);
+        let paused = idle.clone().filter(|r| r.paused()).count();
+        let queued = idle
+            .filter(|r| !r.paused() && r.state == JobState::Queued)
+            .count();
+        (paused, queued)
+    }
+}
+
 /// 工作列上的字。
 fn job_title(op: &Op) -> SharedString {
     let title = fileops::describe(&op.request);

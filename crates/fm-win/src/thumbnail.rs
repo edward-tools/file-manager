@@ -14,7 +14,7 @@ use windows::Win32::UI::Shell::{
 use windows::core::PCWSTR;
 
 use crate::path::{self, wide};
-use crate::{bitmap, error, link, list, meta};
+use crate::{bitmap, error, far, link, list, meta};
 
 pub(crate) const NETWORK_LIMIT: u64 = 50 * 1024 * 1024;
 
@@ -87,6 +87,13 @@ pub(crate) fn load(file: &Path, pixels: u32, network: bool) -> Result<Bitmap, Fm
         ));
     }
     link::refuse(&absolute.verbatim())?;
+    // 跟圖示同一套：檔案內容寫著別台電腦（或看不懂）的不向系統要縮圖。
+    if far::item_reaches(file, false, far::server_of(file).as_deref()) {
+        return Err(error::new(
+            ErrorKind::Unsupported,
+            fm_core::t!(win::thumbnail::none),
+        ));
+    }
     let name = wide(absolute.plain());
     let side = pixels.clamp(16, 1024) as i32;
     // SAFETY: name 以 0 結尾；本執行緒是 STA。
@@ -102,4 +109,23 @@ pub(crate) fn load(file: &Path, pixels: u32, network: bool) -> Result<Bitmap, Fm
     }
     .map_err(|_| error::new(ErrorKind::Unsupported, fm_core::t!(win::thumbnail::none)))?;
     bitmap::from_hbitmap(&bitmap::OwnedBitmap(image))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 縮圖跟圖示同一套檢查。
+    #[test]
+    fn no_thumbnail_for_content_that_points_elsewhere() {
+        let _com = crate::com::init_sta();
+        let root = tempfile::tempdir().unwrap();
+        let msc = r#"<?xml version="1.0"?><X><Icon File="\\127.0.0.1\fm-far-share\a.ico"/></X>"#;
+        for (name, text) in [("a.msc", msc), ("a.library-ms", "x")] {
+            let file = root.path().join(name);
+            std::fs::write(&file, text).unwrap();
+            let refused = load(&file, 64, false).unwrap_err();
+            assert_eq!(refused.message, fm_core::t!(win::thumbnail::none), "{name}");
+        }
+    }
 }

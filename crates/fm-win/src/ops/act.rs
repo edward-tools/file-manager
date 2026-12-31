@@ -1,7 +1,7 @@
 //! 動手：新增、改名、複製、搬移、丟回收筒、取代。每一步做完都用磁碟上的實況判斷結果。
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, OpenOptions};
 use std::io::Read as _;
@@ -26,7 +26,7 @@ use super::origin::Origin;
 use super::shell::{self, Control, Report, Verb};
 use super::step::{Known, PerVolume, Transfer};
 use super::undo::Undo;
-use super::{check, names, prepare, quick, tree};
+use super::{bin, check, names, prepare, quick, tree};
 use crate::error;
 use crate::recycled;
 use crate::shell_new::LARGEST_FILE;
@@ -281,7 +281,129 @@ pub(crate) fn recycle(item: &Known, context: &Context) -> Result<Known, ItemResu
     let total = binned.entry(item.volume()).or_default();
     *total = total.saturating_add(size);
     drop(binned);
-    found.ok_or_else(|| ItemResult::Uncertain(fm_core::t!(win::ops::bin_unconfirmed).to_string()))
+    found.ok_or_else(unconfirmed)
+}
+
+/// 好幾項一起丟。回傳與 `items` 對齊；`None` 是這一項沒動到，呼叫端照 `recycle_item` 做
+/// （檢查不過、會清掉舊項目、整批中途停下的都是，訊息與結果跟逐項做一樣）。
+pub(crate) fn recycle_many(
+    items: &[&Known],
+    control: Rc<dyn Control>,
+    binned: &RefCell<PerVolume>,
+) -> Vec<Option<Did>> {
+    let mut results: Vec<Option<Did>> = items.iter().map(|_| None).collect();
+    let cancelled = || control.cancelled().load(Ordering::Acquire);
+    // 已經丟進去的（`binned`）和這批待丟的分開算：重問到的用量不含後者。
+    let mut pending = PerVolume::new();
+    // （在 `items` 裡的位置、大小）。
+    let mut ready: Vec<(usize, u64)> = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        if cancelled() {
+            return results;
+        }
+        if identity::expect(&item.path, &item.stamp).is_err() {
+            continue;
+        }
+        let checked = check::recyclable_behind(item, &binned.borrow(), &pending, &cancelled);
+        let Ok((size, false)) = checked else {
+            continue;
+        };
+        let total = pending.entry(item.volume()).or_default();
+        *total = total.saturating_add(size);
+        ready.push((index, size));
+    }
+    drop_overflowing(items, &mut ready, &binned.borrow(), &pending);
+    // 動手前最後一刻：還是同一個，檔案大小也沒在檢查之後改變。
+    let expected: HashMap<PathBuf, (Stamp, u64)> = ready
+        .iter()
+        .map(|&(index, size)| {
+            (
+                items[index].path.clone(),
+                (items[index].stamp.clone(), size),
+            )
+        })
+        .collect();
+    let verify = Box::new(move |path: &Path| {
+        expected.get(path).is_some_and(|(stamp, size)| {
+            identity::stamp(path).is_ok_and(|now| {
+                let grown = !now.folder && !now.link && now.size != *size;
+                !grown && stamp.same_item(&now)
+            })
+        })
+    });
+    let sources: Vec<&Path> = ready
+        .iter()
+        .map(|&(i, _)| items[i].path.as_path())
+        .collect();
+    let Ok(done) = shell::recycle_all(&sources, control.clone(), verify) else {
+        bin::forget_used();
+        return results;
+    };
+    let mut bins: HashMap<PathBuf, Option<PathBuf>> =
+        done.into_iter().map(|b| (b.source, b.new)).collect();
+    for (index, size) in ready {
+        let item = items[index];
+        let Some(found) = settled(item, bins.remove(&item.path).flatten()) else {
+            continue;
+        };
+        let mut binned = binned.borrow_mut();
+        let total = binned.entry(item.volume()).or_default();
+        *total = total.saturating_add(size);
+        results[index] = Some(recycled(item, found));
+    }
+    results
+}
+
+/// 這一項丟掉了沒；`reported` 是 Windows 回報它在回收筒裡的位置。
+/// 回報的位置上是同一個項目就算完成（原處可能馬上又被別的程式建了同名的）；
+/// 沒有回報的看原處：還在（或查不到）就是 `None`，留給逐項那條路。
+fn settled(item: &Known, reported: Option<PathBuf>) -> Option<Option<Known>> {
+    let found = reported.and_then(|path| {
+        let stamp = identity::stamp(&path).ok()?;
+        item.stamp
+            .same_item(&stamp)
+            .then_some(Known { path, stamp })
+    });
+    let gone = found.is_some() || matches!(identity::exists(&item.path), Ok(false));
+    gone.then_some(found)
+}
+
+/// 整批送出前再問一次用量（檢查大資料夾可能花很久）：加起來會清掉舊項目的磁碟區，
+/// 整批留給逐項那條路，照原本的方式判斷、詢問。
+fn drop_overflowing(
+    items: &[&Known],
+    ready: &mut Vec<(usize, u64)>,
+    binned: &PerVolume,
+    pending: &PerVolume,
+) {
+    bin::forget_used();
+    ready.retain(|&(index, _)| {
+        let item = items[index];
+        let of = |sizes: &PerVolume| sizes.get(&item.volume()).copied().unwrap_or(0);
+        check::bin_facts(item, of(binned)).is_ok_and(|facts| {
+            facts
+                .capacity
+                .is_none_or(|most| facts.used.saturating_add(of(pending)) <= most)
+        })
+    });
+}
+
+fn unconfirmed() -> ItemResult {
+    ItemResult::Uncertain(fm_core::t!(win::ops::bin_unconfirmed).to_string())
+}
+
+fn recycled(item: &Known, bin: Option<Known>) -> Did {
+    match bin {
+        Some(bin) => Did::done(
+            None,
+            Some(Undo::Recycled {
+                original: item.path.clone(),
+                bin,
+                home: home(&item.path),
+            }),
+        ),
+        None => Did::of(unconfirmed()),
+    }
 }
 
 pub(crate) fn recycle_item(item: &Known, context: &Context) -> Did {
@@ -370,6 +492,27 @@ fn place(item: &Transfer, name: &OsStr, context: &Context) -> Result<Did, FmErro
             Some(origin) => from_origin(origin, stamp.folder, did, context),
             None => did,
         });
+    }
+    // 同磁碟搬到沒有同名的地方：直接改名。改不成（使用中、沒有權限…）照舊。
+    let rename = item.moving
+        && !item.cross
+        && item.conflict.is_none()
+        && item.origin.is_none()
+        && name == item.name
+        && !stamp.link
+        && quick::renamable(&item.source.path, into);
+    if rename {
+        context.control.current(&item.source.path);
+        // 暫停中會停在 `current`；按取消解除等待後，這一項不可以照做。
+        if context.cancelled() {
+            return Ok(Did::of(ItemResult::Skipped));
+        }
+        identity::expect(&item.source.path, stamp)?;
+        identity::expect_folder(into, &item.into.stamp)?;
+        let did = moved_by_rename(item, target.clone());
+        if !matches!(did.result, ItemResult::Failed(_)) {
+            return Ok(did);
+        }
     }
     let verb = if item.moving {
         Verb::Move { into, name }
@@ -999,6 +1142,73 @@ mod tests {
         assert!(did.undo.is_none());
         assert_eq!(std::fs::read_to_string(&original).unwrap(), "old");
         assert!(item.exists() && !aside.exists());
+    }
+
+    /// 整批丟：排在前面、還沒丟的不在 Windows 回的用量裡，重問之後也要算進去。
+    /// 只做判斷，不丟任何東西。
+    #[test]
+    fn pending_items_count_even_after_asking_windows_again() {
+        const MIB: u64 = 1 << 20;
+        let root = tempfile::tempdir().unwrap();
+        let folder = identity::plain(&identity::final_path(root.path()).unwrap()).unwrap();
+        let items: Vec<Known> = ["a", "b"]
+            .into_iter()
+            .map(|name| {
+                let path = folder.join(name);
+                let file = std::fs::File::create(&path).unwrap();
+                file.set_len(8 * MIB).unwrap();
+                let stamp = identity::stamp(&path).unwrap();
+                Known { path, stamp }
+            })
+            .collect();
+        // 讓回收筒看起來只剩 12 MiB：一個放得下，兩個會清掉舊的。
+        let now = check::bin_facts(&items[0], 0).unwrap();
+        let capacity = (now.used + 76 * MIB).max(84 * MIB);
+        if now.capacity.is_none_or(|real| real < capacity) {
+            return;
+        }
+        bin::pretend_recycle_bin(&folder, capacity, capacity - 12 * MIB);
+        let none = PerVolume::new();
+        let pending = PerVolume::from([(items[0].volume(), 8 * MIB)]);
+        let never = || false;
+        bin::forget_used();
+        let alone = check::recyclable_behind(&items[1], &none, &none, &never).unwrap();
+        assert!(!alone.1);
+        bin::forget_used();
+        let behind = check::recyclable_behind(&items[1], &none, &pending, &never).unwrap();
+        assert!(behind.1, "加上前一個就會清掉舊的");
+        // 送出前的最後一問。
+        let both: Vec<&Known> = items.iter().collect();
+        let mut ready = vec![(0, 8 * MIB), (1, 8 * MIB)];
+        let total = PerVolume::from([(items[0].volume(), 16 * MIB)]);
+        drop_overflowing(&both, &mut ready, &none, &total);
+        assert!(ready.is_empty());
+        let mut ready = vec![(0, 8 * MIB)];
+        drop_overflowing(&both, &mut ready, &none, &pending);
+        assert_eq!(ready.len(), 1);
+    }
+
+    /// 丟掉後原處馬上又出現同名檔：Windows 回報的位置上是原來那一個，就算丟掉了。
+    #[test]
+    fn a_new_file_of_the_same_name_does_not_undo_a_recycle() {
+        let root = tempfile::tempdir().unwrap();
+        let original = root.path().join("a.txt");
+        let away = root.path().join("$R1.txt");
+        std::fs::write(&original, "old").unwrap();
+        let item = Known {
+            path: original.clone(),
+            stamp: identity::stamp(&original).unwrap(),
+        };
+        // 還沒丟：沒有回報就留給逐項。
+        assert!(settled(&item, None).is_none());
+        std::fs::rename(&original, &away).unwrap();
+        assert!(matches!(settled(&item, None), Some(None)));
+        std::fs::write(&original, "again").unwrap();
+        let found = settled(&item, Some(away.clone())).unwrap().unwrap();
+        assert_eq!(found.path, away);
+        // 回報的位置上不是同一個，照舊看原處。
+        assert!(settled(&item, Some(original.clone())).is_none() || item.stamp.id.is_none());
+        assert!(settled(&item, None).is_none());
     }
 
     /// 父資料夾的身分取不到時，要在丟掉舊檔之前就停下來。
