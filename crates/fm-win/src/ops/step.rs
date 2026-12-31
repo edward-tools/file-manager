@@ -120,6 +120,18 @@ impl Step {
             _ => false,
         }
     }
+
+    /// 要搬資料的那幾步寫進哪一顆磁碟（排隊以它為準）。
+    pub(crate) fn disk(&self) -> Option<u64> {
+        if !self.heavy() {
+            return None;
+        }
+        match self {
+            Step::Transfer(t) => Some(t.into.volume()),
+            Step::Undo { undo, .. } => Some(undo.disk()),
+            _ => None,
+        }
+    }
 }
 
 /// 檢查的結果（`Plan` 對應的內部內容）。
@@ -150,6 +162,8 @@ pub(crate) struct Draft {
     pub need: Option<fm_core::archive::Need>,
     /// AI 要求的（復原紀錄分開算）。
     pub by_ai: bool,
+    /// AI 要求的：使用者允許這一次寫進「啟動」資料夾的地方。
+    pub ai_grant: Vec<fm_core::ai_job::StartupPlace>,
 }
 
 impl Draft {

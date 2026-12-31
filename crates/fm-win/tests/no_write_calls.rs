@@ -170,10 +170,19 @@ fn the_windows_layer_never_uses_a_replacing_rename() {
     assert!(found.is_empty(), "{found:#?}");
 }
 
-/// 唯一可以刪檔的是操作紀錄自己過期的檔案。
+/// 可以刪檔的只有兩處：操作紀錄自己過期的檔案、「編輯」自己下載的副本與紀錄。
 #[test]
-fn only_the_journal_removes_a_file() {
+fn only_the_journal_and_the_edit_copies_remove_a_file() {
     let found = hits(&files("src"), &["remove_file"]);
-    assert_eq!(found.len(), 1, "{found:#?}");
-    assert!(found[0].contains("journal.rs"), "{found:#?}");
+    let (edit, others): (Vec<_>, Vec<_>) =
+        found.into_iter().partition(|h| h.contains("ops\\edit.rs:"));
+    assert_eq!(others.len(), 1, "{others:#?}");
+    assert!(others[0].contains("journal.rs"), "{others:#?}");
+    // 副本資料夾裡的三處：紀錄、`forget` 的副本、`drop_copy` 的副本。
+    assert_eq!(edit.len(), 3, "{edit:#?}");
+    let text = fs::read_to_string("src/ops/edit.rs").unwrap();
+    // 刪副本前一定先確認是自己資料夾裡的。
+    assert!(text.contains("if let Some(one) = self.own(file) {"));
+    assert!(text.contains("if self.own(file).is_some() {"));
+    assert!(!text.contains("remove_dir_all("));
 }

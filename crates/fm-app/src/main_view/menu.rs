@@ -387,7 +387,14 @@ impl Main {
             return drop_empty(vec![
                 self.usable(
                     menu,
-                    &[(DuplicateTab, fm_core::t!(app_menu::menu::duplicate_tab), "")],
+                    &[
+                        (DuplicateTab, fm_core::t!(app_menu::menu::duplicate_tab), ""),
+                        (
+                            ReopenTab,
+                            fm_core::t!(app_main::tabs::reopen),
+                            "Ctrl+Shift+T",
+                        ),
+                    ],
                 ),
                 self.usable(
                     menu,
@@ -530,10 +537,21 @@ impl Main {
                         "Ctrl+Shift+C",
                     ),
                 ],
+                &[(AddToShelf, fm_core::t!(app_main::shelf::add), "")],
             ]);
         };
+        // 單一個檔案、而且不是程式類的才有「編輯」。
+        let editable = matches!(
+            &remote.items[..],
+            [item] if item.kind == fm_core::net::RemoteKind::File
+                && item.path.name().and_then(fm_core::edit::open_with).is_some()
+        ) && self.edits.store.is_some();
+        let mut first = vec![(Open, fm_core::t!(app_menu::menu::open), "Enter")];
+        if editable {
+            first.push((EditRemote, fm_core::t!(app_menu::menu::edit), ""));
+        }
         let mut groups = build(&[
-            &[(Open, fm_core::t!(app_menu::menu::open), "Enter")],
+            &first[..],
             &[
                 (Cut, fm_core::t!(app_menu::menu::cut), "Ctrl+X"),
                 (Copy, fm_core::t!(app_menu::menu::copy), "Ctrl+C"),
@@ -548,11 +566,14 @@ impl Main {
             )]]));
         }
         if !remote.items.is_empty() {
-            groups.extend(build(&[&[(
-                Download,
-                fm_core::t!(app_menu::menu::download_downloads),
-                "",
-            )]]));
+            groups.extend(build(&[&[
+                (
+                    Download,
+                    fm_core::t!(app_menu::menu::download_downloads),
+                    "",
+                ),
+                (AddToShelf, fm_core::t!(app_main::shelf::add), ""),
+            ]]));
         }
         groups.extend(build(&[
             &[
@@ -714,7 +735,7 @@ impl Main {
                 (Pin, pin, ""),
             ],
         );
-        let clipboard = self.usable(
+        let mut clipboard = self.usable(
             menu,
             &[
                 (Cut, fm_core::t!(app_menu::menu::cut), "Ctrl+X"),
@@ -722,6 +743,7 @@ impl Main {
                 paste,
             ],
         );
+        clipboard.extend(self.usable(menu, &[(AddToShelf, fm_core::t!(app_main::shelf::add), "")]));
         let other = if menu.other_remote {
             self.usable(
                 menu,
@@ -779,6 +801,20 @@ impl Main {
         ));
 
         let mut groups = vec![top, open, clipboard, other, change, compress, last];
+        // 放不下時「加到暫存籃」最先收進「工具」，原本的排法不動。
+        if count(&groups) > MAX_ROWS {
+            let taken = take(&mut groups, |c| c == AddToShelf);
+            if !taken.is_empty() {
+                folded.tools.extend(taken);
+                let has_tools = groups
+                    .iter()
+                    .flatten()
+                    .any(|r| r.sub == Some(SubMenu::Tools));
+                if !has_tools {
+                    groups[6].insert(0, Self::opener(SubMenu::Tools));
+                }
+            }
+        }
         // 超過上限時只收這次新加的；原本就有的（新增資料夾、另一欄……）留在第一層。
         if count(&groups) > MAX_ROWS {
             folded.compress = take(&mut groups, |c| {
@@ -1019,6 +1055,11 @@ impl Main {
                     (
                         Tool(ToolItem::Duplicates),
                         fm_core::t!(app_menu::menu::duplicates),
+                        "",
+                    ),
+                    (
+                        Tool(ToolItem::Largest),
+                        fm_core::t!(app_main::largest::menu),
                         "",
                     ),
                     (Holders, fm_core::t!(app_menu::menu::holders), ""),

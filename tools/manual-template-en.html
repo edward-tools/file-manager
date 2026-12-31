@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>File Manager FM 1.4.3 user guide</title>
+<title>File Manager FM 1.5.0 user guide</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath fill='%230d7580' d='M32 48H122L144 24H224Q240 24 240 40V200H16V64Q16 48 32 48Z'/%3E%3Crect x='8' y='76' width='240' height='156' rx='20' fill='%231fb5a8'/%3E%3Crect x='44' y='112' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='112' width='124' height='32' rx='10' fill='%23fff'/%3E%3Crect x='44' y='170' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='170' width='92' height='32' rx='10' fill='%23fff'/%3E%3C/svg%3E">
 <style>
 :root{color-scheme:light dark;--bg:#fdfeff;--side:#f3f6fa;--card:#f7f9fc;--fg:#1b2430;--dim:#56627a;--line:#dfe4ec;--accent:#1f66d8;--soft:#dbe9ff;--warn:#fdf3dd;--warnline:#b36b00;--mark:#d6336c}
@@ -97,11 +97,11 @@ dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;b
 <div class="layout">
 <nav aria-label="Contents">
 <p class="brand">File Manager FM</p>
-<small>Version 1.4.3 user guide</small>
+<small>Version 1.5.0 user guide</small>
 <input id="q" type="search" placeholder="Search the guide" aria-label="Search the guide" autocomplete="off">
 <div id="hits" aria-live="polite"></div>
 <ol>
-<li><a href="#new">What's new (1.4.3)</a></li>
+<li><a href="#new">What's new (1.5.0)</a></li>
 <li><a href="#install">1&ensp;Install, upgrade, remove</a></li>
 <li class="sub"><a href="#upgrade">Upgrade</a></li>
 <li class="sub"><a href="#portable">Portable version</a></li>
@@ -112,6 +112,7 @@ dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;b
 <li class="sub"><a href="#tabs">3.1 Tabs and dual pane</a></li>
 <li class="sub"><a href="#sidebar">3.2 Navigation pane and folder tree</a></li>
 <li class="sub"><a href="#path">3.3 Address bar and Recent</a></li>
+<li class="sub"><a href="#quick">Go to</a></li>
 <li class="sub"><a href="#view">3.4 Views, sorting, filtering</a></li>
 <li class="sub"><a href="#group">3.5 Grouping and remembered views</a></li>
 <li class="sub"><a href="#resize">3.6 Widening panes</a></li>
@@ -122,6 +123,7 @@ dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;b
 <li class="sub"><a href="#select">4.2 Selecting</a></li>
 <li class="sub"><a href="#copy">4.3 Copy, move, conflicts</a></li>
 <li class="sub"><a href="#dnd">4.4 Drag and drop</a></li>
+<li class="sub"><a href="#shelf">Shelf</a></li>
 <li class="sub"><a href="#rename">4.5 Rename and batch rename</a></li>
 <li class="sub"><a href="#delete">4.6 Delete and undo</a></li>
 <li class="sub"><a href="#bin">4.7 Recycle Bin</a></li>
@@ -144,6 +146,8 @@ dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;b
 <li class="sub"><a href="#ai">9.1 Turn on AI access</a></li>
 <li class="sub"><a href="#ai-allow">9.2 Choose what AI can do</a></li>
 <li class="sub"><a href="#ai-remote">9.3 AI and remote connections</a></li>
+<li class="sub"><a href="#ai-propose">AI proposals and downloads</a></li>
+<li class="sub"><a href="#ai-log">AI activity log</a></li>
 <li class="sub"><a href="#tools">9.4 Connect your AI tool</a></li>
 <li><a href="#keys">10&ensp;Keyboard shortcuts</a></li>
 <li><a href="#limits">11&ensp;Known limitations</a></li>
@@ -154,25 +158,24 @@ dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;b
 </nav>
 <main>
 <h1>File Manager FM user guide</h1>
-<p class="lead">Version 1.4.3. A file manager that can take the place of Windows File Explorer. Click a picture to enlarge it. Files, servers and connections in the pictures are sample data.</p>
-<h2 id="new">What's new (1.4.3)</h2>
+<p class="lead">Version 1.5.0. A file manager that can take the place of Windows File Explorer. Click a picture to enlarge it. Files, servers and connections in the pictures are sample data.</p>
+<h2 id="new">What's new (1.5.0)</h2>
 <ul>
-<li><b>English interface.</b> Choose Traditional Chinese or English when installing, and switch at any time in the program. <a href="#language">How</a></li>
-<li><b>Copying lots of small files is much faster</b> (in our test, 5,000 files of 4 KB went from 48 s to 5.4 s, and 500 files of 1 MB from 5.5 s to 0.6 s).</li>
-<li><b>Automatic downloads are faster on poor networks.</b></li>
-<li>FTP servers that lack <code>MLST</code> are asked to list folders less often.</li>
-<li><b>A connection added by AI asks you the first time it's used.</b> <a href="#ai-first">Details</a></li>
-<li><b>AI can't write to sensitive places</b> such as the Windows Startup folders. <a href="#ai-keepout">Details</a></li>
-<li><b>AI prompts ignore clicks and keys for the first 0.8 seconds,</b> so you can't approve one by accident. <a href="#ai-remote">Details</a></li>
-<li>The programs now load Windows system components only from the Windows system folder (security fix).</li>
-<li>If you use the portable version, keep it in a folder of its own. <a href="#portable">Why</a></li>
+<li><b>Tabs and getting around.</b> Reopen a closed tab; hold a dragged file over a folder to open it; press <kbd>Ctrl</kbd>+<kbd>P</kbd> to go anywhere. <a href="#tabs">Tabs</a>, <a href="#quick">Go to</a></li>
+<li><b>Search inside files.</b> Find words written in Word, Excel, PowerPoint and text files. <a href="#content-search">How</a></li>
+<li><b>Tidying up.</b> Batch rename now adds dates, uses regular expressions, edits the whole list and saves presets; find the largest files and see what takes space; collect files on the shelf over several visits. <a href="#rename">Rename</a>, <a href="#largest">Largest files</a>, <a href="#shelf">Shelf</a></li>
+<li><b>Copies and transfers can be paused,</b> and copies to the same disk wait their turn. <a href="#pause">Details</a></li>
+<li><b>Edit remote files directly.</b> After you save, you're asked whether to send them back. <a href="#remote-editfile">Details</a></li>
+<li><b>More capable downloads.</b> Schedule them, extract when done, paste many addresses, limit the speed, change the address, and paste a cookie for files that need a sign-in. <a href="#download">Downloads</a></li>
+<li><b>AI can propose renaming, moving and deleting, and ask to download.</b> Nothing happens until you press OK, and what AI did is logged. <a href="#ai-propose">Details</a></li>
+<li><b>AI putting files into a Startup folder now asks you first</b> (before, it was always refused). <a href="#ai-startup">Details</a></li>
 </ul>
 
 <h2 id="install">1&ensp;Install, upgrade, remove</h2>
 <ol start="0">
 <li><b>Check the file first.</b> Open PowerShell in the folder that holds the installer and type:
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.4.3-x64.msi | Format-List</pre></div>
-The <code>Hash</code> shown must be exactly the same as the line for <code>file-manager-fm-1.4.3-x64.msi</code> in <code>SHA256SUMS.txt</code> on the GitHub release page (upper or lower case doesn't matter). If it isn't, don't install.</li>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.5.0-x64.msi | Format-List</pre></div>
+The <code>Hash</code> shown must be exactly the same as the line for <code>file-manager-fm-1.5.0-x64.msi</code> in <code>SHA256SUMS.txt</code> on the GitHub release page (upper or lower case doesn't matter). If it isn't, don't install.</li>
 <li>Double-click the <code>.msi</code> file. The first screen asks for the language.</li>
 <li>When it finishes, "File Manager FM" is in the Start menu and on the desktop.</li>
 </ol>
@@ -192,10 +195,10 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <h4 id="attest">Optional: confirm where the installer was built</h4>
 <p>Since 1.4.2, the installer and portable version on the release page are built by GitHub's machines from the public source code and come with a provenance attestation. To check it you need GitHub CLI, installed and signed in; the command is on the project's GitHub page under "How to verify a download". It only proves where the file came from. It isn't a Windows digital signature, so the warnings above still appear.</p>
 <h3 id="upgrade">Upgrade</h3>
-<p>Just run the 1.4.3 installer over the old version; there's no need to remove it first, and your settings, pins, tabs and remote connections are kept (only a very old copy under <code>C:\Program Files\FileManagerFm\</code> has to be removed first). You can install <b>while File Manager FM is open</b>; it isn't forced to close. <b>Close every window and open it again</b> to get the new version. Installing an older version is blocked.</p>
+<p>Just run the 1.5.0 installer over the old version; there's no need to remove it first, and your settings, pins, tabs and remote connections are kept (only a very old copy under <code>C:\Program Files\FileManagerFm\</code> has to be removed first). You can install <b>while File Manager FM is open</b>; it isn't forced to close. <b>Close every window and open it again</b> to get the new version. Installing an older version is blocked.</p>
 <p>If an old window later shows a line asking you to reopen File Manager, close it and open it again. To check the version, select the help button on the toolbar, then <b class="ui">About</b>. Upgrading from 1.4.2 or earlier, you're asked for the language once.</p>
 <h3 id="portable">Portable version</h3>
-<p>Extract the whole <code>file-manager-fm-1.4.3-x64-portable.zip</code> and run <code>fm.exe</code>. Nothing is installed. The first time it starts, it asks which language to use.</p>
+<p>Extract the whole <code>file-manager-fm-1.5.0-x64-portable.zip</code> and run <code>fm.exe</code>. Nothing is installed. The first time it starts, it asks which language to use.</p>
 <div class="box warn"><b>Keep it in a folder of its own,</b> for example <code>Downloads\FM</code>. AI isn't allowed to write into the folder the program is in (see <a href="#ai-keepout">places AI can't write to</a>), so if you put the files straight into <b class="ui">Downloads</b>, AI can't save anything anywhere under Downloads.</div>
 <!--shot:lang-first|A small window titled Language with choices for Same as Windows, Traditional Chinese and English|The question the portable version asks on first start.-->
 <h3 id="language">Language</h3>
@@ -257,13 +260,14 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <ul>
 <li>New tab <kbd>Ctrl</kbd>+<kbd>T</kbd>, close tab <kbd>Ctrl</kbd>+<kbd>W</kbd>, switch with <kbd>Ctrl</kbd>+<kbd>Tab</kbd> (add <kbd>Shift</kbd> to go back). <kbd>Ctrl</kbd>+<kbd>1</kbd>&ndash;<kbd>8</kbd> jumps to that tab, <kbd>Ctrl</kbd>+<kbd>9</kbd> to the last one.</li>
 <li>To reorder, drag a tab left or right.</li>
-<li>Right-click a tab for <b class="ui">Duplicate tab</b>, <b class="ui">Close tab</b>, <b class="ui">Close other tabs</b> and <b class="ui">Close tabs to the right</b>.</li>
+<li>Right-click a tab for <b class="ui">Duplicate tab</b>, <b class="ui">Close tab</b>, <b class="ui">Close other tabs</b>, <b class="ui">Close tabs to the right</b> and <b class="ui">Reopen tab</b>.</li>
 <li>Middle-click a tab to close it; middle-click a folder or navigation pane item to open it in a new tab.</li>
+<li id="reopen"><b>Closed the wrong tab?</b> Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>, or right-click a tab and choose <b class="ui">Reopen tab</b>. Keep pressing to get them back one by one (up to 20, only since the program was started). A remote tab comes back without connecting; click to connect.</li>
 <li>Press <kbd>F9</kbd> or the dual pane button to show two folders. The pane marked in blue is the current one.</li>
 <li>With two panes, the right-click menu gains <b class="ui">Copy to other pane</b> and <b class="ui">Move to other pane</b> (<b class="ui">Upload to other pane</b> when the other pane is remote).</li>
 <li>Point at a pinned folder under Quick access for <b class="ui">Move up</b>, <b class="ui">Move down</b> and <b class="ui">Unpin</b>.</li>
 </ul>
-<!--shot:tab-menu|Right-clicking a tab shows Duplicate tab, Close tab, Close other tabs and Close tabs to the right|The tab menu.-->
+<!--shot:tab-menu|Right-clicking a tab shows Duplicate tab, Close tab, Close other tabs, Close tabs to the right and Reopen tab|The tab menu.-->
 <!--shot:dual|Two folders shown side by side|Dual pane.-->
 <ul>
 <li><kbd>Ctrl</kbd>+<kbd>N</kbd> opens another window in the current folder (not for remote folders).</li>
@@ -313,6 +317,12 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <li><b>Note:</b> clearing Recent doesn't clear the <a href="#remember">remembered view of each folder</a>, which still contains those folders' paths.</li>
 </ul>
 <!--shot:recent|The Recent page listing files opened and folders visited, with Record and Clear buttons|Recent.-->
+<h4 id="quick">Go to</h4>
+<p>Press <kbd>Ctrl</kbd>+<kbd>P</kbd> and type a few letters to find a place: open tabs, pinned folders, recent folders, remote connections and drives. Anything whose name contains the letters matches; case is ignored.</p>
+<ul>
+<li><kbd>&uarr;</kbd><kbd>&darr;</kbd> choose, <kbd>Enter</kbd> goes, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> opens a new tab, <kbd>Esc</kbd> cancels. You can also click.</li>
+</ul>
+<!--shot:quick|The Go to window with a few letters typed, listing tabs, pinned folders, remote connections and drives|<kbd>Ctrl</kbd>+<kbd>P</kbd> Go to.-->
 <h3 id="view">3.4 Views, sorting, filtering</h3>
 <div class="how">
 <p><b>For</b>Changing how the list looks and is ordered, or showing only matches.</p>
@@ -329,10 +339,11 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <li>A folder <a href="#remember">remembers</a> the view and sorting you give it. To use the same for all folders, right-click the empty area and choose <b class="ui">Apply view to all folders</b>.</li>
 <li>Show or hide hidden files with <b class="ui">Hidden</b> or <kbd>Ctrl</kbd>+<kbd>H</kbd>.</li>
 <li>Filter: press <kbd>Ctrl</kbd>+<kbd>F</kbd> and type; only matching names stay.</li>
-<li>Folder sizes: right-click, then <b class="ui">Tools &gt; Calculate size</b> or <b class="ui">Calculate folder sizes</b>. If part can't be read, the result says "At least".</li>
+<li>Folder sizes: right-click, then <b class="ui">Tools &gt; Calculate size</b> or <b class="ui">Calculate folder sizes</b>. If part can't be read, the result says "At least". Once calculated, a bar in the Size column shows at a glance which takes the most.</li>
 </ul>
 <!--shot:list-view|List view with icons and names in several columns|List view.-->
 <!--shot:thumbs|Photos shown as thumbnails|Thumbnails.-->
+<!--shot:size-bars|Bars of different lengths next to the sizes in the Size column|After calculating folder sizes, a longer bar means more space.-->
 <h4 id="typeahead">Type to jump to a name</h4>
 <p>Click in the file list and just type: the cursor jumps to the item whose name <b>starts</b> with those letters (upper or lower case). Input methods for Chinese are supported too: characters still being composed are shown at the bottom left of the list (not yet tried with a real input method).</p>
 <ul>
@@ -434,7 +445,7 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <!--shot:preview-pdf-dark|PDF preview in dark mode|PDF in dark mode.-->
 <h3 id="search">3.8 Search</h3>
 <div class="how">
-<p><b>For</b>Finding things by name.</p>
+<p><b>For</b>Finding things by name or by what's inside.</p>
 <p><b>How</b>Choose the scope, then type in the box at the top right.</p>
 </div>
 <table>
@@ -442,13 +453,14 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <tr><td><b class="ui">This folder</b></td><td>Filters the current level (<kbd>Ctrl</kbd>+<kbd>F</kbd>).</td></tr>
 <tr><td><b class="ui">Include subfolders</b></td><td>The current folder and everything inside it.</td></tr>
 <tr><td><b class="ui">This PC</b></td><td>Local drives (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>).</td></tr>
+<tr><td><b class="ui">File contents</b></td><td><a href="#content-search">Words written inside files</a> in the current folder and its subfolders.</td></tr>
 </table>
-<p>When the toolbar is narrow, the scope is a drop-down button showing <b class="ui">Folder</b>, <b class="ui">Subfolders</b> or <b class="ui">This PC</b>. With the keyboard, <kbd>Tab</kbd> to it and press <kbd>Enter</kbd>.</p>
+<p>When the toolbar is narrow, the scope is a drop-down button showing <b class="ui">Folder</b>, <b class="ui">Subfolders</b>, <b class="ui">This PC</b> or <b class="ui">Contents</b>. With the keyboard, <kbd>Tab</kbd> to it and press <kbd>Enter</kbd>.</p>
 <h4 id="under">Include subfolders</h4>
 <ul>
 <li>Works in local folders and <code>\\server\share</code>. Not in remote (SFTP, FTP) folders, Recent, This PC or server lists; you're told why.</li>
 <li>Results appear as they're found, with counts below. <b class="ui">Stop</b> keeps what was found; <kbd>Esc</kbd> leaves the search.</li>
-<li>Words separated by spaces must all match, ignoring case; a word containing <code>*</code> or <code>?</code> must match the whole name (for example <code>*.pdf</code>). Only names are searched, not file contents.</li>
+<li>Words separated by spaces must all match, ignoring case; a word containing <code>*</code> or <code>?</code> must match the whole name (for example <code>*.pdf</code>). Only names are searched; for words inside files use <a href="#content-search">File contents</a>.</li>
 <li>Three drop-downs narrow it down: type, date modified and size (sizes as in <a href="#group">grouping</a>). Choosing a size leaves folders out. Use <kbd>Tab</kbd> and <kbd>Enter</kbd> to reach them; <kbd>Esc</kbd> returns to the list.</li>
 <li>Nothing starts while the box is empty. To filter by type, date or size only, type <code>*</code>.</li>
 <li>Folder links aren't followed; unreadable folders are skipped and counted.</li>
@@ -456,6 +468,16 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <li>Large network folders take a long time; you can stop at any time.</li>
 </ul>
 <!--shot:under-search|Results of a subfolder search, with type, date and size drop-downs and Name and Location columns|Searching subfolders.-->
+<h4 id="content-search">Search file contents</h4>
+<p>Choose the scope <b class="ui">File contents</b> and type some words. The files in the current folder and its subfolders are read, and those containing the words are listed.</p>
+<ul>
+<li>What's searched: plain text (UTF-8, UTF-16, Big5), Word, Excel and PowerPoint (old and new formats). <b>PDF is not searched</b>; programs, archives and the like aren't read.</li>
+<li>Words separated by spaces must all be on the <b>same line</b>. Case is ignored.</li>
+<li>Under each result you see where it is and the line: line number for text, paragraph for Word, sheet and row for Excel, slide for PowerPoint. With the preview open, clicking a text result jumps to that line; the Word preview doesn't jump to the paragraph.</li>
+<li>Results appear as they're found and you can <b class="ui">Stop</b> at any time. The type, date and size filters above work too.</li>
+<li>Text files over 64 MB, Office files over 256 MB, online-only cloud files and files that can't be opened are skipped, and counted below.</li>
+</ul>
+<!--shot:content-search|Results of a file contents search, each file with a line showing where the words are|File contents search results.-->
 <h4>This PC</h4>
 <ul>
 <li>The first time, the file names on local drives are scanned. You can search during the scan, but results are incomplete.</li>
@@ -521,6 +543,13 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <li>Jobs over a second show progress below, with <b class="ui">Cancel</b>. Finished items are kept and the one in progress doesn't leave half a file. Exception: if the network drops while copying to or from a network location, half a file may be left at the destination; check before retrying.</li>
 <li>Copying within the same folder names the copy "name - Copy".</li>
 </ul>
+<h4 id="pause">Pause and waiting in line</h4>
+<ul>
+<li>Copies, moves and remote uploads and downloads have <b class="ui">Pause</b> and <b class="ui">Resume</b> in the task bar. A large file can be paused halfway.</li>
+<li>When several jobs write to the same disk, the later ones show "Waiting" and start when the earlier ones finish. To go now, choose <b class="ui">Start now</b>.</li>
+<li>Moves within one disk, deletions and new folders are quick and don't wait.</li>
+</ul>
+<!--shot:pause|The task bar with one job paused and one waiting, with Resume and Start now|Pause and waiting in line.-->
 <p>If the destination already has items with the same names, you're asked. For each:</p>
 <table>
 <tr><th>Choice</th><th>Result</th></tr>
@@ -552,11 +581,22 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <li>A Quick access folder or disk in the navigation pane; dropping on a remote connection uploads to its start folder (it must be connected).</li>
 <li><b class="ui">Recycle Bin</b> in the navigation pane: the same as pressing <kbd>Delete</kbd>, and <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes it. Local files dragged from other programs are accepted; remote items aren't.</li>
 <li>A tab: hold for about 0.7 seconds to switch to it, then drop into the list.</li>
+<li><b>Folders open by themselves</b>: hold a dragged item over a folder (in the list, the navigation pane or the address bar) for about 0.7 seconds and it opens, so you can go down several levels before dropping. Drop where it isn't allowed, press <kbd>Esc</kbd> or otherwise fail to drop, and you're back where you started. Remote or unreachable places don't open by themselves.</li>
 <li>The list scrolls when you hold near its top or bottom edge.</li>
 </ul>
 <p><b>To cancel,</b> press <kbd>Esc</kbd> while dragging. Dropping back into the same folder, or onto itself, does nothing.</p>
 <p>Local drag and drop goes through the same checks as the menu: you're asked about duplicate names and <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes. Remote uploads, downloads and moves can't be undone.</p>
 <!--shot:drag-local|Dragging a file to the right pane, with text saying it will move 1 item to Destination|The text by the pointer says what will happen.-->
+<h4 id="shelf">Shelf: collect first, act once</h4>
+<p>When the files you need are spread over several folders, put them on the shelf and handle them together.</p>
+<ul>
+<li>Add: right-click an item and choose <b class="ui">Add to shelf</b> (in long menus it is under <b class="ui">Tools</b>), or drag it to "Drop here to add to the shelf" at the bottom of the window. Change folders and add more.</li>
+<li>Act: go to the destination and choose <b class="ui">Copy all here</b>, <b class="ui">Move here</b> or <b class="ui">Compress&hellip;</b>. <b class="ui">Empty shelf</b> clears it (the files themselves stay).</li>
+<li>The shelf keeps only locations and doesn't touch the files. Items that are gone are marked "(missing)".</li>
+<li>All windows share one shelf, and it empties when File Manager FM is completely closed.</li>
+<li>Remote files can go on it too; you can do with them what you normally can with remote transfers.</li>
+</ul>
+<!--shot:shelf|The shelf at the bottom of the window with the number of items, Copy all here, Move here, Compress and Empty shelf|The shelf.-->
 <p>The table applies to dragging inside File Manager FM. Dragging to and from other programs is different:</p>
 <h4 id="interop">Dragging to and from other programs</h4>
 <p>It uses standard Windows drag and drop. <b>We haven't yet tried dragging with the mouse into mail programs or browsers</b>; what a program accepts depends on that program. Try with something unimportant first.</p>
@@ -591,14 +631,19 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <li>Switching tabs or closing dual pane mid-edit renames to what you typed, as clicking elsewhere does.</li>
 </ul>
 <!--shot:rename|A file name in the list turned into an edit box|Renaming in place.-->
-<p>With two or more selected, <kbd>F2</kbd> opens batch rename, which has three methods:</p>
+<p>With two or more selected, <kbd>F2</kbd> opens batch rename, with these methods:</p>
 <ul>
 <li><b class="ui">Replace text</b>: <b class="ui">Find</b> and <b class="ui">Replace with</b>.</li>
 <li><b class="ui">Add before or after</b>: <b class="ui">Add to start</b>, <b class="ui">Add to end</b>.</li>
 <li><b class="ui">Numbering</b>: <b class="ui">New name</b>, <b class="ui">Start number</b>, <b class="ui">Digits</b>.</li>
+<li><b class="ui">Date</b>: adds the file's modified time, or a photo's date taken, before or after the name, or in place of it. You can type the format (<code>YYYY</code> year, <code>MM</code> month, <code>DD</code> day, <code>hh</code> hour, <code>mm</code> minute, <code>ss</code> second). Photos with no date taken are skipped with a reason.</li>
+<li><b class="ui">Regular expression</b>: a checkbox under Replace text. <code>$1</code> stands for what the brackets matched. A mistake is reported below at once.</li>
+<li><b class="ui">Edit list</b>: one new name per line, in the same order as the list below; you can paste a column from Excel. The number of lines must match the number of items.</li>
+<li><b class="ui">Presets</b>: save the current settings and apply them next time with one click. Up to 20; saving under the same name replaces it; Edit list can't be saved.</li>
 </ul>
 <p><b class="ui">Change the name only (keep the extension)</b> is checked by default. The before and after names are listed below; check them, then confirm.</p>
 <!--shot:batch|Batch rename window replacing Slides with Deck, listing old and new names|Batch rename: check the list first.-->
+<!--shot:batch-date|The Date method of batch rename, with date source, position, format and separator|Adding dates.-->
 <h3 id="delete">4.6 Delete and undo</h3>
 <div class="how">
 <p><b>For</b>Sending things to the Recycle Bin, and undoing mistakes.</p>
@@ -658,6 +703,14 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <li>Select <b class="ui">Move to Recycle Bin</b>. You're warned if every copy in a set is selected. Files changed since the scan are left alone.</li>
 </ol>
 <!--shot:tools-light-duplicates|Results of finding duplicate files|Duplicates.-->
+<h4 id="largest">Find largest files</h4>
+<ol>
+<li>Right-click a folder (or the empty area), then <b class="ui">Tools &gt; Find largest files</b>.</li>
+<li>The 200 largest files are listed with their locations; you can cancel while it scans.</li>
+<li>Choose <b class="ui">Open file location</b> to go there, or check items and move them to the Recycle Bin (you're asked first).</li>
+</ol>
+<p>Folders that can't be opened, folder links and online-only files aren't counted; the number is shown below.</p>
+<!--shot:largest|Results of finding the largest files: size, name and location|The largest files.-->
 <h4>Compare two folders</h4>
 <p>Open dual pane (<kbd>F9</kbd>), a folder on each side, right-click and choose <b class="ui">Tools &gt; Compare both folders</b>. The result is split into Left only, Right only, Different content and Same. Check items, then <b class="ui">&larr; Copy left</b> or <b class="ui">Copy right &rarr;</b>. Without <b class="ui">Compare contents</b>, only size and date modified are compared.</p>
 <!--shot:tools-light-compare|The folder comparison window|Comparing folders.-->
@@ -819,9 +872,22 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <!--shot:remote-dual|Local folder on the left, remote folder on the right|Dual pane: local and remote.-->
 <!--shot:remote-drag|Dragging a local file to the right pane, with text saying it will upload 1 item|Dropping uploads.-->
 <!--shot:remote-menu|Right-click menu of a remote file: open, cut, copy, paste, download, rename, delete permanently|Remote item menu.-->
-<p>Transfers appear below with progress, speed, time left and <b class="ui">Cancel</b>. Two files transfer at a time (up to 8 when SFTP is sending many files under 1 MB).</p>
+<p>Transfers appear below with progress, speed, time left and <b class="ui">Cancel</b>. Two files transfer at a time (up to 8 when SFTP is sending many files under 1 MB). A transfer you <b class="ui">Pause</b> gives up its line to other queued transfers; if no line is free when you choose <b class="ui">Resume</b>, it shows <b class="ui">Queued</b> until one is.</p>
 <!--shot:remote-progress|Download progress, speed, time left and Cancel|Transferring.-->
 <p>Duplicate names are asked about: <b class="ui">Skip</b> (default), <b class="ui">Keep both</b>, <b class="ui">Replace</b>. <b>Replacing on upload destroys the file on the server for good</b>; replacing on download sends the local one to the Recycle Bin.</p>
+<h4 id="remote-editfile">Edit a remote file directly</h4>
+<ol>
+<li>Right-click a remote file and choose <b class="ui">Edit</b>. A copy is downloaded to <code>edit</code> in the settings folder and opened with the program you usually use for that type.</li>
+<li>After you save, you're asked at the bottom "was changed. Upload it back?". Choose <b class="ui">Upload</b> or <b class="ui">Not now</b>.</li>
+<li>Before uploading, the server copy is checked. If someone else changed it, you're asked: <b class="ui">Overwrite</b>, <b class="ui">Use a new name</b> or <b class="ui">Cancel</b>; the main button is <b class="ui">Use a new name</b>.</li>
+</ol>
+<ul>
+<li>If you close the program with changes not uploaded, you're reminded next time: <b class="ui">Upload</b>, <b class="ui">Save a copy</b> (into Downloads) or <b class="ui">Discard</b> (to the Recycle Bin).</li>
+<li>Script files (<code>.bat</code>, <code>.ps1</code> and the like) always open in Notepad and are never run. Programs (<code>.exe</code>, <code>.msi</code> and the like) can't be edited.</li>
+<li>Files whose names this PC can't keep as they are can't be edited.</li>
+</ul>
+<!--shot:remote-edit-menu|The right-click menu of a remote file with Edit|Right-click a remote file and choose Edit.-->
+<!--shot:remote-edit-ask|A prompt at the bottom: the file was changed, upload it back? with Upload and Not now|After saving, you're asked whether to send it back.-->
 <h4 id="merge">Folders with the same name</h4>
 <table>
 <tr><th>Action</th><th>What happens to the folder</th></tr>
@@ -897,16 +963,37 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <li>Fill in <b class="ui">SHA-256</b> only if the site gives one.</li>
 <li>Select <b class="ui">Start download</b>.</li>
 </ol>
+<p>You can also drag a link from a browser into the window. When you copy an address that looks like a file, a line appears at the top when you return to File Manager; choose <b class="ui">Download</b> to use it (you can turn this off in Download settings).</p>
 <!--shot:download-new|Download window with URL, save to, connections and SHA-256|A new download.-->
+<h3 id="download-advanced">Advanced: scheduling, extracting, sign-in files</h3>
+<p>In the download window choose <b class="ui">Advanced</b>:</p>
 <ul>
-<li><b class="ui">Pause</b> and <b class="ui">Resume</b> work. <b class="ui">Cancel</b> deletes the temporary files.</li>
+<li><b class="ui">Extract into a same-named folder when done</b>.</li>
+<li><b class="ui">Start at</b>: for example <code>23:00</code>, to begin then. <b class="ui">Only from</b>: for example download only between 23:00 and 07:00; an unfinished download stops at the end and continues next time, and one that can't resume runs to the end. Timers work only while File Manager FM is open and the PC is awake; if the time was missed (it wasn't open), press <b class="ui">Resume</b> to start (one with hours set still waits for them).</li>
+<li><b class="ui">Cookie</b> and <b class="ui">Headers</b>: some files need you to sign in to the site first. Copy the cookie from your browser and paste it. The sign-in data stays in memory and goes only to the host in the address; it's gone after closing File Manager FM and must be pasted again.</li>
+</ul>
+<!--shot:download-advanced|The download window with Advanced open: extract, start time, time range, cookie and headers|Advanced options.-->
+<h3 id="download-many">Download many at once</h3>
+<ol>
+<li>Choose <b class="ui">Several URLs&hellip;</b> and paste one address per line. Numbered files can be written once, such as <code>https://example.com/photo/[001-120].jpg</code>. Up to 500 at a time.</li>
+<li>Choose <b class="ui">List</b>, check the ones you want and choose <b class="ui">Download n</b>.</li>
+</ol>
+<p>If an address really contains something like <code>[...]</code> that isn't a number range, choose <b class="ui">Download the URL as typed</b>. Downloads made with "Several URLs&hellip;" don't send a cookie.</p>
+<!--shot:download-many|A list of many addresses with checkboxes|Downloading many at once.-->
+<h3 id="download-list">The download list</h3>
+<ul>
+<li><b class="ui">Pause</b> and <b class="ui">Resume</b> work. <b class="ui">Cancel</b> deletes the temporary files. At the top are <b class="ui">Pause all</b>, <b class="ui">Resume all</b> and <b class="ui">Clear finished</b>.</li>
+<li>Waiting items can be moved with <b class="ui">Move up</b> and <b class="ui">Move down</b>, or dragged. Scheduled ones can <b class="ui">Start now</b>.</li>
+<li>For an expired address (common with time-limited links) choose <b class="ui">New URL</b> and paste a new one for the same file. The size is compared and a small piece of what's already downloaded is always checked; it continues only if they match, and if that can't be confirmed, you're asked.</li>
+<li>A download waiting for sign-in data shows "Sign-in data needed"; choose <b class="ui">Paste sign-in</b>.</li>
+<li>Windows notifies you when a download finishes. A finished row has <b class="ui">SHA-256</b> to compute the checksum and compare it with the expected value.</li>
+<li>The PC doesn't go to sleep by itself while downloading (the screen may turn off).</li>
 <li>Canceling (or removing, or restarting a failed one) after 100 MB or more asks first, because that data is deleted.</li>
 <li>Downloads marked <b class="ui">No resume</b> (the site doesn't support ranges or gives nothing to verify against) restart from the beginning after pausing or disconnecting. You're asked first once part has been downloaded, and warned when closing.</li>
-<li>If the site sends a web page instead of your file (often a Wi-Fi or site sign-in), the row says so. Before anything is downloaded you can <b class="ui">Save anyway</b>; for a Wi-Fi sign-in, sign in, <b class="ui">Cancel</b> and add it again. Partway through, sign in and <b class="ui">Resume</b>. For site sign-ins use a browser.</li>
+<li>If the site sends a web page instead of your file (often a Wi-Fi or site sign-in), the row says so. Before anything is downloaded you can <b class="ui">Save anyway</b>; for a Wi-Fi sign-in, sign in, <b class="ui">Cancel</b> and add it again. Partway through, sign in and <b class="ui">Resume</b>.</li>
 <li>After a network drop (such as waking from sleep), partial downloads retry for about 8 minutes and continue.</li>
 <li>Proxies that use your Windows account (Negotiate or NTLM) work automatically; proxies that need a separate password aren't supported.</li>
 <li>While downloading you'll see <code>name.fmdl</code> and <code>name.fmdl.json</code> in the folder; leave them alone. Duplicate names get <code> (1)</code>.</li>
-<li>Up to 3 downloads at once; others wait.</li>
 <li>Finished files aren't opened and are marked as coming from the internet so Windows and antivirus check them.</li>
 <li>FAT32 and exFAT drives can't store that mark: the row tells you, so check the source before opening.</li>
 <li>FAT32 limits files to 4 GB.</li>
@@ -917,6 +1004,15 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 </ul>
 <!--shot:download-panel|Download list: downloading, paused without resume, file changed on the site, and failed|Four common states; the second is marked "No resume".-->
 <!--shot:download-confirm|A download asking whether to delete what was downloaded when canceling|Canceling a large download asks first.-->
+<h3 id="download-settings">Download settings</h3>
+<ul>
+<li><b class="ui">Speed limit</b>: KB per second for all downloads together; empty means no limit.</li>
+<li><b class="ui">At once</b>: 1 to 10 downloads (3 by default); the others wait.</li>
+<li><b class="ui">Sort into folders by type</b> (off by default): Documents, Images, Videos, Compressed files and Programs go to folders you choose; if you change the folder for a download yourself, yours is used.</li>
+<li><b class="ui">Show a hint when a file URL is copied</b> (on by default).</li>
+</ul>
+<!--shot:download-settings|Download settings: speed limit, at once, sorting by type and the hint switch|Download settings.-->
+
 <h2 id="nas">8&ensp;Network locations and NAS</h2>
 <ul>
 <li>Type <code>\\server\share</code> in the address bar and select the pin; it stays under Network locations. Mapped drive letters work too.</li>
@@ -958,32 +1054,43 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 </ol>
 <table>
 <tr><th>Local files: AI can</th><th>Local files: AI can't</th></tr>
-<tr><td>Know your current folder and selection<br>List and search names in allowed folders<br>Switch File Manager to a location<br>View archives, extract, compress<br>Mount and eject ISOs<br>SHA-256, compare, find duplicates (list only)<br>Convert images and encodings, split and join (new files)<br>See Git status and what's using a file</td><td>Delete, rename, move or copy<br>Run programs or download<br>Type or set archive passwords<br>Read whole file contents (a comparison shows only differing text)<br>Look outside the allowed folders</td></tr>
+<tr><td>Know your current folder and selection<br>List and search names in allowed folders<br>Switch File Manager to a location<br>View archives, extract, compress<br>Mount and eject ISOs<br>SHA-256, compare, find duplicates (list only)<br>Convert images and encodings, split and join (new files)<br>See Git status and what's using a file<br>Propose renaming, moving or recycling (done only after you press OK; off by default)<br>Ask to download an address (done only after you press OK; off by default)</td><td>Delete, rename, move or copy by itself<br>Run programs<br>Type or set archive passwords<br>Read whole file contents (a comparison shows only differing text)<br>Look outside the allowed folders</td></tr>
 </table>
 <div class="box warn">File names (and differing text when comparing), plus remote connection settings (name, type, host, port, user name, sign-in method, start folder, whether connected; no passwords or keys), are given to your AI tool, which usually sends them on to its model service. Only share folders you're willing to show it.</div>
 <ul>
 <li><b>Passwords never pass through AI.</b> When one is needed, File Manager asks you, and the window says the password is used only there and isn't given to the AI.</li>
-<li>AI work appears in the task bar below marked as an AI request, and you can cancel it. Discs already mounted or ejected are still reported truthfully.</li>
+<li>AI work appears in the task bar below marked as an AI request, and you can cancel it. A job you paused shows up as <code>paused</code> when AI checks it. Discs already mounted or ejected are still reported truthfully.</li>
 <li>AI should replace a same-named file only when you ask; replaced files go to the Recycle Bin.</li>
 </ul>
 <p><b class="ui">Recent requests</b> lists what AI asked and what was refused (up to 50, cleared on exit).</p>
-<!--shot:ai|AI access window: switch, four allowed actions, allowed folders, setup command, recent requests|The AI access window.-->
+<!--shot:ai|AI access window: switch, allowed actions, allowed folders, log buttons, setup command, recent requests|The AI access window.-->
 <h4 id="ai-keepout">Places AI can't write to</h4>
-<p>Even inside an allowed folder, AI can't write anything (extracting, compressing, converting, splitting and joining, downloading and so on) into:</p>
+<p>Even inside an allowed folder, AI can't write anything into:</p>
 <ul>
-<li>the <b>Startup</b> folders (yours and all users');</li>
 <li>File Manager's <b>settings folder</b> (also for the portable version);</li>
 <li><code>%LOCALAPPDATA%\Programs\</code> and the folder File Manager itself is in.</li>
 </ul>
 <p>Shortcuts and junctions are followed to the real location, and items inside archives are checked one by one. Reading is unchanged, and what you do yourself in the window isn't affected. The AI is told why.</p>
+<h4 id="ai-startup">Startup folders: you're asked first</h4>
+<p>Files in a Windows Startup folder run automatically the next time you sign in. When AI wants to put files there (extracting, compressing, converting, splitting and joining, downloading, proposing renames or moves, asking to download an address), a window says it's an AI request and lists the files and the full location; they're written only if you choose <b class="ui">Allow once</b>. The default is <b class="ui">Cancel</b>.</p>
+<ul>
+<li>You're asked every time; there's no "don't ask again". For the all users' folder the window says it runs for anyone who signs in; without administrator rights the write fails.</li>
+<li>You don't need to add the Startup folder to the allowed folders; the source files must still be inside allowed folders, and with AI's write boxes off it's refused as before.</li>
+<li>Cancel, or no answer for 10 minutes, means no.</li>
+<li>Moving or downloading files into it also needs <b class="ui">Allow once</b>. A download uses only the file name shown in the window (numbered if that name is already taken when the window opens); if the name is taken by the time it is written, nothing is written.</li>
+<li>AI can't move or recycle what is already there, or move, recycle or rename the folder itself; extracting elsewhere an archive whose items would land in one is refused too, without asking.</li>
+</ul>
+<!--shot:ai-startup|A window saying AI wants to put files into the Startup folder where they run at sign-in, with Allow once and Cancel|You are asked before anything is written into a Startup folder.-->
 <h3 id="ai-allow">9.2 Choose what AI can do</h3>
-<p>With AI access on, four boxes control what AI may do:</p>
+<p>With AI access on, six boxes control what AI may do:</p>
 <table>
 <tr><th>Box</th><th>What AI can do</th></tr>
 <tr><td><b class="ui">View local files</b></td><td>List and find names in allowed folders, compare, find duplicates, SHA-256, view archives, see Git status and what's using a file; know your current location and selection; switch File Manager to a location</td></tr>
 <tr><td><b class="ui">Create local files</b></td><td>Extract, compress, convert images and encodings, split and join, mount and eject ISOs</td></tr>
 <tr><td><b class="ui">Download from remote</b></td><td>List remote folders, download</td></tr>
 <tr><td><b class="ui">Upload and change remote</b></td><td>Upload, rename, delete, move on servers, add connections</td></tr>
+<tr><td><b class="ui">Propose renames, moves, deletions</b> (off by default)</td><td><a href="#ai-propose">Propose renaming, moving and recycling local files</a>; you press OK</td></tr>
+<tr><td><b class="ui">Ask to download from URLs</b> (off by default)</td><td><a href="#ai-propose">Ask to download an address</a>; you press OK</td></tr>
 </table>
 <p>Each remote connection has two more settings in its <b class="ui">Edit</b> window:</p>
 <ul>
@@ -991,7 +1098,7 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <li><b class="ui">AI can only use this folder</b>: a path on the server starting with <code>/</code>, such as <code>/srv/share</code>; blank means no limit. Listing, downloading, uploading, renaming, deleting and moving must then stay under it (case matters); that folder itself can't be renamed, deleted or moved, and links in the way are refused.</li>
 </ul>
 <ul>
-<li>Nothing needs resetting after an upgrade: your choices and connection settings are kept. Coming from 1.4.1 or earlier, all four are checked and connections are unrestricted. New installs also start with all four checked (AI access itself is off).</li>
+<li>Nothing needs resetting after an upgrade: your choices and connection settings are kept. Coming from 1.4.1 or earlier, all four are checked and connections are unrestricted. New installs start with the first four checked (AI access itself is off); the two new items are off for new installs and upgrades alike.</li>
 <li>Remote rename, delete, move and overwrite still ask you every time.</li>
 <li>AI is told why when it tries something not allowed, and where to turn it on. Queued work and work awaiting you isn't done if you uncheck it.</li>
 </ul>
@@ -1016,9 +1123,20 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <li>Remote deletion can't be undone.</li>
 </ul>
 <!--shot:ai-delete|AI request to permanently delete files|Confirming a deletion.-->
+<h3 id="ai-propose">AI proposes renaming, moving, deleting and downloading</h3>
+<p>With the matching boxes checked, AI may <b>propose</b>, and nothing happens until you press OK:</p>
+<ul>
+<li>Renaming, moving, recycling: a window lists each item's before and after, all ticked. Untick any you don't want (with nothing ticked, OK can't be pressed). Long names are shortened in the middle; point at one to see it in full. Press <b class="ui">OK</b>; <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes it. Only inside allowed folders, up to 500 items at a time. An item changed while the window was open is left alone.</li>
+<li>Downloading an address: the window shows the address, host, file name (the last part of the address; the server may rename it) and destination; the download starts only after <b class="ui">OK</b> (the site isn't contacted before that, so the size is known once it starts). AI can't send a cookie or set a time.</li>
+<li>Clicks and keys in the first 0.8 seconds don't count, the default button is Cancel, and no answer within ten minutes counts as no.</li>
+</ul>
+<!--shot:ai-propose|A window where AI proposes renames, with a checkbox and old and new name for each item|AI proposes renames; tick and press OK.-->
+<!--shot:ai-download|A window where AI asks to download, showing the address, host, file name and destination|AI asks to download.-->
+<h3 id="ai-log">What AI did: the activity log</h3>
+<p>What AI did (creating or changing files, remote transfers, downloads, including refused ones; just looking isn't recorded) is recorded on this PC: time, action, file or server, result and whether you confirmed it. It's a text file; the result is written as <code>done</code>, <code>partial</code> (partly done), <code>failed</code>, <code>cancelled</code> or <code>refused</code>. In the AI access window choose <b class="ui">Open log</b> to read it or <b class="ui">Clear log</b> to remove it. Passwords, key file locations and file contents are not recorded; for downloads only the host, file name and destination are kept, not what follows the address (the query). Past 1 MB the oldest entries are dropped.</p>
 <h3 id="tools">9.4 Connect your AI tool</h3>
 <p>First turn it on as in <a href="#ai">9.1</a>, and keep File Manager open while using the AI tool. Run these in PowerShell. For the portable version, use the path of <code>fm-ai.exe</code> in your folder (and copy the skill file from that folder).</p>
-<p>There are two ways, and you can use both: <b>MCP</b> (recommended; AI sees the 27 tools directly) and the <b>skill file</b> <code>SKILL.md</code> (tells AI when to use them).</p>
+<p>There are two ways, and you can use both: <b>MCP</b> (recommended; AI sees the 31 tools directly) and the <b>skill file</b> <code>SKILL.md</code> (tells AI when to use them).</p>
 <h4>Claude Code</h4>
 <div class="cmd"><pre>claude mcp add --scope user fm -- "$env:LOCALAPPDATA\Programs\FileManagerFm\fm-ai.exe" mcp</pre></div>
 <p>Skill file (English version):</p>
@@ -1043,7 +1161,7 @@ omit_skill_descriptions = false</pre></div>
     "allow": ["mcp(fm/*)"]
   }
 }</pre></div>
-<p>After this, adding connections, downloading and uploading new files no longer ask; renaming, deleting, moving and overwriting still show a window, and so does the first use of a connection AI added.</p>
+<p>After this, adding connections, downloading and uploading new files no longer ask; renaming, deleting, moving, overwriting, proposals and requests to download still show a window, and so does the first use of a connection AI added.</p>
 <p>For other tools and editing config files by hand, see <code>agent\install-for-ai-tools.md</code> in the installation folder.</p>
 <h2 id="keys">10&ensp;Keyboard shortcuts</h2>
 <table>
@@ -1057,6 +1175,8 @@ omit_skill_descriptions = false</pre></div>
 <tr><td><kbd>Ctrl</kbd>+<kbd>L</kbd>, <kbd>Alt</kbd>+<kbd>D</kbd>, <kbd>F4</kbd></td><td>Type a path</td></tr>
 <tr><td><kbd>F5</kbd></td><td>Refresh</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>T</kbd> / <kbd>W</kbd></td><td>New tab / close tab</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd></td><td>Reopen a closed tab</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td><a href="#quick">Go to</a></td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>Next / previous tab</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>1</kbd>&ndash;<kbd>8</kbd> / <kbd>Ctrl</kbd>+<kbd>9</kbd></td><td>Go to tab / last tab</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>N</kbd></td><td>New window at the current folder</td></tr>
@@ -1118,13 +1238,14 @@ omit_skill_descriptions = false</pre></div>
 <li><b>Joining</b> without the <code>.sha256</code> can't detect missing final parts.</li>
 <li><b>Git status</b> is read-only and ignores submodules.</li>
 <li><b>Search this PC</b> covers file names on local drives only, up to 1,000 results.</li>
+<li><b>File contents search</b>: words must be on the same line; PDF isn't searched; the Word preview doesn't jump to the paragraph found; text files over 64 MB, Office files over 256 MB and online-only cloud files aren't searched.</li>
 <li><b>Preview:</b> no video or folders; Word and PowerPoint show content, not the exact layout; spreadsheets up to 2,000 rows by 30 columns; presentations older than PowerPoint 95 can't be shown; web pages run no scripts and use no network.</li>
 <li><b>Undo</b> covers the last 20 actions of this session (AI's 20 are separate and undone from the notice).</li>
 <li><b>Downloads</b> to FAT32 or exFAT aren't marked as from the internet; FAT32 files are limited to 4 GB.</li>
-<li><b>Downloads</b> need a direct http or https link: no video sites, BitTorrent or sign-in files; no speed limit setting. Without range support there's one connection and no resume; password proxies aren't supported.</li>
+<li><b>Downloads</b> need a direct http or https link: no video sites or BitTorrent. Files behind a sign-in need a cookie you paste. Scheduled downloads need File Manager open. "Several URLs" downloads send no cookie. Without range support there's one connection and no resume; password proxies aren't supported.</li>
 <li><b>No digital signature</b>, so installing shows warnings.</li>
 <li><b>No automatic updates.</b></li>
-<li><b>Remote folders have no</b> preview, thumbnails, PC search, size totals, <kbd>Ctrl</kbd>+<kbd>Z</kbd> or Windows clipboard; files can't be opened directly.</li>
+<li><b>Remote folders have no</b> preview, thumbnails, PC search, size totals, <kbd>Ctrl</kbd>+<kbd>Z</kbd> or Windows clipboard; double-clicking a file doesn't open it (download it, or use <a href="#remote-editfile">Edit</a>).</li>
 <li><b>Direct uploads</b> can't resume and overwrite in place.</li>
 <li><b>No direct transfer between two servers</b>; within a server, move only.</li>
 <li><b>FTP and FTPS use passive mode only</b> and password sign-in.</li>
@@ -1132,7 +1253,7 @@ omit_skill_descriptions = false</pre></div>
 <li>Old insecure encryption isn't supported (SSH SHA-1, CBC, DSA; TLS 1.0 and 1.1).</li>
 <li>Names that can't be decoded are shown but not usable (try another <b class="ui">File name encoding</b>).</li>
 <li>Files downloaded from remote servers aren't marked as from the internet.</li>
-<li>No automatic upload of edited remote files, permission changes, speed limits, sync or mounting as a drive.</li>
+<li>Edited remote files aren't uploaded automatically (press Upload); no permission changes, speed limits, sync or mounting as a drive.</li>
 </ul>
 <h2 id="trouble">12&ensp;Troubleshooting</h2>
 <details open><summary>The program won't open</summary>
@@ -1180,8 +1301,9 @@ omit_skill_descriptions = false</pre></div>
 </ol></details>
 <details open><summary>Search finds nothing</summary>
 <ol>
+<li>Check the scope: for words inside files use <b class="ui">File contents</b>, for subfolders use <b class="ui">Include subfolders</b>.</li>
 <li>Check the scope: <b class="ui">Include subfolders</b> for subfolders, <b class="ui">This PC</b> for the whole PC (see whether the list is still being built). Check the three filters.</li>
-<li>PC search needs the file on a local disk, not a NAS. Both kinds match names only.</li>
+<li>PC search needs the file on a local disk, not a NAS. These two match names only.</li>
 <li>If the list can't be built, close the program, delete <code>%LOCALAPPDATA%\FileManagerFm\index\</code> and open it again.</li>
 </ol></details>
 <details open><summary>Can't drag to or from another program</summary>
@@ -1192,7 +1314,7 @@ omit_skill_descriptions = false</pre></div>
 </ol></details>
 <details open><summary>A download stops</summary>
 <ol>
-<li>Read the row: "asked to slow down" just wait; "file changed" download again; "failed" resume or restart; a web page usually means signing in first (see <a href="#download">downloads</a>); "can't reach the server" check the network.</li>
+<li>Read the row: "asked to slow down" just wait; "file changed" download again; "failed" resume or restart; a web page usually means signing in first (paste a cookie, see <a href="#download-advanced">Advanced</a>); "Sign-in data needed" means paste it again; "can't reach the server" check the network.</li>
 <li>Check disk space. If it keeps failing, use a browser.</li>
 </ol></details>
 <details open><summary>Can't eject a drive</summary>
@@ -1215,7 +1337,7 @@ omit_skill_descriptions = false</pre></div>
 <ol>
 <li>File Manager must be open with AI access on. For local files (including download and upload) the allowed folders must not be empty.</li>
 <li>If AI says File Manager was updated, close every window, reopen and ask again.</li>
-<li>If AI says it's not allowed, check the <a href="#ai-allow">four boxes</a>, the connection's <b class="ui">AI can use it</b> and folder limit, and the <a href="#ai-keepout">places AI can't write to</a>.</li>
+<li>If AI says it's not allowed, check the <a href="#ai-allow">checked boxes</a>, the connection's <b class="ui">AI can use it</b> and folder limit, and the <a href="#ai-keepout">places AI can't write to</a>.</li>
 <li>Restart the AI tool, or remove and add it again (<a href="#tools">commands</a>).</li>
 </ol></details>
 <h3 id="files">Where settings and records are kept</h3>
@@ -1228,11 +1350,14 @@ omit_skill_descriptions = false</pre></div>
 <tr><td><code>net-resume.json</code></td><td>Records for resuming (no passwords)</td></tr>
 <tr><td><code>journal\</code></td><td>Operation log for undo and unfinished work, kept 30 days</td></tr>
 <tr><td><code>index\</code></td><td>File name list for PC search</td></tr>
-<tr><td><code>downloads.json</code></td><td>Download list</td></tr>
+<tr><td><code>downloads.json</code></td><td>Download list (without cookies or headers)</td></tr>
+<tr><td><code>shelf.dat</code></td><td>Shelf (encrypted, locations only)</td></tr>
+<tr><td><code>edit\</code></td><td>Copies downloaded by Edit on remote files, including changes not uploaded</td></tr>
+<tr><td><code>ai-log.jsonl</code></td><td>AI activity log</td></tr>
 </table>
 <h2 id="version">13&ensp;Version and license</h2>
 <ul>
-<li><b>Current version: 1.4.3</b>. Help button, then <b class="ui">About</b>, shows it and can copy version info for whoever helps you.</li>
+<li><b>Current version: 1.5.0</b>. Help button, then <b class="ui">About</b>, shows it and can copy version info for whoever helps you.</li>
 <li><b>License: MIT.</b> The other packages used and their licenses are listed from the <b class="ui">About</b> window and in the <code>docs</code> folder of the installation.</li>
 <li>There are no automatic updates; install new versions yourself. The installer isn't digitally signed yet.</li>
 </ul>
@@ -1240,6 +1365,7 @@ omit_skill_descriptions = false</pre></div>
 <!--shot:help|The help button menu with User guide, What's new, About and Language|The help button.-->
 <table>
 <tr><th style="white-space:nowrap">Version</th><th>Highlights</th></tr>
+<tr><td style="white-space:nowrap">1.5.0</td><td>Search inside files; largest files, shelf, dates in batch rename; pause and queue; edit remote files; scheduled, extracting and speed-limited downloads; AI can propose renaming, moving, deleting and downloading.</td></tr>
 <tr><td style="white-space:nowrap">1.4.3</td><td>English interface; much faster copying of small files; faster automatic downloads on poor networks; safer AI access and security fixes.</td></tr>
 <tr><td style="white-space:nowrap">1.4.2</td><td>Folder tree; Recycle Bin; separate AI permissions; undo fix for short-name paths; installer built by GitHub.</td></tr>
 <tr><td style="white-space:nowrap">1.4.1</td><td>Box selection; grouping and remembered views; dragging to and from other programs; subfolder search with filters; path autocomplete and address bar arrows; Recent; map network drive.</td></tr>

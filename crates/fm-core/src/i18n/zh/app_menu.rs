@@ -73,6 +73,10 @@ pub mod menu {
         "展開到目前資料夾"
     }
 
+    pub fn edit() -> &'static str {
+        "編輯"
+    }
+
     pub fn open() -> &'static str {
         "開啟"
     }
@@ -432,6 +436,10 @@ pub mod popup {
 
     pub fn scope_computer() -> &'static str {
         "整台電腦"
+    }
+
+    pub fn scope_content() -> &'static str {
+        "檔案內容"
     }
 
     pub fn reading() -> &'static str {

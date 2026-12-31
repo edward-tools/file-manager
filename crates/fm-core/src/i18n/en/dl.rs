@@ -312,3 +312,11 @@ pub fn not_kept() -> &'static str {
 pub fn unknown_command() -> &'static str {
     "Unrecognized command."
 }
+
+pub fn ai_place_changed() -> &'static str {
+    "The destination is no longer the one you allowed, or is a place AI cannot write to, so nothing was written."
+}
+
+pub fn ai_name_taken() -> &'static str {
+    "The file name shown in the window is already taken; nothing was written."
+}

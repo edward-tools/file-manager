@@ -179,6 +179,176 @@ fn enter_while_composing_does_not_confirm(cx: &mut TestAppContext) {
     assert!(app.batch_requests().is_empty());
 }
 
+impl App {
+    fn open_batch_on(&mut self, names: [&str; 2]) {
+        self.click_item(names[0], ClickOptions::new());
+        self.click_item(names[1], ctrl());
+        self.keys("f2");
+    }
+
+    fn notes(&mut self) -> Vec<Option<&'static str>> {
+        self.read(|m| match &m.files.dialog {
+            Some(Dialog::RenameMany(batch)) => batch.preview.rows.iter().map(|r| r.note).collect(),
+            _ => panic!("批次改名沒打開"),
+        })
+    }
+
+    fn batch_error(&mut self) -> Option<String> {
+        self.read(|m| match &m.files.dialog {
+            Some(Dialog::RenameMany(batch)) => batch.preview.error.clone(),
+            _ => panic!("批次改名沒打開"),
+        })
+    }
+
+    /// 把「整批編輯」的內容換掉（跟貼上一樣）。
+    fn paste_lines(&mut self, text: &str) {
+        let area = self.read(|m| match &m.files.dialog {
+            Some(Dialog::RenameMany(batch)) => batch.text.clone(),
+            _ => panic!("批次改名沒打開"),
+        });
+        let text = text.to_owned();
+        area.update_in(&mut self.cx, |area, window, cx| {
+            area.focus(window, cx);
+        });
+        self.settle();
+        self.keys("ctrl-a backspace");
+        area.update_in(&mut self.cx, |area, window, cx| {
+            area.insert(text, window, cx);
+        });
+        self.settle();
+    }
+}
+
+#[gpui_kit::test]
+fn regular_expressions_preview_live_and_say_when_wrong(cx: &mut TestAppContext) {
+    let mut app = open(cx, PROJECT);
+    app.open_batch_on(DOCS);
+    app.click("batch-regex");
+    app.fill(batch::FIND, "(car");
+    assert!(app.batch_error().is_some());
+    assert!(!app.preview().1);
+    app.fill(batch::FIND, r"(car)go");
+    app.fill(batch::WITH, "$1箱");
+    assert_eq!(app.batch_error(), None);
+    assert_eq!(app.preview().0, ["Car箱.lock", "Car箱.toml"]);
+    app.click("batch-ok");
+    assert_eq!(app.batch_requests(), [["Car箱.lock", "Car箱.toml"]]);
+}
+
+#[gpui_kit::test]
+fn dates_taken_are_read_and_items_without_one_are_left_alone(cx: &mut TestAppContext) {
+    let mut app = open(cx, PROJECT);
+    app.open_batch_on(["架構圖.png", "封面照片.jpg"]);
+    app.click("batch-date");
+    // 修改時間馬上有。
+    assert!(app.preview().1);
+    assert!(
+        app.preview()
+            .0
+            .iter()
+            .all(|n| n.starts_with("20") && n.contains('_'))
+    );
+    app.click("date-taken");
+    app.advance(200);
+    let (names, ready) = app.preview();
+    assert!(ready);
+    let notes = app.notes();
+    let png = names
+        .iter()
+        .position(|n| n == "架構圖.png")
+        .expect("png 不改");
+    assert_eq!(notes[png], Some("沒有拍攝時間"));
+    assert!(
+        names[1 - png].starts_with("2026-11-07_封面照片"),
+        "{names:?}"
+    );
+    app.click("date-whole");
+    assert!(app.preview().0.contains(&"2026-11-07.jpg".to_owned()));
+    app.click("batch-ok");
+    assert_eq!(app.batch_requests()[0].len(), 1);
+}
+
+#[gpui_kit::test]
+fn names_edited_as_text_must_keep_the_line_count(cx: &mut TestAppContext) {
+    let mut app = open(cx, PROJECT);
+    app.open_batch_on(DOCS);
+    app.click("batch-text");
+    assert!(!app.preview().1, "沒改");
+    app.paste_lines("甲");
+    assert!(app.batch_error().is_some());
+    assert!(!app.preview().1);
+    app.click("batch-ok");
+    assert!(app.batch_open());
+    // 兩個項目只貼一行（結尾有換行）：是少一行，不是第二個改成只剩副檔名。
+    app.paste_lines("甲\r\n");
+    assert!(app.batch_error().is_some());
+    assert!(!app.preview().1);
+    // 中間留空的那一行擋下來。
+    app.paste_lines("\r\n乙");
+    assert!(app.batch_error().is_none());
+    assert!(!app.preview().1);
+    // 從 Excel 貼一整欄會多一個換行。
+    app.paste_lines("甲\r\n乙\r\n");
+    assert_eq!(
+        app.preview(),
+        (vec!["甲.lock".into(), "乙.toml".into()], true)
+    );
+    // 在裡面按 Enter 是換行，不是送出。
+    app.keys("enter");
+    assert!(app.batch_open());
+    app.click("batch-ok");
+    assert_eq!(app.batch_requests(), [["甲.lock", "乙.toml"]]);
+    app.keys("ctrl-z");
+    assert!(app.names().contains(&"Cargo.lock".to_owned()));
+}
+
+#[gpui_kit::test]
+fn a_preset_that_changes_stem_only_rewrites_the_edited_lines(cx: &mut TestAppContext) {
+    let mut app = open(cx, PROJECT);
+    app.open_batch_on(DOCS);
+    app.click("batch-stem");
+    app.click("batch-presets");
+    app.fill(batch::PRESET, "整個名稱");
+    app.keys("enter");
+    app.keys("escape");
+
+    app.open_batch_on(DOCS);
+    app.click("batch-presets");
+    app.cx
+        .update(|window, cx| window.click(("preset", 0usize), cx));
+    app.settle();
+    app.click("batch-text");
+    let (names, ready) = app.preview();
+    assert_eq!(names, DOCS);
+    assert!(!ready, "什麼都沒改");
+}
+
+#[gpui_kit::test]
+fn presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
+    let mut app = open(cx, PROJECT);
+    app.open_batch_on(DOCS);
+    app.click("batch-affix");
+    app.fill(batch::PREFIX, "舊-");
+    app.click("batch-presets");
+    app.fill(batch::PRESET, "加舊字");
+    app.keys("enter");
+    assert!(app.batch_open(), "名稱欄按 Enter 只是儲存");
+    assert_eq!(app.read(|m| m.settings.rename_presets.len()), 1);
+    app.keys("escape");
+
+    app.open_batch_on(DOCS);
+    app.click("batch-presets");
+    app.cx
+        .update(|window, cx| window.click(("preset", 0usize), cx));
+    app.settle();
+    assert_eq!(app.preview().0[0], "舊-Cargo.lock");
+    app.click("batch-presets");
+    app.cx
+        .update(|window, cx| window.click(("preset-remove", 0usize), cx));
+    app.settle();
+    assert!(app.read(|m| m.settings.rename_presets.is_empty()));
+}
+
 fn target(name: &str) -> Target {
     Target {
         path: Path::new(ACTIONS).join(name),

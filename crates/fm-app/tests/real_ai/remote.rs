@@ -1814,7 +1814,7 @@ fn files_saved_by_1_4_1_keep_every_tool_working(cx: &mut TestAppContext) {
         app.step();
     }
     app.main.read_with(&app.cx, |m, _| {
-        assert!(m.settings.remote.allow.all_on());
+        assert!(m.settings.remote.allow.is_default());
         assert!(m.settings.sites.iter().all(|s| s.ai.is_default()));
         assert!(m.files.dialog.is_none(), "升級後不跳詢問");
     });
@@ -1850,11 +1850,12 @@ fn files_saved_by_1_4_1_keep_every_tool_working(cx: &mut TestAppContext) {
         .unwrap();
     let written = serde_json::to_string(&kept[0]).unwrap();
     assert!(!written.contains("\"ai\""), "{written}");
-    assert!(
-        !app.sandbox
-            .read(".config/settings.json")
-            .contains("\"allow\"")
-    );
+    // 開關整組寫出（缺了代表舊版寫的），值還是預設。
+    let settings = Store::new(app.sandbox.root.join(".config"))
+        .load()
+        .unwrap()
+        .0;
+    assert!(settings.remote.allow.is_default());
     app.close();
 }
 
@@ -2482,5 +2483,31 @@ fn the_users_own_windows_are_not_delayed(cx: &mut TestAppContext) {
     app.cx.simulate_keystrokes("escape");
     app.cx.run_until_parked();
     assert!(!open(&mut app));
+    app.close();
+}
+
+#[gpui_kit::test]
+fn a_remote_download_into_startup_asks_first(cx: &mut TestAppContext) {
+    let (mut app, servers) = open(cx, "remote-startup", true);
+    allowed(&mut app, add_agent("站", "open.example"));
+    let start = app.sandbox.path("start");
+    std::fs::create_dir_all(&start).unwrap();
+    fm_win::keep_out::protect_startup(&start, false);
+    let ask = Ask::RemoteDownload {
+        connection: "站".into(),
+        paths: vec!["/home/demo/報告.pdf".into()],
+        into: app.sandbox.text("start"),
+    };
+    for (button, expected) in [("dialog-cancel", 0), ("ai-ask-ok", 1)] {
+        let id = job_of(&app.ask(ask.clone())).id;
+        app.until("啟動資料夾的視窗", |m| {
+            matches!(m.files.dialog, Some(Dialog::AiAsk(_))) && !m.ai_window_held()
+        });
+        assert!(has(&mut app, "ai-ask-startup"));
+        assert_eq!(prepared(&servers).len(), 0, "按之前什麼都沒送出");
+        click(&mut app, button);
+        app.finished(id);
+        assert_eq!(prepared(&servers).len(), expected);
+    }
     app.close();
 }

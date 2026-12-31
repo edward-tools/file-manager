@@ -11,7 +11,7 @@ use fm_core::net::{Protocol, RemotePath};
 use fm_core::remote::{AiWork, Answer, AppCall, NewSite, Refusal};
 use fm_core::t;
 
-use super::answer::{Request, no_app, not_allowed, refuse, writable};
+use super::answer::{Request, destination, no_app, not_allowed, refuse, writable};
 use super::guard::Allowed;
 
 fn bad(message: impl Into<String>) -> Answer {
@@ -147,13 +147,9 @@ impl Request<'_> {
             Ok(to) => to,
             Err(refused) => return refused,
         };
-        let Some(into) = allowed.folder(into) else {
+        let Some(into) = destination(allowed, into) else {
             return not_allowed();
         };
-        // 下載下來的每一個檔案與資料夾，傳輸時再查。
-        if let Err(refused) = writable([into.as_path()]) {
-            return refused;
-        }
         let mut items = Vec::new();
         for path in paths {
             match remote_path(path) {
@@ -165,8 +161,18 @@ impl Request<'_> {
         if items.is_empty() {
             return bad(t!(win_ai::nothing_to_download));
         }
+        // 下載下來的每一個檔案與資料夾，傳輸時再查。
+        let wanted = items
+            .iter()
+            .map(|item| (into.clone(), item.name().map(str::to_owned)));
+        let places = match writable(wanted) {
+            Ok(places) => places,
+            Err(refused) => return refused,
+        };
         let title = t!(win_ai::title_download(&to));
-        match self.create("remote_download", title, vec![into.clone()]) {
+        let mut paths = vec![into.clone()];
+        paths.retain(|path| allowed.covers(path));
+        match self.create_asking("remote_download", title, paths, places) {
             Ok(job) => self.run(
                 job,
                 AiWork::RemoteDownload {

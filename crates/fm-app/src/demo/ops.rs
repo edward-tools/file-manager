@@ -144,8 +144,40 @@ impl State {
 struct Shared {
     world: Arc<World>,
     state: Mutex<State>,
-    /// 複製與搬移一次一件。
-    copying: Mutex<()>,
+    /// 正在複製、搬移的目的磁碟：同一顆一次一件。
+    copying: Mutex<Vec<PathBuf>>,
+}
+
+/// 輪到自己；丟掉時讓出。
+struct Turn<'a> {
+    shared: &'a Shared,
+    disk: PathBuf,
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        let mut busy = self
+            .shared
+            .copying
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(at) = busy.iter().position(|d| *d == self.disk) {
+            busy.remove(at);
+        }
+    }
+}
+
+/// 要排隊的話，寫進哪一顆磁碟。同一顆磁碟裡的搬移只改名，不用排。
+fn queue_disk(request: &Request) -> Option<PathBuf> {
+    let drive = |path: &Path| path.components().take(1).collect::<PathBuf>();
+    match request {
+        Request::Copy { into, .. } => Some(drive(into)),
+        Request::Move { items, into } => items
+            .iter()
+            .any(|item| drive(&item.path) != drive(into))
+            .then(|| drive(into)),
+        _ => None,
+    }
 }
 
 pub struct DemoOps {
@@ -965,6 +997,7 @@ impl Shared {
             warnings: draft.warnings,
             need: draft.need,
             by_ai: false,
+            ai_grant: Vec::new(),
         })
     }
 
@@ -1242,6 +1275,7 @@ fn new_folder(parent: &Path, name: &str, next: &std::sync::atomic::AtomicU64) ->
 
 /// 一件進行中的工作。
 struct Run {
+    gate: Arc<Gate>,
     shared: Arc<Shared>,
     events: async_channel::Sender<OpEvent>,
     cancel: Arc<AtomicBool>,
@@ -1265,9 +1299,17 @@ impl Run {
         self.cancel.load(Ordering::Acquire)
     }
 
+    /// 使用者按了暫停就停在這裡。
+    fn hold(&self) {
+        while self.gate.paused() && !self.cancelled() {
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     /// 分段睡，取消時提早回來。
     fn pause(&self, millis: u64) {
         for _ in 0..millis / 100 {
+            self.hold();
             if self.instant || self.cancelled() {
                 return;
             }
@@ -1462,6 +1504,7 @@ impl Run {
         let mut undo = Vec::new();
         let mut items = Vec::with_capacity(actions.len());
         for action in &actions {
+            self.hold();
             let result = self.one(action, &choices, &mut undo);
             items.push(ItemOutcome {
                 source: action.source.clone(),
@@ -1594,7 +1637,9 @@ impl FileOps for DemoOps {
             _ => None,
         };
         let (answer, answers) = async_channel::unbounded();
+        let gate = Arc::<Gate>::default();
         let run = Run {
+            gate: gate.clone(),
             answers,
             packed: None,
             files: 0,
@@ -1609,22 +1654,38 @@ impl FileOps for DemoOps {
             },
         };
         let label = undo_label(&plan.request);
-        let queued = matches!(plan.request, Request::Copy { .. } | Request::Move { .. });
+        let queued = queue_disk(&plan.request);
         if self.instant {
             run.all(actions, choices, label, undoing);
         } else {
             thread::spawn(move || {
                 let shared = run.shared.clone();
-                let _turn = queued.then(|| {
-                    shared.copying.try_lock().unwrap_or_else(|_| {
-                        run.send(OpEvent::Queued);
-                        shared.copying.lock().unwrap_or_else(|e| e.into_inner())
-                    })
+                let _turn = queued.map(|disk| {
+                    let mut told = false;
+                    loop {
+                        let mut busy = shared.copying.lock().unwrap_or_else(|e| e.into_inner());
+                        if run.cancelled()
+                            || run.gate.starts_now()
+                            || (!run.gate.paused() && !busy.contains(&disk))
+                        {
+                            busy.push(disk.clone());
+                            break;
+                        }
+                        drop(busy);
+                        if !std::mem::replace(&mut told, true) {
+                            run.send(OpEvent::Queued);
+                        }
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                    Turn {
+                        shared: &shared,
+                        disk,
+                    }
                 });
                 run.all(actions, choices, label, undoing);
             });
         }
-        Job::new(receiver, cancel).asking(answer)
+        Job::new(receiver, cancel).asking(answer).gated(gate)
     }
 
     fn unfinished(&self) -> Reply<Vec<Unfinished>> {

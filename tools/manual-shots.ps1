@@ -127,6 +127,12 @@ function Send-Drag($window, [double]$x1, [double]$y1, [double]$x2, [double]$y2) 
     }
 }
 
+# 放開拖著的東西。
+function Send-Drop($window, [double]$x, [double]$y) {
+    [void][Shot]::PostMessage($window, 0x202, [IntPtr]0, (Get-At $window $x $y))
+    Start-Sleep -Milliseconds 500
+}
+
 function Save-Window($window, [string]$name, $crop = $null) {
     $r = New-Object Shot+R
     [void][Shot]::GetWindowRect($window, [ref]$r)
@@ -150,6 +156,16 @@ function Save-Window($window, [string]$name, $crop = $null) {
     $graphics.Dispose(); $bitmap.Dispose()
     "${name}: print=$printed size=$($r.Rt - $r.L)x$($r.B - $r.T) dpi=$([Shot]::GetDpiForWindow($window))"
 }
+
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+[ComImport, Guid("56FDF342-FD6D-11d0-958A-006097C9A090"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ITaskbarList { void HrInit(); void AddTab(IntPtr h); void DeleteTab(IntPtr h); }
+[ComImport, Guid("56FDF344-FD6D-11d0-958A-006097C9A090")] class TaskbarCom { }
+public static class Taskbar {
+  public static void Hide(IntPtr h) { var t = (ITaskbarList)new TaskbarCom(); t.HrInit(); t.DeleteTab(h); }
+}
+"@
 
 # 視窗一出現就移到所有螢幕外（不改大小、不啟用、壓在最下面），使用者看不到；PrintWindow 照樣拍得到。
 function Get-Window($process, $name) {
@@ -200,6 +216,8 @@ function New-Config($name, $left, $right, $dual, $view, $shot) {
         active_tab = 0
         show_hidden = $false
     }
+    # 示範模式一直假裝剪貼簿裡有下載網址；只有 "hint": true 的圖留著那一列。
+    if (-not $shot.hint) { $settings.downloads = @{ no_clipboard = $true } }
     if ($shot.real) { $settings.pins = @(); $settings.sites = @(); $settings.tabs = @($tab); $settings.window.height = 760 }
     if ($shot.preview) { $settings.preview_width = $shot.preview }
     if ($shot.width) { $settings.window.width = $shot.width }
@@ -231,7 +249,7 @@ function New-Config($name, $left, $right, $dual, $view, $shot) {
     $folder
 }
 
-# 步驟：["key",vk,extended] ["ctrl",vk] ["ctrlshift",vk] ["click",x,y] ["right",x,y] ["hover",x,y] ["drag",x1,y1,x2,y2]
+# 步驟：["key",vk,extended] ["ctrl",vk] ["ctrlshift",vk] ["click",x,y] ["right",x,y] ["hover",x,y] ["drag",x1,y1,x2,y2] ["drop",x,y]
 #       ["text",字] ["sleep",秒] ["shot",名稱]
 # 座標是邏輯像素。
 $shots = (T (Get-Content -Raw (Join-Path $PSScriptRoot 'manual-shots.json'))) | ConvertFrom-Json
@@ -300,7 +318,9 @@ foreach ($shot in $shots) {
     $env:FM_SHOT_AI = $null
     try {
         $window = Get-Window $process $shot.name
+        try { [Taskbar]::Hide($window) } catch { }  # 隱藏桌面沒有工作列
         Start-Sleep -Seconds 2
+        try { [Taskbar]::Hide($window) } catch { }  # 隱藏桌面沒有工作列
         foreach ($step in $shot.steps) {
             switch ($step[0]) {
                 'key' { Send-Key $window ([int]$step[1]) ([bool]$step[2]) }
@@ -310,6 +330,7 @@ foreach ($shot in $shots) {
                 'ctrlshift' { Send-CtrlShift $window ([int]$step[1]) }
                 'hover' { Send-Hover $window $step[1] $step[2] }
                 'drag' { Send-Drag $window $step[1] $step[2] $step[3] $step[4] }
+                'drop' { Send-Drop $window $step[1] $step[2] }
                 'text' { Send-Text $window ([string]$step[1]) }
                 'sleep' { Start-Sleep -Seconds $step[1] }
                 'shot' { Start-Sleep -Milliseconds 800; Save-Window $window $step[1] $shot.crop }
@@ -358,8 +379,8 @@ if ($wanted) {
     $text = T (Get-Content -Raw $script)
     $changes = @(
         @('$root = Split-Path $PSScriptRoot -Parent', "`$root = '$root'"),
-        # 1.4.3 下載面板的「收起」按鈕位置比 shots.ps1 記的高一點。
-        @('Send-Click $w 1057 483', 'Send-Click $w 1057 469'))
+        # 示範模式一直假裝剪貼簿裡有下載網址，別的圖不要那一列。
+        @('show_hidden = $false', 'show_hidden = $false; downloads = @{ no_clipboard = $true }'))
     if ($en) {
         $shotsOut = Join-Path $root 'target\shots\en'
         $changes += @(
@@ -378,8 +399,8 @@ if ($wanted) {
             @('Send-Click $w $rowX (Tool-Row 16); Send-Shift-Down $w 1; Send-Click $w $rowX (Tool-Row 16) -Right', 'Send-Click $w $rowX (Tool-Row 12); Send-Shift-Down $w 1; Send-Click $w $rowX (Tool-Row 12) -Right'),
             @('On-Rows $w 2 11 0', 'On-Rows $w 2 15 0'),
             @('On-Rows $w 16 2 0', 'On-Rows $w 12 2 0'),
-            @('On-Row $w 17 2 }', 'On-Row $w 7 2 }'),
-            @('On-Row $w 13 2', 'On-Row $w 17 2'),
+            @('On-Row $w 17 3 }', 'On-Row $w 7 3 }'),
+            @('On-Row $w 13 3', 'On-Row $w 17 3'),
             @("name = 'light-preview-csv'; theme = '--light'; left = `$project; downs = 11", "name = 'light-preview-csv'; theme = '--light'; left = `$project; downs = 14"))
     }
     foreach ($change in $changes) {

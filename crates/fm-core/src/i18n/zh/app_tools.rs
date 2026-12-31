@@ -36,6 +36,14 @@ pub mod batch {
     pub fn new_name() -> &'static str {
         "新名稱（可以留空）"
     }
+
+    pub fn preset_name() -> &'static str {
+        "組合名稱"
+    }
+
+    pub fn reading_taken() -> &'static str {
+        "正在讀拍攝時間…"
+    }
 }
 
 pub mod git {

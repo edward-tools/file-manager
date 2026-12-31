@@ -121,6 +121,17 @@ pub enum JobState {
     Stalled,
 }
 
+impl Running {
+    pub fn paused(&self) -> bool {
+        self.job.gate.paused()
+    }
+
+    /// 複製與搬移可以暫停。
+    pub fn pausable(&self) -> bool {
+        matches!(self.op.request, Request::Copy { .. } | Request::Move { .. })
+    }
+}
+
 pub struct Running {
     pub key: u64,
     pub title: SharedString,
@@ -205,7 +216,7 @@ impl Main {
         self.files
             .running
             .iter()
-            .any(|r| r.key > order && r.op.ai.is_none())
+            .any(|r| r.key > order && r.op.ai.as_ref().is_none_or(|ai| !ai.unattended()))
     }
 
     /// 這個路徑是不是正在被改動。
@@ -231,6 +242,12 @@ impl Main {
             return self.say(t!(app_archive::still_busy_paste), cx);
         }
         if !left {
+            // AI 的工作一定要有回覆。
+            if let Some(ai) = &op.ai
+                && !matches!(op.request, Request::Extract(_) | Request::Compress(_))
+            {
+                return ai.ticket.fail(t!(app_ai::items_busy));
+            }
             let archive = match &op.request {
                 Request::Extract(extract) => fileops::file_name(&extract.archive),
                 Request::Compress(compress) => compress.name.to_string_lossy().into_owned(),
@@ -515,11 +532,23 @@ impl Main {
         ) {
             return;
         }
+        // AI 要求的工作：使用者按了確定，動作紀錄要記。
+        let confirmed = |op: &Op| {
+            if let Some(ai) = &op.ai {
+                ai.ticket.confirm();
+            }
+        };
         match self.end_dialog(window, cx) {
-            Some(Dialog::Confirm { op, plan }) => self.ask_conflicts(op, plan, window, cx),
+            Some(Dialog::Confirm { op, plan }) => {
+                confirmed(&op);
+                self.ask_conflicts(op, plan, window, cx)
+            }
             Some(Dialog::Conflicts {
                 op, plan, choices, ..
-            }) => self.start(op, plan, choices, window, cx),
+            }) => {
+                confirmed(&op);
+                self.start(op, plan, choices, window, cx)
+            }
             _ => {}
         }
     }
@@ -553,6 +582,13 @@ impl Main {
         if self.files.stopping {
             return self.abandon(op);
         }
+        // AI 要求的：等使用者看警告、排隊的期間位置被換成連結了就不動手。
+        if let Some(ai) = &op.ai
+            && !super::ai_jobs::still_in_place(&op.request)
+        {
+            ai.ticket.fail(super::ai_jobs::moved());
+            return self.abandon(op);
+        }
         op.skipped = fileops::skipped_by_choice(&plan.conflicts, &choices);
         let key = op.key;
         let held = self.hold(&op.request, &plan, &choices);
@@ -566,7 +602,12 @@ impl Main {
             }
             extract.passwords.clear();
         }
-        plan.by_ai = op.ai.is_some();
+        plan.by_ai = op.ai.as_ref().is_some_and(|ai| ai.unattended());
+        plan.ai_grant = op
+            .ai
+            .as_ref()
+            .map(|ai| ai.ticket.grant())
+            .unwrap_or_default();
         let job = ops.start(plan, choices);
         let events = job.events.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
@@ -587,6 +628,7 @@ impl Main {
                 found.show = true;
             }
         });
+        self.spring_started(op.key);
         self.files.running.push(Running {
             key,
             title,
@@ -656,6 +698,23 @@ impl Main {
 
     pub(crate) fn running_mut(&mut self, key: u64) -> Option<&mut super::jobs::Running> {
         self.files.running.iter_mut().find(|r| r.key == key)
+    }
+
+    pub fn pause_job(&mut self, key: u64, paused: bool, cx: &mut Context<Self>) {
+        if let Some(running) = self.running_mut(key) {
+            running.job.gate.pause(paused);
+            running.show = true;
+            cx.notify();
+        }
+    }
+
+    /// 排隊中的不等前面那件，現在就做。
+    pub fn start_job_now(&mut self, key: u64, cx: &mut Context<Self>) {
+        if let Some(running) = self.running_mut(key) {
+            running.job.gate.start_now();
+            running.state = JobState::Running;
+            cx.notify();
+        }
     }
 
     pub fn cancel_job(&mut self, key: u64, cx: &mut Context<Self>) {
@@ -741,12 +800,18 @@ impl Main {
         }
         self.finish_rename(&op, &summary, window, cx);
         self.follow(&op.request, &outcome, cx);
+        self.shelf_moved(key, &outcome, cx);
         if self.reveal_new(&op, &outcome) {
             self.rename_when_listed(&op, &outcome);
         }
         self.reload_all(cx);
         self.settle_clipboard(&op, &outcome, cx);
-        let undo = self.remember_undo(&op, by_ai.is_some(), &outcome, held);
+        let undo = self.remember_undo(
+            &op,
+            by_ai.as_ref().is_some_and(|ai| ai.unattended()),
+            &outcome,
+            held,
+        );
         let from = if by_ai.is_some() { prefix() } else { "" };
         match summary {
             Summary::Done(text) => self.show_toast(format!("{from}{text}"), undo, cx),

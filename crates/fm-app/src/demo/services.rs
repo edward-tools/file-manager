@@ -8,7 +8,9 @@ use std::time::{Duration, SystemTime};
 
 use fm_core::ai_job::AiTicket;
 use fm_core::api::{Receiver, Reply};
-use fm_core::download::{Command, Connections, Downloads, Event, Item, ItemState, NewDownload};
+use fm_core::download::{
+    Command, Connections, Downloads, Event, Item, ItemExtra, ItemState, NewDownload, When,
+};
 use fm_core::remote::{AiWork, AppCall, LogLine, Remote, RemoteEvent, RemoteSettings, State};
 
 use crate::main_view::download_url::{host, is_plain};
@@ -136,6 +138,8 @@ pub struct DemoDownloads {
     instant: bool,
     queue: Arc<Mutex<Queue>>,
     events: (async_channel::Sender<Event>, Receiver<Event>),
+    /// 發過的通知（測試用）。
+    notices: Mutex<Vec<(String, String)>>,
 }
 
 fn new_item(new: &NewDownload) -> Item {
@@ -159,6 +163,12 @@ fn new_item(new: &NewDownload) -> Item {
         plain: is_plain(&new.url),
         note: None,
         retryable: true,
+        extra: ItemExtra {
+            extract: new.options.extract,
+            when: new.options.when,
+            login: !new.options.secrets.is_empty(),
+            missing_login: false,
+        },
     }
 }
 
@@ -180,6 +190,7 @@ fn sample(id: &str, name: &str, state: ItemState, done: u64) -> Item {
         plain: false,
         note: None,
         retryable: true,
+        extra: ItemExtra::default(),
     }
 }
 
@@ -225,7 +236,26 @@ fn samples() -> Vec<Item> {
         ItemState::Done,
         734_003_200,
     );
-    vec![running, single, changed, failed, done]
+    let mut later = sample(
+        "demo-6",
+        d("訓練影片.mp4", "Training video.mp4"),
+        ItemState::Queued,
+        0,
+    );
+    later.extra.when = Some(When {
+        start: Some(23 * 60),
+        at: None,
+        window: None,
+    });
+    let mut signed = sample(
+        "demo-7",
+        d("會員教材.zip", "Members pack.zip"),
+        ItemState::Paused,
+        12 << 20,
+    );
+    signed.extra.login = true;
+    signed.extra.missing_login = true;
+    vec![running, single, changed, failed, done, later, signed]
 }
 
 impl DemoDownloads {
@@ -239,7 +269,13 @@ impl DemoDownloads {
             instant,
             queue: Arc::new(Mutex::new(queue)),
             events: async_channel::unbounded(),
+            notices: Mutex::default(),
         }
+    }
+
+    /// 發過的通知（測試用）。
+    pub fn notices(&self) -> Vec<(String, String)> {
+        self.notices.lock().unwrap().clone()
     }
 
     /// 收到過的指令（測試用）。
@@ -335,11 +371,37 @@ impl Downloads for DemoDownloads {
         match command {
             Command::Start(new) => {
                 let id = new.id.clone();
-                self.set(new_item(&new));
-                self.run(&id);
+                let mut item = new_item(&new);
+                if new.options.when.is_some() {
+                    item.state = ItemState::Queued;
+                    self.set(item);
+                } else {
+                    self.set(item);
+                    self.run(&id);
+                }
             }
             Command::Pause { id } => self.change(&id, |i| i.state = ItemState::Paused),
-            Command::Resume { id } | Command::Restart { id } => self.run(&id),
+            Command::Resume { id } | Command::Restart { id } | Command::Accept { id } => {
+                self.change(&id, |i| i.extra.when = None);
+                self.run(&id);
+            }
+            Command::Retarget { id, url } => {
+                self.change(&id, |i| i.host = host(&url).to_owned());
+                self.run(&id);
+            }
+            Command::SignIn { id, .. } => {
+                self.change(&id, |i| i.extra.missing_login = false);
+                self.run(&id);
+            }
+            Command::Move { id, before } => {
+                let mut queue = self.queue.lock().unwrap();
+                let items = &mut queue.items;
+                if let Some(at) = items.iter().position(|i| i.id == id) {
+                    let item = items.remove(at);
+                    let to = items.iter().position(|i| Some(&i.id) == before.as_ref());
+                    items.insert(to.unwrap_or(items.len()), item);
+                }
+            }
             Command::Cancel { id } | Command::Remove { id } => self.remove(&id),
             Command::Limits { .. } | Command::Language { .. } => {}
             Command::List => {
@@ -353,6 +415,16 @@ impl Downloads for DemoDownloads {
 
     fn events(&self) -> Receiver<Event> {
         self.events.1.clone()
+    }
+
+    fn copied_text(&self) -> Option<Option<String>> {
+        // 示範視窗用假的剪貼簿內容；測試（instant）走 GPUI 的測試剪貼簿。
+        (!self.instant).then(|| Some(crate::main_view::download_url::DEMO_URL.into()))
+    }
+
+    fn notify(&self, title: &str, text: &str) {
+        let notice = (title.to_owned(), text.to_owned());
+        self.notices.lock().unwrap().push(notice);
     }
 
     fn active(&self) -> usize {

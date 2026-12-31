@@ -19,6 +19,14 @@ pub fn name_why(name: impl std::fmt::Display, why: impl std::fmt::Display) -> St
 }
 
 pub mod batch {
+    pub fn preset_name() -> &'static str {
+        "Preset name"
+    }
+
+    pub fn reading_taken() -> &'static str {
+        "Reading dates taken…"
+    }
+
     pub fn find() -> &'static str {
         "Find"
     }

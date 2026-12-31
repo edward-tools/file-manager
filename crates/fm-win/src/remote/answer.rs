@@ -9,6 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use async_channel::{Receiver, TryRecvError};
+use fm_core::ai_job::StartupPlace;
 use fm_core::api::{Entry, EntryKind, ListEvent, Location};
 use fm_core::remote::{AiSwitches, Answer, AppCall, Ask, Item, Items, Refusal, State, StatePane};
 use fm_core::search::{Query, Scope};
@@ -17,7 +18,7 @@ use super::extra::ImageAsk;
 use super::guard::{self, Allowed};
 use super::server::Shared;
 use super::sites::AddAsk;
-use crate::keep_out::KeepOut;
+use crate::keep_out::{KeepOut, Place};
 
 /// 一次最多回幾筆。
 const MOST: usize = 500;
@@ -55,14 +56,50 @@ pub(super) fn not_allowed() -> Answer {
     refuse(Refusal::NotAllowed, t!(win_ai::not_allowed))
 }
 
-/// 這些位置都可以讓 AI 寫嗎（見 [`crate::keep_out`]）。
+/// 這些東西（資料夾, 名稱；名稱還不知道就給 `None`）都可以讓 AI 寫嗎（見 [`crate::keep_out`]）。
+/// 回傳其中要先問使用者的「啟動」資料夾位置。
 #[allow(clippy::result_large_err)] // 錯誤就是要回給 AI 的那一則
-pub(super) fn writable<'a>(targets: impl IntoIterator<Item = &'a Path>) -> Result<(), Answer> {
+pub(super) fn writable(
+    targets: impl IntoIterator<Item = (PathBuf, Option<String>)>,
+) -> Result<Vec<StartupPlace>, Answer> {
     let keep = KeepOut::new();
-    match targets.into_iter().any(|target| keep.blocks(target)) {
-        true => Err(refuse(Refusal::NotAllowed, t!(win_ai::keep_out))),
-        false => Ok(()),
+    let mut places: Vec<StartupPlace> = Vec::new();
+    for (folder, name) in targets {
+        let target = name.as_ref().map_or(folder.clone(), |n| folder.join(n));
+        match keep.place(&target) {
+            Place::Free => {}
+            Place::Refused => return Err(refuse(Refusal::NotAllowed, t!(win_ai::keep_out))),
+            Place::Startup { all_users } => {
+                let at = places.iter().position(|p| p.folder == folder);
+                let at = at.unwrap_or_else(|| {
+                    places.push(StartupPlace {
+                        folder,
+                        names: Vec::new(),
+                        all_users,
+                    });
+                    places.len() - 1
+                });
+                let names = &mut places[at].names;
+                names.extend(name.filter(|n| !names.contains(n)));
+            }
+        }
     }
+    Ok(places)
+}
+
+/// 要寫東西進去的資料夾：在允許的範圍內，或是「啟動」資料夾（要先問使用者，不必先加進
+/// 允許清單）。讀取的範圍不因此變大。
+pub(super) fn destination(allowed: &Allowed, folder: &str) -> Option<PathBuf> {
+    allowed.folder(folder).or_else(|| {
+        let path = guard::acceptable(folder)?;
+        // 網路路徑光是開就會送出帳號資訊。
+        if path.to_string_lossy().starts_with(r"\\") {
+            return None;
+        }
+        let real = guard::resolve(&path)?;
+        let startup = matches!(KeepOut::new().place(&real.path), Place::Startup { .. });
+        (real.folder && startup).then_some(real.path)
+    })
 }
 
 fn timed_out() -> Answer {
@@ -143,6 +180,16 @@ pub(super) fn describe(ask: &Ask) -> String {
             into,
             ..
         } => t!(win_ai::log_remote_move(connection, paths, into)),
+        Ask::ProposeRename { items } => t!(win_ai::log_propose_rename(items.len())),
+        Ask::ProposeMove { paths, into, .. } => t!(win_ai::log_propose_move(paths.len(), into)),
+        Ask::ProposeTrash { paths } => t!(win_ai::log_propose_trash(paths.len())),
+        // 紀錄上只寫主機與檔名。
+        Ask::DownloadUrl { url, into } => {
+            t!(win_ai::log_download_url(
+                &fm_core::ai_log::url_target(url),
+                into
+            ))
+        }
     }
 }
 
@@ -258,6 +305,14 @@ impl Request<'_> {
                 into,
                 replace,
             } => self.remote_move(connection, paths, into, *replace),
+            Ask::ProposeRename { items } => self.propose_rename(&allowed, items),
+            Ask::ProposeMove {
+                paths,
+                into,
+                replace,
+            } => self.propose_move(&allowed, paths, into, *replace),
+            Ask::ProposeTrash { paths } => self.propose_trash(&allowed, paths),
+            Ask::DownloadUrl { url, into } => self.download_url(&allowed, url, into),
         }
     }
 

@@ -10,16 +10,23 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use fm_core::download::{Command, Event, ItemState, NewDownload, busy_elsewhere};
+use fm_core::download::{
+    Command, DEFAULT_PARALLEL, Event, Item, ItemExtra, ItemState, MAX_PARALLEL, NewDownload, Note,
+    Secrets, busy_elsewhere,
+};
 
 use crate::job::{self, CANCEL, Env, PAUSE, RUN, SHUTDOWN};
+use crate::login::SignedIn;
 use crate::store::{self, Record};
+use crate::system::{Quiet, System};
 use crate::url::Url;
 
 const SAVE_EVERY: Duration = Duration::from_secs(1);
 const LAST_WAIT: Duration = Duration::from_secs(3);
 /// 沒事做這麼久就回報 `Event::Idle`。
 const IDLE_AFTER: Duration = Duration::from_secs(2);
+/// 有定時的下載時多久看一次時間。
+const CLOCK_EVERY: Duration = Duration::from_millis(500);
 
 pub enum Message {
     Command(Command),
@@ -45,6 +52,10 @@ pub struct Engine {
     output: Box<dyn FnMut(Event)>,
     saved_at: Instant,
     _lock: File,
+    /// 要登入的下載貼的資料：只在記憶體。
+    secrets: HashMap<String, Secrets>,
+    system: Box<dyn System>,
+    awake: bool,
 }
 
 /// 同一個設定資料夾只能有一個引擎在寫紀錄。
@@ -73,11 +84,14 @@ impl Engine {
             state_dir,
             records,
             running: HashMap::new(),
-            parallel: 3,
+            parallel: usize::from(DEFAULT_PARALLEL),
             sender,
             output,
             saved_at: Instant::now(),
             _lock: lock,
+            secrets: HashMap::new(),
+            system: Box::new(Quiet),
+            awake: false,
         };
         if let Some(message) = trouble {
             (engine.output)(Event::Trouble { message });
@@ -85,18 +99,112 @@ impl Engine {
         Ok(engine)
     }
 
+    pub fn with_system(mut self, system: Box<dyn System>) -> Engine {
+        self.system = system;
+        self
+    }
+
+    /// 有下載在跑才要求不睡眠，停了立刻放掉。
+    fn stay_awake(&mut self) {
+        let want = !self.running.is_empty();
+        if want != self.awake {
+            self.awake = want;
+            self.system.keep_awake(want);
+        }
+    }
+
+    /// 有定時或限時段、還沒做完的。
+    fn watching_clock(&self) -> bool {
+        self.records.iter().any(|r| {
+            r.extra.when.is_some()
+                && (r.state == ItemState::Queued || self.running.contains_key(&r.id))
+        })
+    }
+
+    /// 時間到的開始；出了時段的停下來、回去排隊（不能續傳的讓它做完）。
+    fn tick(&mut self) {
+        let (now, minute) = self.system.now();
+        for record in &self.records {
+            let outside = record
+                .extra
+                .when
+                .is_some_and(|w| w.window.is_some() && !w.due(now, minute));
+            if outside
+                && !record.single
+                && let Some(running) = self.running.get_mut(&record.id)
+                && running
+                    .control
+                    .compare_exchange(RUN, PAUSE, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok()
+            {
+                running.again = true;
+            }
+        }
+        self.schedule();
+    }
+
+    /// 上次留下的定時下載：時間沒到、只限時段的繼續等；關著的時候錯過開始時間的、
+    /// 缺登入資料的改成暫停並說明。
+    fn restore(&mut self) {
+        let (now, _) = self.system.now();
+        let mut changed = false;
+        for at in 0..self.records.len() {
+            let missing = self.missing_login(&self.records[at]);
+            let record = &mut self.records[at];
+            if record.state != ItemState::Queued {
+                continue;
+            }
+            let missed = record
+                .extra
+                .when
+                .and_then(|w| w.at)
+                .is_some_and(|start| start <= now);
+            if missing {
+                record.note = Some(Note::NeedLogin.code());
+            } else if missed {
+                record.note = Some(Note::MissedSchedule.code());
+                if let Some(when) = &mut record.extra.when {
+                    when.at = None;
+                    when.start = None;
+                }
+                record.extra.when.take_if(|w| w.window.is_none());
+            } else {
+                continue;
+            }
+            record.state = ItemState::Paused;
+            changed = true;
+        }
+        if changed {
+            self.save();
+        }
+    }
+
     /// 跑到標準輸入關閉為止。
     pub fn run(mut self, messages: &Receiver<Message>) {
         let mut commands = 0;
         let mut told = false;
+        let mut ticked = Instant::now();
+        self.restore();
+        self.schedule();
+        self.stay_awake();
         loop {
-            let message = if told || !self.idle() {
+            let clock = self.watching_clock();
+            // 下載中的進度訊息一直來、等不到逾時：時間到了照樣看。
+            if clock && ticked.elapsed() >= CLOCK_EVERY {
+                ticked = Instant::now();
+                self.tick();
+                self.stay_awake();
+            }
+            let message = if clock {
+                messages.recv_timeout(CLOCK_EVERY)
+            } else if told || !self.idle() {
                 messages.recv().map_err(|_| RecvTimeoutError::Disconnected)
             } else {
                 messages.recv_timeout(IDLE_AFTER)
             };
             let message = match message {
                 Ok(message) => message,
+                Err(RecvTimeoutError::Timeout) if clock => continue,
                 Err(RecvTimeoutError::Timeout) => {
                     (self.output)(Event::Idle { commands });
                     told = true;
@@ -116,17 +224,32 @@ impl Engine {
                 }
                 Message::Ended(record) => self.ended(record),
             }
+            self.stay_awake();
         }
         self.shut_down(messages);
     }
 
-    /// 沒有進行中（含等待重試、核對中）與排隊中的下載。
+    /// 沒有進行中（含等待重試、核對中）與排隊中的下載。手上還有登入資料時不算閒著：
+    /// 收掉引擎那些資料就沒了。
     fn idle(&self) -> bool {
-        self.running.is_empty() && self.records.iter().all(|r| r.state != ItemState::Queued)
+        self.running.is_empty()
+            && self.secrets.is_empty()
+            && self.records.iter().all(|r| r.state != ItemState::Queued)
     }
 
     /// 要各下載停止寫入、存好進度；不等網路。
     fn shut_down(&mut self, messages: &Receiver<Message>) {
+        // 因為關閉而停下來的時段下載，下次照樣等時段；使用者按了暫停的不算。
+        let waiting: Vec<String> = self
+            .running
+            .iter()
+            .filter(|(_, r)| match r.control.load(Ordering::SeqCst) {
+                RUN => true,
+                PAUSE => r.again,
+                _ => false,
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
         for running in self.running.values() {
             running.control.store(SHUTDOWN, Ordering::SeqCst);
         }
@@ -142,6 +265,16 @@ impl Engine {
                 Err(_) => break,
             }
         }
+        for record in &mut self.records {
+            if waiting.contains(&record.id)
+                && record.state == ItemState::Paused
+                && record.extra.when.is_some()
+                && !record.single
+            {
+                record.state = ItemState::Queued;
+            }
+        }
+        self.stay_awake();
         self.save();
     }
 
@@ -163,8 +296,20 @@ impl Engine {
         }
     }
 
+    fn missing_login(&self, record: &Record) -> bool {
+        record.extra.login
+            && record.state != ItemState::Done
+            && !self.secrets.contains_key(&record.id)
+    }
+
+    fn view(&self, record: &Record, speed: u64, connections: u8) -> Item {
+        let mut item = record.item(speed, connections);
+        item.extra.missing_login = self.missing_login(record);
+        item
+    }
+
     fn emit(&mut self, at: usize) {
-        let item = self.records[at].item(0, 0);
+        let item = self.view(&self.records[at], 0, 0);
         (self.output)(Event::Item(item));
     }
 
@@ -173,7 +318,7 @@ impl Engine {
             return;
         };
         let changed = self.records[at].files != record.files;
-        let item = record.item(speed, connections);
+        let item = self.view(&record, speed, connections);
         self.records[at] = record;
         (self.output)(Event::Item(item));
         if changed || self.saved_at.elapsed() >= SAVE_EVERY {
@@ -192,6 +337,10 @@ impl Engine {
         } else if let Some(at) = self.position(&id) {
             if running.again && self.records[at].state == ItemState::Paused {
                 self.records[at].state = ItemState::Queued;
+            }
+            if self.records[at].state == ItemState::Done {
+                self.secrets.remove(&id);
+                self.records[at].extra.login = false;
             }
             self.emit(at);
         }
@@ -212,8 +361,13 @@ impl Engine {
                 parallel,
             } => {
                 self.env.limiter.set(bytes_per_second);
-                self.parallel = usize::from(parallel.clamp(1, 10));
+                self.parallel = usize::from(parallel.clamp(1, MAX_PARALLEL));
+                self.fit_parallel();
             }
+            Command::Retarget { id, url } => self.retarget(&id, &url),
+            Command::Accept { id } => self.accept(&id),
+            Command::Move { id, before } => self.move_before(&id, before.as_deref()),
+            Command::SignIn { id, secrets } => self.sign_in(&id, secrets),
             Command::List => self.list(),
             Command::Language { lang } => fm_core::i18n::set(lang),
         }
@@ -236,10 +390,22 @@ impl Engine {
         if self.position(&new.id).is_some() {
             return self.resume(&new.id);
         }
+        let secrets = new.options.secrets.clone();
         let mut record = blank(new);
+        if let Some(when) = &mut record.extra.when
+            && let Some(start) = when.start
+        {
+            let (now, minute) = self.system.now();
+            let ahead = (u64::from(start) + 1440 - u64::from(minute)) % 1440;
+            // 填的就是現在這一分鐘：馬上開始。
+            when.at = Some(now + ahead * 60);
+        }
         if let Err(message) = validate(&mut record) {
             record.url = String::new();
             record.state = ItemState::Failed { message };
+        } else if !secrets.is_empty() && secrets.valid() {
+            record.extra.login = true;
+            self.secrets.insert(record.id.clone(), secrets);
         }
         self.records.push(record);
         self.emit(self.records.len() - 1);
@@ -274,7 +440,15 @@ impl Engine {
         let Some(at) = self.position(id) else {
             return self.unknown(id);
         };
+        if self.missing_login(&self.records[at]) {
+            self.records[at].note = Some(Note::NeedLogin.code());
+            return self.emit(at);
+        }
         let record = &mut self.records[at];
+        // 排著等時間的按「繼續」＝現在就開始。
+        if record.state == ItemState::Queued {
+            record.extra.when = None;
+        }
         // 「照樣存」只有還沒下載任何東西時才算數；下載到一半的「繼續」是再要一次原本的檔案。
         record.web_ok |= record.state == ItemState::WebPage && record.done == 0;
         let can = matches!(
@@ -299,6 +473,10 @@ impl Engine {
             return self.unknown(id);
         };
         let busy = self.running.contains_key(id);
+        // 重來會丟掉已下載的部分：沒有登入資料就先別動。
+        if !busy && self.ask_for_login(at) {
+            return;
+        }
         let record = &mut self.records[at];
         if busy || record.state == ItemState::Done || record.url.is_empty() {
             return self.emit(at);
@@ -309,8 +487,127 @@ impl Engine {
         record.done = 0;
         record.total = None;
         record.note = None;
+        record.retarget = false;
+        record.accept = false;
         record.state = ItemState::Queued;
         self.emit(at);
+    }
+
+    /// 換網址：停著的才能換。協定、主機、埠不是全部一樣時，原本貼的登入資料
+    /// 不跟過去，要使用者重貼。
+    fn retarget(&mut self, id: &str, url: &str) {
+        let Some(at) = self.position(id) else {
+            return self.unknown(id);
+        };
+        if self.running.contains_key(id) || self.records[at].state == ItemState::Done {
+            return self.emit(at);
+        }
+        let new = match Url::parse(url.trim()) {
+            Ok(new) => new,
+            Err(message) => {
+                self.records[at].note = Some(message);
+                return self.emit(at);
+            }
+        };
+        let record = &mut self.records[at];
+        let same = Url::parse(&record.url).is_ok_and(|old| {
+            old.secure == new.secure
+                && old.port == new.port
+                && old.host.eq_ignore_ascii_case(&new.host)
+        });
+        if !same {
+            self.secrets.remove(id);
+        }
+        record.url = url.trim().to_owned();
+        record.host.clone_from(&new.host);
+        record.plain = !new.secure;
+        record.retarget = record.files.is_some();
+        record.accept = false;
+        record.note = None;
+        record.state = ItemState::Queued;
+        if self.missing_login(&self.records[at]) {
+            self.records[at].state = ItemState::Paused;
+            self.records[at].note = Some(Note::NeedLogin.code());
+        }
+        self.emit(at);
+    }
+
+    fn accept(&mut self, id: &str) {
+        let Some(at) = self.position(id) else {
+            return self.unknown(id);
+        };
+        if self.records[at].state == ItemState::Unsure && !self.running.contains_key(id) {
+            if self.ask_for_login(at) {
+                return;
+            }
+            self.records[at].accept = true;
+            self.records[at].retarget = true;
+            self.records[at].note = None;
+            self.records[at].state = ItemState::Queued;
+        }
+        self.emit(at);
+    }
+
+    /// 缺登入資料：說明要重貼，回傳 `true`（這次什麼都不做）。
+    fn ask_for_login(&mut self, at: usize) -> bool {
+        let missing = self.missing_login(&self.records[at]);
+        if missing {
+            self.records[at].note = Some(Note::NeedLogin.code());
+            self.emit(at);
+        }
+        missing
+    }
+
+    fn move_before(&mut self, id: &str, before: Option<&str>) {
+        let Some(at) = self.position(id) else {
+            return;
+        };
+        if before == Some(id) {
+            return;
+        }
+        let record = self.records.remove(at);
+        let to = before.and_then(|other| self.position(other));
+        self.records
+            .insert(to.unwrap_or(self.records.len()), record);
+    }
+
+    fn sign_in(&mut self, id: &str, secrets: Secrets) {
+        let Some(at) = self.position(id) else {
+            return self.unknown(id);
+        };
+        if secrets.is_empty() || !secrets.valid() || self.running.contains_key(id) {
+            return self.emit(at);
+        }
+        self.secrets.insert(id.to_owned(), secrets);
+        let record = &mut self.records[at];
+        record.extra.login = true;
+        if record.note == Some(Note::NeedLogin.code()) {
+            record.note = None;
+        }
+        // 重貼登入資料不等於答應「照樣存網頁」。
+        if record.state == ItemState::WebPage {
+            record.state = ItemState::Paused;
+        }
+        self.resume(id);
+    }
+
+    /// 同時下載幾個調小了：多出來、能續傳的停下來回去排隊（清單後面的先停）。
+    fn fit_parallel(&mut self) {
+        let mut keep = self.parallel;
+        for record in &self.records {
+            let Some(running) = self.running.get_mut(&record.id) else {
+                continue;
+            };
+            if running.control.load(Ordering::SeqCst) != RUN {
+                continue;
+            }
+            if keep > 0 {
+                keep -= 1;
+            } else if !record.single {
+                running.again = true;
+                running.control.store(PAUSE, Ordering::SeqCst);
+            }
+        }
     }
 
     fn cancel(&mut self, id: &str) {
@@ -328,7 +625,7 @@ impl Engine {
         let removable = self.position(id).is_some_and(|at| {
             matches!(
                 self.records[at].state,
-                ItemState::Done | ItemState::Failed { .. } | ItemState::Changed
+                ItemState::Done | ItemState::Failed { .. } | ItemState::Changed | ItemState::Unsure
             )
         });
         if removable && !self.running.contains_key(id) {
@@ -342,6 +639,7 @@ impl Engine {
             return;
         };
         let record = self.records.remove(at);
+        self.secrets.remove(&record.id);
         if let Some(files) = &record.files {
             files.discard(&record.folder);
         }
@@ -349,11 +647,13 @@ impl Engine {
     }
 
     fn schedule(&mut self) {
+        let (now, minute) = self.system.now();
         while self.running.len() < self.parallel {
-            let waiting = self
-                .records
-                .iter()
-                .position(|r| r.state == ItemState::Queued && !self.running.contains_key(&r.id));
+            let waiting = self.records.iter().position(|r| {
+                r.state == ItemState::Queued
+                    && !self.running.contains_key(&r.id)
+                    && r.extra.when.is_none_or(|w| w.due(now, minute))
+            });
             let Some(at) = waiting else {
                 return;
             };
@@ -363,6 +663,12 @@ impl Engine {
 
     fn launch(&mut self, at: usize) {
         self.records[at].state = ItemState::Running;
+        // 指定的開始時間只算一次；時段限制照舊。
+        if let Some(when) = &mut self.records[at].extra.when {
+            when.at = None;
+            when.start = None;
+        }
+        self.records[at].extra.when.take_if(|w| w.window.is_none());
         self.emit(at);
         let record = self.records[at].clone();
         let control = Arc::new(AtomicU8::new(RUN));
@@ -371,7 +677,19 @@ impl Engine {
             again: false,
         };
         self.running.insert(record.id.clone(), running);
-        let env = self.env.clone();
+        let env = match (self.secrets.get(&record.id), Url::parse(&record.url)) {
+            (Some(secrets), Ok(to)) => Arc::new(Env {
+                transport: Arc::new(SignedIn {
+                    inner: self.env.transport.clone(),
+                    to,
+                    secrets: secrets.clone(),
+                }),
+                disk: self.env.disk.clone(),
+                limiter: self.env.limiter.clone(),
+                tuning: self.env.tuning,
+            }),
+            _ => self.env.clone(),
+        };
         let sender = self.sender.clone();
         thread::spawn(move || {
             let updates = sender.clone();
@@ -404,7 +722,16 @@ fn blank(new: NewDownload) -> Record {
         single: false,
         plain: false,
         note: None,
+        ai: new.ai,
         web_ok: false,
+        extra: ItemExtra {
+            extract: new.options.extract,
+            when: new.options.when,
+            ..ItemExtra::default()
+        },
+        sort: new.options.sort,
+        retarget: false,
+        accept: false,
     }
 }
 

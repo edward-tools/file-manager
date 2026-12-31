@@ -269,11 +269,13 @@ fn helper_pretending_to_be_the_file_manager() {
     let downloads = host(PathBuf::from(root).join("state"));
     let events = downloads.events();
     let new = fm_core::download::NewDownload {
+        ai: None,
         id: "a".into(),
         url: url.into(),
         folder: PathBuf::from(root).join("out"),
         connections: Connections::Fixed(2),
         sha256: None,
+        options: Default::default(),
     };
     downloads.send(Command::Start(new));
     until(&events, |e| matches!(e, Event::Item(i) if i.done > 0));
@@ -510,4 +512,39 @@ fn a_normal_shut_down_reports_nothing_more() {
         assert!(!state_is(&event, ItemState::Paused), "{event:?}");
         assert!(!matches!(event, Event::Trouble { .. }), "{event:?}");
     }
+}
+
+#[test]
+fn another_window_takes_over_timed_downloads_when_the_first_one_closes() {
+    let server = Server::start(Site::new(payload(100_000)));
+    let folder = Folder::new();
+    let first = host(folder.state());
+    let first_events = first.events();
+    let mut new = new_download("a", server.url("later.bin"), &folder, Connections::Fixed(1));
+    new.options.when = Some(fm_core::download::When {
+        at: Some(u64::MAX / 2),
+        ..Default::default()
+    });
+    first.send(Command::Start(new));
+    until(
+        &first_events,
+        |e| matches!(e, Event::Item(i) if i.id == "a"),
+    );
+    thread::sleep(Duration::from_millis(500));
+
+    let program: PathBuf = env!("CARGO_BIN_EXE_fm-dl").into();
+    let every = Duration::from_millis(100);
+    let second = WindowsDownloads::watching(program, folder.state(), every);
+    let events = second.events();
+    second.send(Command::List);
+    until(&events, |e| matches!(e, Event::Listed { .. }));
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(second.engine_pid(), None, "第一個還開著就不接手");
+
+    until_closed(&first.shut_down());
+    until(&events, |e| matches!(e, Event::Item(i) if i.id == "a"));
+    assert!(second.engine_pid().is_some());
+    until_closed(&second.shut_down());
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(second.engine_pid(), None, "正在關的視窗不再接手");
 }

@@ -178,7 +178,7 @@ fn four_switches_show_when_on_and_are_saved(cx: &mut TestAppContext) {
         assert!(app.has(id), "{id}");
     }
     let last = |remote: &DemoRemote| remote.applied.lock().unwrap().last().unwrap().allow;
-    assert!(last(&remote).all_on(), "預設全開");
+    assert!(last(&remote).is_default(), "預設全開");
     app.click("ai-allow-upload");
     app.click("ai-allow-create");
     let allow = last(&remote);

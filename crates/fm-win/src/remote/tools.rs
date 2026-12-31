@@ -15,14 +15,14 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_channel::TryRecvError;
-use fm_core::ai_job::{AiJob, AiTicket, JobProgress, JobStatus};
+use fm_core::ai_job::{AiJob, AiTicket, JobProgress, JobStatus, StartupPlace};
 use fm_core::archive::{ArchiveFormat, Listing, NameEncoding, Need, PackFormat, Secret};
 use fm_core::remote::{
     AiWork, Answer, AppCall, ArchiveItem, ArchivePage, Compared, Hashed, Refusal,
 };
 use fm_core::shell::HashEvent;
 
-use super::answer::{Request, no_app, not_allowed, refuse, writable};
+use super::answer::{Request, destination, no_app, not_allowed, refuse, writable};
 use super::guard::{self, Allowed};
 use super::server::Shared;
 
@@ -114,6 +114,19 @@ impl Request<'_> {
             return Err(not_allowed());
         }
         self.created.set(Some(job.id));
+        Ok(job)
+    }
+
+    /// 開一件要寫進「啟動」資料夾時得先問使用者的工作。
+    pub(super) fn create_asking(
+        &self,
+        tool: &'static str,
+        title: String,
+        paths: Vec<PathBuf>,
+        places: Vec<StartupPlace>,
+    ) -> Result<Arc<AiJob>, Answer> {
+        let job = self.create(tool, title, paths)?;
+        job.ask_startup(places);
         Ok(job)
     }
 
@@ -316,21 +329,24 @@ impl Request<'_> {
             Err(refused) => return refused,
         };
         let into = match into {
-            Some(into) => allowed.folder(into),
+            Some(into) => destination(allowed, into),
             None => archive
                 .parent()
                 .and_then(|p| p.to_str())
-                .and_then(|p| allowed.folder(p)),
+                .and_then(|p| destination(allowed, p)),
         };
         let Some(into) = into else {
             return not_allowed();
         };
         // 壓縮檔裡每個項目的落點，解壓時再一個一個查。
-        if let Err(refused) = writable([into.as_path()]) {
-            return refused;
-        }
+        let places = match writable([(into.clone(), None)]) {
+            Ok(places) => places,
+            Err(refused) => return refused,
+        };
         let title = t!(win_ai::title_extract(&name(&archive)));
-        match self.create("extract", title, vec![archive.clone(), into.clone()]) {
+        let mut paths = vec![archive.clone(), into.clone()];
+        paths.retain(|path| allowed.covers(path));
+        match self.create_asking("extract", title, paths, places) {
             Ok(job) => self.run(
                 job,
                 AiWork::Extract {
@@ -352,7 +368,7 @@ impl Request<'_> {
     ) -> Answer {
         // 輸出檔不一定存在：所在資料夾要在範圍內，名稱照同一套文字規則。
         let target = guard::acceptable(output).and_then(|path| {
-            let folder = allowed.folder(path.parent()?.to_str()?)?;
+            let folder = destination(allowed, path.parent()?.to_str()?)?;
             Some((folder, OsString::from(path.file_name()?)))
         });
         let Some((into, file)) = target else {
@@ -361,9 +377,11 @@ impl Request<'_> {
         let Some(format) = pack_format(&file.to_string_lossy()) else {
             return refuse(Refusal::BadRequest, t!(win_ai::bad_output_name));
         };
-        if let Err(refused) = writable([into.join(&file).as_path()]) {
-            return refused;
-        }
+        let output = file.to_string_lossy().into_owned();
+        let places = match writable([(into.clone(), Some(output))]) {
+            Ok(places) => places,
+            Err(refused) => return refused,
+        };
         if sources.is_empty() {
             return refuse(Refusal::BadRequest, t!(win_ai::nothing_to_compress));
         }
@@ -377,7 +395,8 @@ impl Request<'_> {
         let title = t!(win_ai::title_compress(&file.to_string_lossy()));
         let mut paths = real.clone();
         paths.push(into.clone());
-        match self.create("compress", title, paths) {
+        paths.retain(|path| allowed.covers(path));
+        match self.create_asking("compress", title, paths, places) {
             Ok(job) => self.run(
                 job,
                 AiWork::Compress {

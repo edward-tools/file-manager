@@ -98,6 +98,8 @@ pub struct Plan {
     pub need: Option<Need>,
     /// AI 要求的：可以復原的紀錄跟使用者的分開算。呼叫 `start` 前由畫面填。
     pub by_ai: bool,
+    /// 使用者允許這一次寫進「啟動」資料夾的地方。呼叫 `start` 前由畫面填。
+    pub ai_grant: Vec<crate::ai_job::StartupPlace>,
 }
 
 #[derive(Clone, Debug)]
@@ -214,10 +216,38 @@ pub struct Clip {
     pub sequence: u32,
 }
 
+/// 暫停與「立刻開始」：畫面設，做事的那邊讀。
+#[derive(Debug, Default)]
+pub struct Gate {
+    paused: AtomicBool,
+    now: AtomicBool,
+}
+
+impl Gate {
+    pub fn pause(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Release);
+    }
+
+    pub fn paused(&self) -> bool {
+        self.paused.load(Ordering::Acquire)
+    }
+
+    /// 排隊中的不等了，現在就做。
+    pub fn start_now(&self) {
+        self.pause(false);
+        self.now.store(true, Ordering::Release);
+    }
+
+    pub fn starts_now(&self) -> bool {
+        self.now.load(Ordering::Acquire)
+    }
+}
+
 /// 正在進行的動作。
 #[derive(Debug)]
 pub struct Job {
     pub events: Receiver<OpEvent>,
+    pub gate: Arc<Gate>,
     cancel: Arc<AtomicBool>,
     answers: Option<async_channel::Sender<bool>>,
 }
@@ -226,9 +256,16 @@ impl Job {
     pub fn new(events: Receiver<OpEvent>, cancel: Arc<AtomicBool>) -> Self {
         Self {
             events,
+            gate: Arc::default(),
             cancel,
             answers: None,
         }
+    }
+
+    /// 暫停與排隊由這個 `gate` 控制。
+    pub fn gated(mut self, gate: Arc<Gate>) -> Self {
+        self.gate = gate;
+        self
     }
 
     /// 會發 `OpEvent::Ask` 的工作：回答從 `answers` 的另一端讀。

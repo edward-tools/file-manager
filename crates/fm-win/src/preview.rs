@@ -93,7 +93,7 @@ fn text(file: File) -> Result<Preview, FmError> {
 }
 
 /// 依序看 BOM、UTF-8、Big5。`None` 表示看起來是二進位。
-fn decode(bytes: &[u8], truncated: bool) -> Option<(String, &'static str)> {
+pub(crate) fn decode(bytes: &[u8], truncated: bool) -> Option<(String, &'static str)> {
     let (text, label) = if let Some((encoding, skip)) = Encoding::for_bom(bytes) {
         let label = match encoding {
             e if e == UTF_16LE => "UTF-16 LE",

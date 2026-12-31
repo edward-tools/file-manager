@@ -88,6 +88,7 @@ impl Main {
                 MenuCommand::DuplicateTab | MenuCommand::CloseTab => true,
                 MenuCommand::CloseOtherTabs => count > 1,
                 MenuCommand::CloseTabsRight => index + 1 < count,
+                MenuCommand::ReopenTab => self.ws.can_reopen(),
                 _ => false,
             };
         }
@@ -170,6 +171,7 @@ impl Main {
             (MenuCommand::CloseTabsRight, Side::Tab(index)) => {
                 self.close_tabs_right(index, window, cx);
             }
+            (MenuCommand::ReopenTab, Side::Tab(_)) => self.reopen_tab(window, cx),
             (MenuCommand::ExpandToCurrent, Side::Place(from)) => {
                 self.expand_to_current(Some(from), cx);
             }

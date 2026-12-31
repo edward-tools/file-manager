@@ -18,7 +18,7 @@ mod cli {
     use fm_ai::client::{self, Client};
     use fm_ai::{docs, language};
     use fm_core::i18n;
-    use fm_core::remote::{Answer, Ask};
+    use fm_core::remote::{Answer, Ask, RenameItem};
 
     /// 測試用（只有偵錯版看）：改連別的本機管道。只收 `\\.\pipe\` 開頭的名稱。
     const PIPE_VARIABLE: &str = "FM_AI_PIPE";
@@ -267,6 +267,41 @@ mod cli {
                     replace: given.contains_key("--replace"),
                 }
             }
+            ["propose-rename", pairs @ ..] if !pairs.is_empty() && pairs.len() % 2 == 0 => {
+                Ask::ProposeRename {
+                    items: pairs
+                        .chunks(2)
+                        .map(|pair| RenameItem {
+                            path: pair[0].into(),
+                            name: pair[1].into(),
+                        })
+                        .collect(),
+                }
+            }
+            ["propose-move", rest @ ..] => {
+                let (paths, mut given) = split_flags(rest, &["--into"], &["--replace"])?;
+                if paths.is_empty() {
+                    return None;
+                }
+                Ask::ProposeMove {
+                    paths: paths.iter().map(|p| (*p).into()).collect(),
+                    into: given.remove("--into")?,
+                    replace: given.contains_key("--replace"),
+                }
+            }
+            ["propose-trash", paths @ ..] if !paths.is_empty() => Ask::ProposeTrash {
+                paths: paths.iter().map(|p| (*p).into()).collect(),
+            },
+            ["download-url", rest @ ..] => {
+                let (urls, mut given) = split_flags(rest, &["--into"], &[])?;
+                let [url] = urls.as_slice() else {
+                    return None;
+                };
+                Ask::DownloadUrl {
+                    url: (*url).into(),
+                    into: given.remove("--into")?,
+                }
+            }
             ["job", id] => Ask::Job {
                 id: id.parse().ok()?,
                 cancel: false,
@@ -433,6 +468,10 @@ mod cli {
                     "remote-rename" => &[command, "x", "/p", "q"],
                     "remote-delete" => &[command, "x", "/p"],
                     "remote-move" => &[command, "x", "/p", "--into", "/d"],
+                    "propose-rename" => &[command, "p", "q"],
+                    "propose-move" => &[command, "p", "--into", "d"],
+                    "propose-trash" => &[command, "p"],
+                    "download-url" => &[command, "http://x", "--into", "d"],
                     _ => &[command],
                 };
                 assert!(parsed(line).is_some(), "{command}");

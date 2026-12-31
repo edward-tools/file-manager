@@ -1,4 +1,4 @@
-# 檔案總管 FM（自製）1.4.3：給 IT 的說明
+# 檔案總管 FM（自製）1.5.0：給 IT 的說明
 
 給公司 IT／資安看的。只寫查證過的事；還不知道的列在最後。只有一個版本，有安裝檔與免安裝版兩種。
 
@@ -21,6 +21,7 @@ Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（
 |---|---|---|
 | `--archive-worker` | 看壓縮檔內容、解壓縮、壓縮。壓縮檔是外來資料，所以跟畫面分開 | 每次操作啟動一個，做完就結束（紀錄上會看到短暫的起停）。主程式不在了或取消後沒停下來，最多再 20 秒強制結束 |
 | `--preview-worker` | 預覽 PDF、Office、網頁。檔案是外來資料，所以跟畫面分開 | 每次預覽啟動一個，畫完就結束；換檔、關掉預覽或超過 10 秒就連同它開的行程一起結束（紀錄上會看到很多短暫的起停） |
+| `--search-worker` | 搜尋檔案內容時解析 Word、Excel、PowerPoint。檔案是外來資料，所以跟畫面分開，有記憶體上限 | 最多同時兩個；一個檔案超過 10 秒就結束換新的，做 200 個也換新的；搜尋停掉就結束 |
 | `--shell-menu-worker` | 右鍵「顯示其他選項」：載入**其他程式**公開的右鍵擴充 | 閒置 60 秒；執行過某一項時，至少再留 30 秒，對方開的視窗關掉才結束 |
 | `--new-window` | 使用者按「開新視窗」或 `Ctrl+N` | 使用者關視窗時 |
 
@@ -65,7 +66,7 @@ Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（
 | 程式 | 連線 |
 |---|---|
 | `fm.exe`（含三個工作行程，與預覽用的 WebView2） | 自己不連網際網路，預覽不連網路。使用者輸入、釘選、在路徑列打字自動完成、或在裡面做「含子資料夾」搜尋的 `\\伺服器\共用` 走 Windows 內建的 SMB |
-| `fm-dl.exe` | 只連使用者貼上的下載網址（http／https，含網站的轉址），用 Windows 的 WinHTTP，代理伺服器照 Windows 的設定。代理回 407、要求 Negotiate／NTLM 時，用目前登入的 Windows 身分回答**代理**（`WinHttpSetCredentials`，目標限定代理；網站回 401 不送任何身分）。要另外打帳號密碼的代理不支援 |
+| `fm-dl.exe` | 只連使用者貼上、拖進來、按提示帶入，或經使用者確認的 AI 要求的下載網址（http／https，含網站的轉址），用 Windows 的 WinHTTP，代理伺服器照 Windows 的設定。代理回 407、要求 Negotiate／NTLM 時，用目前登入的 Windows 身分回答**代理**（`WinHttpSetCredentials`，目標限定代理；網站回 401 不送任何身分）。要另外打帳號密碼的代理不支援。使用者可以替下載貼 Cookie 與其他標頭，只送給網址裡的那一台，只留在記憶體、不寫進檔案 |
 | `fm-net.exe` | 只連使用者在「遠端連線」設定的主機。類型選「自動」且埠沒填時，會依序試該主機的 22、21、990；這一步不送帳號、密碼、金鑰。FTP／FTPS 是被動模式，另外連伺服器指定的資料埠。不在本機開任何埠等人連 |
 | `fm-ai.exe` | 不連網路，只透過本機具名管道跟 `fm.exe` 講話。它回給 AI 工具的檔名（比對檔案時還有差異內容）與遠端連線的設定（名稱、類型、主機、埠、帳號名稱、登入方式、起始資料夾、有沒有連上；不含密碼與金鑰），那個 AI 工具通常會再送到它背後的模型服務 |
 
@@ -99,19 +100,27 @@ Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（
 | 設成桌布、建立捷徑、傳送到 | 使用者按下時做。設成桌布會改目前使用者的桌布 |
 | 找重複、比較、圖片、編碼、分割合併 | 只處理使用者選的檔案；產生新檔，不改原檔 |
 | Git 狀態 | 只讀 `.git`，不執行 git 與任何 hook |
-| 讀寫剪貼簿 | 使用者按複製、剪下、貼上時；貼上時剪貼簿裡是郵件附件這類內容，也照上面「互相拖檔案」的做法寫出來 |
+| 讀寫剪貼簿 | 使用者按複製、剪下、貼上時（下載提示見下面）；貼上時剪貼簿裡是郵件附件這類內容，也照上面「互相拖檔案」的做法寫出來 |
 | 記住密碼 | 只有遠端連線、使用者勾「記住密碼」才存進 Windows 認證管理員（名稱 `FileManagerFm:net:…`）。壓縮檔密碼不存 |
 | 下載的來源標記 | 下載完成的檔案加 `Zone.Identifier` 資料流（只記到主機名稱）。目的磁碟存不了資料流（FAT32、exFAT）時照樣完成下載、不帶標記，該筆下載的說明會寫。遠端連線下載的檔案不加標記 |
 | 讀 SSH 的檔案與 ssh-agent | `fm-net.exe` 唯讀 `%USERPROFILE%\.ssh\known_hosts`（只用來告訴使用者這把主機金鑰以前看過）；連線設定選金鑰檔時讀使用者指定的那個檔；選「ssh-agent」登入時連 Windows 的 `\\.\pipe\openssh-ssh-agent` |
 | 列舉行程 | `fm-ai.exe` 連不到檔案總管的管道時，才列一次行程清單，找同一個使用者的 `fm.exe`，用來回答「沒開」還是「AI 連線沒打開」。只讀行程名稱與擁有者 |
 | 讀登錄檔 | 只讀：Windows 版本、資源回收筒設定、WinRAR 裝在哪、套件式程式公開的右鍵項目、「新增」的文件類型 |
 | 前景視窗 | 介面程式庫在把自己的視窗帶到前面時，會用 `SendInput` 模擬一次 Alt 鍵的按下與放開；右鍵「其他程式的項目」會用 `AllowSetForegroundWindow`／`SetForegroundWindow` 讓對方的視窗出得來 |
-| AI 連線 | 預設關閉。開了以後，本機檔案：AI 工具在使用者允許的資料夾裡可以查看、解壓縮、壓縮、轉檔、分割合併、掛載 ISO；不能刪除、搬移、改名、執行。遠端伺服器：可以新增連線，用使用者存的遠端連線列出、下載、上傳新的檔案（直接做，工作列看得到、可取消）；改名、刪除、搬移、覆蓋每次跳視窗，使用者按確定才做。密碼不經過 AI，金鑰檔路徑與主機指紋不給 AI。「允許的資料夾」只管本機路徑：使用者存的遠端連線清單（名稱、主機、埠、帳號）AI 查得到，不受它限制。使用者可以分別關掉四類（下表，預設全開）；每個連線另有「AI 可以用」與「AI 只能用這個資料夾底下」，沒開放的連線不列給 AI。這些是使用者自己的設定，沒有公司層級的鎖定。AI 看不到資源回收筒那一頁，也不能永久刪除本機的東西。下面三項是 1.4.3 加的 |
+| AI 連線 | 預設關閉。開了以後，本機檔案：AI 工具在使用者允許的資料夾裡可以查看、解壓縮、壓縮、轉檔、分割合併、掛載 ISO；不能執行，改名、搬移、丟回收筒與下載網址只能「提議」，使用者在視窗按確定才做（這兩類預設關閉）。遠端伺服器：可以新增連線，用使用者存的遠端連線列出、下載、上傳新的檔案（直接做，工作列看得到、可取消）；改名、刪除、搬移、覆蓋每次跳視窗，使用者按確定才做。密碼不經過 AI，金鑰檔路徑與主機指紋不給 AI。「允許的資料夾」只管本機路徑：使用者存的遠端連線清單（名稱、主機、埠、帳號）AI 查得到，不受它限制。使用者可以分別開關六類（下表；前四類預設開，後兩類預設關）；每個連線另有「AI 可以用」與「AI 只能用這個資料夾底下」，沒開放的連線不列給 AI。這些是使用者自己的設定，沒有公司層級的鎖定。AI 看不到資源回收筒那一頁，也不能永久刪除本機的東西。下面三項是 1.4.3 加的，再下面兩項是 1.5.0 加的 |
 | AI 新增的連線 | AI 用 `remote_add` 新增的連線，第一次使用（連線之前）跳視窗顯示主機、埠、帳號與類型，使用者按「允許」才連；使用者自己新增的與以前就有的不受影響 |
-| AI 不能寫進的位置 | 不管有沒有在允許的資料夾裡，AI 都不能寫進：目前使用者與所有使用者的「啟動」資料夾、程式實際使用的設定資料夾、`%LOCALAPPDATA%\Programs\` 與程式自己所在的資料夾（解析捷徑、junction、短檔名之後比對，壓縮檔裡的項目逐一比對）。讀取與使用者自己的操作不受影響 |
+| AI 不能寫進的位置 | 目前使用者與所有使用者的「啟動」資料夾：AI 要寫進去（含下面列的各種動作）時每次都跳視窗，列出檔案與完整位置並提醒會在登入時自動執行，使用者按「允許這一次」才寫（預設取消、0.8 秒防誤按、10 分鐘沒回應當沒同意），允許只限那一次列出的檔案，寫入前再比對一次真正位置；下載進去只用視窗上列的檔名，寫入時被占用就不寫；沒有系統管理員權限寫不進所有使用者那一個時回失敗，不提權；搬走或改名它、把裡面的東西搬出或丟掉、解壓縮到別處但項目會跑進去，一律拒絕。下面這些不管有沒有在允許的資料夾裡都不能寫進：程式實際使用的設定資料夾、`%LOCALAPPDATA%\Programs\` 與程式自己所在的資料夾（解析捷徑、junction、短檔名之後比對，壓縮檔裡的項目逐一比對）。讀取與使用者自己的操作不受影響 |
 | AI 確認視窗防誤按 | 出現後 0.8 秒內的點擊與按鍵不算（視窗在前景才計時）；兩個視窗之間間隔 1 秒 |
+| AI 提出改名、搬移、刪除與下載 | `propose_rename`、`propose_move`、`propose_trash`、`download_url`：不直接做，跳視窗列出每一項（下載寫網址、主機、檔名、位置），預設按鈕是取消，按確定才做；一次最多 500 項；十分鐘沒回答當作沒同意。刪除只到資源回收筒。下載網址不能帶帳號密碼 |
+| AI 動作紀錄 | `ai-log.jsonl`，一行一筆：時間、工具、對象、結果、有沒有經使用者確認。不寫密碼、金鑰路徑、檔案內容、錯誤訊息；下載只寫主機、檔名與存放位置，不寫網址後面的參數。超過 1 MB 丟最舊的。使用者可在「AI 連線」視窗開啟或清除 |
+| 搜尋檔案內容 | 使用者把範圍選「檔案內容」時，讀目前資料夾和子資料夾裡的文字檔與 Office 檔（超過 64 MB 的文字檔、超過 256 MB 的 Office 檔、二進位檔、沒下載的雲端檔案、PDF 不讀），不建索引、不寫檔 |
+| 批次改名取拍攝時間 | 使用者用「拍攝時間」加日期時，讀所選照片的 EXIF |
+| 暫存籃 | 只記位置，存 `shelf.dat`（加密方式同「最近」清單），程式全部關掉就不算 |
+| 遠端檔案「編輯」 | 下載一份副本到設定資料夾的 `edit\`（只給目前使用者），用預設程式開（指令檔用記事本；程式檔不提供）；存檔後使用者按「上傳」才傳回去。沒改過的副本關程式時刪掉 |
+| 下載定時、完成通知、不睡眠 | 有定時時要程式開著才會啟動；下載中用 `SetThreadExecutionState` 要求不自動睡眠（螢幕可關）；完成時用系統匣圖示發一則 Windows 通知（約 8 秒後拿掉圖示，尊重專注模式） |
+| 下載剪貼簿提示 | 視窗在最前面時看剪貼簿是不是一個像檔案的網址，只提示一次，內容不記、不寫出去（可在下載設定關掉） |
 
-**「AI 連線」的四個開關對應的工具**
+**「AI 連線」的六個開關對應的工具**
 
 | 視窗上的開關 | 工具 |
 |---|---|
@@ -119,6 +128,8 @@ Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（
 | 在本機新增檔案 | `extract`、`compress`、`image`、`encode`、`split`、`join`、`mount`、`unmount` |
 | 從遠端下載 | `remote_list`、`remote_download`、`remote_sites` |
 | 上傳與修改遠端 | `remote_upload`、`remote_rename`、`remote_delete`、`remote_move`、`remote_add`、`remote_sites` |
+| 提出改名、搬移、刪除 | `propose_rename`、`propose_move`、`propose_trash` |
+| 要求下載網址 | `download_url` |
 
 `remote_sites` 兩個遠端開關有一個開著就能用。`job` 看它查的那件工作是哪個工具開的；那一類關掉後，還沒做完的工作會停下來，也不給結果。
 
@@ -160,12 +171,15 @@ Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（
 |---|---|
 | `settings.json`、`sites.json`、`settings.lock`、`sites.lock` | 設定（含視窗位置、每個資料夾的檢視方式與路徑）、遠端連線清單（存檔時有短暫的 `*.tmp`；讀不懂的舊檔另存成 `*.broken-….json`） |
 | `recent.dat`、`recent.lock`（存檔時有短暫的 `recent.dat.<編號>.tmp`） | 「最近」清單，DPAPI 加密；按「清除」就刪掉 `recent.dat` |
+| `shelf.dat`、`shelf.lock`、`shelf.alive` | 暫存籃（DPAPI 加密） |
+| `edit\` | 遠端檔案「編輯」的副本與紀錄（沒有密碼） |
+| `ai-log.jsonl` | AI 動作紀錄（上限 1 MB） |
 | `journal\` | 檔案操作紀錄（清理沒做完的暫存項目用） |
 | `net\journal\` | `fm-net.exe` 把舊檔丟回收筒時的操作紀錄 |
 | `net-resume.json`、`net-resume.lock`、`net-resume.<編號>.new` | 遠端傳輸的續傳紀錄 |
 | `net-busy\` | 傳輸中佔住目的地的小旗標檔，關閉就自動刪除 |
 | `index\`（`names.fmi`、`names.tmp`、`writer.lock`） | 整台電腦搜尋的檔名清單 |
-| `downloads.json`、`downloads.json.tmp`、`downloads.lock`、`downloads.bad<N>.json` | 下載清單（含未完成下載的網址） |
+| `downloads.json`、`downloads.json.tmp`、`downloads.lock`、`downloads.bad<N>.json` | 下載清單（含未完成下載的網址；Cookie 與標頭不寫） |
 | `webview2\<編號>\` | 預覽網頁時 WebView2 的暫存資料；用完就刪，沒清到的下次開程式時清 |
 
 另外，按「說明 → 這一版更新了什麼」時，會在使用者的暫存資料夾（`%TEMP%`）寫一個 `fm-whats-new.html`，用來讓瀏覽器直接跳到手冊的那一段。接收從別的程式拖進來或貼上的郵件附件時，`%TEMP%` 底下會有 `.fm-extract-…` 資料夾，做完就刪；放到遠端資料夾上傳的，和中途當掉的，下次開程式時清。
@@ -193,7 +207,9 @@ Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（
 
 | 函式 | 為什麼有 |
 |---|---|
-| `RegCreateKeyEx`、`RegSetValueEx`（`fm.exe`） | 介面程式庫的系統通知功能帶進來的，這個程式沒有用到系統通知 |
+| `RegCreateKeyEx`、`RegSetValueEx`（`fm.exe`） | 介面程式庫的系統通知功能帶進來的；下載完成通知另外用 `Shell_NotifyIcon` |
+| `SetThreadExecutionState`（`fm-dl.exe`） | 下載中要求不自動睡眠 |
+| `Shell_NotifyIcon`（`fm.exe`） | 下載完成的 Windows 通知 |
 | `RegGetValue`、`RegOpenKeyEx`、`RegEnumKeyEx` | 只讀，見上表「讀登錄檔」（`fm-net.exe` 裡的是回收筒設定） |
 | `CreateProcess`（`fm.exe`） | 啟動旁邊的 `fm-dl.exe`、`fm-net.exe`、自己的工作行程、終端機 |
 | `CreateProcess`、`CreateJobObject`（`fm-net.exe`） | 跟 `fm.exe` 共用的檔案操作程式碼帶進來的；`fm-net.exe` 不啟動別的程式 |
@@ -226,21 +242,21 @@ Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（
 
 每次發佈附 `SHA256SUMS.txt`：安裝檔與免安裝版的 SHA-256。目前**沒有簽章**，Windows 可能顯示「不明的發行者」。收到檔案先核對：
 
-`Get-FileHash -LiteralPath .\file-manager-fm-1.4.3-x64.msi | Format-List`
+`Get-FileHash -LiteralPath .\file-manager-fm-1.5.0-x64.msi | Format-List`
 
-中文檔名的安裝檔改用 `Get-FileHash -LiteralPath .\檔案總管FM-1.4.3-x64.msi | Format-List`。
+中文檔名的安裝檔改用 `Get-FileHash -LiteralPath .\檔案總管FM-1.5.0-x64.msi | Format-List`。
 
 比對的依據是 GitHub 發佈頁的 `SHA256SUMS.txt`（裡面的檔名是 `file-manager-fm-<版本>-x64.msi`）；中文檔名的 `檔案總管FM-<版本>-x64.msi` 只是名字不同，比對同一串。
 
 1.4.2 起，GitHub 發佈頁上的安裝檔與免安裝版是 GitHub 的機器從公開的原始碼編譯的，附有來源證明（build provenance attestation）。裝好 GitHub CLI 並登入後可以核對（四個執行檔也可以同樣核對）：
 
-`gh attestation verify .\file-manager-fm-1.4.3-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.4.3 --deny-self-hosted-runners`
+`gh attestation verify .\file-manager-fm-1.5.0-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.5.0 --deny-self-hosted-runners`
 
 它證明檔案從哪裡來，不是數位簽章，也不代表程式沒有問題。
 
 換版本雜湊就會變，要重新核對。清單放在 Releases 頁上那一版。
 
-原始碼與相依套件版本都鎖定，可以提供給 IT 看。第三方套件都是寬鬆授權（MIT、Apache-2.0、BSD、Zlib 等），另有一個小套件 `option-ext` 是 MPL-2.0，沒有修改它；沒有 GPL／AGPL。判斷舊壓縮檔檔名編碼用的字頻表，出處與授權在原始碼 `crates\fm-archive\src\data\NOTICE.md`（jieba：MIT；OpenCC：Apache-2.0）。
+1.5.0 新增一個第三方套件 `regex`（批次改名的規則運算式；MIT／Apache-2.0）。原始碼與相依套件版本都鎖定，可以提供給 IT 看。第三方套件都是寬鬆授權（MIT、Apache-2.0、BSD、Zlib 等），另有一個小套件 `option-ext` 是 MPL-2.0，沒有修改它；沒有 GPL／AGPL。判斷舊壓縮檔檔名編碼用的字頻表，出處與授權在原始碼 `crates\fm-archive\src\data\NOTICE.md`（jieba：MIT；OpenCC：Apache-2.0）。
 
 ## 6. 被防毒或端點防護擋下時
 

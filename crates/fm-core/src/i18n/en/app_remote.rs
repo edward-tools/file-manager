@@ -796,3 +796,83 @@ pub fn waiting_you() -> &'static str {
 pub fn name_text(name: impl std::fmt::Display, text: impl std::fmt::Display) -> String {
     format!("{name}: {text}")
 }
+
+pub fn edit_ask(name: impl std::fmt::Display) -> String {
+    format!("“{name}” was changed. Upload it back?")
+}
+
+pub fn edit_carried(
+    name: impl std::fmt::Display,
+    site: impl std::fmt::Display,
+    path: impl std::fmt::Display,
+) -> String {
+    format!("Changes to “{name}” haven't been uploaded (from {site}: {path})")
+}
+
+pub fn edit_upload() -> &'static str {
+    "Upload"
+}
+
+pub fn edit_not_now() -> &'static str {
+    "Not now"
+}
+
+pub fn edit_keep() -> &'static str {
+    "Save a copy"
+}
+
+pub fn edit_discard() -> &'static str {
+    "Discard"
+}
+
+pub fn edit_changed_title() -> &'static str {
+    "The file on the server has changed"
+}
+
+pub fn edit_changed(name: impl std::fmt::Display) -> String {
+    format!("“{name}” on the server is different from the copy you downloaded.")
+}
+
+pub fn edit_gone(name: impl std::fmt::Display) -> String {
+    format!("“{name}” is no longer on the server.")
+}
+
+pub fn edit_overwrite() -> &'static str {
+    "Overwrite"
+}
+
+pub fn edit_new_name() -> &'static str {
+    "Use a new name"
+}
+
+pub fn edit_uploaded(name: impl std::fmt::Display) -> String {
+    format!("Uploaded “{name}”")
+}
+
+pub fn edit_saved(path: impl std::fmt::Display) -> String {
+    format!("Saved a copy to {path}")
+}
+
+pub fn edit_discarded() -> &'static str {
+    "The changed copy was moved to the Recycle Bin"
+}
+
+pub fn edit_name() -> &'static str {
+    "This PC can't keep that file name as it is, so the file can't be edited."
+}
+
+pub fn edit_no_folder(why: impl std::fmt::Display) -> String {
+    format!("Can't keep a copy for editing: {why}")
+}
+
+pub fn edit_not_saved(why: impl std::fmt::Display) -> String {
+    format!("Didn't work: {why}")
+}
+
+pub fn edit_fetching(name: impl std::fmt::Display) -> String {
+    format!("Downloading “{name}” to edit")
+}
+
+pub fn edit_no_site(name: impl std::fmt::Display) -> String {
+    format!("“{name}” was changed, but its connection has been deleted.")
+}

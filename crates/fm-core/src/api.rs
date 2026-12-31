@@ -281,6 +281,8 @@ pub trait Backend: Send + Sync + 'static {
     fn shutdown(&self) {}
     /// 用 Windows 預設程式開啟，等同在內建檔案總管雙擊。
     fn open(&self, file: &Path) -> Reply<()>;
+    /// 用記事本開（文字腳本：不可以讓 Windows 執行它）。
+    fn open_text(&self, file: &Path) -> Reply<()>;
     /// 開啟本機的網頁檔並停在 `#section`。沒實作的後端只開檔案。
     fn open_at(&self, page: &Path, _section: &str) -> Reply<()> {
         self.open(page)
@@ -332,6 +334,11 @@ pub trait Backend: Send + Sync + 'static {
     /// 在資料夾和子資料夾裡找名稱，邊找邊送；丟掉 `Receiver` 就停。
     /// 沒實作的後端丟掉通道。
     fn search_under(&self, _query: UnderQuery) -> Receiver<UnderEvent> {
+        async_channel::bounded(1).1
+    }
+    /// 照片的拍攝時間（EXIF 的 `YYYY:MM:DD HH:MM:SS`），跟 `files` 一一對應；沒有的、
+    /// 雲端未下載的是 `None`。丟掉 `Receiver` 就停。沒實作的後端丟掉通道。
+    fn taken_times(&self, _files: Vec<PathBuf>) -> Reply<Vec<Option<String>>> {
         async_channel::bounded(1).1
     }
     /// Windows 自己的「連線網路磁碟機」視窗；回有沒有連上（取消是 `false`）。

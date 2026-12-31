@@ -14,8 +14,8 @@ use fm_core::listing::Listing;
 use fm_core::pane::{LoadState, ThumbSize, ViewMode};
 use fm_core::path;
 use fm_core::search::{
-    Found, IndexStatus, KindFilter, Query, Scope, Search, SizeFilter, UNDER_LIMIT, UnderEvent,
-    UnderQuery,
+    ContentHit, ContentSkips, Found, IndexStatus, KindFilter, Place, Query, Scope, Search,
+    SizeFilter, UNDER_LIMIT, UnderEvent, UnderQuery,
 };
 use gpui_kit::*;
 
@@ -46,6 +46,8 @@ pub enum SearchScope {
     Folder,
     /// 目前資料夾和子資料夾。
     Under,
+    /// 目前資料夾和子資料夾的檔案內容。
+    Content,
     Computer,
 }
 
@@ -148,6 +150,27 @@ pub struct Under {
     pub stopped: bool,
     /// 這一輪的結果已經換掉舊的清單了。
     fresh: bool,
+    /// `Some`：找的是檔案內容。
+    pub content: Option<Contents>,
+}
+
+/// 找內容多記的事。
+#[derive(Default)]
+pub struct Contents {
+    /// 每個符合的檔案，符合的那一行。
+    pub hits: HashMap<PathBuf, ContentHit>,
+    pub skips: ContentSkips,
+}
+
+/// 清單與預覽用的「第幾行：那一行」。
+pub(crate) fn hit_text(hit: &ContentHit) -> String {
+    let text = hit.text.as_str();
+    match &hit.place {
+        Place::Line(line) => fm_core::t!(app_list::search::hit_line(*line, text)),
+        Place::Paragraph(number) => fm_core::t!(app_list::search::hit_paragraph(*number, text)),
+        Place::Row { name, row, .. } => fm_core::t!(app_list::search::hit_row(name, *row, text)),
+        Place::Slide(number) => fm_core::t!(app_list::search::hit_slide(*number, text)),
+    }
 }
 
 /// 一欄正在顯示搜尋結果時，要記住的事。
@@ -205,6 +228,8 @@ pub struct Finder {
     computer: HashSet<u64>,
     /// 範圍切到「這個資料夾和子資料夾」的欄。
     under: HashSet<u64>,
+    /// `under` 裡面找的是檔案內容的那些欄。
+    content: HashSet<u64>,
     filters: HashMap<u64, Filters>,
     pub results: HashMap<u64, Results>,
     pub status: IndexStatus,
@@ -217,6 +242,7 @@ impl Finder {
             backend,
             computer: HashSet::new(),
             under: HashSet::new(),
+            content: HashSet::new(),
             filters: HashMap::new(),
             results: HashMap::new(),
             status: IndexStatus::Off,
@@ -261,7 +287,11 @@ impl Main {
         if self.searches_computer(pane) {
             SearchScope::Computer
         } else if self.finder.under.contains(&pane) && self.under_folder(pane).is_some() {
-            SearchScope::Under
+            if self.finder.content.contains(&pane) {
+                SearchScope::Content
+            } else {
+                SearchScope::Under
+            }
         } else {
             SearchScope::Folder
         }
@@ -332,10 +362,10 @@ impl Main {
             SearchScope::Computer if self.remote_pane(id).is_some() => {
                 return self.say(super::net::not_here(), cx);
             }
-            SearchScope::Under if self.remote_pane(id).is_some() => {
+            SearchScope::Under | SearchScope::Content if self.remote_pane(id).is_some() => {
                 return self.say(under_remote(), cx);
             }
-            SearchScope::Under if self.under_folder(id).is_none() => {
+            SearchScope::Under | SearchScope::Content if self.under_folder(id).is_none() => {
                 return self.say(under_nowhere(), cx);
             }
             _ => {}
@@ -345,9 +375,12 @@ impl Main {
             self.leave_search(id, cx);
             match scope {
                 SearchScope::Folder => self.apply_filter(&text, cx),
-                SearchScope::Under => {
+                SearchScope::Under | SearchScope::Content => {
                     self.apply_filter("", cx);
                     self.finder.under.insert(id);
+                    if scope == SearchScope::Content {
+                        self.finder.content.insert(id);
+                    }
                     self.search_input(&text, cx);
                 }
                 SearchScope::Computer => {
@@ -375,6 +408,7 @@ impl Main {
         self.restore_listing(id, cx);
         self.finder.computer.remove(&id);
         self.finder.under.remove(&id);
+        self.finder.content.remove(&id);
         self.finder.filters.remove(&id);
     }
 
@@ -383,6 +417,7 @@ impl Main {
         self.finder.results.remove(&id);
         self.finder.computer.remove(&id);
         self.finder.under.remove(&id);
+        self.finder.content.remove(&id);
         self.finder.filters.remove(&id);
     }
 
@@ -414,6 +449,7 @@ impl Main {
             .contains(&id)
             .then(|| self.under_folder(id))
             .flatten();
+        let content = self.finder.content.contains(&id);
         let show_hidden = self.ws.show_hidden();
         let (Some(pane), Some(ui)) = (self.ws.pane_by_id_mut(id), self.panes.get_mut(&id)) else {
             return;
@@ -424,8 +460,14 @@ impl Main {
         ui.probe = None;
         ui.watch_lost = true;
         let ranked = Listing::ranked(pane.listing.sort(), show_hidden);
+        let saved_view = (pane.view, pane.thumb);
+        // 符合的那一行寫在名稱旁邊，縮圖與清單檢視放不下。
+        if content && !matches!(pane.view, ViewMode::Details | ViewMode::Compact) {
+            pane.view = ViewMode::Details;
+            ui.per_row = 1;
+        }
         let results = Results {
-            saved_view: (pane.view, pane.thumb),
+            saved_view,
             saved: std::mem::replace(&mut pane.listing, ranked),
             saved_scroll: std::mem::replace(&mut ui.scroll, UniformListScrollHandle::new()),
             text: String::new(),
@@ -442,6 +484,7 @@ impl Main {
                 running: false,
                 stopped: false,
                 fresh: false,
+                content: content.then(Contents::default),
             }),
             task: None,
         };
@@ -566,6 +609,9 @@ impl Main {
         under.running = true;
         under.stopped = false;
         under.fresh = false;
+        if let Some(content) = under.content.as_mut() {
+            *content = Contents::default();
+        }
         results.pending = true;
         results.stale = true;
         results.error = None;
@@ -578,6 +624,7 @@ impl Main {
             after,
             before,
             show_hidden,
+            content: under.content.is_some(),
         };
         let backend = self.backend.clone();
         results.task = Some(cx.spawn(async move |this, cx| {
@@ -624,6 +671,19 @@ impl Main {
         for event in events {
             match event {
                 UnderEvent::Found(batch) => found.extend(batch),
+                UnderEvent::Hits(batch) => {
+                    for (entry, hit) in batch {
+                        if let Some(content) = under.content.as_mut() {
+                            content.hits.insert(entry.location.clone(), hit);
+                        }
+                        found.push(entry);
+                    }
+                }
+                UnderEvent::Skipped(skips) => {
+                    if let Some(content) = under.content.as_mut() {
+                        content.skips = skips;
+                    }
+                }
                 UnderEvent::Progress(folders) => under.folders = folders,
                 UnderEvent::Done {
                     folders,
@@ -696,6 +756,12 @@ impl Main {
         results.task = None;
         self.sync_preview(cx);
         cx.notify();
+    }
+
+    /// 找內容的結果裡，這個檔案符合的那一行。
+    pub fn content_hit(&self, pane: u64, file: &Path) -> Option<&ContentHit> {
+        let under = self.finder.results.get(&pane)?.under.as_ref()?;
+        under.content.as_ref()?.hits.get(file)
     }
 
     /// 換篩選就重新找。
@@ -838,7 +904,7 @@ impl Main {
     }
 
     /// 狀態列左邊那句。
-    pub(crate) fn results_text(&self, id: u64, shown: usize) -> Option<String> {
+    pub fn results_text(&self, id: u64, shown: usize) -> Option<String> {
         let results = self.finder.results.get(&id)?;
         if results.error.is_some() && !results.pending {
             return Some(fm_core::t!(app_list::search::failed).into());
@@ -916,6 +982,21 @@ fn under_text(under: &Under, total: usize, shown: usize) -> String {
             under.skipped,
             &shown
         )));
+    }
+    if let Some(Contents { skips, .. }) = &under.content {
+        if skips.too_large > 0 {
+            text.push_str(&fm_core::t!(app_list::search::skipped_large(
+                skips.too_large
+            )));
+        }
+        if skips.cloud > 0 {
+            text.push_str(&fm_core::t!(app_list::search::skipped_cloud(skips.cloud)));
+        }
+        if skips.unreadable > 0 {
+            text.push_str(&fm_core::t!(app_list::search::skipped_unreadable(
+                skips.unreadable
+            )));
+        }
     }
     text
 }

@@ -6,21 +6,28 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use fm_core::api::Location;
 use fm_core::download::{
-    Command, Connections, Downloads, Event, Item, ItemState, MAX_CONNECTIONS, NewDownload,
+    Command, Connections, Downloads, Event, Item, ItemState, MAX_CONNECTIONS, NewDownload, Options,
+    Secrets, When,
 };
 use fm_core::path;
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::*;
 
 use super::Main;
-use super::download_url::{check_sha256, check_url, looks_like_url, url_hint};
+use super::download_url::{
+    check_sha256, check_url, expand, has_range, looks_like_url, minute_of_day, url_hint,
+};
+use super::downloads_more::sort_folders;
 use super::files::Dialog;
 
-/// 四個輸入框在 `Form::inputs` 裡的位置。
+/// 輸入框在 `Form::inputs` 裡的位置。
 pub const URL: usize = 0;
 pub const FOLDER: usize = 1;
 pub const COUNT: usize = 2;
 pub const SHA: usize = 3;
+pub const START: usize = 4;
+pub const FROM: usize = 5;
+pub const TO: usize = 6;
 
 /// 已經下載這麼多，按取消先問一次。
 pub const ASK_BEFORE_CANCEL: u64 = 100 << 20;
@@ -30,6 +37,13 @@ pub struct Form {
     /// 自己指定連線數。
     pub fixed: bool,
     pub error: Option<SharedString>,
+    /// 「進階」打開了。
+    pub advanced: bool,
+    pub extract: bool,
+    pub cookie: Entity<InputState>,
+    pub headers: Entity<TextareaState>,
+    /// 預填的存放位置；沒改過才依類型分資料夾。
+    prefill: String,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -49,6 +63,10 @@ pub struct Loads {
     pub(crate) saved: bool,
     serial: u32,
     tasks: Vec<Task<()>>,
+    /// 剪貼簿提示的網址。
+    pub hint: Option<String>,
+    /// 提示過的；不再提示。
+    pub(crate) hinted: std::collections::HashSet<String>,
 }
 
 impl Loads {
@@ -64,6 +82,8 @@ impl Loads {
             saved: false,
             serial: 0,
             tasks: Vec::new(),
+            hint: None,
+            hinted: Default::default(),
         }
     }
 
@@ -105,16 +125,38 @@ impl Main {
                     }
                 }
             }));
+        if !self.settings.downloads.is_default_limits() {
+            downloads.send(self.settings.downloads.limits());
+        }
         // 上次沒完成的列出來；不會自動繼續。
         downloads.send(Command::List);
+        // 示範模式沒有「切回視窗」也要看得到提示。
+        if downloads.copied_text().is_some() {
+            self.check_copied_link(cx);
+        }
     }
 
     fn download_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             Event::Item(item) => {
+                self.ai_fetch_item(&item);
                 let found = self.loads.items.iter_mut().find(|i| i.id == item.id);
                 match found {
-                    Some(old) => *old = item,
+                    Some(old) => {
+                        // 重讀清單才看到完成的（別的視窗下載的）不算：那邊已經做過了。
+                        let finished = item.state == ItemState::Done
+                            && matches!(
+                                old.state,
+                                ItemState::Queued
+                                    | ItemState::Running
+                                    | ItemState::Waiting { .. }
+                                    | ItemState::Checking
+                            );
+                        old.clone_from(&item);
+                        if finished {
+                            self.download_finished(&item, window, cx);
+                        }
+                    }
                     None => {
                         if unfinished(&item) {
                             self.loads.open = true;
@@ -123,7 +165,10 @@ impl Main {
                     }
                 }
             }
-            Event::Removed { id } => self.loads.items.retain(|i| i.id != id),
+            Event::Removed { id } => {
+                self.ai_fetch_removed(&id);
+                self.loads.items.retain(|i| i.id != id);
+            }
             Event::Trouble { message } => {
                 self.loads.trouble = Some(message.into());
                 self.loads.open = true;
@@ -138,7 +183,12 @@ impl Main {
     pub fn download_command(&mut self, command: Command, cx: &mut Context<Self>) {
         let begins = matches!(
             command,
-            Command::Start(_) | Command::Resume { .. } | Command::Restart { .. }
+            Command::Start(_)
+                | Command::Resume { .. }
+                | Command::Restart { .. }
+                | Command::Retarget { .. }
+                | Command::Accept { .. }
+                | Command::SignIn { .. }
         );
         if begins && self.closing_started() {
             return self.say(super::files::closing(), cx);
@@ -151,7 +201,18 @@ impl Main {
     }
 
     /// 清單上的鈕：會丟掉已下載部分的，先在那一列問一次。
-    pub fn press_download(&mut self, command: Command, cx: &mut Context<Self>) {
+    pub fn press_download(
+        &mut self,
+        command: Command,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // 這兩個要先填東西。
+        match &command {
+            Command::Retarget { id, .. } => return self.ask_new_url(id.clone(), window, cx),
+            Command::SignIn { id, .. } => return self.ask_login(id.clone(), window, cx),
+            _ => {}
+        }
         let find = |id: &str| self.loads.items.iter().find(|i| i.id == id);
         let ask = match &command {
             // 不能續傳的一暫停就要從頭來。
@@ -161,8 +222,10 @@ impl Main {
             Command::Resume { id } => find(id).is_some_and(|i| i.single && i.done > 0),
             // 失敗、網站換過檔的移除或重新下載會刪掉已下載的部分；完成的檔案不會動。
             Command::Remove { id } | Command::Restart { id } => find(id).is_some_and(|i| {
-                matches!(i.state, ItemState::Failed { .. } | ItemState::Changed)
-                    && i.done >= ASK_BEFORE_CANCEL
+                matches!(
+                    i.state,
+                    ItemState::Failed { .. } | ItemState::Changed | ItemState::Unsure
+                ) && i.done >= ASK_BEFORE_CANCEL
             }),
             _ => false,
         };
@@ -219,17 +282,25 @@ impl Main {
     }
 
     pub fn new_download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_download() || self.files.dialog.is_some() {
+        self.new_download_for(None, window, cx);
+    }
+
+    /// `url` 是拖進來或提示的網址；沒有就看剪貼簿。
+    pub(crate) fn new_download_for(
+        &mut self,
+        url: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.can_start(cx) {
             return;
         }
-        if self.closing_started() {
-            return self.say(super::files::closing(), cx);
-        }
-        let clip = cx.read_from_clipboard().and_then(|c| c.text());
-        let url = clip
-            .map(|t| t.trim().to_owned())
-            .filter(|t| looks_like_url(t))
+        let url = url
+            .or_else(|| self.copied_link(cx).filter(|t| looks_like_url(t)))
             .unwrap_or_default();
+        if self.loads.hint.as_deref() == Some(url.as_str()) {
+            self.loads.hint = None;
+        }
         let folder = path::folder(&self.ws.pane().location)
             .map(|f| f.to_string_lossy().into_owned())
             .unwrap_or_default();
@@ -248,7 +319,17 @@ impl Main {
                 cx,
             ),
             self.dialog_input(fm_core::t!(app_downloads::optional), "", window, cx),
+            self.dialog_input(
+                fm_core::t!(app_downloads_more::time_example),
+                "",
+                window,
+                cx,
+            ),
+            self.dialog_input("", "", window, cx),
+            self.dialog_input("", "", window, cx),
         ];
+        let cookie = self.cookie_input(window, cx);
+        let headers = self.headers_input(window, cx);
         let subscriptions = inputs
             .iter()
             .map(|input| {
@@ -269,6 +350,11 @@ impl Main {
             inputs,
             fixed: false,
             error: None,
+            advanced: false,
+            extract: false,
+            cookie,
+            headers,
+            prefill: folder,
             _subscriptions: subscriptions,
         };
         self.show_dialog(Dialog::Download(Box::new(form)), window, cx);
@@ -281,6 +367,83 @@ impl Main {
             form.error = None;
             cx.notify();
         }
+    }
+
+    /// 打開或收起「進階」。
+    pub fn toggle_download_advanced(&mut self, cx: &mut Context<Self>) {
+        if let Some(Dialog::Download(form)) = &mut self.files.dialog {
+            form.advanced = !form.advanced;
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_download_extract(&mut self, cx: &mut Context<Self>) {
+        if let Some(Dialog::Download(form)) = &mut self.files.dialog {
+            form.extract = !form.extract;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn next_download_id(&mut self) -> String {
+        self.loads.serial += 1;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        format!("{now}-{}-{}", std::process::id(), self.loads.serial)
+    }
+
+    /// 開著的新增下載視窗裡，跟網址無關的選項（給「多個網址」用）：
+    /// （樣板, 存放位置的字, 預填的位置）。
+    pub(crate) fn form_template(&self, cx: &App) -> Option<(NewDownload, String, String)> {
+        let Some(Dialog::Download(form)) = &self.files.dialog else {
+            return None;
+        };
+        let folder = form.inputs[FOLDER].read(cx).value().trim().to_owned();
+        let connections = match form.inputs[COUNT].read(cx).value().trim().parse::<u8>() {
+            Ok(n) if form.fixed && (1..=MAX_CONNECTIONS).contains(&n) => Connections::Fixed(n),
+            _ => Connections::Auto,
+        };
+        let template = NewDownload {
+            ai: None,
+            id: String::new(),
+            url: String::new(),
+            folder: PathBuf::new(),
+            connections,
+            sha256: None,
+            options: self.form_options(form, cx).unwrap_or_default(),
+        };
+        Some((template, folder, form.prefill.clone()))
+    }
+
+    fn form_options(&self, form: &Form, cx: &App) -> Result<Options, String> {
+        let text = |index: usize| form.inputs[index].read(cx).value().trim().to_owned();
+        let bad_time = || String::from(fm_core::t!(app_downloads_more::bad_time));
+        let start = match text(START) {
+            t if t.is_empty() => None,
+            t => Some(minute_of_day(&t).ok_or_else(bad_time)?),
+        };
+        let window = match (text(FROM), text(TO)) {
+            (from, to) if from.is_empty() && to.is_empty() => None,
+            (from, to) => match (minute_of_day(&from), minute_of_day(&to)) {
+                (Some(from), Some(to)) if from != to => Some((from, to)),
+                _ => return Err(bad_time()),
+            },
+        };
+        let cookie = form.cookie.read(cx).value().to_string();
+        let headers = form.headers.read(cx).value().to_string();
+        let secrets = Secrets::parse(&cookie, &headers)
+            .ok_or_else(|| String::from(fm_core::t!(app_downloads_more::bad_headers)))?;
+        let prefs = &self.settings.downloads;
+        Ok(Options {
+            extract: form.extract,
+            when: (start.is_some() || window.is_some()).then_some(When {
+                start,
+                at: None,
+                window,
+            }),
+            sort: (prefs.sort && text(FOLDER) == form.prefill).then(|| sort_folders(prefs)),
+            secrets,
+        })
     }
 
     /// 檢查表單；回傳要送出的內容或要告訴使用者的話。
@@ -303,15 +466,14 @@ impl Main {
         } else {
             Connections::Auto
         };
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis());
         Ok(NewDownload {
-            id: format!("{now}-{}-{}", std::process::id(), self.loads.serial),
+            ai: None,
+            id: String::new(),
             url,
             folder,
             connections,
             sha256: check_sha256(&text(SHA))?,
+            options: self.form_options(form, cx)?,
         })
     }
 
@@ -325,8 +487,13 @@ impl Main {
             Some(why) => Err(why),
             None => Ok(new),
         }) {
-            Ok(new) => {
-                self.loads.serial += 1;
+            Ok(mut new) => {
+                // 展開超過上限的，在這一格就當一般網址。
+                if has_range(&new.url) && expand(&new.url).is_some() {
+                    let prefill = form.prefill.clone();
+                    return self.list_range(new, prefill, window, cx);
+                }
+                new.id = self.next_download_id();
                 self.loads.open = true;
                 self.loads.trouble = None;
                 self.end_dialog(window, cx);
@@ -394,14 +561,27 @@ impl Main {
             return;
         };
         self.loads.closing = true;
-        self.files.dialog = None;
-        // 下載收好後可能還有檔案動作：正在問的要留著。
-        self.files.waiting.retain(|d| {
-            matches!(
-                d,
-                Dialog::Confirm { .. } | Dialog::Conflicts { .. } | Dialog::Extension
-            )
-        });
+        self.ai_fetch_closing();
+        self.wipe_secrets(window, cx);
+        // 下載收好後可能還有檔案動作：正在問的要留著。其他的收掉，跟按取消一樣交代。
+        let shown = self.files.dialog.take();
+        let waiting = std::mem::take(&mut self.files.waiting);
+        for dialog in shown.into_iter().chain(waiting) {
+            match dialog {
+                Dialog::Confirm { .. }
+                | Dialog::Conflicts { .. }
+                | Dialog::Extension
+                | Dialog::JobAsk(_) => self.files.waiting.push_back(dialog),
+                Dialog::Password(form) => self.abandon(form.op),
+                Dialog::Large(form) => self.abandon(form.op),
+                Dialog::Net(dialog) => self.abandon_job(dialog.job(), cx),
+                Dialog::Ask(form) => self.net.send(fm_core::net::Command::Answer {
+                    ask: form.ask,
+                    answer: fm_core::net::Answer::Cancel,
+                }),
+                _ => {}
+            }
+        }
         if !self.files.waiting.is_empty() {
             self.next_dialog(window, cx);
         }

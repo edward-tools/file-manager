@@ -104,11 +104,13 @@ impl Exe {
 
     fn add(&mut self, work: &Work, url: &str, connections: Connections) {
         self.send(&Command::Start(NewDownload {
+            ai: None,
             id: "a".into(),
             url: url.into(),
             folder: work.out(),
             connections,
             sha256: None,
+            options: Default::default(),
         }));
     }
 

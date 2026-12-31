@@ -1169,6 +1169,7 @@ impl Main {
                     site,
                     work: work.clone(),
                     by_ai: true,
+                    grant: self.net.ai[at].ticket.grant(),
                 }
             }
             Step::Confirm | Step::Run(_) => return,
@@ -1445,6 +1446,9 @@ impl Main {
         else {
             return;
         };
+        if yes {
+            self.net.ai[at].ticket.confirm();
+        }
         if self.net.ai[at].first_use.is_some() {
             return self.answer_first_use(at, yes, cx);
         }

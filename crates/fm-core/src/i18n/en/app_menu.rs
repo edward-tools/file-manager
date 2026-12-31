@@ -73,6 +73,10 @@ pub mod menu {
         "Expand to current folder"
     }
 
+    pub fn edit() -> &'static str {
+        "Edit"
+    }
+
     pub fn open() -> &'static str {
         "Open"
     }
@@ -432,6 +436,10 @@ pub mod popup {
 
     pub fn scope_computer() -> &'static str {
         "This PC"
+    }
+
+    pub fn scope_content() -> &'static str {
+        "File contents"
     }
 
     pub fn reading() -> &'static str {

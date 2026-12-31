@@ -9,15 +9,19 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fm_core::ai_job::{AiJob, AiTicket, JobProgress, JobStatus};
+use fm_core::archive::ExtractMode;
 use fm_core::archive::{Compress, Extract, Level, Secret};
 use fm_core::format::error_text;
 use fm_core::ops::{Choice, ItemResult, Outcome, Plan, Request, Target};
-use fm_core::remote::{AiWork, Answer, Compressed, Disc, Extracted, Made, Problem, Refusal};
+use fm_core::remote::{
+    AiWork, Answer, Changed, Compressed, Disc, Extracted, Made, Problem, Refusal,
+};
 use fm_core::tools::{Make, join_verified};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
 use super::Main;
+use super::ai_propose::Report;
 use super::files::Dialog;
 use super::jobs::{JobState, Op};
 
@@ -39,6 +43,16 @@ pub(crate) struct AiOp {
     pub replace: bool,
     /// 開始前的注意事項，放進結果。
     pub warnings: Vec<String>,
+    /// 使用者在對照表按了確定的改名、搬移、丟回收筒：算他自己的動作（可以 Ctrl+Z），
+    /// 做完照這本帳回給 AI。
+    pub report: Option<Box<Report>>,
+}
+
+impl AiOp {
+    /// 這個工作是不是純粹 AI 的（使用者沒有逐項確認過）。
+    pub(crate) fn unattended(&self) -> bool {
+        self.report.is_none()
+    }
 }
 
 /// 不走 `Op` 的工作。
@@ -76,6 +90,7 @@ impl Dialog {
             Dialog::Password(form) => &form.op,
             Dialog::Large(form) => &form.op,
             Dialog::AiPassword(form) => return Some(&form.job),
+            Dialog::AiAsk(ask) => return Some(ask.job()),
             _ => return None,
         };
         op.ai.as_ref().map(|ai| &ai.ticket.0)
@@ -97,13 +112,23 @@ impl Main {
             return ticket.fail(t!(app_ai::closing));
         }
         self.ai_watch_ticks(window, cx);
+        // 要寫進「啟動」資料夾：先問。提議與下載本來就有視窗，警告寫在那一個上面。
+        let own_window = matches!(work, AiWork::Propose(_) | AiWork::DownloadUrl { .. });
+        if !own_window && !ticket.startup().is_empty() && !ticket.startup_allowed() {
+            return self.ai_ask_startup(ticket, work, window, cx);
+        }
         match work {
             AiWork::Extract {
                 archive,
                 into,
                 replace,
             } => {
-                let request = Request::Extract(Extract::new(archive, into));
+                let mut extract = Extract::new(archive, into);
+                // 放進「啟動」資料夾的直接放，名稱才會跟視窗上列的一樣。
+                if !ticket.startup().is_empty() {
+                    extract.mode = ExtractMode::Here;
+                }
+                let request = Request::Extract(extract);
                 self.ai_submit(ticket, request, replace, window, cx);
             }
             AiWork::Compress {
@@ -131,6 +156,10 @@ impl Main {
             AiWork::Mount { iso } => self.ai_mount(ticket, iso, window, cx),
             AiWork::Unmount { iso } => self.ai_unmount(ticket, iso, window, cx),
             AiWork::Make(make) => self.ai_submit(ticket, Request::Make(make), false, window, cx),
+            AiWork::Propose(propose) => self.ai_propose(ticket, propose, window, cx),
+            AiWork::DownloadUrl { url, into } => {
+                self.ai_ask_download(ticket, url, into, window, cx);
+            }
             work @ (AiWork::RemoteList { .. }
             | AiWork::RemoteDownload { .. }
             | AiWork::RemoteUpload { .. }
@@ -159,6 +188,7 @@ impl Main {
             ticket,
             replace,
             warnings: Vec::new(),
+            report: None,
         });
         self.submit(op, window, cx);
     }
@@ -340,9 +370,20 @@ impl Main {
         };
         ai.warnings = plan.warnings.clone();
         // 排隊、等密碼的期間，核對過的位置被換成連結了。
-        if !paths(&op.request).iter().all(|path| in_place(path)) {
+        if !still_in_place(&op.request) {
             ai.ticket.fail(moved());
             return AiNext::Stop;
+        }
+        if let Some(report) = &mut ai.report {
+            for blocked in &plan.blocked {
+                report.fail(&blocked.path, error_text(&blocked.error));
+            }
+            // 使用者在對照表同意過了；回收筒會清掉舊東西這類的還是要他再看一次。
+            if plan.warnings.is_empty() {
+                return AiNext::Go;
+            }
+            ai.ticket.set_status(JobStatus::WaitingUser);
+            return AiNext::Ask;
         }
         // 要取代、而且會讓回收筒永久清掉舊東西：這個還是要使用者決定。
         // 壓縮沒有同名清單，它的注意事項只有這一種。
@@ -361,7 +402,12 @@ impl Main {
             plan.conflicts
                 .iter()
                 .map(|c| {
-                    if ai.replace && c.cannot_replace.is_none() {
+                    // 對照表的：只取代表上寫明的那幾個。
+                    let shown = ai
+                        .report
+                        .as_ref()
+                        .is_none_or(|r| r.replaceable.contains(&c.existing.path));
+                    if ai.replace && shown && c.cannot_replace.is_none() {
                         Choice::Replace
                     } else {
                         Choice::KeepBoth
@@ -374,6 +420,15 @@ impl Main {
     /// 沒有任何可以做的。
     pub(crate) fn ai_nothing(&self, op: &Op, plan: &Plan) {
         if let Some(ai) = &op.ai {
+            if let Some(report) = &ai.report {
+                let mut report = report.clone();
+                for blocked in &plan.blocked {
+                    report.fail(&blocked.path, error_text(&blocked.error));
+                }
+                return ai
+                    .ticket
+                    .finish(report.answer(Vec::new(), Vec::new(), false));
+            }
             let why: Vec<String> = plan
                 .blocked
                 .iter()
@@ -467,6 +522,7 @@ impl Main {
                 .any(|d| matches!(d, Dialog::JobAsk(ask) if ask.key == r.key));
             ai.ticket.set_status(match r.state {
                 _ if asking => JobStatus::WaitingUser,
+                _ if r.paused() && !r.cancelling => JobStatus::Paused,
                 JobState::Queued => JobStatus::Queued,
                 JobState::Running | JobState::Stalled => JobStatus::Running,
             });
@@ -479,6 +535,7 @@ impl Main {
             });
         }
         live |= self.ai_net_tick(window, cx);
+        live |= self.ai_fetch_tick(cx);
         let before = self.ai.rows.len();
         self.ai.rows.retain(|row| !row.job.finished());
         live |= !self.ai.rows.is_empty();
@@ -525,6 +582,11 @@ pub(crate) fn moved() -> &'static str {
     t!(app_ai::moved_before_start)
 }
 
+/// 這個工作要讀寫的位置都還是原來那個地方嗎。
+pub(crate) fn still_in_place(request: &Request) -> bool {
+    paths(request).iter().all(|path| in_place(path))
+}
+
 /// 這個工作會讀寫的位置。
 fn paths(request: &Request) -> Vec<PathBuf> {
     match request {
@@ -536,8 +598,17 @@ fn paths(request: &Request) -> Vec<PathBuf> {
             .chain([c.into.clone()])
             .collect(),
         Request::Make(make) => make.sources(),
+        // 改名、搬移、丟回收筒：項目所在的資料夾與目的地。
+        Request::Move { items, into } => parents(items).chain([into.clone()]).collect(),
+        Request::RenameMany { items, .. } | Request::Recycle { items } => parents(items).collect(),
         _ => Vec::new(),
     }
+}
+
+fn parents(items: &[Target]) -> impl Iterator<Item = PathBuf> {
+    items
+        .iter()
+        .filter_map(|item| item.path.parent().map(Path::to_path_buf))
 }
 
 /// 伺服器交來的是真正位置；現在照它開到的還是不是同一個地方。
@@ -571,12 +642,57 @@ fn split_outputs(outputs: &[String]) -> Vec<String> {
 
 /// 做完（或取消）：結果寫回工作。
 pub(crate) fn finished(ai: AiOp, request: &Request, outcome: &Outcome) {
-    let answer = answer(request, outcome, &ai.warnings);
+    let answer = match ai.report {
+        Some(report) => proposed(*report, request, outcome, &ai.warnings),
+        None => answer(request, outcome, &ai.warnings),
+    };
     if outcome.cancelled {
         ai.ticket.finish_cancelled(Some(answer));
     } else {
         ai.ticket.finish(answer);
     }
+}
+
+/// 對照表確認後做完的帳。
+fn proposed(
+    mut report: Report,
+    request: &Request,
+    outcome: &Outcome,
+    warnings: &[String],
+) -> Answer {
+    let recycled = matches!(request, Request::Recycle { .. });
+    let mut done: Vec<Changed> = Vec::new();
+    for item in &outcome.items {
+        let reason = match &item.result {
+            ItemResult::Done { now } => {
+                if report.approved.contains(&item.source) {
+                    done.push(Changed {
+                        from: text(&item.source),
+                        to: now.as_deref().filter(|_| !recycled).map(text),
+                    });
+                }
+                continue;
+            }
+            ItemResult::Failed(failure) => failure.message.clone(),
+            ItemResult::Skipped => t!(app_ai::not_done).to_owned(),
+            ItemResult::Uncertain(why) => why.clone(),
+        };
+        report.fail(&item.source, reason);
+    }
+    // 引擎沒提到的（例如別的工作正在動它）也是沒做。
+    for path in report.approved.clone() {
+        let from = text(&path);
+        if !done.iter().any(|d| d.from == from) {
+            report.fail(&path, t!(app_ai::not_done));
+        }
+    }
+    let notes = warnings
+        .iter()
+        .chain(&outcome.notes)
+        .take(MOST_NOTES)
+        .cloned()
+        .collect();
+    report.answer(done, notes, outcome.cancelled)
 }
 
 fn answer(request: &Request, outcome: &Outcome, warnings: &[String]) -> Answer {

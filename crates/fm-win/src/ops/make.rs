@@ -71,20 +71,39 @@ pub(crate) fn prepare(what: &Make, cancelled: Cancelled) -> Result<Draft, FmErro
     Ok(draft)
 }
 
+/// 現在動手會寫出哪些檔案（同名自動編號前的名稱）；算不出來是 `None`。
+fn outputs(what: &Make) -> Option<Vec<PathBuf>> {
+    Some(match what {
+        Make::Images { items, edit } => items
+            .iter()
+            .map(|item| match edit.format {
+                Some(kind) => item.with_extension(kind.extension()),
+                None => item.clone(),
+            })
+            .collect(),
+        Make::Text { item, .. } => vec![item.clone()],
+        Make::Split { item, part_size } => fm_tools::split::planned_names(item, *part_size)
+            .ok()?
+            .into_iter()
+            .map(|name| item.with_file_name(name))
+            .collect(),
+        Make::Join { first } => {
+            vec![first.with_file_name(fm_tools::split::plan(first).ok()?.name)]
+        }
+    })
+}
+
 pub(crate) fn run(shared: &Shared, what: &Make, draft: &Draft, live: &Rc<Live>) -> Outcome {
     let sources = what.sources();
     let planned: Vec<(PathBuf, Option<PathBuf>)> =
         sources.iter().map(|s| (s.clone(), None)).collect();
     // 輸出都放在來源旁邊（合併是合併出來的那個檔名）。
     if draft.by_ai {
-        let keep = KeepOut::new();
-        let blocked = match what {
-            Make::Join { first } => fm_tools::split::plan(first)
-                .map_or(true, |plan| keep.blocks(&first.with_file_name(plan.name))),
-            _ => sources
-                .iter()
-                .any(|source| source.parent().is_none_or(|p| keep.blocks(p))),
-        };
+        let keep = KeepOut::new().allowing(&draft.ai_grant);
+        let blocked = sources
+            .iter()
+            .any(|source| source.parent().is_none_or(|p| keep.blocks(p)))
+            || outputs(what).is_none_or(|all| all.iter().any(|output| keep.blocks(output)));
         if blocked {
             return Outcome {
                 items: sources

@@ -2,17 +2,22 @@
 
 mod about;
 mod activity;
+mod ai_ask;
 mod archive;
 mod chrome;
 mod dialogs;
 mod downloads;
+mod downloads_more;
+mod edit;
 mod net;
 mod overlay;
 mod pane;
 mod popup;
 mod preview;
+mod quick;
 mod search_bar;
 mod settings;
+mod shelf;
 mod toolbox;
 mod tools;
 
@@ -31,6 +36,9 @@ use crate::keys::*;
 use crate::main_view::drag::DragView;
 use crate::main_view::{Main, PREVIEW_EDGE, SIDEBAR_EDGE, SearchScope};
 use crate::theme::{self, Palette, SMALL, TEXT, UI_FONT};
+
+/// 檔案清單最少的高度：欄名加三列。
+const LIST_MIN: f32 = 104.;
 
 pub use activity::job_status;
 pub use downloads::{download_buttons, web_page_help};
@@ -273,6 +281,8 @@ fn actions(root: Div, cx: &mut Context<Main>) -> Div {
         .on_action(cx.listener(|m, _: &CloseTab, w, cx| {
             m.close_tab(m.ws.active_index(), w, cx);
         }))
+        .on_action(cx.listener(|m, _: &ReopenTab, w, cx| m.reopen_tab(w, cx)))
+        .on_action(cx.listener(|m, _: &QuickGo, w, cx| m.open_quick(w, cx)))
         .on_action(cx.listener(|m, _: &NextTab, w, cx| m.cycle_tab(1, w, cx)))
         .on_action(cx.listener(|m, _: &PreviousTab, w, cx| m.cycle_tab(-1, w, cx)))
         // 有對話框時，整個視窗的快速鍵也不作用，焦點不可以跑到後面。
@@ -506,14 +516,20 @@ impl Render for Main {
         let drag_view = self.drag_view(window);
         self.drop_zones.borrow_mut().clear();
         self.tab_bounds.borrow_mut().clear();
+        self.springs.borrow_mut().clear();
+        // 拖曳沒了而且沒放成：回到原本的資料夾。
+        if self.drag.is_none() && self.spring_back.pending() {
+            cx.defer_in(window, |m, w, cx| m.spring_return(w, cx));
+        }
         self.cursor_bounds.set(Bounds::default());
         let colors = theme::palette(cx);
         let probe = self.probe.clone();
         let this = cx.weak_entity();
 
+        // 下面的下載面板、暫存籃再多，清單也留得到欄名與幾列。
         let mut body = div()
             .flex_1()
-            .min_h_0()
+            .min_h(px(LIST_MIN))
             .flex()
             .child(self.panes_area(colors, window, cx));
         let sides = self.sides(window);
@@ -594,6 +610,7 @@ impl Render for Main {
                             .children(activity)
                             .children(downloads)
                             .children(transfers)
+                            .children(self.shelf_bar(colors, cx))
                             .child(self.status_bar(colors, window, cx)),
                     )
                     .child(self.edge_handle(SIDEBAR_EDGE, sides.sidebar - 3., cx)),

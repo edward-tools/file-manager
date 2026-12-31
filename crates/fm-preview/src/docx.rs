@@ -4,9 +4,11 @@ use std::collections::HashMap;
 
 use fm_core::api::{Document, DocumentBody, DocumentRequest};
 use fm_core::markdown::Block;
+use fm_core::search::{ContentHit, Needle, Place};
 
 use crate::ooxml::{Node, Output, Package, Rich, broken};
 use crate::protocol::{MOST_BLOCKS, MOST_COLUMNS};
+use crate::search;
 
 const MAIN: &str = "word/document.xml";
 
@@ -28,6 +30,33 @@ struct Reader {
     /// 編號清單各層數到幾。
     counters: HashMap<(String, usize), u32>,
     pictures: HashMap<String, String>,
+}
+
+/// 搜尋內容：表格一列算一行，其他一段一行。
+pub(crate) fn find(data: Vec<u8>, needle: &Needle) -> Result<Option<ContentHit>, String> {
+    let mut package = Package::open(data)?;
+    let (root, _) = package.xml(MAIN)?.ok_or_else(broken)?;
+    let mut lines = Vec::new();
+    paragraphs(root.child("body").ok_or_else(broken)?, &mut lines);
+    Ok(search::first(needle, lines.into_iter(), Place::Paragraph))
+}
+
+fn paragraphs(node: &Node, lines: &mut Vec<String>) {
+    for child in &node.children {
+        match child.name.as_str() {
+            "p" | "tr" => {
+                let mut text = Rich::default();
+                runs(child, false, false, &mut text, &mut Vec::new());
+                // 一列裡各格的段落接成一行。
+                lines.push(match child.name.as_str() {
+                    "tr" => text.text.replace('\n', "\t"),
+                    _ => text.text,
+                });
+            }
+            "sectPr" | "del" | "Fallback" => {}
+            _ => paragraphs(child, lines),
+        }
+    }
 }
 
 pub(crate) fn parse(data: Vec<u8>, request: DocumentRequest) -> Result<Document, String> {

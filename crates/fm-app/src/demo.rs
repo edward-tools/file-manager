@@ -4,6 +4,7 @@
 //! `D:\動作測試` 裡的檔名會讓假的檔案操作（`ops`）出各種狀況。
 
 mod archive;
+mod edits;
 mod ops;
 mod search;
 mod servers;
@@ -28,6 +29,7 @@ use fm_core::preview::{RichKind, extension, rich_kind};
 use fm_core::search::{UnderEvent, UnderQuery};
 
 pub use archive::{DEMO_ARCHIVES, DEMO_PASSWORD, DemoArchives, DemoDiscs};
+pub use edits::DemoEdits;
 pub use ops::DemoOps;
 pub use search::{DemoSearch, DemoSizes};
 pub use servers::DemoServers;
@@ -47,6 +49,8 @@ pub struct DemoBackend {
     world: Arc<World>,
     /// 測試要驗的呼叫紀錄。
     pub opened: Mutex<Vec<PathBuf>>,
+    /// 用記事本開的。
+    pub opened_text: Mutex<Vec<PathBuf>>,
     pub listed: Mutex<Vec<Location>>,
     /// 插著一支隨身碟（`E:\`）；測試用。
     pub usb: AtomicBool,
@@ -775,6 +779,18 @@ impl Backend for DemoBackend {
         self.reply(80, result)
     }
 
+    /// 示範的照片有拍攝時間；`png` 沒有。
+    fn taken_times(&self, files: Vec<PathBuf>) -> Reply<Vec<Option<String>>> {
+        let taken = files
+            .iter()
+            .enumerate()
+            .map(|(n, file)| {
+                (extension(file) == "jpg").then(|| format!("2026:11:07 09:{:02}:00", n % 60))
+            })
+            .collect();
+        self.reply(80, Ok(taken))
+    }
+
     fn open_at(&self, page: &Path, section: &str) -> Reply<()> {
         self.open(Path::new(&format!("{}#{section}", page.display())))
     }
@@ -878,6 +894,13 @@ impl Backend for DemoBackend {
             0,
             Ok(target.map(|target| (PathBuf::from(words::path(target)), Some(true)))),
         )
+    }
+
+    fn open_text(&self, file: &Path) -> Reply<()> {
+        self.opened_text.lock().unwrap().push(file.to_owned());
+        let (sender, receiver) = async_channel::bounded(1);
+        let _ = sender.try_send(Ok(()));
+        receiver
     }
 
     fn open(&self, file: &Path) -> Reply<()> {
@@ -1041,6 +1064,22 @@ fn picture(seed: u64, width: u32, height: u32) -> Bitmap {
 
 fn sample_markdown() -> &'static str {
     d(MARKDOWN, MARKDOWN_EN)
+}
+
+/// 搜尋檔案內容看到的字（跟預覽顯示的同一份）。
+fn searchable(file: &Path) -> Option<String> {
+    let name = file.to_string_lossy();
+    Some(match extension(file).as_str() {
+        "md" | "docx" => sample_markdown().into(),
+        "csv" | "xlsx" => sample_csv().into(),
+        "log" => log_text(),
+        "rs" | "toml" | "json" => sample_code().into(),
+        "txt" => format!(
+            "{name}\n{}\n",
+            d("示範用的文字內容。", "Sample text content.")
+        ),
+        _ => return None,
+    })
 }
 
 fn sample_csv() -> &'static str {

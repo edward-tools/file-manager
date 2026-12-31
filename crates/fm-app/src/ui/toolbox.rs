@@ -13,10 +13,10 @@ use gpui_kit::*;
 
 use super::dialogs::{check, field, note, segments};
 use super::overlay::{button, buttons, card, disabled};
-use super::{line, text_button};
+use super::{icon_button, line, text_button};
 use crate::main_view::toolbox::{
-    CompareForm, DiffForm, DupForm, DupRow, EncodeForm, ImageForm, JoinForm, Load, ResizeMode,
-    SPLIT_SIZES, SplitForm, ToolDialog, kind_index, pair_title, split_label,
+    CompareForm, DiffForm, DupForm, DupRow, EncodeForm, ImageForm, JoinForm, LargestForm, Load,
+    ResizeMode, SPLIT_SIZES, SplitForm, ToolDialog, kind_index, pair_title, split_label,
 };
 use crate::main_view::{Dialog, Main, local_time_text};
 use crate::theme::{self, MONO_FONT, Palette, SMALL};
@@ -139,6 +139,7 @@ impl Main {
     ) -> Div {
         match tool {
             ToolDialog::Duplicates(form) => self.dup_card(form, window, colors, cx),
+            ToolDialog::Largest(form) => self.largest_card(form, window, colors, cx),
             ToolDialog::Compare(form) => self.compare_card(form, window, colors, cx),
             ToolDialog::Diff(form) => self.diff_card(form, window, colors, cx),
             ToolDialog::Images(form) => self.image_card(form, colors, cx),
@@ -351,6 +352,153 @@ impl Main {
                         .test_support()
                         .into_any_element()
                 }
+            })
+            .collect()
+    }
+
+    // ---- 找最大的檔案 ----
+
+    fn largest_card(
+        &self,
+        form: &LargestForm,
+        window: &Window,
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let place = match form.roots.as_slice() {
+            [one] => one.display().to_string(),
+            many => fm_core::t!(app_tools::dup::selected(many.len())),
+        };
+        let mut body = card(fm_core::t!(app_main::largest::title), colors)
+            .w(px(720.))
+            .child(line(place));
+        let view = match &form.state {
+            Load::Working(progress) => {
+                return body
+                    .child(progress_block(progress, colors).test_support())
+                    .child(buttons().child(self.close_button(
+                        fm_core::t!(app_tools::cancel),
+                        false,
+                        colors,
+                        cx,
+                    )));
+            }
+            Load::Failed(why) => {
+                return body.child(warning(why.clone(), colors)).child(
+                    buttons().child(self.close_button(
+                        fm_core::t!(app_tools::close),
+                        true,
+                        colors,
+                        cx,
+                    )),
+                );
+            }
+            Load::Ready(view) => view,
+        };
+        let report = &view.report;
+        let summary = fm_core::t!(app_main::largest::found(report.scanned, report.files.len()));
+        body = body.child(div().id("largest-summary").child(summary).test_support());
+        if !report.skipped.is_empty() {
+            body = body.child(warning(
+                fm_core::t!(app_main::largest::skipped(report.skipped.len())),
+                colors,
+            ));
+        }
+        if !report.files.is_empty() {
+            let list = uniform_list(
+                "largest-list",
+                report.files.len(),
+                cx.processor(move |main, range: Range<usize>, _, cx| {
+                    main.largest_rows(range, colors, cx)
+                }),
+            )
+            .h(list_height(report.files.len(), window, 280.));
+            body = body.child(framed(colors).child(list));
+        }
+        let picked = view.checked.len();
+        let chosen = if picked > 0 {
+            let bytes = view.checked.iter().map(|&i| report.files[i].size).sum();
+            fm_core::t!(app_tools::dup::chosen(picked, &size_text(bytes)))
+        } else {
+            fm_core::t!(app_tools::dup::nothing).to_owned()
+        };
+        body = body.child(note(chosen, colors));
+        body.child(
+            buttons()
+                .child(self.close_button(fm_core::t!(app_tools::close), false, colors, cx))
+                .child(
+                    button(
+                        "largest-recycle",
+                        fm_core::t!(app_tools::dup::recycle),
+                        true,
+                        colors,
+                    )
+                    .when(picked == 0 || form.checking, |this| disabled(this, colors))
+                    .on_click(cx.listener(|m, _, w, cx| m.recycle_largest(w, cx)))
+                    .test_support(),
+                ),
+        )
+    }
+
+    fn largest_rows(
+        &mut self,
+        range: Range<usize>,
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Some(Dialog::Tool(ToolDialog::Largest(form))) = &self.files.dialog else {
+            return Vec::new();
+        };
+        let Load::Ready(view) = &form.state else {
+            return Vec::new();
+        };
+        range
+            .filter_map(|at| view.report.files.get(at).map(|file| (at, file)))
+            .map(|(at, file)| {
+                let folder = file
+                    .path
+                    .parent()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+                let target = file.path.clone();
+                let open = icon_button(
+                    SharedString::from(format!("largest-open-{at}")),
+                    gpui_kit::assets::IconName::FolderSearch,
+                    fm_core::t!(app_main::largest::open),
+                    true,
+                    false,
+                    colors,
+                )
+                .h(px(ROW - 2.))
+                .on_click(cx.listener(move |m, _, w, cx| {
+                    // 不要順便把這一列勾起來。
+                    cx.stop_propagation();
+                    m.cancel_dialog(w, cx);
+                    m.open_containing(target.clone(), w, cx);
+                }))
+                .test_support();
+                check_row(
+                    SharedString::from(format!("largest-{at}")),
+                    view.checked.contains(&at),
+                    colors,
+                )
+                .on_click(cx.listener(move |m, _, _, cx| m.toggle_largest(at, cx)))
+                .child(
+                    div()
+                        .w(px(76.))
+                        .flex_shrink_0()
+                        .text_right()
+                        .child(size_text(file.size)),
+                )
+                .child(
+                    line(file_name(&file.path))
+                        .w(relative(0.34))
+                        .flex_shrink_0(),
+                )
+                .child(line(folder).flex_1().min_w_0().text_color(colors.muted))
+                .child(open)
+                .test_support()
+                .into_any_element()
             })
             .collect()
     }

@@ -466,5 +466,61 @@ pub fn title_move(to: &str) -> String {
 }
 
 pub fn keep_out() -> &'static str {
-    "AI 不能寫進這個位置：Windows 的「啟動」資料夾、檔案總管的設定資料夾、%LOCALAPPDATA%\\Programs 與檔案總管程式所在的資料夾。不要重試。"
+    "AI 不能寫進這個位置：檔案總管的設定資料夾、%LOCALAPPDATA%\\Programs 與檔案總管程式所在的資料夾；「啟動」資料夾本身和裡面原有的東西也不能搬走或丟掉，解壓縮到別處的項目不能跑進去（要放東西進去就把它指定成目的地，使用者會收到詢問）。不要重試。"
+}
+
+pub fn too_many_proposed(most: usize) -> String {
+    format!("一次最多提議 {most} 項。")
+}
+
+pub fn overlapping() -> &'static str {
+    "同一項提了兩次，或其中一項裝著另一項。"
+}
+
+pub fn bad_url() -> &'static str {
+    "網址要以 http:// 或 https:// 開頭，不能帶帳號密碼或空白。"
+}
+
+pub fn download_local_only() -> &'static str {
+    "只能下載到本機的資料夾。"
+}
+
+pub fn title_propose_rename(count: usize) -> String {
+    format!("提議改名 {count} 項")
+}
+
+pub fn title_propose_move(count: usize) -> String {
+    format!("提議搬移 {count} 項")
+}
+
+pub fn title_propose_trash(count: usize) -> String {
+    format!("提議丟回收筒 {count} 項")
+}
+
+pub fn title_download_url(host: &str) -> String {
+    format!("從 {host} 下載")
+}
+
+pub fn log_propose_rename(count: usize) -> String {
+    format!("提議改名 {count} 項")
+}
+
+pub fn log_propose_move(count: usize, into: &str) -> String {
+    format!("提議搬移 {count} 項到 {into}")
+}
+
+pub fn log_propose_trash(count: usize) -> String {
+    format!("提議把 {count} 項丟到回收筒")
+}
+
+pub fn log_download_url(what: &str, into: &str) -> String {
+    format!("要求下載 {what} 到 {into}")
+}
+
+pub fn propose_bad_name(name: &str) -> String {
+    format!("「{name}」不能當新名稱：只給名稱，不含路徑。")
+}
+
+pub fn download_needs_name() -> &'static str {
+    "網址裡看不出檔名，不能下載到「啟動」資料夾。"
 }

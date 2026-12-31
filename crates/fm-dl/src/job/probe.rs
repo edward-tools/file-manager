@@ -1,5 +1,7 @@
 //! 第一個要求：決定能不能分段、多大、是不是同一個檔，需要時建立暫存檔。
 
+use std::io::Read;
+use std::os::windows::fs::FileExt;
 use std::time::Duration;
 
 use super::transfer::Stream;
@@ -62,8 +64,11 @@ fn again(job: &mut Job, open: Open, resume: Resume) -> Result<(Open, Option<Stre
         .unwrap_or(0)
         .max(job.record.done);
     job.check_space(resume.total.saturating_sub(taken))?;
+    if job.record.retarget || resume.validator == Validator::Size {
+        return another_source(job, open, resume, from);
+    }
     let validator = resume.validator.clone();
-    let (response, url, answer) = ask(job, Some(from), Some(validator.text().to_string()))?;
+    let (response, url, answer) = ask(job, Some(from), validator.guard())?;
     // 下載到一半才變成網頁（多半是登入過期）：不接進檔案，也不當成「換過了」。
     let page = is_page(&response) && !downloads_a_page(job);
     if page && !job.record.web_ok {
@@ -96,6 +101,163 @@ fn again(job: &mut Job, open: Open, resume: Resume) -> Result<(Open, Option<Stre
         Answer::Full => Err(refused(&validator, &response, resume.total)),
         Answer::Unsatisfiable => Err(Stop::Changed),
     }
+}
+
+/// 內容比對用的一小段。
+const SAMPLE: u64 = 64 * 1024;
+
+/// 換了網址：大小要一樣，而且抽查一小段已經下載的內容要相同（`ETag`／`Last-Modified`
+/// 對得上也照比）。兩邊的驗證資訊不一樣、內容那段卻相同：讓使用者決定。
+fn another_source(
+    job: &mut Job,
+    open: Open,
+    resume: Resume,
+    from: u64,
+) -> Result<(Open, Option<Stream>), Stop> {
+    let (response, url, answer) = ask(job, Some(from), None)?;
+    if is_page(&response) && !downloads_a_page(job) && !job.record.web_ok {
+        return Err(Stop::WebPage);
+    }
+    let different = |job: &mut Job| {
+        job.record.note = Some(fm_core::download::Note::NotSameFile.code());
+        Stop::Changed
+    };
+    let Answer::Partial(range) = answer else {
+        // 大小一樣、但新網址不給從中間接：照實說。
+        let length = response.header("content-length").and_then(headers::number);
+        return Err(match length == Some(resume.total) {
+            true => Stop::Failed(fm_core::download::Note::ResumeRefused.code()),
+            false => different(job),
+        });
+    };
+    if range.total != resume.total {
+        return Err(different(job));
+    }
+    if range.start != from || range.end + 1 != range.total {
+        return Err(Stop::Failed(fm_core::download::Note::BadRange.code()));
+    }
+    let etag = response.header("etag");
+    let modified = response.header("last-modified");
+    let now = headers::validator(etag, modified, response.header("date"));
+    let same = if resume.validator != Validator::Size
+        && headers::same_version(&resume.validator, etag, modified)
+    {
+        Some(true)
+    } else {
+        match (&resume.validator, &now) {
+            (Validator::Etag(_), Some(Validator::Etag(_)))
+            | (Validator::LastModified(_), Some(Validator::LastModified(_))) => Some(false),
+            _ => None,
+        }
+    };
+    // 一個位元組都還沒下載的沒有東西可比。
+    let (response, url) = if same == Some(true) && resume.done.is_empty() {
+        (response, url)
+    } else {
+        // 有的網站一次只給一條連線：抽查前先放掉第一條。
+        drop(response);
+        if !sample_matches(job, &url, &open, &resume)? {
+            return Err(different(job));
+        }
+        if same == Some(false) && !job.record.accept {
+            job.record.note = Some(fm_core::download::Note::CantTell.code());
+            return Err(Stop::Unsure);
+        }
+        let (response, url, answer) = ask(job, Some(from), None)?;
+        match answer {
+            Answer::Partial(r) if r == range => (response, url),
+            _ => return Err(Stop::Failed(fm_core::download::Note::BadRange.code())),
+        }
+    };
+    let validator = now.unwrap_or(Validator::Size);
+    job.record.retarget = false;
+    job.record.accept = false;
+    // 新的驗證資訊馬上記下，中途關掉下次才接得起來。
+    let kept = Progress {
+        seq: open.saved.seq + 1,
+        temp: job.record.files.as_ref().map(|f| f.temp_id),
+        total: Some(resume.total),
+        validator: Some(validator.clone()),
+        done: resume.done.clone(),
+    };
+    progress::save(job.env.disk.as_ref(), &open.progress, &kept)
+        .map_err(|e| failed(fm_core::download::Note::WriteProgress, &e))?;
+    let stream = Stream {
+        response,
+        url,
+        total: Some(resume.total),
+        validator: Some(validator),
+        done: resume.done,
+        clean_end: true,
+        unpacked: false,
+    };
+    Ok((open, Some(stream)))
+}
+
+/// 要已經下載過的最後一小段回來比。只有內容不一樣才是「不是同一個」；
+/// 伺服器忙、拒絕、不給這一段都是這次失敗，可以再試。
+fn sample_matches(job: &mut Job, from: &Url, open: &Open, resume: &Resume) -> Result<bool, Stop> {
+    let longest = resume.done.iter().max_by_key(|r| r.1 - r.0);
+    let Some(&(start, end)) = longest else {
+        return Ok(false);
+    };
+    let at = end - (end - start).min(SAMPLE);
+    let target = Target {
+        url: from.clone(),
+        range: Some(format!("bytes={at}-{}", end - 1)),
+        if_range: None,
+    };
+    let transport = job.env.transport.clone();
+    let got = job.blocking(move || -> Result<Vec<u8>, String> {
+        let (response, _) =
+            fetch(transport.as_ref(), &target.url, &target.headers()).map_err(|e| e.message)?;
+        match classify(&response) {
+            Ok(Answer::Partial(r)) if r.start == at && r.end + 1 == end => {}
+            Ok(Answer::Partial(_)) => return Err(fm_core::download::Note::BadRange.code()),
+            Ok(_) => return Err(fm_core::download::Note::ResumeRefused.code()),
+            Err(problem) => return Err(problem.message),
+        }
+        let mut data = vec![0u8; (end - at) as usize];
+        let mut body = response.body;
+        body.read_exact(&mut data)
+            .map_err(|_| fm_core::download::Note::ShortData.code())?;
+        Ok(data)
+    })?;
+    let theirs = got.map_err(Stop::Failed)?;
+    let mut ours = vec![0u8; theirs.len()];
+    let mut read = 0;
+    while read < ours.len() {
+        let n = open
+            .temp
+            .seek_read(&mut ours[read..], at + read as u64)
+            .map_err(|e| failed(fm_core::download::Note::ReadTemp, &e))?;
+        if n == 0 {
+            return Ok(false);
+        }
+        read += n;
+    }
+    Ok(ours == theirs)
+}
+
+/// 依類型分資料夾：第一次知道檔名時決定放哪。
+fn sort_into_folder(job: &mut Job, stream: &Stream) -> Result<(), Stop> {
+    let Some(sort) = &job.record.sort else {
+        return Ok(());
+    };
+    let Some(folder) = sort.folder(&wanted_name(stream)).cloned() else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(&folder)
+        .map_err(|e| Stop::Failed(fm_core::download::Note::SortFolder(e.to_string()).code()))?;
+    job.real = disk::destination(&folder).map_err(Stop::Failed)?;
+    job.volume = job
+        .env
+        .disk
+        .volume(&job.real)
+        .map_err(|_| Stop::Failed(fm_core::download::Note::NoDiskInfo.code()))?;
+    job.record.folder = folder;
+    job.record.note = job.one_at_a_time();
+    Ok(())
 }
 
 /// 續傳卻拿到整份：同一個檔就是伺服器這次不肯分段，否則是換檔了。
@@ -151,6 +313,11 @@ fn fresh(job: &mut Job, existing: Option<Open>) -> Result<(Open, Stream), Stop> 
     }
     reject_compressed(&stream)?;
     job.record.done = 0;
+    job.record.retarget = false;
+    job.record.accept = false;
+    if existing.is_none() {
+        sort_into_folder(job, &stream)?;
+    }
     // 放不下的大小在建立暫存檔之前就說。
     if let Some(total) = stream.total
         && job.volume.max_file.is_some_and(|max| total > max)
@@ -266,7 +433,8 @@ fn reject_compressed(stream: &Stream) -> Result<(), Stop> {
 }
 
 fn create(job: &mut Job, stream: &Stream) -> Result<Open, Stop> {
-    let wanted = wanted_name(stream);
+    let forced = job.record.ai.as_ref().and_then(|ai| ai.forced_name());
+    let wanted = forced.map_or_else(|| wanted_name(stream), str::to_owned);
     if let Some(total) = stream.total {
         job.check_space(total)?;
     }

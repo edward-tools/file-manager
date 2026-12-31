@@ -18,6 +18,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
 use super::Main;
+use super::edit::Purpose;
 use super::files::{Dialog, closing};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +40,9 @@ pub struct Transfer {
     pub stage: Stage,
     pub progress: WorkProgress,
     pub cancelling: bool,
+    pub paused: bool,
+    /// 「編輯」的下載、上傳或查詢。
+    pub(crate) edit: Option<Purpose>,
     /// 從「繼續」來的：還沒動手就失敗或取消時，「繼續」要留著。
     resumed: bool,
     /// 上次是直接上傳：「繼續」沒有半檔可接。
@@ -48,6 +52,11 @@ pub struct Transfer {
 impl Transfer {
     pub(crate) fn moves_files(&self) -> bool {
         matches!(self.work, Work::Upload { .. } | Work::Download { .. })
+    }
+
+    /// 只是問遠端那份現在的樣子：清單上不列。
+    pub(crate) fn hidden(&self) -> bool {
+        matches!(self.edit, Some(Purpose::Probe { .. }))
     }
 }
 
@@ -91,14 +100,24 @@ pub enum NetDialog {
         conflicts: Vec<Conflict>,
         choices: Vec<Choice>,
     },
+    /// 「編輯」上傳前：遠端那份被改過（`changed`），或有要先知道的事。
+    Edited {
+        job: u64,
+        name: String,
+        changed: bool,
+        /// 遠端現在有同名的（沒有＝被刪掉了）。
+        clash: bool,
+        warnings: Vec<String>,
+    },
 }
 
 impl NetDialog {
     pub(crate) fn job(&self) -> u64 {
         match self {
-            Self::Confirm { job, .. } | Self::Delete { job, .. } | Self::Conflicts { job, .. } => {
-                *job
-            }
+            Self::Confirm { job, .. }
+            | Self::Delete { job, .. }
+            | Self::Conflicts { job, .. }
+            | Self::Edited { job, .. } => *job,
         }
     }
 }
@@ -316,6 +335,8 @@ impl Main {
             stage: Stage::Checking,
             progress: WorkProgress::default(),
             cancelling: false,
+            paused: false,
+            edit: None,
             resumed: false,
             from_start: false,
         });
@@ -324,6 +345,7 @@ impl Main {
             site: at,
             work,
             by_ai: false,
+            grant: Vec::new(),
         });
         cx.notify();
     }
@@ -341,6 +363,9 @@ impl Main {
     pub(crate) fn abandon_job(&mut self, id: u64, cx: &mut Context<Self>) {
         if let Some(job) = self.drop_job(id) {
             self.net.send(Command::Cancel { id });
+            if let Some(purpose) = job.edit.clone() {
+                self.edit_abandoned(purpose);
+            }
             if job.resumed {
                 self.keep_resumable(job, fm_core::t!(app_remote::cancelled_sentence));
             }
@@ -349,6 +374,15 @@ impl Main {
     }
 
     /// 進度清單上的「取消」。
+    /// 上傳、下載暫停或繼續。
+    pub fn pause_transfer(&mut self, id: u64, paused: bool, cx: &mut Context<Self>) {
+        if let Some(job) = self.net.jobs.iter_mut().find(|j| j.id == id) {
+            job.paused = paused;
+            self.net.send(Command::Pause { id, paused });
+            cx.notify();
+        }
+    }
+
     pub fn cancel_transfer(&mut self, id: u64, cx: &mut Context<Self>) {
         match self.job(id).map(|j| j.stage) {
             Some(Stage::Running) => {
@@ -385,6 +419,15 @@ impl Main {
     ) -> Option<String> {
         let job = self.drop_job(id)?;
         let site = job.site.clone();
+        match job.edit.clone() {
+            // 問不到遠端那份的樣子：副本照樣留著用，上傳時會當成改過、再問一次。
+            Some(Purpose::Probe { edit, open }) => {
+                self.probed(*edit, None, open, cx);
+                return Some(site);
+            }
+            Some(purpose) => self.uploaded(purpose, false, cx),
+            None => {}
+        }
         if job.resumed {
             self.keep_resumable(job, message);
         } else if kind != FailKind::Cancelled {
@@ -440,6 +483,17 @@ impl Main {
         };
         job.stage = Stage::Asking;
         let (title, work) = (job.title.clone(), job.work.clone());
+        match job.edit.clone() {
+            Some(Purpose::Probe { edit, open }) => {
+                self.drop_job(id);
+                self.cancel_probe(id);
+                return self.probed(*edit, clashes.first(), open, cx);
+            }
+            Some(Purpose::Upload { local, .. }) => {
+                return self.upload_checked(id, &local, &clashes, &refused, warnings, window, cx);
+            }
+            _ => {}
+        }
         if ready == 0 && clashes.is_empty() {
             self.drop_job(id);
             if !refused.is_empty() {
@@ -525,11 +579,13 @@ impl Main {
             return;
         };
         if self.closing_started() {
+            self.abandon_job(dialog.job(), cx);
             return self.say(closing(), cx);
         }
         match *dialog {
             NetDialog::Confirm { job, clashes, .. } => self.ask_clashes(job, clashes, window, cx),
             NetDialog::Delete { job, .. } => self.start_job(job, Vec::new(), cx),
+            NetDialog::Edited { job, clash, .. } => self.send_upload(job, clash, cx),
             NetDialog::Conflicts { job, choices, .. } => {
                 let decisions = choices
                     .into_iter()
@@ -544,11 +600,15 @@ impl Main {
         }
     }
 
-    fn start_job(&mut self, id: u64, decisions: Vec<Decision>, cx: &mut Context<Self>) {
+    pub(crate) fn start_job(&mut self, id: u64, decisions: Vec<Decision>, cx: &mut Context<Self>) {
         let Some(job) = self.net.jobs.iter_mut().find(|j| j.id == id) else {
             return;
         };
         job.stage = Stage::Running;
+        self.spring_transfer_started(id);
+        let Some(job) = self.net.jobs.iter().find(|j| j.id == id) else {
+            return;
+        };
         if job.moves_files() {
             self.files.jobs_open = true;
         }
@@ -586,6 +646,24 @@ impl Main {
                 )),
             }
         }
+        let ok = !cancelled && !items.is_empty() && done as usize == items.len();
+        match job.edit.clone() {
+            Some(Purpose::Fetch(edit)) if ok => {
+                self.fetched(*edit, cx);
+                return self.after_transfer(window, cx);
+            }
+            Some(purpose @ Purpose::Fetch(_)) => self.edit_abandoned(purpose),
+            Some(purpose @ Purpose::Upload { .. }) => {
+                self.uploaded(purpose, ok, cx);
+                if ok {
+                    self.reload_all(cx);
+                    return self.after_transfer(window, cx);
+                }
+            }
+            _ => {}
+        }
+        // 「編輯」的不給「繼續」：再按一次「編輯」或「上傳」就好。
+        let resumable = resumable && job.edit.is_none();
         let again = resumable.then(|| (job.site.clone(), job.work.clone()));
         let left_behind = lines.iter().any(|l| left_on_server(&l.text));
         if lines.is_empty() && !resumable {
@@ -629,12 +707,17 @@ impl Main {
             });
         }
         self.after_work(&job, &items);
+        self.shelf_transferred(id, &job.site, &items, cx);
         self.reload_all(cx);
-        if self.files.running.is_empty() && self.net.jobs.is_empty() {
-            self.files.jobs_open = false;
-        }
         if left_behind {
             self.stay_open();
+        }
+        self.after_transfer(window, cx);
+    }
+
+    fn after_transfer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.files.running.is_empty() && self.net.jobs.is_empty() {
+            self.files.jobs_open = false;
         }
         self.close_if_done(window, cx);
     }
@@ -819,7 +902,7 @@ impl Main {
     }
 
     /// 斷線時畫面上的清單只能看。
-    fn ready_remote(&mut self, at: &str, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn ready_remote(&mut self, at: &str, cx: &mut Context<Self>) -> bool {
         if !self.net.live.contains(at) {
             self.say(fm_core::t!(app_remote::reconnect_first), cx);
             return false;

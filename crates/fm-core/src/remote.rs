@@ -180,7 +180,39 @@ pub enum Ask {
         #[serde(default)]
         replace: bool,
     },
+    /// 下面三件是提議：檔案總管列出對照表，使用者逐項勾選、按確定才做。
+    ProposeRename {
+        items: Vec<RenameItem>,
+    },
+    ProposeMove {
+        paths: Vec<String>,
+        into: String,
+        /// 目的地有同名檔時取代（舊檔進回收筒）；否則另外取名。
+        #[serde(default)]
+        replace: bool,
+    },
+    ProposeTrash {
+        paths: Vec<String>,
+    },
+    /// 要檔案總管下載一個網址；使用者在視窗按確定才下載。
+    /// 沒有 Cookie、標頭、解壓、定時的欄位。
+    DownloadUrl {
+        url: String,
+        into: String,
+    },
 }
+
+/// `propose_rename` 的一項。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenameItem {
+    pub path: String,
+    /// 新名稱（不含路徑）。
+    pub name: String,
+}
+
+/// 一次最多提議幾項。
+pub const MOST_PROPOSED: usize = 500;
 
 impl Ask {
     /// 工具名稱（管道上的 `cmd`）。
@@ -213,6 +245,10 @@ impl Ask {
             Ask::RemoteRename { .. } => "remote_rename",
             Ask::RemoteDelete { .. } => "remote_delete",
             Ask::RemoteMove { .. } => "remote_move",
+            Ask::ProposeRename { .. } => "propose_rename",
+            Ask::ProposeMove { .. } => "propose_move",
+            Ask::ProposeTrash { .. } => "propose_trash",
+            Ask::DownloadUrl { .. } => "download_url",
         }
     }
 
@@ -246,6 +282,10 @@ impl Ask {
                 | Ask::RemoteRename { .. }
                 | Ask::RemoteDelete { .. }
                 | Ask::RemoteMove { .. }
+                | Ask::ProposeRename { .. }
+                | Ask::ProposeMove { .. }
+                | Ask::ProposeTrash { .. }
+                | Ask::DownloadUrl { .. }
         )
     }
 }
@@ -277,6 +317,10 @@ pub enum Answer {
     Transferred(Transferred),
     /// 遠端改名、刪除、搬移的結果。
     Changed(Transferred),
+    /// 提議改名、搬移、丟回收筒的結果。
+    Proposed(Proposed),
+    /// 下載網址的結果。
+    Fetched(Fetched),
     Error {
         code: Refusal,
         message: String,
@@ -615,6 +659,37 @@ pub struct Compressed {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Proposed {
+    /// 做了的。
+    pub done: Vec<Changed>,
+    pub done_total: u64,
+    /// 使用者勾著、但沒做成的。
+    pub failed: Vec<Problem>,
+    pub failed_total: u64,
+    /// 使用者取消勾選、或整個取消而沒做的。
+    pub unchecked: Vec<String>,
+    pub unchecked_total: u64,
+    /// 提議的每一項都做了。
+    pub complete: bool,
+    pub notes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Changed {
+    pub from: String,
+    /// 現在的位置；丟回收筒的沒有。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+}
+
+/// 下載好的檔案。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Fetched {
+    pub file: String,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Disc {
     pub iso: String,
     /// 磁碟根目錄，例如 `E:\`。
@@ -719,12 +794,13 @@ pub struct Item {
 pub struct RemoteSettings {
     pub enabled: bool,
     pub folders: Vec<PathBuf>,
-    /// 打開「AI 連線」之後的四個開關。全開時不寫進設定檔。
-    #[serde(skip_serializing_if = "AiSwitches::all_on")]
+    /// 打開「AI 連線」之後的幾個開關。每次都整組寫出：
+    /// 檔案裡缺了就代表是不認得它的舊版寫的（見 `settings::Store::read_over`）。
     pub allow: AiSwitches,
 }
 
-/// AI 可以做哪幾類事。沒有這些欄位（1.4.1 以前存的、全新安裝）一律全開。
+/// AI 可以做哪幾類事。沒有這些欄位時：原本四類（1.4.1 以前存的、全新安裝）全開，
+/// 後來加的兩類（提議、下載網址）關著。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AiSwitches {
@@ -732,6 +808,10 @@ pub struct AiSwitches {
     pub create: bool,
     pub download: bool,
     pub upload: bool,
+    /// 提出改名、搬移、丟回收筒。
+    pub propose: bool,
+    /// 要求下載網址。
+    pub fetch: bool,
 }
 
 impl Default for AiSwitches {
@@ -741,6 +821,8 @@ impl Default for AiSwitches {
             create: true,
             download: true,
             upload: true,
+            propose: false,
+            fetch: false,
         }
     }
 }
@@ -751,10 +833,19 @@ pub enum AiSwitch {
     Create,
     Download,
     Upload,
+    Propose,
+    Fetch,
 }
 
 impl AiSwitch {
-    pub const ALL: [AiSwitch; 4] = [Self::Look, Self::Create, Self::Download, Self::Upload];
+    pub const ALL: [AiSwitch; 6] = [
+        Self::Look,
+        Self::Create,
+        Self::Download,
+        Self::Upload,
+        Self::Propose,
+        Self::Fetch,
+    ];
 
     /// 視窗上的名稱。
     pub fn label(self) -> &'static str {
@@ -763,6 +854,8 @@ impl AiSwitch {
             Self::Create => t!(core_ai::switch_create),
             Self::Download => t!(core_ai::switch_download),
             Self::Upload => t!(core_ai::switch_upload),
+            Self::Propose => t!(core_ai::switch_propose),
+            Self::Fetch => t!(core_ai::switch_fetch),
         }
     }
 
@@ -779,13 +872,15 @@ impl AiSwitch {
                 &[Self::Upload]
             }
             "remote_sites" => &[Self::Download, Self::Upload],
+            "propose_rename" | "propose_move" | "propose_trash" => &[Self::Propose],
+            "download_url" => &[Self::Fetch],
             _ => &[],
         }
     }
 }
 
 impl AiSwitches {
-    pub fn all_on(&self) -> bool {
+    pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
 
@@ -795,6 +890,8 @@ impl AiSwitches {
             AiSwitch::Create => self.create,
             AiSwitch::Download => self.download,
             AiSwitch::Upload => self.upload,
+            AiSwitch::Propose => self.propose,
+            AiSwitch::Fetch => self.fetch,
         }
     }
 
@@ -804,6 +901,8 @@ impl AiSwitches {
             AiSwitch::Create => &mut self.create,
             AiSwitch::Download => &mut self.download,
             AiSwitch::Upload => &mut self.upload,
+            AiSwitch::Propose => &mut self.propose,
+            AiSwitch::Fetch => &mut self.fetch,
         } = on;
     }
 
@@ -814,6 +913,8 @@ impl AiSwitches {
             create: self.create && other.create,
             download: self.download && other.download,
             upload: self.upload && other.upload,
+            propose: self.propose && other.propose,
+            fetch: self.fetch && other.fetch,
         }
     }
 
@@ -851,6 +952,13 @@ pub enum AiWork {
         iso: PathBuf,
     },
     Make(Make),
+    /// 要先給使用者看對照表。
+    Propose(Propose),
+    /// 要先問使用者。`into` 是檢查過的資料夾。
+    DownloadUrl {
+        url: String,
+        into: PathBuf,
+    },
     /// 遠端的幾件：`connection` 是名稱或 `id`。
     RemoteList {
         connection: String,
@@ -883,6 +991,19 @@ pub enum AiWork {
         into: RemotePath,
         replace: bool,
     },
+}
+
+/// AI 提議的一件事。路徑是所在資料夾的真正位置接上名稱。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Propose {
+    /// （原本的路徑、新名稱）。
+    Rename(Vec<(PathBuf, OsString)>),
+    Move {
+        paths: Vec<PathBuf>,
+        into: PathBuf,
+        replace: bool,
+    },
+    Trash(Vec<PathBuf>),
 }
 
 /// 管道伺服器問畫面的事。
@@ -944,16 +1065,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn missing_switches_are_all_on_and_not_written_back() {
+    fn missing_switches_are_all_on_and_written_out_next_time() {
         // 1.4.1 寫的樣子。
         let old = r#"{"enabled":true,"folders":["D:\\work"]}"#;
         let read: RemoteSettings = serde_json::from_str(old).unwrap();
-        assert!(read.allow.all_on());
-        assert_eq!(serde_json::to_string(&read).unwrap(), old);
+        assert!(read.allow.is_default());
+        let written = serde_json::to_string(&read).unwrap();
+        assert!(
+            written.contains(r#""propose":false,"fetch":false"#),
+            "{written}"
+        );
         // 只寫一個的，其他還是開著。
         let some: RemoteSettings = serde_json::from_str(r#"{"allow":{"upload":false}}"#).unwrap();
         assert!(some.allow.look && some.allow.create && some.allow.download);
         assert!(!some.allow.upload);
+    }
+
+    #[test]
+    fn upgrading_keeps_the_ai_settings_and_leaves_the_new_switches_off() {
+        // 1.4.3 寫的樣子：全開時不寫 allow，關過哪一類就四類都寫。
+        for old in [
+            r#"{"enabled":true,"folders":["D:\\work"]}"#,
+            r#"{"enabled":true,"folders":["D:\\work"],"allow":{"look":true,"create":true,"download":true,"upload":false}}"#,
+        ] {
+            let read: RemoteSettings = serde_json::from_str(old).unwrap();
+            assert!(!read.allow.propose && !read.allow.fetch);
+            let again = serde_json::to_string(&read).unwrap();
+            assert_eq!(
+                serde_json::from_str::<RemoteSettings>(&again).unwrap(),
+                read
+            );
+        }
     }
 
     #[test]

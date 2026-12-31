@@ -232,13 +232,16 @@ pub struct UnderQuery {
     pub before: Option<SystemTime>,
     /// 不進隱藏、系統資料夾；也不列隱藏的項目。
     pub show_hidden: bool,
+    /// `true`：`text` 找的是檔案內容，不是名稱。
+    pub content: bool,
 }
 
 impl UnderQuery {
     /// 這一項要不要列出（名稱與篩選）。
     pub fn matcher(&self) -> impl Fn(&Entry) -> bool + Send + use<> {
-        let words: Vec<Vec<char>> = self
-            .text
+        // 找內容時名稱不用符合，只看篩選。
+        let text = if self.content { "" } else { &self.text };
+        let words: Vec<Vec<char>> = text
             .to_lowercase()
             .split_whitespace()
             .map(|w| w.chars().collect())
@@ -317,6 +320,115 @@ pub enum UnderEvent {
     },
     /// 起點讀不到。
     Failed(FmError),
+    /// 找內容：符合的檔案和那一行（取代 [`UnderEvent::Found`]）。
+    Hits(Vec<(Entry, ContentHit)>),
+    /// 找內容：沒看的檔案有幾個（在 `Done` 之前）。
+    Skipped(ContentSkips),
+}
+
+/// 找內容時，超過這麼大的文字檔不讀。
+pub const CONTENT_TEXT_LIMIT: u64 = 64 << 20;
+
+/// 沒看內容的檔案。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ContentSkips {
+    /// 超過 [`CONTENT_TEXT_LIMIT`] 的文字檔（Office 檔照預覽的上限）。
+    pub too_large: u64,
+    /// 雲端上還沒下載的。
+    pub cloud: u64,
+    /// 打不開、讀不懂（壞檔、有密碼）。
+    pub unreadable: u64,
+}
+
+/// 符合的地方在檔案的哪裡。編號都從 1 起算。
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Place {
+    Line(u32),
+    Paragraph(u32),
+    /// `sheet` 是看得到的工作表裡的第幾張。
+    Row {
+        sheet: u32,
+        name: String,
+        row: u32,
+    },
+    Slide(u32),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ContentHit {
+    pub place: Place,
+    /// 符合的那一行（太長只留附近的字）。
+    pub text: String,
+}
+
+/// 那一行最多留這麼多字，符合的字前面留幾個。
+const SNIPPET: usize = 120;
+const BEFORE: usize = 30;
+
+/// 要找的字：空白隔開的詞要全部出現在同一行，不分大小寫。
+#[derive(Clone, Debug)]
+pub struct Needle {
+    words: Vec<String>,
+}
+
+impl Needle {
+    /// 什麼都沒打就沒有要找的。
+    pub fn new(text: &str) -> Option<Needle> {
+        let words: Vec<String> = text
+            .to_lowercase()
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
+        (!words.is_empty()).then_some(Needle { words })
+    }
+
+    /// 這一行符合的話回要顯示的字。
+    pub fn line(&self, line: &str) -> Option<String> {
+        let lower = line.to_lowercase();
+        if !self.words.iter().all(|w| lower.contains(w.as_str())) {
+            return None;
+        }
+        let at = self
+            .words
+            .iter()
+            .filter_map(|w| lower.find(w.as_str()))
+            .min()
+            .map_or(0, |byte| lower[..byte].chars().count());
+        let line = line.trim_start();
+        let dropped = lower.chars().count() - lower.trim_start().chars().count();
+        let at = at.saturating_sub(dropped);
+        let from = if line.chars().count() <= SNIPPET {
+            0
+        } else {
+            at.saturating_sub(BEFORE)
+        };
+        let mut text: String = line
+            .chars()
+            .skip(from)
+            .take(SNIPPET)
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        text.truncate(text.trim_end().len());
+        if from > 0 {
+            text.insert(0, '…');
+        }
+        Some(text)
+    }
+
+    /// 一整份文字裡第一個符合的行。
+    pub fn text(&self, text: &str) -> Option<ContentHit> {
+        let lower = text.to_lowercase();
+        // 整份都沒有某個詞就不用一行一行看。
+        if !self.words.iter().all(|w| lower.contains(w.as_str())) {
+            return None;
+        }
+        text.lines().enumerate().find_map(|(index, line)| {
+            self.line(line).map(|text| ContentHit {
+                place: Place::Line(u32::try_from(index + 1).unwrap_or(u32::MAX)),
+                text,
+            })
+        })
+    }
 }
 
 /// 子資料夾搜尋最多列出這麼多個，避免把記憶體用光。
@@ -361,6 +473,31 @@ mod tests {
         assert!(found("a?c", "abc"));
         assert!(found("中*檔", "中文測試檔"));
         assert!(found("*ab*ab", "abXabab"));
+    }
+
+    #[test]
+    fn content_words_must_share_a_line() {
+        let needle = Needle::new("  預算 ABC ").unwrap();
+        assert!(Needle::new("  ").is_none());
+        let hit = needle.text("第一行 預算\n abc 的預算表\nabc 預算").unwrap();
+        assert_eq!(hit.place, Place::Line(2));
+        assert_eq!(hit.text, "abc 的預算表");
+        assert!(needle.text("預算\nabc").is_none());
+        // 很長的一行只留附近的字。
+        let long = format!("{}預算 abc{}", "前".repeat(200), "後".repeat(200));
+        let text = needle.line(&long).unwrap();
+        assert!(text.starts_with('…') && text.contains("預算 abc"), "{text}");
+        assert_eq!(text.chars().count(), 121);
+    }
+
+    #[test]
+    fn content_search_ignores_the_name_but_not_the_filters() {
+        let mut q = query("zzz");
+        q.content = true;
+        q.kind = KindFilter::Document;
+        let m = q.matcher();
+        assert!(m(&entry("a.txt", EntryKind::File, 1)));
+        assert!(!m(&entry("a.exe", EntryKind::File, 1)));
     }
 
     #[test]

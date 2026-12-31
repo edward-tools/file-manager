@@ -4,12 +4,15 @@ mod actions;
 mod ai_guard;
 pub mod ai_jobs;
 pub mod ai_net;
+pub mod ai_propose;
 pub mod archive;
 pub mod batch;
 mod disks;
 pub mod download_url;
 pub mod downloads;
+pub mod downloads_more;
 pub(crate) mod drag;
+pub mod edit;
 mod external;
 mod files;
 mod git;
@@ -27,12 +30,15 @@ mod netdrive;
 pub mod others;
 pub(crate) mod popup;
 mod preview;
+pub mod quick;
 mod recent;
 pub(crate) mod recycle;
 mod remote;
 mod rename;
 pub mod search;
+pub mod shelf;
 pub mod sizes;
+pub(crate) mod spring;
 pub(crate) mod tabs;
 pub mod toolbox;
 pub mod tools;
@@ -120,6 +126,8 @@ pub struct PaneUi {
     pub column: f32,
     /// `column` 是照哪一份名稱、哪個縮放量的。
     pub(crate) measured: Option<(u64, u32, Option<fm_core::group::GroupBy>)>,
+    /// 比例條的滿格，和它是照哪一份清單與大小算的。
+    pub(crate) scale: Option<((u64, usize, u64), Option<u64>)>,
     /// 量過幾次（測試用）。
     pub measures: u32,
     /// 下一次程式自動選取時不要捲動（使用者已經捲到別的地方）。
@@ -212,6 +220,8 @@ pub struct Main {
     pub(crate) tree: tree::Tree,
     /// 檔案操作的狀態。
     pub files: Files,
+    /// 「編輯」中的遠端檔案。
+    pub edits: edit::Edited,
     pub finder: search::Finder,
     /// Windows 的「連線網路磁碟機」視窗開著。
     pub(crate) connecting_drive: bool,
@@ -252,6 +262,11 @@ pub struct Main {
     /// 按在分頁上還沒放開。
     pub(crate) tab_drag: Option<tabs::TabDrag>,
     pub(crate) tab_bounds: tabs::TabBounds,
+    /// 拖曳中停得開的資料夾，與打開前的樣子。
+    pub(crate) springs: spring::Springs,
+    pub(crate) spring_back: spring::SpringBack,
+    /// 暫存籃。
+    pub shelf: shelf::ShelfState,
     pub(crate) new_types: Vec<fm_core::api::NewFileType>,
     pub(crate) new_types_asked: bool,
     /// 游標那一列畫在哪（鍵盤開右鍵選單用）。
@@ -371,8 +386,11 @@ impl Main {
             this.restart_arming(window, cx);
             if window.is_window_active() {
                 this.check_cut(cx);
+                this.check_copied_link(cx);
                 this.reload_sites(cx);
                 this.refresh_disks(cx);
+                this.reload_shelf(window, cx);
+                this.check_shelf(window, cx);
             } else {
                 // 別的程式正拖著東西過來時，這個視窗本來就不是使用中的。
                 if !this.drag_from_system() {
@@ -494,6 +512,7 @@ impl Main {
             sizes: sizes::Sizer::new(sizes),
             ai: Ai::new(remote),
             loads: downloads::Loads::new(downloads),
+            edits: edit::Edited::new(servers.as_ref().and_then(|s| s.edits())),
             net: net::Net::new(servers),
             jump: None,
             inputs,
@@ -513,6 +532,9 @@ impl Main {
             resizing: None,
             tab_drag: None,
             tab_bounds: Rc::default(),
+            springs: Default::default(),
+            spring_back: Default::default(),
+            shelf: Default::default(),
             new_types: Vec::new(),
             new_types_asked: false,
             cursor_bounds: Rc::default(),
@@ -534,7 +556,9 @@ impl Main {
         main.start_remote(window, cx);
         main.start_downloads(window, cx);
         main.start_servers(window, cx);
+        main.recall_edits(cx);
         main.watch_settings(cx);
+        main.start_shelf(window, cx);
         main.accept_drops(window, cx);
         // 免安裝版第一次開啟問語言；設定讀不到時存不了，不問。
         if language::context(cx).ask && main.store.is_some() && !main.secondary {
@@ -684,6 +708,7 @@ impl Main {
             per_row: 1,
             column: 0.,
             measured: None,
+            scale: None,
             measures: 0,
             keep_scroll: false,
         });
@@ -728,6 +753,7 @@ impl Main {
         let hint = match self.search_scope(id) {
             SearchScope::Computer => fm_core::t!(app_list::window::search_computer_hint),
             SearchScope::Under => fm_core::t!(app_list::window::search_under_hint),
+            SearchScope::Content => fm_core::t!(app_list::window::search_content_hint),
             SearchScope::Folder => fm_core::t!(app_list::window::filter_hint),
         };
         self.filter.update(cx, |input, cx| {
@@ -896,6 +922,8 @@ impl Main {
         // AI 的雜湊、比對、看內容不擋關閉：叫它停。
         self.ai.rows.iter().for_each(|row| row.job.cancel());
         self.wipe_secrets(window, cx);
+        // 沒改過的「編輯」副本不留。
+        self.edits.drop_unchanged();
         let recent = self.flush_recent(cx);
         let Some(saved) = self.flush_settings(Some(window), cx) else {
             return true;
@@ -1035,7 +1063,11 @@ impl Main {
 
     /// 馬上重讀「AI 連線」的設定（平常的同步是非同步的，晚一拍）。
     pub(crate) fn reload_remote_settings(&mut self, cx: &mut Context<Self>) {
-        let Some(Ok(Some(disk))) = self.store.as_ref().map(|store| store.read()) else {
+        let read = self
+            .store
+            .as_ref()
+            .map(|store| store.read_over(&self.settings));
+        let Some(Ok(Some((disk, _)))) = read else {
             return;
         };
         let merged = Settings::merged(&self.synced, &self.settings, &disk).remote;
@@ -1068,6 +1100,9 @@ impl Main {
         changed |= self.settings.recent_off != merged.recent_off;
         self.settings.recent_off = merged.recent_off;
         self.sync_recording();
+        if self.settings.downloads != merged.downloads {
+            self.apply_download_prefs(merged.downloads, cx);
+        }
         if self.settings.remote != merged.remote {
             self.settings.remote = merged.remote;
             self.apply_remote(cx);

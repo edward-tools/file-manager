@@ -863,6 +863,7 @@ impl Rig {
             site: "s1".into(),
             work,
             by_ai: false,
+            grant: Vec::new(),
         });
         let event = self
             .until(|e| {

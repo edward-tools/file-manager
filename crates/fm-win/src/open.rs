@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use fm_core::api::{ErrorKind, FmError, Reply};
+use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     ILFree, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHParseDisplayName,
@@ -18,6 +19,30 @@ use crate::{error, reply, thumbnail};
 
 pub(crate) fn start(file: PathBuf) -> Reply<()> {
     reply::on_own_thread(move || open(&file))
+}
+
+/// 一定用系統的記事本開：檔案只是它的參數，不會被當程式跑。
+pub(crate) fn notepad(file: PathBuf) -> Reply<()> {
+    reply::on_own_thread(move || {
+        thumbnail::stat(&file)?;
+        let mut system = [0u16; 260];
+        // SAFETY: system 是可寫的緩衝區。
+        let length = unsafe { GetSystemDirectoryW(Some(&mut system)) } as usize;
+        let program =
+            wide(PathBuf::from(String::from_utf16_lossy(&system[..length])).join("notepad.exe"));
+        // Windows 檔名不能有引號。
+        let argument = wide(format!("\"{}\"", file.display()));
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOASYNC,
+            lpFile: PCWSTR(program.as_ptr()),
+            lpParameters: PCWSTR(argument.as_ptr()),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        // SAFETY: 字串以 0 結尾，活到呼叫返回。
+        unsafe { ShellExecuteExW(&mut info) }.map_err(|e| error::from_windows(&e))
+    })
 }
 
 struct IdList(*mut ITEMIDLIST);

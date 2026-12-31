@@ -343,6 +343,29 @@ impl Tools for DemoTools {
         self.answer(Ok(self.duplicate_report(&roots)))
     }
 
+    fn largest(&self, roots: Vec<PathBuf>, limit: usize) -> Receiver<ToolEvent<LargestReport>> {
+        let mut found = Vec::new();
+        for root in &roots {
+            self.walk(root, &mut found);
+        }
+        let scanned = found.len() as u64;
+        let mut files: Vec<DupFile> = found
+            .into_iter()
+            .map(|e| DupFile {
+                path: e.location.clone(),
+                size: e.size.unwrap_or(0),
+                modified: e.modified,
+            })
+            .collect();
+        files.sort_by(|a, b| (b.size, &a.path).cmp(&(a.size, &b.path)));
+        files.truncate(limit);
+        self.answer(Ok(LargestReport {
+            files,
+            scanned,
+            skipped: Vec::new(),
+        }))
+    }
+
     fn changed(&self, _: Vec<DupFile>) -> Receiver<ToolEvent<Vec<PathBuf>>> {
         self.answer(Ok(Vec::new()))
     }

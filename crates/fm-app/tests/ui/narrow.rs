@@ -157,7 +157,7 @@ fn a_tight_toolbar_folds_the_scopes_into_one_list(cx: &mut TestAppContext) {
             .map(|i| i.label.to_string())
             .collect::<Vec<_>>()
     });
-    assert_eq!(listed, ["這個資料夾", "含子資料夾", "整台電腦"]);
+    assert_eq!(listed, ["這個資料夾", "含子資料夾", "檔案內容", "整台電腦"]);
     app.keys("down enter");
     let scope = app.read(|m| m.search_scope(m.ws.pane().id));
     assert_eq!(scope, fm_app::main_view::search::SearchScope::Under);

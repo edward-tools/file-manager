@@ -36,6 +36,12 @@ fn received(progress: &Progress) -> String {
 /// 一個工作現在的狀況。
 pub fn job_status(running: &Running) -> String {
     match running.state {
+        _ if running.paused() && !running.cancelling => {
+            percent(running).filter(|&n| n > 0).map_or_else(
+                || t!(app_archive::paused).into(),
+                |n| format!("{} {n}%", t!(app_archive::paused)),
+            )
+        }
         JobState::Stalled => t!(app_archive::stalled).into(),
         _ if running.cancelling => t!(app_archive::stopping).into(),
         JobState::Queued => t!(app_archive::queued).into(),
@@ -95,7 +101,7 @@ impl Main {
         tight: bool,
         colors: Palette,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<[AnyElement; 2]> {
         let shown: Vec<&Running> = self.files.running.iter().filter(|r| r.show).collect();
         let preparing = self.files.preparing.iter().find(|p| p.show);
         let ai = self.ai.rows.iter().find(|row| row.shown());
@@ -127,20 +133,23 @@ impl Main {
             + self.files.preparing.len()
             + self.ai.rows.iter().filter(|row| row.shown()).count();
         let label = match (self.files.jobs_open, more) {
+            // 窄的時候用短的字，按鈕才不會把檢視按鈕擠出去。
+            (true, _) if tight => t!(app_archive::collapse_short).to_owned(),
             (true, _) => t!(app_archive::collapse).to_owned(),
             // 窄的時候省掉件數。
             (false, n) if n > 1 && !tight => t!(app_archive::expand_more(n)),
+            (false, _) if tight => t!(app_archive::expand_short).to_owned(),
             (false, _) => t!(app_archive::expand).to_owned(),
         };
-        Some(
+        // 字與按鈕分開放進狀態列：放不下時只有字截尾，按鈕一直按得到。
+        Some([
+            line(text)
+                .max_w(px(420.))
+                .min_w(px(if tight { 0. } else { 24. }))
+                .text_color(colors.accent)
+                .into_any_element(),
             div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                // 只讓字截尾；整段不可以縮到比按鈕還窄。
-                .min_w(px(if tight { 52. } else { 96. }))
-                .overflow_hidden()
-                .child(line(text).max_w(px(420.)).text_color(colors.accent))
+                .flex_shrink_0()
                 .child(
                     text_button("jobs-toggle", label, self.files.jobs_open, colors)
                         .on_click(cx.listener(|m, _, _, cx| {
@@ -150,7 +159,7 @@ impl Main {
                         .test_support(),
                 )
                 .into_any_element(),
-        )
+        ])
     }
 
     /// 進度清單、結果面板、成功的那一行。
@@ -159,6 +168,7 @@ impl Main {
         if self.files.jobs_open && self.job_summary(false, colors, cx).is_some() {
             parts.push(self.job_list(colors, cx));
         }
+        parts.extend(self.edit_bands(colors, cx));
         for (index, report) in self.files.reports.iter().enumerate() {
             parts.push(report_panel(index, report, colors, cx));
         }
@@ -195,13 +205,56 @@ impl Main {
             let current = fileops::file_name(&running.progress.current);
             let fraction = percent(running).map(|n| n as f32 / 100.);
             list = list.child(
+                // 窄視窗放不下時按鈕換到下一行，名稱不被擠掉。
                 row()
-                    .child(line(running.title.clone()).flex_1())
+                    .flex_wrap()
+                    .justify_end()
+                    .flex_shrink_0()
+                    .child(line(running.title.clone()).flex_1().min_w(px(160.)))
                     .child(line(current).w(px(140.)).text_color(colors.muted))
                     .when_some(fraction, |this, fraction| {
                         this.child(progress_bar(90., Some(fraction), colors))
                     })
                     .child(div().flex_shrink_0().child(job_status(running)))
+                    .when(
+                        running.state == JobState::Queued && !running.cancelling,
+                        |this| {
+                            this.child(
+                                text_button(
+                                    ("start-job", key as usize),
+                                    t!(app_archive::start_now),
+                                    false,
+                                    colors,
+                                )
+                                .on_click(cx.listener(move |m, _, _, cx| m.start_job_now(key, cx)))
+                                .test_support(),
+                            )
+                        },
+                    )
+                    .when(
+                        running.state != JobState::Queued
+                            && running.pausable()
+                            && !running.cancelling,
+                        |this| {
+                            let paused = running.paused();
+                            this.child(
+                                text_button(
+                                    ("pause-job", key as usize),
+                                    if paused {
+                                        t!(app_archive::resume)
+                                    } else {
+                                        t!(app_archive::pause)
+                                    },
+                                    false,
+                                    colors,
+                                )
+                                .on_click(
+                                    cx.listener(move |m, _, _, cx| m.pause_job(key, !paused, cx)),
+                                )
+                                .test_support(),
+                            )
+                        },
+                    )
                     .child(
                         text_button(
                             ("cancel-job", key as usize),

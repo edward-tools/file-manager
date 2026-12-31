@@ -16,6 +16,14 @@ pub fn switch_upload() -> &'static str {
     "上傳與修改遠端"
 }
 
+pub fn switch_propose() -> &'static str {
+    "提出改名、搬移、刪除"
+}
+
+pub fn switch_fetch() -> &'static str {
+    "要求下載網址"
+}
+
 /// 拒絕訊息的結尾：`fm-ai` 看到它就不再接別的建議。
 pub fn no_retry() -> &'static str {
     "不要重試。"

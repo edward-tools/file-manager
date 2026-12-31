@@ -801,6 +801,7 @@ async fn cancelling_while_reconnecting_asks_for_a_password_ends_the_job() {
         site: "s1".into(),
         work: Work::Delete { items },
         by_ai: false,
+        grant: Vec::new(),
     });
     let (ask, _) = rig.ask().await;
     rig.answer(ask, "right", false);
@@ -853,6 +854,7 @@ async fn cancelling_while_making_folders_asks_for_a_password_ends_the_upload() {
         site: "s1".into(),
         work: upload(&folders, "/home"),
         by_ai: false,
+        grant: Vec::new(),
     });
     let (ask, _) = rig.ask().await;
     rig.answer(ask, "right", false);
@@ -1110,6 +1112,7 @@ async fn an_ai_download_leaves_nothing_in_a_protected_folder() {
             into: out.clone(),
         },
         by_ai: true,
+        grant: Vec::new(),
     });
     rig.until(|e| matches!(e, Event::Prepared { id: i, .. } if i == id).then_some(()))
         .await;
@@ -1137,4 +1140,278 @@ async fn an_ai_download_leaves_nothing_in_a_protected_folder() {
     let done = rig.work(work, Decision::Skip).await;
     assert!(done.all_done(), "{done:?}");
     assert_eq!(read(mine.join("top/start/evil.bat")), b"evil");
+}
+
+#[tokio::test]
+async fn an_allowed_startup_download_writes_only_the_names_that_were_shown() {
+    let mut rig = Rig::new();
+    rig.server.file("/home/run.bat", b"run");
+    rig.server.file("/home/other.bat", b"other");
+    let out = rig.temp.0.join("start");
+    std::fs::create_dir(&out).unwrap();
+    fm_win::keep_out::protect_startup(&out, false);
+    let real = std::fs::canonicalize(&out).unwrap();
+    let real = std::path::PathBuf::from(real.to_str().unwrap().trim_start_matches(r"\\?\"));
+
+    let id = rig.id();
+    rig.send(Command::Prepare {
+        id,
+        site: "s1".into(),
+        work: Work::Download {
+            items: vec![rig.target("/home/run.bat"), rig.target("/home/other.bat")],
+            into: out.clone(),
+        },
+        by_ai: true,
+        grant: vec![fm_core::ai_job::StartupPlace {
+            folder: real,
+            names: vec!["run.bat".into()],
+            all_users: false,
+        }],
+    });
+    rig.until(|e| matches!(e, Event::Prepared { id: i, .. } if i == id).then_some(()))
+        .await;
+    rig.send(Command::Start {
+        id,
+        decisions: Vec::new(),
+    });
+    let done = rig.finish(id).await;
+    assert_eq!(read(out.join("run.bat")), b"run", "{done:?}");
+    assert!(!out.join("other.bat").exists(), "{done:?}");
+}
+
+/// 單一大檔傳到一半暫停：停住不動，繼續後內容正確。上傳、下載都是。
+#[tokio::test]
+async fn a_large_file_pauses_midway_and_finishes_after_resume() {
+    let mut rig = Rig::new();
+    let data = bytes(4 * MB, 7);
+    let file = rig.temp.file("big", &data);
+    rig.server.file("/home/down", &data);
+    let out = rig.temp.file("out/keep", b"").parent().unwrap().to_owned();
+    let download = Work::Download {
+        items: vec![rig.target("/home/down")],
+        into: out.clone(),
+    };
+    for work in [upload(std::slice::from_ref(&file), "/home"), download] {
+        rig.server.state().faults.slow = Some(Duration::from_millis(20));
+        let (id, _) = rig.prepare(work).await;
+        rig.send(Command::Start {
+            id,
+            decisions: Vec::new(),
+        });
+        rig.until(|e| match e {
+            Event::Progress { progress, .. } if progress.bytes_done > 0 => Some(()),
+            _ => None,
+        })
+        .await;
+        rig.send(Command::Pause { id, paused: true });
+        // 在路上的那一塊收完之後，數字就不再動。
+        let settled = |count: usize| {
+            let mut last = None;
+            let mut same = 0;
+            move |e: Event| match e {
+                Event::Progress { progress, .. } => {
+                    same = if last == Some(progress.bytes_done) {
+                        same + 1
+                    } else {
+                        0
+                    };
+                    last = Some(progress.bytes_done);
+                    (same >= count).then_some(progress.bytes_done)
+                }
+                _ => None,
+            }
+        };
+        let stopped = rig.until(settled(4)).await;
+        assert!(stopped < data.len() as u64, "{stopped}");
+        rig.server.state().faults.slow = None;
+        rig.send(Command::Pause { id, paused: false });
+        let done = rig.finish(id).await;
+        assert!(done.all_done(), "{done:?}");
+    }
+    assert_eq!(rig.server.data("/home/big").unwrap(), data);
+    assert_eq!(read(out.join("down")), data);
+}
+
+/// 暫停中的傳輸把兩條線讓出來：同一台的別的傳輸做得完；按繼續時沒有空位就說排隊中。
+#[tokio::test]
+async fn a_paused_transfer_gives_its_lines_to_others() {
+    let mut rig = Rig::new();
+    let data = bytes(2 * MB, 5);
+    let mine: Vec<_> = (0..2)
+        .map(|i| rig.temp.file(&format!("a{i}"), &data))
+        .collect();
+    let others: Vec<_> = (0..2)
+        .map(|i| rig.temp.file(&format!("b{i}"), &data))
+        .collect();
+    rig.server.state().faults.slow = Some(Duration::from_millis(20));
+    let (first, _) = rig.prepare(upload(&mine, "/home")).await;
+    rig.send(Command::Start {
+        id: first,
+        decisions: Vec::new(),
+    });
+    rig.until(|e| match e {
+        Event::Progress { progress, .. } if progress.bytes_done > 0 => Some(()),
+        _ => None,
+    })
+    .await;
+    rig.send(Command::Pause {
+        id: first,
+        paused: true,
+    });
+    rig.server.state().faults.slow = None;
+    let done = rig.work(upload(&others, "/home"), Decision::Skip).await;
+    assert!(done.all_done(), "{done:?}");
+
+    // 兩條線被第三件占著時按繼續：排隊中，空出來才接著傳。
+    rig.server.state().faults.slow = Some(Duration::from_millis(100));
+    let busy: Vec<_> = (0..2)
+        .map(|i| rig.temp.file(&format!("c{i}"), &data))
+        .collect();
+    let (third, _) = rig.prepare(upload(&busy, "/home")).await;
+    rig.send(Command::Start {
+        id: third,
+        decisions: Vec::new(),
+    });
+    rig.until(|e| match e {
+        Event::Progress { id, progress } if id == third && progress.bytes_done > 0 => Some(()),
+        _ => None,
+    })
+    .await;
+    rig.send(Command::Pause {
+        id: first,
+        paused: false,
+    });
+    let queued = fm_core::t!(app_archive::queued);
+    rig.until(|e| match e {
+        Event::Progress { id, progress } if id == first => {
+            (progress.note.as_deref() == Some(queued)).then_some(())
+        }
+        _ => None,
+    })
+    .await;
+    rig.server.state().faults.slow = None;
+    let done = rig.finish(first).await;
+    assert!(done.all_done(), "{done:?}");
+    for name in ["a0", "a1", "b0", "b1"] {
+        assert_eq!(rig.server.data(&format!("/home/{name}")).unwrap(), data);
+    }
+}
+
+/// 只准一條線的伺服器：暫停中的傳輸還占著連線，別的等它，繼續後兩件都做完。
+#[tokio::test]
+async fn pausing_on_a_one_line_server_never_locks_up() {
+    let server = Server::new();
+    server.state().faults.most_lines = 1;
+    let mut rig = Rig::with(Setup {
+        server,
+        ..Default::default()
+    });
+    let data = bytes(2 * MB, 9);
+    let first_file = rig.temp.file("one", &data);
+    let second_file = rig.temp.file("two", &data);
+    rig.server.state().faults.slow = Some(Duration::from_millis(20));
+    let (first, _) = rig
+        .prepare(upload(std::slice::from_ref(&first_file), "/home"))
+        .await;
+    let (second, _) = rig
+        .prepare(upload(std::slice::from_ref(&second_file), "/home"))
+        .await;
+    rig.send(Command::Start {
+        id: first,
+        decisions: Vec::new(),
+    });
+    rig.until(|e| match e {
+        Event::Progress { progress, .. } if progress.bytes_done > 0 => Some(()),
+        _ => None,
+    })
+    .await;
+    rig.send(Command::Pause {
+        id: first,
+        paused: true,
+    });
+    rig.send(Command::Start {
+        id: second,
+        decisions: Vec::new(),
+    });
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    rig.server.state().faults.slow = None;
+    rig.send(Command::Pause {
+        id: first,
+        paused: false,
+    });
+    let mut left = vec![first, second];
+    while !left.is_empty() {
+        rig.until(|e| match e {
+            Event::Finished { id, items, .. } => {
+                assert!(
+                    items
+                        .iter()
+                        .all(|i| matches!(i.state, ItemState::Done { .. })),
+                    "{items:?}"
+                );
+                left.retain(|&known| known != id);
+                Some(())
+            }
+            _ => None,
+        })
+        .await;
+    }
+}
+
+/// 暫停中也能取消。
+#[tokio::test]
+async fn a_paused_transfer_can_still_be_cancelled() {
+    let mut rig = Rig::new();
+    let file = rig.temp.file("big", &bytes(4 * MB, 3));
+    rig.server.state().faults.slow = Some(Duration::from_millis(20));
+    let (id, _) = rig
+        .prepare(upload(std::slice::from_ref(&file), "/home"))
+        .await;
+    rig.send(Command::Start {
+        id,
+        decisions: Vec::new(),
+    });
+    rig.send(Command::Pause { id, paused: true });
+    rig.send(Command::Cancel { id });
+    let done = rig.finish(id).await;
+    assert!(done.cancelled, "{done:?}");
+}
+
+/// 「編輯」靠「上傳的事前檢查」比遠端那份有沒有變：沒變時兩次一樣，改過就不一樣；
+/// 下載到副本資料夾、改完用「取代」傳回去。
+#[tokio::test]
+async fn an_edited_copy_goes_back_and_a_changed_original_is_noticed() {
+    let mut rig = Rig::new();
+    rig.server.file("/home/a.conf", b"one");
+    let folder = rig.temp.file("edit/keep", b"").parent().unwrap().to_owned();
+    let done = rig
+        .work(
+            Work::Download {
+                items: vec![rig.target("/home/a.conf")],
+                into: folder.clone(),
+            },
+            Decision::Skip,
+        )
+        .await;
+    assert!(done.all_done(), "{done:?}");
+    let local = folder.join("a.conf");
+    let back = upload(std::slice::from_ref(&local), "/home");
+    let mut seen = Vec::new();
+    for change in [false, false, true] {
+        if change {
+            rig.server.file("/home/a.conf", b"someone else");
+        }
+        let (id, event) = rig.prepare(back.clone()).await;
+        let Event::Prepared { clashes, .. } = event else {
+            panic!("{event:?}");
+        };
+        seen.push((clashes[0].existing.size, clashes[0].existing.modified));
+        rig.send(Command::Cancel { id });
+    }
+    assert_eq!(seen[0], seen[1]);
+    assert_ne!(seen[1], seen[2]);
+    std::fs::write(&local, b"mine, edited").unwrap();
+    let done = rig.work(back, Decision::Replace).await;
+    assert!(done.all_done(), "{done:?}");
+    assert_eq!(rig.server.data("/home/a.conf").unwrap(), b"mine, edited");
 }

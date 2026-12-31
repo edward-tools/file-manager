@@ -24,7 +24,7 @@ pub fn skill() -> &'static str {
 pub const VERSION: &str = concat!("fm-ai ", env!("CARGO_PKG_VERSION"));
 
 /// 所有指令；說明與程式的一致性由測試對照。
-pub const COMMANDS: [&str; 32] = [
+pub const COMMANDS: [&str; 36] = [
     "state",
     "list",
     "search",
@@ -52,6 +52,10 @@ pub const COMMANDS: [&str; 32] = [
     "remote-rename",
     "remote-delete",
     "remote-move",
+    "propose-rename",
+    "propose-move",
+    "propose-trash",
+    "download-url",
     "mcp",
     "guide",
     "skill",

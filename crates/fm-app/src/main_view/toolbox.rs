@@ -9,8 +9,9 @@ use fm_core::api::Receiver;
 use fm_core::fileops::file_name;
 use fm_core::ops::{Request, Target};
 use fm_core::tools::{
-    CompareKind, CompareReport, Diff, DupFile, DupReport, ImageEdit, ImageKind, JoinPlan, Make,
-    Newline, Resize, TextEncoding, TextPreview, ToolEvent, ToolProgress, Turn, parse_part,
+    CompareKind, CompareReport, Diff, DupFile, DupReport, ImageEdit, ImageKind, JoinPlan,
+    LargestReport, Make, Newline, Resize, TextEncoding, TextPreview, ToolEvent, ToolProgress, Turn,
+    parse_part,
 };
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
@@ -41,6 +42,7 @@ impl<T> Load<T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolItem {
     Duplicates,
+    Largest,
     CompareFolders,
     CompareFiles,
     Images,
@@ -51,6 +53,7 @@ pub enum ToolItem {
 
 pub enum ToolDialog {
     Duplicates(Box<DupForm>),
+    Largest(Box<LargestForm>),
     Compare(Box<CompareForm>),
     Diff(Box<DiffForm>),
     Images(Box<ImageForm>),
@@ -63,6 +66,7 @@ impl ToolDialog {
     fn id(&self) -> u64 {
         match self {
             ToolDialog::Duplicates(f) => f.id,
+            ToolDialog::Largest(f) => f.id,
             ToolDialog::Compare(f) => f.id,
             ToolDialog::Diff(f) => f.id,
             ToolDialog::Encode(f) => f.id,
@@ -141,6 +145,26 @@ pub struct DupForm {
     pane: u64,
     pub roots: Vec<PathBuf>,
     pub state: Load<DupView>,
+    /// 丟進回收筒前的再確認。
+    pub checking: bool,
+    _task: Task<()>,
+}
+
+// ---- 找最大的檔案 ----
+
+/// 列出前面這麼多個。
+pub const LARGEST: usize = 200;
+
+pub struct LargestView {
+    pub report: Arc<LargestReport>,
+    pub checked: HashSet<usize>,
+}
+
+pub struct LargestForm {
+    pub id: u64,
+    pane: u64,
+    pub roots: Vec<PathBuf>,
+    pub state: Load<LargestView>,
     /// 丟進回收筒前的再確認。
     pub checking: bool,
     _task: Task<()>,
@@ -353,6 +377,14 @@ impl Main {
         cx: &mut Context<Self>,
     ) {
         match item {
+            ToolItem::Largest => {
+                let roots = if items.is_empty() {
+                    folder.into_iter().collect()
+                } else {
+                    items
+                };
+                self.find_largest(pane, roots, window, cx);
+            }
             ToolItem::Duplicates => {
                 let roots = if items.is_empty() {
                     folder.into_iter().collect()
@@ -540,21 +572,36 @@ impl Main {
 
     /// 勾起來的丟回收筒。先確認掃描之後沒有被改過。
     pub fn recycle_duplicates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tools) = self.tools.clone() else {
-            return;
-        };
         let Some(view) = self.dup_view() else {
             return;
         };
         let picked = view.picked();
+        self.recycle_scanned(picked, window, cx);
+    }
+
+    fn recycle_scanned(
+        &mut self,
+        picked: Vec<DupFile>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tools) = self.tools.clone() else {
+            return;
+        };
         if picked.is_empty() {
             return;
         }
-        let Some(ToolDialog::Duplicates(form)) = self.tool_dialog() else {
-            return;
+        let id = match self.tool_dialog() {
+            Some(ToolDialog::Duplicates(form)) => {
+                form.checking = true;
+                form.id
+            }
+            Some(ToolDialog::Largest(form)) => {
+                form.checking = true;
+                form.id
+            }
+            _ => return,
         };
-        form.checking = true;
-        let id = form.id;
         // 清單在按下的這一刻固定：核對與回收都用這一份。
         let receiver = tools.changed(picked.clone());
         cx.spawn_in(window, async move |this, cx| {
@@ -581,13 +628,11 @@ impl Main {
         cx: &mut Context<Self>,
     ) {
         // 使用者在等的時候關掉視窗就不做。
-        let Some(ToolDialog::Duplicates(form)) = self.tool_dialog() else {
-            return;
+        let pane = match self.tool_dialog() {
+            Some(ToolDialog::Duplicates(form)) if form.id == id => form.pane,
+            Some(ToolDialog::Largest(form)) if form.id == id => form.pane,
+            _ => return,
         };
-        if form.id != id {
-            return;
-        }
-        let pane = form.pane;
         let items: Vec<Target> = picked
             .into_iter()
             .filter(|f| !changed.contains(&f.path))
@@ -609,6 +654,82 @@ impl Main {
         let mut op = self.new_op(pane, Request::Recycle { items });
         op.reveal = false;
         self.submit(op, window, cx);
+    }
+
+    // ---- 找最大的檔案 ----
+
+    pub(crate) fn find_largest(
+        &mut self,
+        pane: u64,
+        roots: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tools) = self.tools.clone() else {
+            return;
+        };
+        if roots.is_empty() {
+            return;
+        }
+        let id = self.next_tool();
+        let task = self.listen(
+            id,
+            tools.largest(roots.clone(), LARGEST),
+            |tool, event| {
+                if let ToolDialog::Largest(form) = tool {
+                    form.state = match event {
+                        ToolEvent::Progress(p) => Load::Working(p),
+                        ToolEvent::Done(report) => Load::Ready(LargestView {
+                            report: Arc::new(report),
+                            checked: HashSet::new(),
+                        }),
+                        ToolEvent::Failed(why) => Load::Failed(why.into()),
+                    };
+                }
+            },
+            cx,
+        );
+        let form = LargestForm {
+            id,
+            pane,
+            roots,
+            state: Load::waiting(),
+            checking: false,
+            _task: task,
+        };
+        self.show_tool(ToolDialog::Largest(Box::new(form)), window, cx);
+    }
+
+    fn largest_view(&mut self) -> Option<&mut LargestView> {
+        match self.tool_dialog()? {
+            ToolDialog::Largest(form) if !form.checking => match &mut form.state {
+                Load::Ready(view) => Some(view),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub fn toggle_largest(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(view) = self.largest_view() {
+            if !view.checked.remove(&index) {
+                view.checked.insert(index);
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn recycle_largest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.largest_view() else {
+            return;
+        };
+        let mut picked: Vec<usize> = view.checked.iter().copied().collect();
+        picked.sort_unstable();
+        let picked = picked
+            .into_iter()
+            .map(|i| view.report.files[i].clone())
+            .collect();
+        self.recycle_scanned(picked, window, cx);
     }
 
     // ---- 比較資料夾 ----

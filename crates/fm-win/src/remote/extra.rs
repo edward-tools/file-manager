@@ -11,7 +11,7 @@ use std::thread;
 use std::time::UNIX_EPOCH;
 
 use async_channel::{Receiver, TryRecvError};
-use fm_core::ai_job::{AiJob, AiTicket, JobProgress};
+use fm_core::ai_job::{AiJob, AiTicket, JobProgress, StartupPlace};
 use fm_core::remote::{
     AiWork, Answer, AppCall, DuplicateFile, DuplicateGroup, Duplicates, FolderCompared, FolderRow,
     GitEntry, GitInfo, Holder, Holders, Problem, Refusal,
@@ -25,6 +25,7 @@ use fm_tools::LocalTools;
 use super::answer::{Request, no_app, not_allowed, refuse, writable};
 use super::guard::Allowed;
 use super::tools::{PAGE_CHARS, PAGE_ITEMS, POLL, failed, name, pinned, shown};
+use crate::keep_out::{KeepOut, Place};
 
 /// 回覆裡最多列幾個略過的。
 const SKIPPED: usize = 20;
@@ -548,8 +549,14 @@ impl Request<'_> {
     }
 
     /// 交給畫面照引擎做，來源都已經過白名單。
-    fn make(&self, tool: &'static str, title: String, what: Make) -> Answer {
-        match self.create(tool, title, what.sources()) {
+    fn make(
+        &self,
+        tool: &'static str,
+        title: String,
+        what: Make,
+        places: Vec<StartupPlace>,
+    ) -> Answer {
+        match self.create_asking(tool, title, what.sources(), places) {
             Ok(job) => self.run(job, AiWork::Make(what)),
             Err(refused) => refused,
         }
@@ -571,11 +578,19 @@ impl Request<'_> {
             Err(why) => return bad(why),
         };
         // 輸出放在原檔旁邊。
-        if let Err(refused) = writable(items.iter().filter_map(|item| item.parent())) {
-            return refused;
-        }
+        let outputs = items.iter().filter_map(|item| {
+            let mut output = PathBuf::from(item.file_name()?);
+            if let Some(to) = edit.format {
+                output.set_extension(to.extension());
+            }
+            Some(beside(item, output.to_string_lossy().into_owned()))
+        });
+        let places = match writable(outputs) {
+            Ok(places) => places,
+            Err(refused) => return refused,
+        };
         let title = t!(win_ai::title_images(items.len()));
-        self.make("image", title, Make::Images { items, edit })
+        self.make("image", title, Make::Images { items, edit }, places)
     }
 
     pub(super) fn split(&self, allowed: &Allowed, file: &str, mb: u64) -> Answer {
@@ -586,11 +601,21 @@ impl Request<'_> {
         let Some(part_size) = mb.checked_mul(1 << 20).filter(|&size| size > 0) else {
             return bad(t!(win_ai::bad_split_size));
         };
-        if let Err(refused) = writable(item.parent()) {
-            return refused;
-        }
+        // 放進「啟動」資料夾的話，視窗上要列得出每一個會多出來的檔案。
+        let parent = item.parent().unwrap_or(&item);
+        let outputs = match KeepOut::new().place(parent) {
+            Place::Startup { .. } => match fm_tools::split::planned_names(&item, part_size) {
+                Ok(names) => names.into_iter().map(|n| beside(&item, n)).collect(),
+                Err(error) => return failed(error.message()),
+            },
+            _ => vec![(parent.to_path_buf(), None)],
+        };
+        let places = match writable(outputs) {
+            Ok(places) => places,
+            Err(refused) => return refused,
+        };
         let title = t!(win_ai::title_split(&name(&item)));
-        self.make("split", title, Make::Split { item, part_size })
+        self.make("split", title, Make::Split { item, part_size }, places)
     }
 
     pub(super) fn join(&self, allowed: &Allowed, file: &str) -> Answer {
@@ -601,11 +626,12 @@ impl Request<'_> {
         let Some(whole) = parse_part(&name(&first)).map(|(whole, _)| whole.to_owned()) else {
             return bad(t!(win_ai::need_part));
         };
-        if let Err(refused) = writable([first.with_file_name(whole).as_path()]) {
-            return refused;
-        }
+        let places = match writable([beside(&first, whole)]) {
+            Ok(places) => places,
+            Err(refused) => return refused,
+        };
         let title = t!(win_ai::title_join(&name(&first)));
-        self.make("join", title, Make::Join { first })
+        self.make("join", title, Make::Join { first }, places)
     }
 
     pub(super) fn encode(
@@ -620,9 +646,10 @@ impl Request<'_> {
             Ok(path) => path,
             Err(refused) => return refused,
         };
-        if let Err(refused) = writable(item.parent()) {
-            return refused;
-        }
+        let places = match writable([beside(&item, name(&item))]) {
+            Ok(places) => places,
+            Err(refused) => return refused,
+        };
         let Some(to) = encoding(to) else {
             return bad(encodings());
         };
@@ -646,10 +673,10 @@ impl Request<'_> {
             newline,
         };
         if let Some(from) = from {
-            return self.make("encode", title, what(from));
+            return self.make("encode", title, what(from), places);
         }
         // 沒指定原編碼：先自動判斷（大檔要一點時間），再交給畫面。
-        let job = match self.create("encode", title, vec![item.clone()]) {
+        let job = match self.create_asking("encode", title, vec![item.clone()], places) {
             Ok(job) => job,
             Err(refused) => return refused,
         };
@@ -678,4 +705,9 @@ impl Request<'_> {
         }
         self.outcome(&job)
     }
+}
+
+/// 放在 `item` 旁邊的 `name`。
+fn beside(item: &Path, name: String) -> (PathBuf, Option<String>) {
+    (item.parent().unwrap_or(item).to_path_buf(), Some(name))
 }

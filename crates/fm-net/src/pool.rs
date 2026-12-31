@@ -35,6 +35,8 @@ pub struct Host {
     slots: Arc<Semaphore>,
     idle: Mutex<Vec<(u64, Box<dyn Session>)>>,
     working: AtomicUsize,
+    /// 暫停中、把名額讓出去的傳輸線有幾條。
+    parked: AtomicUsize,
     /// 這條連線上試過的資料夾 → 能不能改名。重新連線就重試。
     renames: Mutex<HashMap<RemotePath, bool>>,
     /// 改得了名、但伺服器不准用改名取代的檔（例如別人的）。重新連線就重試。
@@ -51,6 +53,7 @@ impl Host {
             slots: Arc::new(Semaphore::new(TRANSFER_LINES)),
             idle: Default::default(),
             working: AtomicUsize::new(0),
+            parked: AtomicUsize::new(0),
             renames: Default::default(),
             overwrite: Default::default(),
         })
@@ -276,10 +279,18 @@ impl Host {
                         host: self.clone(),
                         lane,
                         stop: CancellationToken::new(),
-                        _permit: permit,
+                        slot: Arc::new(Slot {
+                            host: self.clone(),
+                            permit: Mutex::new(Some(permit)),
+                        }),
                     });
                 }
                 Err(fail) if fail.lost || fail.kind != FailKind::Other => return Err(fail),
+                // 暫停中的傳輸還開著它的線：等它做完，名額不可以就此收掉。
+                Err(_) if self.parked.load(Ordering::SeqCst) > 0 => {
+                    drop(permit);
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
                 Err(_) if self.working.load(Ordering::SeqCst) > 0 => permit.forget(),
                 // 只准一條線的伺服器：把瀏覽那條讓出來。
                 Err(fail) => match self.browse.try_lock() {
@@ -330,7 +341,64 @@ pub struct TransferLane {
     pub lane: Lane,
     /// 工作的取消旗標：重新連線（可能正在問使用者）要停得下來。
     pub stop: CancellationToken,
-    _permit: OwnedSemaphorePermit,
+    pub slot: Arc<Slot>,
+}
+
+/// 一條傳輸線占著的名額。暫停時讓出去給別的傳輸，連線本身留著（傳到一半的檔還開著）。
+pub struct Slot {
+    host: Arc<Host>,
+    permit: Mutex<Option<OwnedSemaphorePermit>>,
+}
+
+impl Slot {
+    pub fn parked(&self) -> bool {
+        lock(&self.permit).is_none()
+    }
+
+    pub fn park(&self) {
+        if lock(&self.permit).take().is_some() {
+            self.host.parked.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// 有空位就拿回來；回有沒有名額了。
+    pub fn try_resume(&self) -> bool {
+        if !self.parked() {
+            return true;
+        }
+        match self.host.slots.clone().try_acquire_owned() {
+            Ok(permit) => {
+                self.keep(permit);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// 排隊等空位。
+    pub async fn resume(&self) {
+        // 這個 semaphore 不會關。
+        if let Ok(permit) = self.host.slots.clone().acquire_owned().await {
+            self.keep(permit);
+        }
+    }
+
+    fn keep(&self, permit: OwnedSemaphorePermit) {
+        let mut held = lock(&self.permit);
+        if held.is_none() {
+            *held = Some(permit);
+            self.host.parked.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
+impl TransferLane {
+    /// 兩個檔之間暫停：線先放回閒置區，只准一條線的伺服器上別的傳輸才用得到。
+    pub fn yield_session(&mut self) {
+        if let Some(session) = self.lane.session.take() {
+            lock(&self.host.idle).push((self.lane.number, session));
+        }
+    }
 }
 
 impl TransferLane {
@@ -350,6 +418,9 @@ impl TransferLane {
 impl Drop for TransferLane {
     fn drop(&mut self) {
         self.host.working.fetch_sub(1, Ordering::SeqCst);
+        if self.slot.parked() {
+            self.host.parked.fetch_sub(1, Ordering::SeqCst);
+        }
         if let Some(session) = self.lane.session.take() {
             lock(&self.host.idle).push((self.lane.number, session));
         }

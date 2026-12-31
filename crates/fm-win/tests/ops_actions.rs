@@ -407,6 +407,7 @@ fn a_plan_works_only_once_and_nothing_happens_before_start() {
         blocked: Vec::new(),
         warnings: Vec::new(),
         need: None,
+        ai_grant: Vec::new(),
         by_ai: false,
     };
     all_done(&finish(sandbox.ops.start(plan, Vec::new())));

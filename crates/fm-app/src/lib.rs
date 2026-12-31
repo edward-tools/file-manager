@@ -86,8 +86,11 @@ pub fn run(options: Options, language: LanguageContext, beside: Option<(f32, f32
                 true => beside_bounds(size, beside, cx),
                 false => bounds(size, cx),
             };
-            // 量測與截圖腳本用：不搶焦點（腳本再把視窗壓到最下面）。
+            // 量測與截圖腳本用：不搶焦點，視窗從一開始就在所有螢幕之外、不進工作列。
             let quiet = std::env::var_os("FM_QUIET_WINDOW").is_some();
+            if quiet {
+                fm_win::keep_windows_off_screen();
+            }
             let window_options = WindowOptions {
                 focus: !quiet,
                 window_bounds: Some(window_bounds),

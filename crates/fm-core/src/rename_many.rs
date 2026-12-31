@@ -35,6 +35,98 @@ pub enum Rule {
         start: u64,
         digits: usize,
     },
+    /// 規則運算式取代；`with` 裡的 `$1` 是第一組。
+    Pattern {
+        pattern: String,
+        with: String,
+        ignore_case: bool,
+    },
+    /// 把日期加到名稱上。`stamps` 跟項目一一對應，沒有日期的那一項不改。
+    Date {
+        stamps: Vec<Option<Stamp>>,
+        /// `YYYY`、`YY`、`MM`、`DD`、`hh`、`mm`、`ss` 換成日期與時間，其他字照抄。
+        format: String,
+        place: DatePlace,
+        /// 日期和原名稱中間的字。
+        separator: String,
+        /// `stamps` 是拍攝時間（沒有時說的話不一樣）。
+        taken: bool,
+    },
+    /// 每個項目一行的新名稱；行數要跟項目一樣多。
+    Lines(Vec<String>),
+}
+
+/// 本地時間。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub year: i32,
+    pub month: u32,
+    pub day: u32,
+    pub hour: u32,
+    pub minute: u32,
+    pub second: u32,
+}
+
+impl Stamp {
+    /// 照片裡的寫法 `2026:12:29 18:05:30`。
+    pub fn from_exif(text: &str) -> Option<Stamp> {
+        let mut numbers = text
+            .trim_end_matches('\0')
+            .trim()
+            .split([':', ' ', '-', 'T'])
+            .map(|part| part.parse::<u32>().ok());
+        let mut next = || numbers.next().flatten();
+        let stamp = Stamp {
+            year: i32::try_from(next()?).ok()?,
+            month: next()?,
+            day: next()?,
+            hour: next()?,
+            minute: next()?,
+            second: next()?,
+        };
+        // 相機沒設定時間時會寫全部是 0。
+        (stamp.year > 0 && (1..=12).contains(&stamp.month) && (1..=31).contains(&stamp.day))
+            .then_some(stamp)
+    }
+
+    pub fn format(&self, format: &str) -> String {
+        let mut out = String::new();
+        let mut rest = format;
+        while let Some(c) = rest.chars().next() {
+            let token = [
+                ("YYYY", format!("{:04}", self.year)),
+                ("YY", format!("{:02}", self.year.rem_euclid(100))),
+                ("MM", format!("{:02}", self.month)),
+                ("DD", format!("{:02}", self.day)),
+                ("hh", format!("{:02}", self.hour)),
+                ("mm", format!("{:02}", self.minute)),
+                ("ss", format!("{:02}", self.second)),
+            ]
+            .into_iter()
+            .find(|(name, _)| rest.starts_with(name));
+            match token {
+                Some((name, value)) => {
+                    out.push_str(&value);
+                    rest = &rest[name.len()..];
+                }
+                None => {
+                    out.push(c);
+                    rest = &rest[c.len_utf8()..];
+                }
+            }
+        }
+        out
+    }
+}
+
+/// 日期放在名稱的哪裡。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum DatePlace {
+    #[default]
+    Before,
+    After,
+    /// 整個名稱換成日期。
+    Whole,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,44 +168,99 @@ pub struct Row {
     /// 沒變的自動略過。
     pub changed: bool,
     pub problem: Option<Problem>,
+    /// 這一項略過的原因（沒有拍攝時間），不擋其他項目。
+    pub note: Option<&'static str>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Preview {
     /// 與輸入一一對應。
     pub rows: Vec<Row>,
     /// 同 [`Arranged::order`]。
     pub order: Vec<usize>,
+    /// 規則本身有問題（規則運算式寫錯、行數不一樣）：不能按確定。
+    pub error: Option<String>,
 }
 
 impl Preview {
     /// 可以按確定：有東西要改，而且沒有任何問題。
     pub fn ready(&self) -> bool {
-        !self.order.is_empty()
+        !self.order.is_empty() && self.error.is_none()
     }
 }
 
 /// `existing`：資料夾裡現在全部的名稱（含選取的）。
 pub fn preview(items: &[Item], existing: &[OsString], rename: &Rename) -> Preview {
+    let mut error = None;
+    let pattern = match &rename.rule {
+        Rule::Pattern {
+            pattern,
+            ignore_case,
+            ..
+        } if !pattern.is_empty() => regex::RegexBuilder::new(pattern)
+            .case_insensitive(*ignore_case)
+            .build()
+            .map_err(|e| {
+                // 最後一行是原因，前面是指出位置的圖。
+                let why = e.to_string();
+                let why = why.lines().last().unwrap_or_default();
+                let why = why.trim_start_matches("error: ");
+                error = Some(crate::t!(core_tools::rename::bad_pattern(why)));
+            })
+            .ok(),
+        _ => None,
+    };
+    if let Rule::Lines(lines) = &rename.rule
+        && lines.len() != items.len()
+    {
+        error = Some(crate::t!(core_tools::rename::line_count(
+            lines.len(),
+            items.len()
+        )));
+    }
     let pairs: Vec<(OsString, OsString)> = items
         .iter()
         .enumerate()
-        .map(|(index, item)| (item.name.clone(), new_name(item, rename, index)))
+        .map(|(index, item)| {
+            let new = new_name(item, rename, pattern.as_ref(), index);
+            (item.name.clone(), new)
+        })
         .collect();
-    let arranged = arrange(&pairs, existing);
+    let mut arranged = arrange(&pairs, existing);
+    // 只改主檔名、主檔名卻是空的：剩下的副檔名不能當成檔名。
+    for (index, (item, (old, new))) in items.iter().zip(&pairs).enumerate() {
+        if rename.stem_only && !item.folder && old != new && emptied(old, new) {
+            arranged.problems[index] = Some(Problem {
+                kind: ProblemKind::Invalid,
+                message: crate::t!(core_tools::rename::empty).to_string(),
+            });
+            arranged.order.clear();
+        }
+    }
     let rows = pairs
         .into_iter()
         .zip(arranged.problems)
-        .map(|((old, new), problem)| Row {
+        .enumerate()
+        .map(|(index, ((old, new), problem))| Row {
             changed: old != new,
             old,
             new,
             problem,
+            note: match &rename.rule {
+                Rule::Date { stamps, taken, .. } if !matches!(stamps.get(index), Some(Some(_))) => {
+                    Some(match taken {
+                        true => crate::t!(core_tools::rename::no_taken_time),
+                        false => crate::t!(core_tools::rename::no_modified_time),
+                    })
+                }
+                _ => None,
+            },
         })
         .collect();
     Preview {
         rows,
         order: arranged.order,
+        error,
     }
 }
 
@@ -255,7 +402,38 @@ fn key(name: &OsStr) -> String {
     name.to_string_lossy().chars().map(fold).collect()
 }
 
-fn new_name(item: &Item, rename: &Rename, index: usize) -> OsString {
+/// `$1後面接字` 會被當成叫那個名字的組：數字一律加上大括號。
+fn braced(with: &str) -> String {
+    let mut out = String::new();
+    let mut chars = with.chars().peekable();
+    while let Some(c) = chars.next() {
+        out.push(c);
+        if c != '$' {
+            continue;
+        }
+        if chars.next_if_eq(&'$').is_some() {
+            out.push('$');
+            continue;
+        }
+        let mut number = String::new();
+        while let Some(d) = chars.next_if(char::is_ascii_digit) {
+            number.push(d);
+        }
+        if !number.is_empty() {
+            out.push('{');
+            out.push_str(&number);
+            out.push('}');
+        }
+    }
+    out
+}
+
+fn new_name(
+    item: &Item,
+    rename: &Rename,
+    pattern: Option<&regex::Regex>,
+    index: usize,
+) -> OsString {
     // 不是合法 Unicode 的名稱改了會走樣，原樣不動。
     let Some(name) = item.name.to_str() else {
         return item.name.clone();
@@ -280,8 +458,45 @@ fn new_name(item: &Item, rename: &Rename, index: usize) -> OsString {
             let number = start.saturating_add(index as u64);
             format!("{name}{number:0width$}", width = (*digits).min(LONGEST))
         }
+        Rule::Pattern { with, .. } => match pattern {
+            Some(pattern) => pattern.replace_all(stem, braced(with)).into_owned(),
+            None => stem.to_string(),
+        },
+        Rule::Date {
+            stamps,
+            format,
+            place,
+            separator,
+            ..
+        } => match stamps.get(index).copied().flatten() {
+            Some(stamp) if !format.is_empty() => {
+                let date = stamp.format(format);
+                match place {
+                    DatePlace::Before => format!("{date}{separator}{stem}"),
+                    DatePlace::After => format!("{stem}{separator}{date}"),
+                    DatePlace::Whole => date,
+                }
+            }
+            _ => stem.to_string(),
+        },
+        Rule::Lines(lines) => match lines.get(index) {
+            Some(line) => line.clone(),
+            None => stem.to_string(),
+        },
     };
     OsString::from(format!("{stem}{extension}"))
+}
+
+/// `new` 是不是只剩 `old` 的副檔名。
+fn emptied(old: &OsStr, new: &OsStr) -> bool {
+    let (Some(old), Some(new)) = (old.to_str(), new.to_str()) else {
+        return false;
+    };
+    let extension = split(old).1;
+    !extension.is_empty()
+        && new
+            .strip_suffix(extension)
+            .is_some_and(|stem| stem.trim().is_empty())
 }
 
 /// 主檔名與副檔名（含點）；開頭是點的名稱不拆。
@@ -434,6 +649,79 @@ mod tests {
         };
         let preview = run(&["z.jpg", "a.png"], &[], number, true);
         assert_eq!(new_names(&preview), ["照片009.jpg", "照片010.png"]);
+    }
+
+    #[test]
+    fn patterns_use_groups_and_say_when_they_are_wrong() {
+        let rule = |pattern: &str, with: &str| Rule::Pattern {
+            pattern: pattern.into(),
+            with: with.into(),
+            ignore_case: true,
+        };
+        let preview = run(&["img_0012.JPG"], &[], rule(r"IMG_(\d+)", "$1旅行$$"), true);
+        assert_eq!(new_names(&preview), ["0012旅行$.JPG"]);
+        assert!(preview.ready());
+        let preview = run(&["a.txt"], &[], rule("(a", "x"), true);
+        assert!(!preview.ready() && preview.error.is_some());
+        assert_eq!(new_names(&preview), ["a.txt"]);
+        // 還沒打字：什麼都不變、也不算錯。
+        let preview = run(&["a.txt"], &[], rule("", "x"), true);
+        assert!(!preview.ready() && preview.error.is_none());
+    }
+
+    #[test]
+    fn dates_skip_items_without_one() {
+        let stamp = Stamp::from_exif("2026:12:29 08:05:09\0").unwrap();
+        assert_eq!(
+            stamp.format("YYYY-MM-DD hh.mm.ss（YY）"),
+            "2026-12-29 08.05.09（26）"
+        );
+        assert_eq!(Stamp::from_exif("0000:00:00 00:00:00"), None);
+        assert_eq!(Stamp::from_exif("    "), None);
+        let rule = |place| Rule::Date {
+            stamps: vec![Some(stamp), None],
+            format: "YYYYMMDD".into(),
+            place,
+            separator: "_".into(),
+            taken: true,
+        };
+        let preview = run(&["a.jpg", "b.jpg"], &[], rule(DatePlace::Before), true);
+        assert_eq!(new_names(&preview), ["20261229_a.jpg", "b.jpg"]);
+        assert!(preview.ready());
+        assert!(preview.rows[0].note.is_none() && preview.rows[1].note.is_some());
+        let preview = run(&["a.jpg"], &[], rule(DatePlace::After), true);
+        assert_eq!(new_names(&preview), ["a_20261229.jpg"]);
+        let preview = run(&["a.jpg"], &["20261229.JPG"], rule(DatePlace::Whole), true);
+        assert_eq!(new_names(&preview), ["20261229.jpg"]);
+        assert!(!preview.ready(), "同名照樣擋");
+    }
+
+    #[test]
+    fn a_line_per_item_and_the_count_must_match() {
+        let lines = |list: &[&str]| Rule::Lines(list.iter().map(|l| l.to_string()).collect());
+        let preview = run(&["1.txt", "2.txt"], &[], lines(&["甲", "乙"]), true);
+        assert_eq!(new_names(&preview), ["甲.txt", "乙.txt"]);
+        assert!(preview.ready());
+        for wrong in [&["甲"][..], &["甲", "乙", "丙"]] {
+            let preview = run(&["1.txt", "2.txt"], &[], lines(wrong), true);
+            assert!(!preview.ready() && preview.error.is_some(), "{wrong:?}");
+        }
+        let preview = run(&["1.txt", "2.txt"], &[], lines(&["甲.md", ""]), false);
+        assert_eq!(new_names(&preview), ["甲.md", ""]);
+        assert!(!preview.ready(), "空行不是檔名");
+    }
+
+    #[test]
+    fn an_empty_stem_is_not_a_name() {
+        let lines = Rule::Lines(vec!["甲".into(), String::new()]);
+        let preview = run(&["1.txt", "2.txt"], &[], lines, true);
+        assert!(!preview.ready() && preview.error.is_none());
+        assert!(preview.rows[0].problem.is_none());
+        let problem = preview.rows[1].problem.as_ref().unwrap();
+        assert_eq!(problem.kind, ProblemKind::Invalid);
+        // 整個名稱可以改時，點開頭的名稱是合法的。
+        let preview = run(&["a.txt"], &[], replacing("a", ""), false);
+        assert!(preview.ready());
     }
 
     #[test]

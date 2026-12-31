@@ -49,6 +49,8 @@ impl Measured {
 pub struct Sizer {
     pub(crate) backend: Option<Arc<dyn Sizes>>,
     pub measured: HashMap<PathBuf, Measured>,
+    /// `measured` 裡的大小每變一次加一。
+    pub(crate) version: u64,
 }
 
 impl Sizer {
@@ -56,6 +58,7 @@ impl Sizer {
         Self {
             backend,
             measured: HashMap::new(),
+            version: 0,
         }
     }
 
@@ -116,6 +119,7 @@ impl Main {
                 task: Some(task),
             };
             self.sizes.measured.insert(folder, measured);
+            self.sizes.version += 1;
         }
         cx.notify();
     }
@@ -125,10 +129,12 @@ impl Main {
         self.sizes
             .measured
             .retain(|_, m| !matches!(m.state, SizeState::Running));
+        self.sizes.version += 1;
         cx.notify();
     }
 
     fn size_event(&mut self, folder: &Path, event: SizeEvent, cx: &mut Context<Self>) {
+        self.sizes.version += 1;
         let Some(measured) = self.sizes.measured.get_mut(folder) else {
             return;
         };

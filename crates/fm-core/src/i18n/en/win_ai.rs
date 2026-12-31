@@ -476,5 +476,61 @@ pub fn title_move(to: &str) -> String {
 }
 
 pub fn keep_out() -> &'static str {
-    "AI can't write to this location: the Windows Startup folders, File Manager's settings folder, %LOCALAPPDATA%\\Programs and the folder File Manager itself is in. Don't retry."
+    "AI can't write to this location: File Manager's settings folder, %LOCALAPPDATA%\\Programs and the folder File Manager itself is in. A Startup folder and what is already in it can't be moved or recycled, and entries extracted elsewhere can't land in it (to add files, give it as the destination and the user is asked). Don't retry."
+}
+
+pub fn too_many_proposed(most: usize) -> String {
+    format!("At most {most} items can be proposed at once.")
+}
+
+pub fn overlapping() -> &'static str {
+    "An item was listed twice, or one listed item contains another."
+}
+
+pub fn bad_url() -> &'static str {
+    "The address must start with http:// or https:// and cannot contain a user name, password or spaces."
+}
+
+pub fn download_local_only() -> &'static str {
+    "Downloads can only be saved to a folder on this computer."
+}
+
+pub fn title_propose_rename(count: usize) -> String {
+    format!("Proposed renames: {count}")
+}
+
+pub fn title_propose_move(count: usize) -> String {
+    format!("Proposed moves: {count}")
+}
+
+pub fn title_propose_trash(count: usize) -> String {
+    format!("Proposed to Recycle Bin: {count}")
+}
+
+pub fn title_download_url(host: &str) -> String {
+    format!("Download from {host}")
+}
+
+pub fn log_propose_rename(count: usize) -> String {
+    format!("Proposed renaming {count} item(s)")
+}
+
+pub fn log_propose_move(count: usize, into: &str) -> String {
+    format!("Proposed moving {count} item(s) to {into}")
+}
+
+pub fn log_propose_trash(count: usize) -> String {
+    format!("Proposed moving {count} item(s) to the Recycle Bin")
+}
+
+pub fn log_download_url(what: &str, into: &str) -> String {
+    format!("Asked to download {what} to {into}")
+}
+
+pub fn propose_bad_name(name: &str) -> String {
+    format!("\"{name}\" cannot be used as a new name: give a name only, without a path.")
+}
+
+pub fn download_needs_name() -> &'static str {
+    "The address has no usable file name, so it cannot be downloaded into a Startup folder."
 }

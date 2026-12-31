@@ -65,6 +65,24 @@ fn turning_the_link_off_cancels_every_job() {
     finish(&f, asked);
 }
 
+/// 撤銷掉的工作，動作紀錄不可以寫成做完了。
+#[test]
+fn a_revoked_job_is_not_logged_as_done() {
+    let f = Fixture::new("revoke-log");
+    f.remote.follow(f.path("cfg"));
+    let asked = two_jobs(&f);
+    f.apply(false, &["A", "B"]).unwrap();
+    wait_until("全部取消", || cancelled(&f) == [true, true]);
+    finish(&f, asked);
+    let read = || std::fs::read_to_string(f.path("cfg/ai-log.jsonl")).unwrap_or_default();
+    wait_until("兩筆紀錄", || read().lines().count() == 2);
+    for line in read().lines() {
+        let entry: fm_core::ai_log::Entry = serde_json::from_str(line).unwrap();
+        assert_eq!(entry.tool, "compress");
+        assert_ne!(entry.result, "done", "{line}");
+    }
+}
+
 /// 別的視窗改了設定檔，這邊沒有任何新的要求進來。
 #[test]
 fn another_window_taking_a_folder_away_cancels_the_job_too() {

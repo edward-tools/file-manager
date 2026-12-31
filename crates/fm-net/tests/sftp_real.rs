@@ -666,6 +666,7 @@ fn names_links_permissions_and_changes() {
             into: RemotePath::parse(&format!("{folder}/locked")).unwrap(),
         },
         by_ai: false,
+        grant: Vec::new(),
     });
     loop {
         match client.next() {
@@ -983,6 +984,7 @@ fn upload_noting(
             into: RemotePath::parse(into).unwrap(),
         },
         by_ai: false,
+        grant: Vec::new(),
     });
     let (warnings, clashes) = loop {
         match client.next() {

@@ -1,7 +1,7 @@
 """手冊截圖用：示範模式不會自己跳「AI 要求」的確認視窗。
 
 把原始碼複製到 target/tmp/patched-src（工作區的 crates/ 不動），只改示範資料：
-環境變數 FM_SHOT_AI=delete 或 upload 時，開起來幾秒後假裝 AI 提出那個要求。
+環境變數 FM_SHOT_AI=delete、upload、rename、fetch、startup 等時，開起來幾秒後假裝 AI 提出那個要求。
 編出 target/manual-shots/fm-shot.exe。這個執行檔只拿來截圖。
 
 用法（要經過 cargo，跟平常編譯一樣）：python tools/manual-patched-exe.py
@@ -28,10 +28,17 @@ HOOK = """        applied.push(settings);
 """
 
 ASK = """
+const STARTUP: &str = r"C:\\Users\\demo\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup";
+
 fn shot_ask(calls: &async_channel::Sender<AppCall>, kind: &str) {
     use fm_core::net::RemotePath;
+    use fm_core::remote::Propose;
     let connection = d("家裡 NAS", "Home NAS").to_owned();
     let remote = |p: &str| RemotePath::parse(p).unwrap();
+    let at = |zh: &'static str, en: &'static str| PathBuf::from(d(zh, en));
+    let src = |name: &'static str, en: &'static str| {
+        PathBuf::from(d(r"D:\\專案\\網站", r"D:\\Projects\\Storefront")).join(d(name, en))
+    };
     let work = match kind {
         "delete" => AiWork::RemoteDelete {
             connection,
@@ -50,9 +57,65 @@ fn shot_ask(calls: &async_channel::Sender<AppCall>, kind: &str) {
             into: remote("/home/demo"),
             replace: true,
         },
+        "rename" => AiWork::Propose(Propose::Rename(
+            [
+                ("IMG_0012.jpg", "IMG_0012.jpg", "2026-第三季全通路首頁橫幅定稿版本（含門市與線上活動、修改第十二次）-給設計部最後確認用.jpg", "2026 third quarter all-channel home page banner final version with store and online campaigns, revision twelve, for design sign-off.jpg"),
+                ("IMG_0013.jpg", "IMG_0013.jpg", "2026-商品照.jpg", "2026 product photo.jpg"),
+                ("草稿.md", "draft.md", "README.md", "README.md"),
+                ("報表最終版(2).xlsx", "report final (2).xlsx", "2026-第三季報表.xlsx", "2026 Q3 quarterly sales report.xlsx"),
+                ("新文字文件.txt", "New Text Document.txt", "2026-待辦事項.txt", "2026 things to do.txt"),
+            ]
+            .into_iter()
+            .map(|(a, b, c, e)| (src(a, b), std::ffi::OsString::from(d(c, e))))
+            .collect(),
+        )),
+        "move" => AiWork::Propose(Propose::Move {
+            paths: vec![
+                src("第三季全通路銷售分析與庫存週轉明細報表（含各區門市、線上商城、團購）最終確認版第十二次修改.xlsx", "Q3 all-channel sales analysis and inventory turnover detail report including regional stores, online shop and group buying, final confirmed revision twelve.xlsx"),
+                src("預算.xlsx", "Budget.xlsx"),
+                src("會議紀錄.docx", "Meeting notes.docx"),
+            ],
+            into: at(r"D:\\專案\\封存", r"D:\\Projects\\Archive"),
+            replace: true,
+        }),
+        "trash" => AiWork::Propose(Propose::Trash(vec![
+            src("舊安裝檔-報表檢視器可攜版-2025年第四季更新包（含語系檔與說明文件，請勿再使用）備份二.exe", "old-setup-report-viewer-portable-2025-fourth-quarter-update-package-with-language-files-and-manual-do-not-use-backup-2.exe"),
+            src("暫存匯出.zip", "temporary export.zip"),
+        ])),
+        "fetch" => AiWork::DownloadUrl {
+            url: "https://files.example.com/releases/2026/tools/report-viewer-portable-2026-third-quarter-update-package-with-language-files-and-user-manual-x64.zip?version=4".into(),
+            into: at(r"C:\\Users\\demo\\Downloads", r"C:\\Users\\demo\\Downloads"),
+        },
+        "startup" => AiWork::RemoteDownload {
+            connection: "NAS".into(),
+            paths: Vec::new(),
+            into: PathBuf::new(),
+        },
+        "startup-move" => AiWork::Propose(Propose::Move {
+            paths: vec![src("同步工具.exe", "sync-tool.exe"), src("啟動同步.bat", "start-sync.bat")],
+            into: PathBuf::from(STARTUP),
+            replace: false,
+        }),
         _ => return,
     };
-    let job = fm_core::ai_job::AiJob::new(1, "shot", String::new(), Vec::new());
+    let tool = match kind {
+        "delete" => "remote_delete",
+        "upload" => "remote_upload",
+        "rename" => "propose_rename",
+        "move" => "propose_move",
+        "trash" => "propose_trash",
+        "startup" => "remote_download",
+        "startup-move" => "propose_move",
+        _ => "download_url",
+    };
+    let job = fm_core::ai_job::AiJob::new(1, tool, String::new(), Vec::new());
+    if kind.starts_with("startup") {
+        job.ask_startup(vec![fm_core::ai_job::StartupPlace {
+            folder: PathBuf::from(STARTUP),
+            names: vec![d("同步工具-開機自動同步公司共用資料夾與每日備份排程設定（測試版第十二次修改）.exe", "sync-tool-that-synchronises-the-shared-folder-at-sign-in-and-schedules-the-daily-backup-test-revision-twelve.exe").into(), d("啟動同步.bat", "start-sync.bat").into()],
+            all_users: false,
+        }]);
+    }
     let _ = calls.try_send(AppCall::Run(AiTicket(job), work));
 }
 """
@@ -80,6 +143,35 @@ def main():
     assert text.count(old) == 1, "main_view/ai_net.rs changed"
     skip = '    if std::env::var_os("FM_SHOT_AI").is_some() {\n        return true;\n    }\n'
     ai_net.write_text(text.replace(old, old + skip), encoding="utf-8", newline="\n")
+
+    ask = SRC / "crates" / "fm-app" / "src" / "main_view" / "ai_propose.rs"
+    text = ask.read_text(encoding="utf-8").replace("\r\n", "\n")
+    old = "fn stamp(path: &Path) -> Stamp {\n"
+    assert text.count(old) == 1, "main_view/ai_propose.rs changed"
+    fake = """    if std::env::var_os("FM_SHOT_AI").is_some() {
+        let all = path.to_string_lossy();
+        let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+        let archived = all.contains("封存") || all.contains("Archive");
+        let exists = if archived {
+            name.starts_with("預算") || name.starts_with("Budget")
+        } else {
+            !name.starts_with("2026")
+        };
+        return exists.then_some((48_000, None));
+    }
+"""
+    text = text.replace(old, old + fake)
+    # 示範的「封存」不在磁碟上：讓預算那個檔看起來撞名，表上才看得到會取代的標示。
+    old = "let existing = std::fs::symlink_metadata(&target).ok();"
+    assert text.count(old) == 1, "main_view/ai_propose.rs changed"
+    seen = """let existing = if std::env::var_os("FM_SHOT_AI").is_some() {
+                    let n = name.to_string_lossy();
+                    (n.starts_with("預算") || n.starts_with("Budget"))
+                        .then(|| std::fs::metadata(std::env::current_exe().unwrap()).unwrap())
+                } else {
+                    std::fs::symlink_metadata(&target).ok()
+                };"""
+    ask.write_text(text.replace(old, seen), encoding="utf-8", newline="\n")
 
     env = dict(os.environ, CARGO_TARGET_DIR=str(BUILD))
     subprocess.run(

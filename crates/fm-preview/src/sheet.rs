@@ -12,6 +12,7 @@ use calamine::{
     Xlsx,
 };
 use fm_core::api::{Document, DocumentBody, DocumentRequest};
+use fm_core::search::{ContentHit, Needle, Place};
 
 use crate::numfmt;
 use crate::ooxml::{Package, broken, has_password};
@@ -140,30 +141,9 @@ pub(crate) fn parse(
             let late = xlsx_1904(data.clone());
             let mut book = Xlsx::new(Cursor::new(data)).map_err(|_| broken())?;
             let (names, index, _) = pick(book.sheets_metadata(), request.page)?;
-            if let Ok(mut reader) = book.worksheet_cells_reader(&names[index]) {
-                while let Some((cell, style)) =
-                    reader.next_cell_with_style_id().map_err(|_| broken())?
-                {
-                    // 中文版的內建編號 calamine 不認得，給的是 General。
-                    let format = reader
-                        .styles()
-                        .get(style)
-                        .and_then(|s| s.number_format.as_ref())
-                        .and_then(|f| {
-                            let id = f.format_id.and_then(|id| u16::try_from(id).ok());
-                            match (id, f.format_code.as_str()) {
-                                // 系統短日期：calamine 給的是美式寫法，照原本的方式顯示。
-                                (Some(14 | 22), _) => None,
-                                (Some(id), "General") => numfmt::builtin(id),
-                                (_, code) => Some(code),
-                            }
-                        });
-                    let text = shown(&owned(cell.get_value()), format, late);
-                    if !cells.add(cell.get_position(), text) {
-                        break;
-                    }
-                }
-            }
+            xlsx_cells(&mut book, &names[index], late, |at, text| {
+                cells.add(at, text)
+            })?;
             (names, index)
         }
     };
@@ -176,6 +156,172 @@ pub(crate) fn parse(
         sheets: names,
         truncated,
     })
+}
+
+/// 一張 xlsx 工作表的每一格，照格式顯示的字；`each` 回 false 就停。
+fn xlsx_cells<R: std::io::Read + std::io::Seek>(
+    book: &mut Xlsx<R>,
+    name: &str,
+    late: bool,
+    mut each: impl FnMut((u32, u32), String) -> bool,
+) -> Result<(), String> {
+    let Ok(mut reader) = book.worksheet_cells_reader(name) else {
+        return Ok(());
+    };
+    while let Some((cell, style)) = reader.next_cell_with_style_id().map_err(|_| broken())? {
+        // 中文版的內建編號 calamine 不認得，給的是 General。
+        let format = reader
+            .styles()
+            .get(style)
+            .and_then(|s| s.number_format.as_ref())
+            .and_then(|f| {
+                let id = f.format_id.and_then(|id| u16::try_from(id).ok());
+                match (id, f.format_code.as_str()) {
+                    // 系統短日期：calamine 給的是美式寫法，照原本的方式顯示。
+                    (Some(14 | 22), _) => None,
+                    (Some(id), "General") => numfmt::builtin(id),
+                    (_, code) => Some(code),
+                }
+            });
+        let text = shown(&owned(cell.get_value()), format, late);
+        if !each(cell.get_position(), text) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// 把一格一格的字接成一列一列，找到符合的那一列就停。
+struct Rows<'a> {
+    needle: &'a Needle,
+    sheet: u32,
+    name: &'a str,
+    row: u32,
+    text: String,
+    hit: Option<ContentHit>,
+}
+
+impl<'a> Rows<'a> {
+    fn new(needle: &'a Needle, sheet: u32, name: &'a str) -> Self {
+        Rows {
+            needle,
+            sheet,
+            name,
+            row: 0,
+            text: String::new(),
+            hit: None,
+        }
+    }
+
+    fn add(&mut self, (row, _): (u32, u32), text: String) -> bool {
+        if row != self.row {
+            self.end();
+            self.row = row;
+        }
+        if !text.is_empty() {
+            if !self.text.is_empty() {
+                self.text.push('\t');
+            }
+            self.text.push_str(&text);
+        }
+        self.hit.is_none()
+    }
+
+    fn end(&mut self) {
+        if self.hit.is_none() && !self.text.is_empty() {
+            self.hit = self.needle.line(&self.text).map(|text| ContentHit {
+                place: Place::Row {
+                    sheet: self.sheet,
+                    name: self.name.to_owned(),
+                    row: self.row.saturating_add(1),
+                },
+                text,
+            });
+        }
+        self.text.clear();
+    }
+}
+
+/// 搜尋內容：看得到的每一張工作表，一列算一行。
+pub(crate) fn find(
+    extension: &str,
+    data: Vec<u8>,
+    needle: &Needle,
+) -> Result<Option<ContentHit>, String> {
+    if extension != "xls" && has_password(&data) {
+        return Err(fm_core::t!(preview::password).into());
+    }
+    if extension != "xls" {
+        Package::check(&data)?;
+    }
+    let visible = |all: &[Sheet]| -> Vec<(usize, String)> {
+        let shown = all.iter().enumerate();
+        shown
+            .filter(|(_, s)| s.visible == SheetVisible::Visible)
+            .take(MOST_SHEETS)
+            .map(|(at, s)| (at, s.name.clone()))
+            .collect()
+    };
+    match extension {
+        "xls" => {
+            let mut book = Xls::new(Cursor::new(data.clone())).map_err(|e| match e {
+                calamine::XlsError::Password => fm_core::t!(preview::password).to_owned(),
+                _ => broken(),
+            })?;
+            for ((at, name), sheet) in visible(book.sheets_metadata()).into_iter().zip(0u32..) {
+                let (formats, late) = xls_formats(data.clone(), at);
+                let Ok(range) = book.worksheet_range(&name) else {
+                    continue;
+                };
+                let mut found = Rows::new(needle, sheet, &name);
+                let (top, left) = range.start().unwrap_or((0, 0));
+                for (row, column, value) in range.used_cells() {
+                    let at = (top + row as u32, left + column as u32);
+                    if !found.add(at, shown(value, formats.get(&at).map(|f| &**f), late)) {
+                        break;
+                    }
+                }
+                found.end();
+                if found.hit.is_some() {
+                    return Ok(found.hit);
+                }
+            }
+        }
+        "xlsb" => {
+            let mut book = Xlsb::new(Cursor::new(data.clone())).map_err(|_| broken())?;
+            for ((at, name), sheet) in visible(book.sheets_metadata()).into_iter().zip(0u32..) {
+                let (formats, late) = xlsb_formats(data.clone(), at);
+                let Ok(mut reader) = book.worksheet_cells_reader(&name) else {
+                    continue;
+                };
+                let mut found = Rows::new(needle, sheet, &name);
+                while let Some(cell) = reader.next_cell().map_err(|_| broken())? {
+                    let at = cell.get_position();
+                    let format = formats.get(&at).map(|f| &**f);
+                    if !found.add(at, shown(&owned(cell.get_value()), format, late)) {
+                        break;
+                    }
+                }
+                found.end();
+                if found.hit.is_some() {
+                    return Ok(found.hit);
+                }
+            }
+        }
+        _ => {
+            let late = xlsx_1904(data.clone());
+            let mut book = Xlsx::new(Cursor::new(data)).map_err(|_| broken())?;
+            for ((_, name), sheet) in visible(book.sheets_metadata()).into_iter().zip(0u32..) {
+                let mut found = Rows::new(needle, sheet, &name);
+                xlsx_cells(&mut book, &name, late, |at, text| found.add(at, text))?;
+                found.end();
+                if found.hit.is_some() {
+                    return Ok(found.hit);
+                }
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// 看得到的工作表名稱、要看的是其中第幾張、它在檔案裡是第幾張。

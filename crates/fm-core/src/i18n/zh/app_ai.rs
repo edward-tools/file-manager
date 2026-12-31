@@ -423,3 +423,183 @@ pub fn from_start() -> &'static str {
 pub fn closed_unfinished(unsure: &str) -> String {
     format!("關閉檔案總管時還沒做完。{unsure}")
 }
+
+pub fn log_empty() -> &'static str {
+    "還沒有 AI 動作紀錄。"
+}
+
+pub fn log_cleared() -> &'static str {
+    "已清除 AI 動作紀錄。"
+}
+
+pub fn log_not_cleared(why: &str) -> String {
+    format!("清不掉 AI 動作紀錄：{why}")
+}
+
+pub fn ask_gone() -> &'static str {
+    "這一項已經不在了。"
+}
+
+pub fn ask_changed() -> &'static str {
+    "視窗開著的時候被改過了，不做。"
+}
+
+pub fn ask_same_name() -> &'static str {
+    "名稱沒有變。"
+}
+
+pub fn ask_name_taken() -> &'static str {
+    "新名稱已經有人用了，不能改。"
+}
+
+pub fn ask_name_twice() -> &'static str {
+    "跟另一項改成同一個名稱。"
+}
+
+pub fn ask_already_there() -> &'static str {
+    "已經在目的地。"
+}
+
+pub fn ask_replaces() -> &'static str {
+    "會取代目的地的同名檔（舊的丟資源回收筒）。"
+}
+
+pub fn ask_keep_both() -> &'static str {
+    "目的地有同名，會另外取名。"
+}
+
+pub fn ask_timed_out() -> &'static str {
+    "使用者太久沒回答，當作沒同意。"
+}
+
+pub fn ask_expired() -> &'static str {
+    "AI 的要求太久沒回答，已當作沒同意。"
+}
+
+pub fn ask_declined() -> &'static str {
+    "使用者按了取消。"
+}
+
+pub fn ask_folder_removed() -> &'static str {
+    "資料夾已經不在「AI 連線」允許的清單裡，沒有做任何事。"
+}
+
+pub fn no_downloads() -> &'static str {
+    "這個視窗不能下載。"
+}
+
+pub fn fetch_started(host: &str) -> String {
+    format!("AI：開始從 {host} 下載")
+}
+
+pub fn ask_rename_title(count: usize) -> String {
+    format!("AI 提議改名（{count} 項）")
+}
+
+pub fn ask_move_title(count: usize) -> String {
+    format!("AI 提議搬移（{count} 項）")
+}
+
+pub fn ask_trash_title(count: usize) -> String {
+    format!("AI 提議丟到資源回收筒（{count} 項）")
+}
+
+pub fn ask_fetch_title() -> &'static str {
+    "AI 要求下載"
+}
+
+pub fn ask_by_ai() -> &'static str {
+    "這是 AI 提出的。按「確定」才會做；沒勾的不做。"
+}
+
+pub fn ask_move_to(into: &str) -> String {
+    format!("搬到：{into}")
+}
+
+pub fn ask_count(chosen: usize, total: usize) -> String {
+    format!("已勾選 {chosen} / {total} 項")
+}
+
+pub fn ask_ok() -> &'static str {
+    "確定"
+}
+
+pub fn ask_url(url: &str) -> String {
+    format!("網址：{url}")
+}
+
+pub fn ask_host(host: &str) -> String {
+    format!("主機：{host}")
+}
+
+pub fn ask_file(name: &str) -> String {
+    format!("檔名：{name}（伺服器可能改名）")
+}
+
+pub fn ask_file_unknown() -> &'static str {
+    "由伺服器決定"
+}
+
+pub fn ask_size_unknown() -> &'static str {
+    "大小：下載開始後才知道（按確定前不連線）"
+}
+
+pub fn ask_save_to(folder: &str) -> String {
+    format!("存到：{folder}")
+}
+
+pub fn startup_title() -> &'static str {
+    "AI 要求放進「啟動」資料夾"
+}
+
+pub fn startup_by_ai() -> &'static str {
+    "這是 AI 要求的。按「允許這一次」才會做。"
+}
+
+pub fn startup_warning() -> &'static str {
+    "放在這裡的檔案，下次登入 Windows 會自動執行。"
+}
+
+pub fn startup_warning_all() -> &'static str {
+    "放在這裡的檔案，任何人登入都會自動執行。"
+}
+
+pub fn startup_ok() -> &'static str {
+    "允許這一次"
+}
+
+pub fn startup_not_allowed() -> &'static str {
+    "使用者沒有允許寫進「啟動」資料夾，沒有做任何事。"
+}
+
+pub fn startup_unlisted() -> &'static str {
+    "看不到壓縮檔裡有什麼，不能解壓縮到「啟動」資料夾。"
+}
+
+pub fn startup_by_ai_rows() -> &'static str {
+    "這是 AI 提議的。按「允許這一次」才會做；沒勾的項目不會動。"
+}
+
+pub fn ask_name_swap() -> &'static str {
+    "跟別的項目互相對調名稱，做不到"
+}
+
+pub fn items_busy() -> &'static str {
+    "這些項目都還有別的動作在處理，沒有做。"
+}
+
+pub fn fetch_paused() -> &'static str {
+    "使用者暫停了這個下載。"
+}
+
+pub fn fetch_left_in_list() -> &'static str {
+    "檔案總管關閉時還沒下載完；項目還在下載清單裡，沒有取消。"
+}
+
+pub fn ask_file_exact(name: &str) -> String {
+    format!("檔名：{name}")
+}
+
+pub fn ask_more(count: usize) -> String {
+    format!("還有 {count} 項")
+}

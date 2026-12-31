@@ -9,6 +9,7 @@ use fm_core::net::{
     Clash, Decision, Event, FailKind, ItemReport, ItemState, RemoteKind, RemotePath, RemoteTarget,
     WorkProgress, moved_but,
 };
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::engine::Shared;
@@ -664,9 +665,10 @@ pub async fn run(
     plan: Plan,
     decisions: Vec<Decision>,
     cancel: CancellationToken,
+    paused: watch::Receiver<bool>,
 ) {
     if matches!(plan.task, Task::Upload { .. } | Task::Download { .. }) {
-        transfer::run(shared, host, id, plan, decisions, cancel).await;
+        transfer::run(shared, host, id, plan, decisions, cancel, paused).await;
         return;
     }
     let lane = tokio::select! {

@@ -16,8 +16,8 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::{
-    CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_MOVE, DROPEFFECT_NONE, IDropTarget,
-    IDropTarget_Impl, RegisterDragDrop, RevokeDragDrop,
+    CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE,
+    IDropTarget, IDropTarget_Impl, RegisterDragDrop, RevokeDragDrop,
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
@@ -85,6 +85,8 @@ pub(super) struct Target {
     /// `Target` 只掛在畫面那一條上，背景接收的執行緒不碰它。
     helper: Option<IDropTargetHelper>,
     offered: RefCell<Option<Offer>>,
+    /// 拖曳中的是網頁連結時的網址。
+    linked: RefCell<Option<String>>,
 }
 
 impl Target {
@@ -100,6 +102,7 @@ impl Target {
             sink,
             helper,
             offered: RefCell::new(None),
+            linked: RefCell::new(None),
         }
     }
 
@@ -130,6 +133,19 @@ impl Target {
             count: top.len(),
             copy_only: true,
         })
+    }
+
+    /// 連結放在這裡的回答；不是連結是 `None`。
+    fn ask_link(&self, at: &POINTL, allowed: DROPEFFECT) -> Option<DROPEFFECT> {
+        self.linked.borrow().as_ref()?;
+        let point = self.client(at);
+        if !self.sink.link_over(point.x, point.y) {
+            return Some(DROPEFFECT_NONE);
+        }
+        // 瀏覽器常常只准「建立連結」。
+        let wanted = [DROPEFFECT_COPY, DROPEFFECT_LINK];
+        let found = wanted.into_iter().find(|w| allowed.0 & w.0 != 0);
+        Some(found.unwrap_or(DROPEFFECT_NONE))
     }
 
     /// 問畫面在這裡會怎樣，再照來源允許的做法回答。
@@ -171,9 +187,17 @@ impl IDropTarget_Impl for Target_Impl {
         effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
         let data = data.ok()?;
-        *self.offered.borrow_mut() = Target::offer(data);
+        *self.linked.borrow_mut() = incoming::link(data);
+        *self.offered.borrow_mut() = match self.linked.borrow().is_some() {
+            true => None,
+            false => Target::offer(data),
+        };
         // SAFETY: effect 是系統給的有效指標。
-        let (answer, _) = self.ask(keys, at, unsafe { *effect });
+        let allowed = unsafe { *effect };
+        let answer = match self.ask_link(at, allowed) {
+            Some(answer) => answer,
+            None => self.ask(keys, at, allowed).0,
+        };
         if let Some(helper) = &self.helper {
             let point = POINT { x: at.x, y: at.y };
             // SAFETY: 參數在呼叫期間有效。
@@ -191,7 +215,11 @@ impl IDropTarget_Impl for Target_Impl {
         effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
         // SAFETY: effect 是系統給的有效指標。
-        let (answer, _) = self.ask(keys, at, unsafe { *effect });
+        let allowed = unsafe { *effect };
+        let answer = match self.ask_link(at, allowed) {
+            Some(answer) => answer,
+            None => self.ask(keys, at, allowed).0,
+        };
         if let Some(helper) = &self.helper {
             let point = POINT { x: at.x, y: at.y };
             // SAFETY: point 是本地變數。
@@ -204,6 +232,7 @@ impl IDropTarget_Impl for Target_Impl {
 
     fn DragLeave(&self) -> windows::core::Result<()> {
         self.offered.borrow_mut().take();
+        self.linked.borrow_mut().take();
         if let Some(helper) = &self.helper {
             // SAFETY: 沒有參數。
             let _ = unsafe { helper.DragLeave() };
@@ -222,6 +251,21 @@ impl IDropTarget_Impl for Target_Impl {
         let data = data.ok()?;
         // SAFETY: effect 是系統給的有效指標。
         let allowed = unsafe { *effect };
+        if let Some(answer) = self.ask_link(at, allowed) {
+            if let Some(helper) = &self.helper {
+                let point = POINT { x: at.x, y: at.y };
+                // SAFETY: 參數在呼叫期間有效。
+                let _ = unsafe { helper.Drop(data, &point, answer) };
+            }
+            // SAFETY: 同上。
+            unsafe { *effect = answer };
+            let url = self.linked.borrow_mut().take();
+            if let Some(url) = url.filter(|_| answer != DROPEFFECT_NONE) {
+                let point = self.client(at);
+                self.sink.link_dropped(&url, point.x, point.y);
+            }
+            return Ok(());
+        }
         let (answer, take) = self.ask(keys, at, allowed);
         if let Some(helper) = &self.helper {
             let point = POINT { x: at.x, y: at.y };

@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
 use fm_core::download::{
@@ -23,6 +24,11 @@ use crate::child::{Child, Watch};
 const PROGRAM: &str = "fm-dl.exe";
 const SHARING_VIOLATION: i32 = 32;
 
+/// 多久看一次別的視窗是不是放掉了下載引擎。
+const TAKE_OVER_CHECK: Duration = Duration::from_secs(60);
+
+// 一次一則、很少：大小差異不影響。
+#[allow(clippy::large_enum_variant)]
 enum Request {
     Send(Command),
     /// 畫面換了語言。
@@ -92,6 +98,21 @@ fn locked(state_dir: &Path) -> bool {
         Err(e) if e.raw_os_error() == Some(SHARING_VIOLATION))
 }
 
+/// 紀錄裡有沒做完的定時下載：要有引擎在才會照時間開始。
+fn scheduled(state_dir: &Path) -> bool {
+    let Ok(text) = std::fs::read(state_dir.join("downloads.json")) else {
+        return false;
+    };
+    let all: Vec<serde_json::Value> = serde_json::from_slice(&text).unwrap_or_default();
+    all.into_iter().any(|mut record| {
+        fm_core::download::coded(&mut record);
+        let when = record.pointer("/extra/when");
+        let state = record.get("state").cloned().unwrap_or_default();
+        when.is_some_and(|w| !w.is_null())
+            && serde_json::from_value::<ItemState>(state).is_ok_and(|s| busy(&s))
+    })
+}
+
 /// 紀錄裡的一筆，照引擎重新開啟時的看法：上次沒做完的是暫停。
 fn listed(mut record: serde_json::Value) -> Option<Item> {
     fm_core::download::coded(&mut record);
@@ -104,6 +125,8 @@ fn listed(mut record: serde_json::Value) -> Option<Item> {
     let Ok(mut item) = serde_json::from_value::<Item>(record.clone()) else {
         return unknown(&record);
     };
+    // 登入資料只在引擎的記憶體，引擎沒開著就沒有了。
+    item.extra.missing_login = item.extra.login && item.state != ItemState::Done;
     if busy(&item.state) {
         item.state = ItemState::Paused;
     }
@@ -130,6 +153,7 @@ fn unknown(value: &serde_json::Value) -> Option<Item> {
         plain: false,
         note: None,
         retryable: false,
+        extra: Default::default(),
     })
 }
 
@@ -165,6 +189,12 @@ impl WindowsDownloads {
 
     #[doc(hidden)]
     pub fn with_program(program: PathBuf, config_dir: PathBuf) -> Self {
+        Self::watching(program, config_dir, TAKE_OVER_CHECK)
+    }
+
+    /// `every`：多久看一次別的視窗是不是放掉了鎖（測試用短的）。
+    #[doc(hidden)]
+    pub fn watching(program: PathBuf, config_dir: PathBuf, every: Duration) -> Self {
         let (events, receiver) = async_channel::unbounded();
         let shared = Arc::new(Shared {
             events,
@@ -180,6 +210,9 @@ impl WindowsDownloads {
             engine: None,
             generation: 0,
             limits: None,
+            every,
+            others: false,
+            closed: false,
         };
         let spawned = thread::Builder::new()
             .name("fm-downloads".into())
@@ -213,12 +246,20 @@ impl Downloads for WindowsDownloads {
             Command::Start(new) => {
                 self.shared.active().insert(new.id.clone());
             }
-            Command::Resume { id } | Command::Restart { id } => {
+            Command::Resume { id }
+            | Command::Restart { id }
+            | Command::Retarget { id, .. }
+            | Command::Accept { id }
+            | Command::SignIn { id, .. } => {
                 self.shared.active().insert(id.clone());
             }
             _ => {}
         }
         let _ = self.requests.send(Request::Send(command));
+    }
+
+    fn notify(&self, title: &str, text: &str) {
+        crate::notify::show(title, text);
     }
 
     fn language_changed(&self) {
@@ -264,18 +305,38 @@ struct Owner {
     generation: u64,
     /// 引擎重新啟動後要再告訴它一次。
     limits: Option<Command>,
+    every: Duration,
+    /// 上次看的時候是別的視窗的引擎握著鎖。
+    others: bool,
+    /// 這個視窗正在關，不再接手。
+    closed: bool,
 }
 
 impl Owner {
     fn run(mut self, incoming: &mpsc::Receiver<Request>) {
-        while let Ok(request) = incoming.recv() {
+        let mut next = Instant::now() + self.every;
+        loop {
+            let wait = next.saturating_duration_since(Instant::now());
+            let request = match incoming.recv_timeout(wait) {
+                Ok(request) => request,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    next = Instant::now() + self.every;
+                    self.take_over();
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            };
             match request {
-                Request::Send(command) => self.send(command),
+                Request::Send(command) => {
+                    self.closed = false;
+                    self.send(command);
+                }
                 Request::Language if self.running() => self.write(&Command::Language {
                     lang: fm_core::i18n::screen(),
                 }),
                 Request::Language => {}
                 Request::ShutDown(done) => {
+                    self.closed = true;
                     self.shut_down();
                     let _ = done.try_send(());
                 }
@@ -289,14 +350,29 @@ impl Owner {
         self.shut_down();
     }
 
+    /// 管引擎的視窗關掉了、紀錄裡有定時下載：換這個視窗啟動引擎。沒有別的視窗
+    /// 握著鎖時不讀紀錄；兩個視窗同時接手由鎖擋掉一個。
+    fn take_over(&mut self) {
+        if self.closed || self.running() {
+            return;
+        }
+        if locked(&self.state_dir) {
+            self.others = true;
+        } else if std::mem::take(&mut self.others) && scheduled(&self.state_dir) {
+            self.send(Command::List);
+        }
+    }
+
     fn running(&self) -> bool {
         self.engine.as_ref().is_some_and(|e| e.child.running())
     }
 
     /// 不需要引擎就能應付的指令，不為它啟動。
-    fn needless(&self, command: &Command) -> bool {
+    fn needless(&mut self, command: &Command) -> bool {
         match command {
             Command::Limits { .. } => true,
+            // 定時的下載：啟動引擎，清單由它回。
+            Command::List if !locked(&self.state_dir) && scheduled(&self.state_dir) => false,
             Command::List => {
                 self.list_from_file();
                 true
@@ -307,9 +383,10 @@ impl Owner {
 
     /// 直接讀紀錄列出來，最後送 `Listed`。讀不了或壞了就只送 `Listed`：
     /// 真的要下載時引擎自己會另存舊檔並說明。
-    fn list_from_file(&self) {
+    fn list_from_file(&mut self) {
         // 別的視窗正在用：沒做完的是它的事，這裡只列完成的，也不提示。
         let busy = locked(&self.state_dir);
+        self.others |= busy;
         let items: Option<Vec<Item>> = match std::fs::read(self.state_dir.join("downloads.json")) {
             Ok(text) => serde_json::from_slice::<Vec<serde_json::Value>>(&text)
                 .ok()
@@ -416,7 +493,10 @@ impl Owner {
         line.push('\n');
         if let Command::Start(NewDownload { id, .. })
         | Command::Resume { id }
-        | Command::Restart { id } = command
+        | Command::Restart { id }
+        | Command::Retarget { id, .. }
+        | Command::Accept { id }
+        | Command::SignIn { id, .. } = command
         {
             let mut asked = engine.asked.lock().unwrap_or_else(|e| e.into_inner());
             asked.insert(id.clone());
@@ -534,7 +614,7 @@ mod tests {
             active: Mutex::new(["mine".to_owned(), "new".to_owned()].into()),
             pid: AtomicU32::new(0),
         });
-        let owner = Owner {
+        let mut owner = Owner {
             program: PathBuf::new(),
             state_dir: dir.clone(),
             shared: shared.clone(),
@@ -542,6 +622,9 @@ mod tests {
             engine: None,
             generation: 0,
             limits: None,
+            every: TAKE_OVER_CHECK,
+            others: false,
+            closed: false,
         };
         assert!(owner.needless(&Command::List));
         let got: Vec<Event> = std::iter::from_fn(|| receiver.try_recv().ok()).collect();
@@ -556,6 +639,24 @@ mod tests {
         ids.sort();
         assert_eq!(ids, ["mine", "new", "other"]);
         assert_eq!(shared.active().len(), 2);
+    }
+
+    #[test]
+    fn only_an_unfinished_timed_download_needs_the_engine_at_start() {
+        let dir = std::env::temp_dir().join(format!("fm-win-timed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let check = |state: &str, extra: &str| {
+            let text = format!(r#"[{{"id":"a","state":"{state}"{extra}}}]"#);
+            std::fs::write(dir.join("downloads.json"), text).unwrap();
+            scheduled(&dir)
+        };
+        let timed = r#","extra":{"when":{"at":5}}"#;
+        assert!(check("queued", timed));
+        assert!(!check("paused", timed));
+        assert!(!check("done", timed));
+        assert!(!check("queued", ""));
+        assert!(!check("queued", r#","extra":{"when":null}"#));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

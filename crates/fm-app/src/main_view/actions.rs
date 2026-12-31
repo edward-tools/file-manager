@@ -359,7 +359,35 @@ impl Main {
         self.tabs_changed(window, cx);
     }
 
+    /// Ctrl+Shift+T：找回剛關掉的分頁。
+    pub fn reopen_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(places) = self.ws.reopen_tab() else {
+            return;
+        };
+        // 遠端分頁回來不自己連線；別的分頁正開著同一台的不受影響。
+        let ids = self.ws.tab().panes.each_ref().map(|p| p.id);
+        for place in &places {
+            let Location::Site { id, .. } = place else {
+                continue;
+            };
+            let elsewhere = self.ws.tabs().iter().flat_map(|t| &t.panes).any(|p| {
+                !ids.contains(&p.id)
+                    && matches!(&p.location, Location::Site { id: at, .. } if at == id)
+            });
+            if !elsewhere {
+                self.net.live.remove(id);
+            }
+        }
+        self.tabs_changed(window, cx);
+    }
+
     pub fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // 搜尋中的欄借了清單：先還原，記下來的才是原本的排序與檢視。
+        if let Some(tab) = self.ws.tabs().get(index) {
+            for id in tab.panes.each_ref().map(|p| p.id) {
+                self.leave_search(id, cx);
+            }
+        }
         for id in self.ws.close_tab(index) {
             self.drop_request(id);
             self.panes.remove(&id);

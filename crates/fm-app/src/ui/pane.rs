@@ -27,6 +27,7 @@ use crate::art::{self, Art};
 use crate::images::ImageKey;
 use crate::keys::{EDITING, LIST};
 use crate::main_view::drag::OnRelease;
+use crate::main_view::spring::{Spring, spring_zone};
 use crate::main_view::{Main, Resizing, local_time_text};
 use crate::theme::{self, Palette, SMALL, TEXT, UI_FONT};
 
@@ -937,6 +938,19 @@ impl Main {
                 };
                 Some(crate::main_view::drag::zone(&self.drop_zones, place))
             });
+        // 停在本機資料夾上一下就打開。
+        let spring = dragging
+            .then(|| listing.entry(row))
+            .flatten()
+            .filter(|e| e.kind != EntryKind::File && !self.showing_results(pane))
+            .filter(|e| e.remote.is_none() && !fm_core::site::is_key(&e.location))
+            .map(|e| {
+                let spring = Spring {
+                    side: Some(index),
+                    folder: e.location.clone(),
+                };
+                spring_zone(&self.springs, spring)
+            });
         let place = cursor.then(|| {
             let found = self.cursor_bounds.clone();
             canvas(move |area, _, _| found.set(area), |_, _, _, _| {})
@@ -949,6 +963,7 @@ impl Main {
             .id(SharedString::from(format!("item-{index}-{row}")))
             .relative()
             .children(zone)
+            .children(spring)
             .children(place)
             .border_1()
             .border_color(transparent_black())
@@ -1108,6 +1123,36 @@ impl Main {
         }
     }
 
+    /// 比例條的滿格：這份清單裡有資料夾算過大小時，最大的那一項。
+    ///
+    /// 每次重畫都要用，清單或大小有變才重掃一次。
+    fn bar_scale(&mut self, pane: usize) -> Option<u64> {
+        if self.sizes.measured.is_empty() {
+            return None;
+        }
+        let state = &self.ws.tab().panes[pane];
+        let id = state.id;
+        let listing = &state.listing;
+        let key = (listing.names_version(), listing.len(), self.sizes.version);
+        if let Some((at, scale)) = self.panes.get(&id).and_then(|ui| ui.scale)
+            && at == key
+        {
+            return scale;
+        }
+        let mut measured = false;
+        let mut max = 0;
+        for entry in (0..listing.len()).filter_map(|row| listing.entry(row)) {
+            let found = self.sizes.measured.get(&entry.location);
+            measured |= found.is_some();
+            max = max.max(found.map(|m| m.size.bytes).or(entry.size).unwrap_or(0));
+        }
+        let scale = (measured && max > 0).then_some(max);
+        if let Some(ui) = self.panes.get_mut(&id) {
+            ui.scale = Some((key, scale));
+        }
+        scale
+    }
+
     fn detail_rows(
         &mut self,
         look: Look,
@@ -1120,6 +1165,10 @@ impl Main {
         let view = self.ws.tab().panes[look.index].view;
         let row_height = theme::row_height(view);
         let icon_size = if view == ViewMode::Compact { 16. } else { 20. };
+        // 算過資料夾大小才畫比例條；以清單裡最大的那一項當滿格。
+        let largest = (widths.size > 0.)
+            .then(|| self.bar_scale(look.index))
+            .flatten();
         let mut rows = Vec::with_capacity(range.len());
         for row in range {
             let Some(entry) = self.ws.tab().panes[look.index].listing.entry(row).cloned() else {
@@ -1146,13 +1195,28 @@ impl Main {
                 .child(symbol);
             name = match editing {
                 Some(editor) => name.child(div().flex_1().min_w_0().child(editor)),
-                None => name.child(line(entry.display.to_string())),
+                // 有符合的那一行要接在後面時，長名稱讓出一些位置。
+                None => name.child(line(entry.display.to_string()).when(
+                    self.content_hit(look.pane, &entry.location).is_some(),
+                    |this| this.max_w(relative(0.65)),
+                )),
             };
             if entry.flags.cloud_only {
                 name = name.child(icon(IconName::Cloud, 12., colors.accent));
             }
             if let Some(mark) = self.git_mark(look.pane, &entry.display) {
                 name = name.child(git_badge(mark, look.pane, row, colors));
+            }
+            // 找檔案內容：符合的那一行接在名稱後面。
+            if let Some(hit) = self.content_hit(look.pane, &entry.location) {
+                name = name.child(
+                    line(crate::main_view::search::hit_text(hit))
+                        .flex_1()
+                        .flex_basis(px(0.))
+                        .min_w_0()
+                        .text_size(px(SMALL))
+                        .text_color(colors.muted),
+                );
             }
             let mut content = self
                 .item(look, row, cx)
@@ -1188,10 +1252,30 @@ impl Main {
                     None => entry.size.map(size_text).unwrap_or_default(),
                 };
                 let stale = measured.is_some_and(|m| m.stale);
+                let bytes = measured.map(|m| m.size.bytes).or(entry.size);
+                let bar = largest.zip(bytes).filter(|&(_, b)| b > 0).map(|(max, b)| {
+                    let width = (widths.size - 16.) * (b as f32 / max as f32).min(1.);
+                    div()
+                        .id(("size-bar", row as u64))
+                        .absolute()
+                        .right(px(8.))
+                        .bottom_0()
+                        .h(px(3.))
+                        .w(px(width.max(2.)))
+                        .rounded(px(1.5))
+                        .bg(colors.accent.opacity(0.55))
+                        .test_support()
+                });
                 content = content.child(
-                    meta(widths.size, text)
-                        .text_right()
-                        .when(stale, |this| this.opacity(0.45)),
+                    div()
+                        .relative()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .flex_shrink_0()
+                        .when(stale, |this| this.opacity(0.45))
+                        .child(meta(widths.size, text).text_right())
+                        .children(bar),
                 );
             }
             rows.push(

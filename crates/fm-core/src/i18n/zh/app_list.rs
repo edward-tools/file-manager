@@ -189,6 +189,10 @@ pub mod window {
         "搜尋含子資料夾"
     }
 
+    pub fn search_content_hint() -> &'static str {
+        "搜尋檔案內容"
+    }
+
     pub fn title(place: &str) -> String {
         format!("{place} - 檔案總管")
     }
@@ -353,6 +357,34 @@ pub mod search {
         let _ = count;
         format!("　{shown} 個資料夾讀不到，已略過")
     }
+
+    pub fn skipped_large(count: u64) -> String {
+        format!("　略過 {count} 個超過 64 MB 的檔案")
+    }
+
+    pub fn skipped_cloud(count: u64) -> String {
+        format!("　{count} 個雲端檔案沒下載，沒有找")
+    }
+
+    pub fn skipped_unreadable(count: u64) -> String {
+        format!("　{count} 個檔案讀不到，已略過")
+    }
+
+    pub fn hit_line(line: u32, text: &str) -> String {
+        format!("第 {line} 行：{text}")
+    }
+
+    pub fn hit_paragraph(number: u32, text: &str) -> String {
+        format!("第 {number} 段：{text}")
+    }
+
+    pub fn hit_row(sheet: &str, row: u32, text: &str) -> String {
+        format!("{sheet} 第 {row} 列：{text}")
+    }
+
+    pub fn hit_slide(number: u32, text: &str) -> String {
+        format!("第 {number} 張投影片：{text}")
+    }
 }
 
 pub mod sizes {
@@ -434,6 +466,18 @@ pub mod chrome {
 
     pub fn scope_under_short() -> &'static str {
         "子資料夾"
+    }
+
+    pub fn scope_content_short() -> &'static str {
+        "內容"
+    }
+
+    pub fn scope_content() -> &'static str {
+        "檔案內容"
+    }
+
+    pub fn search_content_tip() -> &'static str {
+        "找目前資料夾和子資料夾裡，檔案內容有這些字的檔案"
     }
 
     pub fn scope_computer_short() -> &'static str {
@@ -612,6 +656,82 @@ pub mod dialogs {
         "加在前面或後面"
     }
 
+    pub fn batch_date() -> &'static str {
+        "加日期"
+    }
+
+    pub fn batch_text() -> &'static str {
+        "整批編輯"
+    }
+
+    pub fn batch_presets() -> &'static str {
+        "常用組合"
+    }
+
+    pub fn regex() -> &'static str {
+        "規則運算式"
+    }
+
+    pub fn date_source() -> &'static str {
+        "日期來源"
+    }
+
+    pub fn date_modified() -> &'static str {
+        "修改時間"
+    }
+
+    pub fn date_taken() -> &'static str {
+        "拍攝時間"
+    }
+
+    pub fn date_place() -> &'static str {
+        "放在"
+    }
+
+    pub fn date_before() -> &'static str {
+        "名稱前面"
+    }
+
+    pub fn date_after() -> &'static str {
+        "名稱後面"
+    }
+
+    pub fn date_whole() -> &'static str {
+        "取代名稱"
+    }
+
+    pub fn date_format() -> &'static str {
+        "日期格式"
+    }
+
+    pub fn separator() -> &'static str {
+        "分隔字元"
+    }
+
+    pub fn text_hint() -> &'static str {
+        "一行一個名稱，順序照下面的清單；可以從 Excel 貼一整欄。"
+    }
+
+    pub fn preset_save() -> &'static str {
+        "儲存目前設定"
+    }
+
+    pub fn preset_none() -> &'static str {
+        "還沒有存任何組合。"
+    }
+
+    pub fn preset_hint() -> &'static str {
+        "按名稱套用；同名會蓋掉舊的。"
+    }
+
+    pub fn preset_full() -> &'static str {
+        "最多存 20 個組合，先刪掉一個。"
+    }
+
+    pub fn preset_no_text() -> &'static str {
+        "「整批編輯」打的名稱只屬於這一批，不能存成組合。"
+    }
+
     pub fn batch_number() -> &'static str {
         "編號"
     }
@@ -685,7 +805,7 @@ pub mod dialogs {
     }
 
     pub fn ai_local_note() -> &'static str {
-        "勾選的才可以做。本機檔案：AI 只能用這些資料夾裡的檔案：看名稱與內容、解壓縮、壓縮、掛載 ISO。它做的事會列在工作列，可以取消；不能刪除、改名、搬移。"
+        "勾選的才可以做。本機檔案：AI 只能用這些資料夾裡的檔案：看名稱與內容、解壓縮、壓縮、掛載 ISO。它做的事會列在工作列，可以取消；刪除、改名、搬移只能提議（預設關），你按確定才做。"
     }
 
     pub fn ai_remote_note() -> &'static str {
@@ -746,6 +866,14 @@ pub mod dialogs {
 
     pub fn no_requests() -> &'static str {
         "還沒有任何要求。"
+    }
+
+    pub fn open_log() -> &'static str {
+        "開啟紀錄"
+    }
+
+    pub fn clear_log() -> &'static str {
+        "清除紀錄"
     }
 
     pub fn recent_requests() -> &'static str {

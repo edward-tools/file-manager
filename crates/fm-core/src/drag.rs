@@ -57,6 +57,8 @@ pub enum DropPlace {
     Tab(usize),
     /// 側欄的「資源回收筒」：放上去跟按 `Delete` 一樣。
     RecycleBin,
+    /// 暫存籃：只記位置，檔案不動。
+    Shelf,
 }
 
 /// 已經在某個資源回收筒裡的。
@@ -142,6 +144,11 @@ pub fn decide(
     }
     let (items, copy_only, into, volume, link) = match (dragged, place) {
         (_, DropPlace::Tab(_)) | (Dragged::Blocked { .. }, _) => return None,
+        // 別的程式拖來的要每一個都是真的檔案。
+        (Dragged::External { count, paths, .. }, DropPlace::Shelf) => {
+            return (paths.len() == *count).then_some(Action::Copy);
+        }
+        (_, DropPlace::Shelf) => return Some(Action::Copy),
         // 只收本機的檔案：搜尋結果跟按 `Delete` 一樣不收；別的程式拖來的
         // 每一個都要是真的檔案，而且來源准許拿走。
         (
@@ -261,6 +268,12 @@ pub fn label(dragged: &Dragged, place: Option<&DropPlace>, action: Option<Action
         DropPlace::Folder { path: into, .. } => path::title(&Location::Folder(into.clone())),
         DropPlace::Remote { name, .. } => name.clone(),
         DropPlace::Tab(_) => return crate::t!(core::drag::items(count)),
+        DropPlace::Shelf => {
+            return match action {
+                Some(_) => crate::t!(app_main::shelf::drop(count)),
+                None => crate::t!(core::drag::not_here).to_owned(),
+            };
+        }
         DropPlace::RecycleBin => {
             return match (action, dragged) {
                 (Some(_), _) => crate::t!(core::drag::recycle(count)),

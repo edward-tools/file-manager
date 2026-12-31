@@ -19,11 +19,10 @@ use fm_core::site;
 use gpui_kit::*;
 
 use super::Main;
+use super::spring::{DWELL, Spring};
 
 /// 移動這麼遠才算拖。
 const START: f32 = 5.;
-/// 停在分頁上這麼久就切過去。
-const DWELL: Duration = Duration::from_millis(700);
 /// 離清單上下緣這麼近就捲動。
 const EDGE: f32 = 28.;
 const SCROLL_STEP: f32 = 12.;
@@ -56,7 +55,16 @@ pub struct Drag {
     /// 游標旁那句話目前是照哪個地方寫的。
     shown: Option<DropPlace>,
     pub(super) scroll: Option<Task<()>>,
-    dwell: Option<(usize, Task<()>)>,
+    dwell: Option<(Dwell, Task<()>)>,
+    /// 游標底下停得開的資料夾。
+    spring: Option<Spring>,
+}
+
+/// 停著在等什麼。
+#[derive(PartialEq)]
+enum Dwell {
+    Tab(usize),
+    Folder(Spring),
 }
 
 impl Drag {
@@ -75,6 +83,7 @@ impl Drag {
             shown: None,
             scroll: None,
             dwell: None,
+            spring: None,
         }
     }
 
@@ -216,6 +225,7 @@ impl Main {
             shown: None,
             scroll: None,
             dwell: None,
+            spring: None,
         });
     }
 
@@ -314,7 +324,9 @@ impl Main {
         let Some(action) = drag::decide(&drag.what, &place, keys, &self.mapped_drives()) else {
             return;
         };
+        let before = self.spring_before();
         self.drop_on(drag.pane, drag.what, place, action, window, cx);
+        self.spring_dropped(before);
     }
 
     pub(super) fn drop_on(
@@ -327,6 +339,7 @@ impl Main {
         cx: &mut Context<Self>,
     ) {
         match (what, place) {
+            (what, DropPlace::Shelf) => self.shelf_add_dragged(what, window, cx),
             (Dragged::Local { items, .. }, DropPlace::RecycleBin) => {
                 self.recycle(pane, items, window, cx);
             }
@@ -532,10 +545,11 @@ impl Main {
             _ => CursorStyle::Arrow,
         });
         let place = found.map(|(_, place)| place.clone());
-        if place != drag.shown {
+        let spring = self.spring_at(at);
+        if place != drag.shown || spring != drag.spring {
             let this = cx.weak_entity();
             window.defer(cx, move |window, cx| {
-                let _ = this.update(cx, |main, cx| main.hover_changed(place, window, cx));
+                let _ = this.update(cx, |main, cx| main.hover_changed(place, spring, window, cx));
             });
         }
     }
@@ -543,30 +557,42 @@ impl Main {
     fn hover_changed(
         &mut self,
         place: Option<DropPlace>,
+        spring: Option<Spring>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let current = self.ws.active_index();
-        let Some(drag) = self.drag.as_mut().filter(|d| d.active) else {
+        let wanted = match (&place, &spring) {
+            (Some(DropPlace::Tab(index)), _) if *index != current => Some(Dwell::Tab(*index)),
+            (_, Some(spring)) => Some(Dwell::Folder(spring.clone())),
+            _ => None,
+        };
+        let Some(drag) = self.drag.as_ref().filter(|d| d.active) else {
             return;
         };
-        match place {
-            Some(DropPlace::Tab(index)) if index != current => {
-                if drag.dwell.as_ref().is_none_or(|(tab, _)| *tab != index) {
-                    let task = cx.spawn_in(window, async move |this, cx| {
+        if drag.dwell.as_ref().map(|(on, _)| on) != wanted.as_ref() {
+            let task = wanted.map(|on| {
+                let task = match &on {
+                    &Dwell::Tab(index) => cx.spawn_in(window, async move |this, cx| {
                         cx.background_executor().timer(DWELL).await;
                         let _ = this.update_in(cx, |main, window, cx| {
                             if main.dragging() {
                                 main.select_tab(index, window, cx);
                             }
                         });
-                    });
-                    drag.dwell = Some((index, task));
-                }
+                    }),
+                    Dwell::Folder(spring) => self.spring_wait(spring.clone(), window, cx),
+                };
+                (on, task)
+            });
+            if let Some(drag) = &mut self.drag {
+                drag.dwell = task;
             }
-            _ => drag.dwell = None,
         }
-        drag.shown = place;
+        if let Some(drag) = &mut self.drag {
+            drag.shown = place;
+            drag.spring = spring;
+        }
         cx.notify();
     }
 

@@ -11,6 +11,8 @@ mod answer;
 mod extra;
 pub(crate) mod guard;
 mod jobs;
+mod propose;
+mod record;
 mod server;
 mod sites;
 mod tools;

@@ -538,3 +538,123 @@ fn search_results_only_copy(cx: &mut TestAppContext) {
     app.up(to, NONE);
     assert_eq!(app.requests().len(), 1);
 }
+
+impl App {
+    /// 拖著停在原地這麼久。
+    fn dwell(&mut self) {
+        self.cx
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(750));
+        self.settle();
+    }
+}
+
+#[gpui_kit::test]
+fn resting_on_a_folder_opens_it_and_dropping_there_stays(cx: &mut TestAppContext) {
+    let mut app = open(cx, ACTIONS);
+    let (from, to) = (app.at(0, "使用中.docx"), app.at(0, "子資料夾"));
+    app.hold_drag(from, to, NONE);
+    assert_eq!(app.location(), ACTIONS);
+    app.dwell();
+    assert_eq!(app.location(), r"D:\動作測試\子資料夾");
+    let at = app.blank(0);
+    app.move_to(at, NONE);
+    app.up(at, NONE);
+    assert_eq!(
+        moved(&app.requests()[0]),
+        (file("使用中.docx"), r"D:\動作測試\子資料夾".to_owned())
+    );
+    assert_eq!(app.location(), r"D:\動作測試\子資料夾");
+}
+
+#[gpui_kit::test]
+fn a_cancelled_or_refused_drag_goes_back_where_it_started(cx: &mut TestAppContext) {
+    let mut app = open(cx, ACTIONS);
+    let (from, to) = (app.at(0, "使用中.docx"), app.at(0, "子資料夾"));
+    app.hold_drag(from, to, NONE);
+    app.dwell();
+    app.keys("escape");
+    app.up(to, NONE);
+    assert_eq!(app.location(), ACTIONS);
+    assert!(app.requests().is_empty());
+    // 上一頁沒有多出打開過的那一層。
+    assert!(!app.read(|m| m.ws.pane().history.can_go_back()));
+
+    // 放到放不了的地方也一樣。
+    let from = app.at(0, "使用中.docx");
+    let to = app.at(0, "子資料夾");
+    app.hold_drag(from, to, NONE);
+    app.dwell();
+    let nowhere = app.bounds_of("address-bar").top_right() + point(px(-3.), px(3.));
+    app.move_to(nowhere, NONE);
+    app.up(nowhere, NONE);
+    assert_eq!(app.location(), ACTIONS);
+    assert!(app.requests().is_empty());
+}
+
+#[gpui_kit::test]
+fn a_breadcrumb_and_the_sidebar_open_the_same_way(cx: &mut TestAppContext) {
+    let mut app = open(cx, r"D:\動作測試\子資料夾");
+    app.right_pane(ACTIONS);
+    let from = app.at(1, "使用中.docx");
+    let crumb = app.bounds_of(("crumb", 1usize)).center();
+    app.hold_drag(from, crumb, NONE);
+    app.dwell();
+    // 麵包屑是作用中那一欄的。
+    let at = app.read(|m| m.ws.pane().location.clone());
+    assert_eq!(at, fm_core::api::Location::Folder(r"D:\".into()));
+    app.keys("escape");
+    app.up(crumb, NONE);
+    assert_eq!(app.location(), ACTIONS);
+
+    let from = app.at(1, "使用中.docx");
+    let to = app.place("下載");
+    app.hold_drag(from, to, NONE);
+    app.dwell();
+    assert_eq!(app.location(), r"C:\Users\demo\Downloads");
+    app.up(to, NONE);
+    assert_eq!(app.location(), r"C:\Users\demo\Downloads");
+}
+
+#[gpui_kit::test]
+fn a_drop_that_ends_up_doing_nothing_goes_back(cx: &mut TestAppContext) {
+    let mut app = open(cx, ACTIONS);
+    // 停住打開「目的地」再放在空白處；那裡有同名的，要問。
+    let drop_inside = |app: &mut App| {
+        let (from, to) = (app.at(0, "會取代的.txt"), app.at(0, "目的地"));
+        app.hold_drag(from, to, NONE);
+        app.dwell();
+        assert_eq!(app.location(), DEST);
+        let at = app.blank(0);
+        app.move_to(at, NONE);
+        app.up(at, NONE);
+        assert!(app.read(|m| matches!(m.files.dialog, Some(Dialog::Conflicts { .. }))));
+        // 還在問：先留著。
+        assert_eq!(app.location(), DEST);
+    };
+    drop_inside(&mut app);
+    app.keys("escape");
+    assert_eq!(app.location(), ACTIONS);
+    assert_eq!(app.ops.started_count(), 0);
+
+    drop_inside(&mut app);
+    app.click("all-keep");
+    app.click("dialog-continue");
+    assert_eq!(app.ops.started_count(), 1);
+    assert_eq!(app.location(), DEST);
+}
+
+#[gpui_kit::test]
+fn dropping_on_the_shelf_after_opening_a_folder_goes_back(cx: &mut TestAppContext) {
+    let mut app = open(cx, ACTIONS);
+    let (from, to) = (app.at(0, "使用中.docx"), app.at(0, "子資料夾"));
+    app.hold_drag(from, to, NONE);
+    app.dwell();
+    let size = app.cx.update(|window, _| window.viewport_size());
+    let status = point(size.width * 0.6, size.height - px(14.));
+    app.move_to(status, NONE);
+    app.up(status, NONE);
+    assert_eq!(app.read(|m| m.shelf.items.len()), 1);
+    assert_eq!(app.location(), ACTIONS);
+    assert!(app.requests().is_empty());
+}

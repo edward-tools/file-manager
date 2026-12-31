@@ -154,7 +154,14 @@ fn use_demo(options: &mut Options) {
     options.sizes = Some(Arc::new(backend.sizes()) as Arc<dyn Sizes>);
     options.remote = Some(Arc::new(DemoRemote::new(false)) as Arc<dyn Remote>);
     options.downloads = Some(Arc::new(DemoDownloads::new(false)) as Arc<dyn Downloads>);
-    options.servers = Some(Arc::new(DemoServers::new(false)) as Arc<dyn Servers>);
+    let servers = DemoServers::new(false);
+    // 打開副本幾秒後假裝使用者存了檔。
+    let edits = servers.demo_edits();
+    edits.save_after(std::time::Duration::from_secs(3));
+    if std::env::var_os("FM_DEMO_EDITS").is_some() {
+        edits.leave_unsent();
+    }
+    options.servers = Some(Arc::new(servers) as Arc<dyn Servers>);
     options.shell = Some(Arc::new(DemoShell::default()));
     options.shell_menu = Some(Arc::new(DemoShellMenu::default()));
     options.tools = Some(Arc::new(backend.tools()) as Arc<dyn Tools>);
@@ -237,6 +244,13 @@ fn main() {
         .is_some_and(|a| a == fm_win::PREVIEW_WORKER_ARG)
     {
         std::process::exit(fm_win::run_preview_worker());
+    }
+    // 搜尋檔案內容時讀 Office 檔的工作行程。
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == fm_win::SEARCH_WORKER_ARG)
+    {
+        std::process::exit(fm_win::run_search_worker());
     }
     // 其他程式的右鍵項目在這個行程裡執行（同樣不初始化畫面）。
     if std::env::args_os()

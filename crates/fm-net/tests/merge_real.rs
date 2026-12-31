@@ -173,6 +173,7 @@ impl Server {
             site,
             work,
             by_ai: false,
+            grant: Vec::new(),
         });
         loop {
             match self.client.next() {

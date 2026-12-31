@@ -302,7 +302,7 @@ fn request(context: &Context, index: usize) -> Result<Response, Outcome> {
     let mut target = Target {
         url: context.url.clone(),
         range: ranged.then(|| format!("bytes={from}-{}", to - 1)),
-        if_range: context.validator.as_ref().map(|v| v.text().to_string()),
+        if_range: context.validator.as_ref().and_then(Validator::guard),
     };
     let send = |t: &Target| {
         fetch(context.env.transport.as_ref(), &t.url, &t.headers()).map_err(|e| {

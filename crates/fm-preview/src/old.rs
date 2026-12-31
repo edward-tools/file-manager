@@ -17,7 +17,7 @@ use office_oxide::ir::{Element, InlineContent, List, Table};
 use office_oxide::ppt::{PptDocument, PptError, SlideText, TextRun, TextType};
 use office_oxide::{DocumentFormat, OfficeError};
 
-use crate::ooxml::{Output, Rich, broken};
+use crate::ooxml::{self, Output, Rich, broken};
 use crate::protocol::{MOST_BLOCKS, MOST_COLUMNS};
 
 type Compound<'a> = cfb::CompoundFile<Cursor<&'a [u8]>>;
@@ -87,6 +87,51 @@ fn texts(blocks: &[Block]) -> impl Iterator<Item = &str> {
 }
 
 // ---- Word ----
+
+/// 搜尋內容：整份的段落（預覽只留前面一部分）。
+pub(crate) fn all_of_word(data: Vec<u8>) -> Result<Vec<Block>, String> {
+    let request = DocumentRequest {
+        page: 0,
+        width: 0,
+        scale: 1.,
+        load_large: true,
+        web: false,
+    };
+    let _all = ooxml::Unlimited::new();
+    Ok(match word(data, request)?.body {
+        DocumentBody::Blocks(blocks) => blocks,
+        _ => Vec::new(),
+    })
+}
+
+/// 搜尋內容：每一張投影片的每一行。
+pub(crate) fn all_of_slides(data: Vec<u8>) -> Result<Vec<Vec<String>>, String> {
+    let deck = PptDocument::from_reader(Cursor::new(data)).map_err(|e| match e {
+        PptError::Encrypted => fm_core::t!(preview::password).to_owned(),
+        _ => broken(),
+    })?;
+    Ok(deck.slides.iter().map(slide_lines).collect())
+}
+
+/// 一張投影片要找的行：文字方塊的每一行，再加表格的每一列。
+fn slide_lines(slide: &SlideText) -> Vec<String> {
+    let runs = slide.text_runs.iter();
+    let mut lines: Vec<String> = runs
+        .flat_map(|run| run.text.split(['\r', '\n', '\u{b}']))
+        .map(str::to_owned)
+        .collect();
+    for row in slide.tables.iter().flat_map(|table| &table.rows) {
+        let cells: Vec<String> = row
+            .iter()
+            .map(|runs| {
+                let text: Vec<&str> = runs.iter().map(|r| r.text.trim()).collect();
+                text.join(" ").replace(['\r', '\n', '\u{b}'], " ")
+            })
+            .collect();
+        lines.push(cells.join("\t"));
+    }
+    lines
+}
 
 pub(crate) fn word(data: Vec<u8>, request: DocumentRequest) -> Result<Document, String> {
     if data.starts_with(b"{\\rtf") {
@@ -454,5 +499,34 @@ fn slide(slide: &SlideText, out: &mut Output) {
     out.blocks.truncate(MOST_BLOCKS);
     if out.blocks.is_empty() {
         out.push(Block::Quote(fm_core::t!(preview::old_slide_no_text).into()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use office_oxide::ppt::TableBlock;
+
+    /// 舊 .ppt 的表格另外放，搜尋要跟預覽一樣看得到。
+    #[test]
+    fn slide_tables_are_searched_row_by_row() {
+        let run = |text: &str| TextRun {
+            text: text.into(),
+            ..TextRun::default()
+        };
+        let slide = SlideText {
+            text_runs: vec![run("標題\r內文")],
+            tables: vec![TableBlock {
+                rows: vec![
+                    vec![vec![run("場地")], vec![run("王小明")]],
+                    vec![vec![run("時間")], vec![]],
+                ],
+            }],
+            ..SlideText::default()
+        };
+        assert_eq!(
+            slide_lines(&slide),
+            ["標題", "內文", "場地\t王小明", "時間\t"]
+        );
     }
 }

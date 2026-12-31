@@ -127,6 +127,7 @@ impl Sandbox {
             warnings: plan.warnings.clone(),
             need: None,
             by_ai: false,
+            ai_grant: Vec::new(),
         };
         (plan, finish(self.ops.start(copy, Vec::new())))
     }

@@ -15,7 +15,10 @@ pub struct Limiter {
 
 impl Limiter {
     pub fn set(&self, bytes_per_second: u64) {
-        self.rate.store(bytes_per_second, Ordering::Relaxed);
+        if self.rate.swap(bytes_per_second, Ordering::Relaxed) != bytes_per_second {
+            // 照舊速度排到很後面的時間不算數，新的上限立刻生效。
+            *self.next.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
     }
 
     /// 記下用掉 `bytes`，超過上限就在這裡等；`stop` 成立時提早返回。

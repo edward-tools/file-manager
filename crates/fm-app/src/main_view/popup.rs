@@ -309,6 +309,10 @@ impl Main {
                         fm_core::t!(app_menu::popup::scope_under),
                     ),
                     (
+                        SearchScope::Content,
+                        fm_core::t!(app_menu::popup::scope_content),
+                    ),
+                    (
                         SearchScope::Computer,
                         fm_core::t!(app_menu::popup::scope_computer),
                     ),
@@ -470,6 +474,9 @@ impl Main {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if matches!(self.files.dialog, Some(super::Dialog::Quick(_))) {
+            return self.quick_key(keystroke, window, cx);
+        }
         let Some(popup) = &self.popup else {
             return false;
         };

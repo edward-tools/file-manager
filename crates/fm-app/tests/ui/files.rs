@@ -23,6 +23,7 @@ struct HeldJob {
     events: async_channel::Sender<OpEvent>,
     cancel: Arc<AtomicBool>,
     answers: async_channel::Receiver<bool>,
+    gate: Arc<Gate>,
 }
 
 #[derive(Default)]
@@ -139,12 +140,14 @@ impl FileOps for FakeOps {
         let (events, receiver) = async_channel::unbounded();
         let cancel = Arc::new(AtomicBool::new(false));
         let (answer, answers) = async_channel::unbounded();
+        let job = Job::new(receiver, cancel.clone()).asking(answer);
         self.jobs.lock().unwrap().push(HeldJob {
             events,
-            cancel: cancel.clone(),
+            cancel,
             answers,
+            gate: job.gate.clone(),
         });
-        Job::new(receiver, cancel).asking(answer)
+        job
     }
 
     fn unfinished(&self) -> Reply<Vec<Unfinished>> {
@@ -749,6 +752,64 @@ fn a_stalled_job_can_be_left_behind(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_copy_can_be_paused_resumed_and_a_queued_one_started_now(cx: &mut TestAppContext) {
+    let mut app = open(cx, ACTIONS);
+    app.ops.hold_jobs.store(true, SeqCst);
+    app.pick("會取代的.txt");
+    app.keys("ctrl-c");
+    app.keys("ctrl-v");
+    app.keys("ctrl-v");
+    let [first, second] = app.read(|m| [m.files.running[0].key, m.files.running[1].key]);
+    app.ops.send(0, OpEvent::Progress(Default::default()));
+    app.ops.send(1, OpEvent::Queued);
+    app.advance(1_500);
+    app.click("jobs-toggle");
+    let gate = |app: &App, job: usize| app.ops.jobs.lock().unwrap()[job].gate.clone();
+    let tap = |app: &mut App, id: (&'static str, u64)| {
+        app.cx
+            .update(|window, cx| window.click((id.0, id.1 as usize), cx));
+        app.settle();
+    };
+    let shown = |app: &mut App, id: (&'static str, u64)| {
+        app.cx
+            .update(|window, _| window.try_find((id.0, id.1 as usize)).is_some())
+    };
+    assert!(shown(&mut app, ("start-job", second)) && !shown(&mut app, ("start-job", first)));
+    assert!(!shown(&mut app, ("pause-job", second)));
+    tap(&mut app, ("pause-job", first));
+    assert!(gate(&app, 0).paused());
+    let status = app.read(|m| fm_app::job_status(&m.files.running[0]));
+    assert!(status.starts_with("已暫停"), "{status}");
+    tap(&mut app, ("pause-job", first));
+    assert!(!gate(&app, 0).paused());
+    tap(&mut app, ("start-job", second));
+    assert!(gate(&app, 1).starts_now());
+    assert!(shown(&mut app, ("pause-job", second)));
+    // 暫停中照樣能取消。
+    tap(&mut app, ("pause-job", second));
+    tap(&mut app, ("cancel-job", second));
+    assert!(app.ops.cancelled(1));
+}
+
+#[gpui_kit::test]
+fn waiting_to_close_resumes_what_was_paused(cx: &mut TestAppContext) {
+    let mut app = open(cx, ACTIONS);
+    app.ops.hold_jobs.store(true, SeqCst);
+    app.pick("會取代的.txt");
+    app.keys("ctrl-c");
+    app.keys("ctrl-v");
+    let gate = app.ops.jobs.lock().unwrap()[0].gate.clone();
+    gate.pause(true);
+    let closed = app
+        .main
+        .update_in(&mut app.cx, |m, w, cx| m.request_close(w, cx));
+    assert!(!closed);
+    app.settle();
+    app.click("close-wait");
+    assert!(!gate.paused());
+}
+
+#[gpui_kit::test]
 fn cancelling_a_slow_check_gives_things_back(cx: &mut TestAppContext) {
     let mut app = open(cx, PROJECT);
     app.ops.hold_prepare.store(true, SeqCst);
@@ -1195,4 +1256,101 @@ fn tab_renames_this_one_and_moves_to_the_next(cx: &mut TestAppContext) {
     assert_eq!(app.renaming().as_deref(), Some(next.as_str()));
     app.keys("escape");
     assert_eq!(app.renaming(), None);
+}
+
+/// AI 提議的搬移排隊中、暫停中：AI 查得到狀態，關視窗選「等它做完」會繼續，做完照樣回覆。
+#[gpui_kit::test]
+fn an_ai_proposed_move_waits_in_line_and_survives_pause_and_waiting_to_close(
+    cx: &mut TestAppContext,
+) {
+    use fm_core::ai_job::{AiJob, AiTicket, JobStatus};
+    use fm_core::remote::{AiWork, Propose};
+
+    let remote = Arc::new(fm_app::demo::DemoRemote::new(true));
+    let backend = remote.clone();
+    let mut app = open_extra(cx, ACTIONS, None, move |_, options| {
+        options.remote = Some(backend);
+    });
+    app.ops.hold_jobs.store(true, SeqCst);
+    // AI 視窗按確定前會看磁碟上的檔還在不在：用真的暫時檔（動作仍是假的）。
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/testdata")
+        .join(format!("ui-ai-move-{}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    let base = std::fs::canonicalize(&base).unwrap();
+    let base = PathBuf::from(base.to_str().unwrap().trim_start_matches(r"\\?\"));
+    let from = base.join("會取代的.txt");
+    std::fs::write(&from, b"x").unwrap();
+    let into = base.join("到這裡");
+    std::fs::create_dir_all(&into).unwrap();
+    app.main.update(&mut app.cx, |m, cx| {
+        m.settings.remote.enabled = true;
+        m.settings
+            .remote
+            .allow
+            .set(fm_core::remote::AiSwitch::Propose, true);
+        m.settings.remote.folders = vec![base.clone()];
+        cx.notify();
+    });
+    let job = AiJob::new(7, "propose_move", String::new(), vec![from.clone()]);
+    remote.ask_run(
+        AiTicket(job.clone()),
+        AiWork::Propose(Propose::Move {
+            paths: vec![from.clone()],
+            into: into.clone(),
+            replace: false,
+        }),
+    );
+    app.settle();
+    app.advance(1_500);
+    app.ops.hold_prepare.store(true, SeqCst);
+    app.click("ai-ask-ok");
+    // 假的檔案操作認不得暫時資料夾：計畫改用示範檔案的同一種搬移。
+    let (_, reply) = app
+        .ops
+        .prepares
+        .lock()
+        .unwrap()
+        .pop()
+        .expect("沒有送去準備");
+    let demo = Request::Move {
+        items: vec![Target {
+            path: Path::new(ACTIONS).join("會取代的.txt"),
+            id: None,
+        }],
+        into: PathBuf::from(PROJECT),
+    };
+    let mut plan = app.ops.demo.prepare(demo).try_recv().unwrap().unwrap();
+    // 開工前還會核對位置：換回磁碟上真的那兩個。
+    plan.request = Request::Move {
+        items: vec![Target {
+            path: from.clone(),
+            id: None,
+        }],
+        into: into.clone(),
+    };
+    reply.try_send(Ok(plan)).unwrap();
+    app.settle();
+    assert_eq!(app.ops.jobs.lock().unwrap().len(), 1, "{:?}", job.status());
+
+    app.ops.send(0, OpEvent::Queued);
+    app.advance(1_500);
+    assert_eq!(job.status(), JobStatus::Queued);
+
+    let gate = app.ops.jobs.lock().unwrap()[0].gate.clone();
+    gate.pause(true);
+    let closed = app
+        .main
+        .update_in(&mut app.cx, |m, w, cx| m.request_close(w, cx));
+    assert!(!closed);
+    app.settle();
+    app.click("close-wait");
+    assert!(!gate.paused());
+
+    // 做完：AI 拿得到結果，視窗照使用者說的關掉。
+    app.ops
+        .send(0, finished(&from.to_string_lossy(), ItemResult::Skipped));
+    app.cx.run_until_parked();
+    assert!(job.status().finished(), "{:?}", job.status());
+    assert!(app.cx.windows().is_empty());
 }

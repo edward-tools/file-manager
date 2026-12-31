@@ -133,6 +133,8 @@ pub struct Plan {
     pub site: String,
     /// AI 要求的。
     pub by_ai: bool,
+    /// 使用者允許這一次寫進「啟動」資料夾的地方。
+    pub grant: Vec<fm_core::ai_job::StartupPlace>,
     pub task: Task,
     pub clashes: Vec<Clash>,
     pub refused: Vec<Refused>,
@@ -1222,6 +1224,7 @@ pub async fn prepare(shared: &Arc<Shared>, host: &Arc<Host>, work: Work) -> Resu
     Ok(Plan {
         site: String::new(),
         by_ai: false,
+        grant: Vec::new(),
         task,
         clashes: look.clashes,
         refused: look.refused,

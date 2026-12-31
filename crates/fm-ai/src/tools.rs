@@ -365,6 +365,66 @@ pub const TOOLS: &[Tool] = &[
         required: &["connection", "paths", "into"],
     },
     Tool {
+        name: "propose_rename",
+        command: "propose-rename",
+        effect: Effect::Destroy,
+        description: || t!(ai::propose_rename_desc),
+        properties: || {
+            json!({
+                "items": json!({
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"path": {"type": "string"}, "name": {"type": "string"}},
+                        "required": ["path", "name"],
+                        "additionalProperties": false,
+                    },
+                    "description": t!(ai::propose_rename_items),
+                }),
+            })
+        },
+        required: &["items"],
+    },
+    Tool {
+        name: "propose_move",
+        command: "propose-move",
+        effect: Effect::Destroy,
+        description: || t!(ai::propose_move_desc),
+        properties: || {
+            json!({
+                "paths": json!({"type": "array", "items": {"type": "string"}, "description": t!(ai::propose_paths)}),
+                "into": text(t!(ai::propose_move_into)),
+                "replace": flag(t!(ai::propose_move_replace)),
+            })
+        },
+        required: &["paths", "into"],
+    },
+    Tool {
+        name: "propose_trash",
+        command: "propose-trash",
+        effect: Effect::Destroy,
+        description: || t!(ai::propose_trash_desc),
+        properties: || {
+            json!({
+                "paths": json!({"type": "array", "items": {"type": "string"}, "description": t!(ai::propose_paths)}),
+            })
+        },
+        required: &["paths"],
+    },
+    Tool {
+        name: "download_url",
+        command: "download-url",
+        effect: Effect::Create,
+        description: || t!(ai::download_url_desc),
+        properties: || {
+            json!({
+                "url": text(t!(ai::download_url_url)),
+                "into": text(t!(ai::download_url_into)),
+            })
+        },
+        required: &["url", "into"],
+    },
+    Tool {
         name: "job",
         command: "job",
         effect: Effect::Change,

@@ -25,6 +25,8 @@ actions!(
     [
         NewTab,
         CloseTab,
+        ReopenTab,
+        QuickGo,
         NextTab,
         PreviousTab,
         ToggleDual,
@@ -109,6 +111,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-h", ToggleHidden, app),
         KeyBinding::new("ctrl-t", NewTab, list),
         KeyBinding::new("ctrl-w", CloseTab, list),
+        KeyBinding::new("ctrl-shift-t", ReopenTab, list),
+        KeyBinding::new("ctrl-p", QuickGo, Some(APP)),
         KeyBinding::new("ctrl-tab", NextTab, list),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, list),
         KeyBinding::new("alt-enter", ShowProperties, list),
@@ -191,6 +195,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("alt-up", GoUp, side),
         KeyBinding::new("ctrl-t", NewTab, side),
         KeyBinding::new("ctrl-w", CloseTab, side),
+        KeyBinding::new("ctrl-shift-t", ReopenTab, side),
         KeyBinding::new("ctrl-tab", NextTab, side),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, side),
     ]);

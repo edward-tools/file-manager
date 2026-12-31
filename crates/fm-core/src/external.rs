@@ -75,6 +75,15 @@ pub trait DropSink {
         keys: Keys,
         content: Result<Arrival, FmError>,
     ) -> Effect;
+    /// 拖過來的是網頁上的連結（不是檔案）：放下會不會收。
+    fn link_over(&self, x: i32, y: i32) -> bool {
+        let _ = (x, y);
+        false
+    }
+    /// 連結放下了。
+    fn link_dropped(&self, url: &str, x: i32, y: i32) {
+        let _ = (url, x, y);
+    }
 }
 
 pub trait Exchange: Send + Sync + 'static {

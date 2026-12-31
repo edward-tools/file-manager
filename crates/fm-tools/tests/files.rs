@@ -501,3 +501,15 @@ fn a_finished_split_keeps_the_usual_sum_file() {
     );
     assert_eq!(std::fs::read_dir(&t.0).unwrap().count(), 5);
 }
+
+#[test]
+fn the_largest_files_come_first_and_only_that_many() {
+    let t = Temp::new("largest");
+    for size in 1..=9usize {
+        t.file(&format!("子\\深\\{size}.bin"), &noise(size * 10, 1));
+    }
+    let report = dup::largest(std::slice::from_ref(&t.0), 3, &mut go()).unwrap();
+    let sizes: Vec<u64> = report.files.iter().map(|f| f.size).collect();
+    assert_eq!(sizes, [90, 80, 70]);
+    assert_eq!(report.scanned, 9);
+}

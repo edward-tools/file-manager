@@ -41,6 +41,8 @@ pub enum Note {
     NoTempRecord,
     MarkFailed,
     NoFreeName,
+    AiPlaceChanged,
+    AiNameTaken,
     OneAtATime,
     DiskFull,
     ThreadDied,
@@ -97,6 +99,11 @@ pub enum Note {
     OpenTemp(String),
     Fat32 { size: Option<u64> },
     DiskShort { need: u64, free: u64 },
+    NotSameFile,
+    CantTell,
+    NeedLogin,
+    SortFolder(String),
+    MissedSchedule,
 }
 
 const OPEN: char = '\u{1}';
@@ -124,6 +131,8 @@ impl Note {
             Self::NoTempRecord => crate::t!(dl::no_temp_record).into(),
             Self::MarkFailed => crate::t!(dl::mark_failed).into(),
             Self::NoFreeName => crate::t!(dl::no_free_name).into(),
+            Self::AiPlaceChanged => crate::t!(dl::ai_place_changed).into(),
+            Self::AiNameTaken => crate::t!(dl::ai_name_taken).into(),
             Self::OneAtATime => crate::t!(dl::one_at_a_time).into(),
             Self::DiskFull => crate::t!(dl::disk_full).into(),
             Self::ThreadDied => crate::t!(dl::thread_died).into(),
@@ -185,6 +194,11 @@ impl Note {
                 crate::t!(dl::fat32(size))
             }
             Self::DiskShort { need, free } => crate::t!(dl::disk_short(*need, *free)),
+            Self::NotSameFile => crate::t!(dl_more::not_same_file).into(),
+            Self::CantTell => crate::t!(dl_more::cant_tell).into(),
+            Self::NeedLogin => crate::t!(dl_more::need_login).into(),
+            Self::MissedSchedule => crate::t!(dl_more::missed_schedule).into(),
+            Self::SortFolder(error) => crate::t!(dl_more::sort_folder(render(error))),
         }
     }
 }
@@ -256,10 +270,255 @@ pub struct NewDownload {
     pub connections: Connections,
     /// 64 個十六進位字。
     pub sha256: Option<String>,
+    #[serde(default)]
+    pub options: Options,
+    /// AI 要求的下載；使用者自己的是 `None`。
+    #[serde(default)]
+    pub ai: Option<AiTarget>,
+}
+
+/// AI 要求的下載只能寫到使用者允許的那個地方；下載引擎寫入前自己再核對。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiTarget {
+    /// 按允許時的真正位置。
+    pub folder: PathBuf,
+    /// 放進「啟動」資料夾的許可；檔名固定用視窗上那一個。
+    pub startup: Vec<crate::ai_job::StartupPlace>,
+}
+
+impl AiTarget {
+    pub fn forced_name(&self) -> Option<&str> {
+        self.startup.first()?.names.first().map(String::as_str)
+    }
+}
+
+/// 新增下載時選的其他事。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Options {
+    /// 下載完解壓到同名子資料夾。
+    pub extract: bool,
+    pub when: Option<When>,
+    /// 依類型分資料夾；使用者自己選了存放位置就是 `None`。
+    pub sort: Option<SortFolders>,
+    pub secrets: Secrets,
+}
+
+/// 定時：引擎開著（檔案總管開著）才有效。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct When {
+    /// 畫面填的開始時間（當地時間的第幾分鐘）；引擎收到時換成 `at`。
+    pub start: Option<u16>,
+    /// 這個時間（1970 起的秒數）之後才開始。
+    pub at: Option<u64>,
+    /// 每天只在這段時間下載：當地時間的第幾分鐘，（從, 到）；可以跨午夜。
+    pub window: Option<(u16, u16)>,
+}
+
+impl When {
+    pub fn due(&self, now: u64, minute: u16) -> bool {
+        self.at.is_none_or(|at| now >= at)
+            && self.window.is_none_or(|(from, to)| match from <= to {
+                true => (from..to).contains(&minute),
+                false => minute >= from || minute < to,
+            })
+    }
+}
+
+/// 依類型分資料夾的五類，順序同 [`SortFolders::folders`]。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Category {
+    Documents,
+    Images,
+    Videos,
+    Archives,
+    Programs,
+}
+
+impl Category {
+    pub const ALL: [Self; 5] = [
+        Self::Documents,
+        Self::Images,
+        Self::Videos,
+        Self::Archives,
+        Self::Programs,
+    ];
+
+    pub fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Self::Documents => &[
+                "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf",
+                "txt", "md", "csv", "epub",
+            ],
+            Self::Images => &[
+                "jpg", "jpeg", "png", "gif", "bmp", "webp", "svg", "tif", "tiff", "heic", "avif",
+                "ico",
+            ],
+            Self::Videos => &[
+                "mp4", "mkv", "avi", "mov", "wmv", "webm", "flv", "m4v", "mpg", "mpeg", "ts",
+            ],
+            Self::Archives => &[
+                "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "xz", "zst", "tbz2", "txz", "tzst",
+            ],
+            Self::Programs => &["exe", "msi", "msix", "appx", "msixbundle", "iso", "img"],
+        }
+    }
+
+    pub fn of(name: &str) -> Option<Self> {
+        let extension = extension(name)?;
+        Self::ALL
+            .into_iter()
+            .find(|c| c.extensions().contains(&extension.as_str()))
+    }
+}
+
+/// 小寫的副檔名。
+pub fn extension(name: &str) -> Option<String> {
+    let (stem, extension) = name.rsplit_once('.')?;
+    (!stem.is_empty() && !extension.is_empty()).then(|| extension.to_ascii_lowercase())
+}
+
+/// 每一類放哪個資料夾（完整路徑）。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SortFolders {
+    pub folders: [PathBuf; 5],
+}
+
+impl SortFolders {
+    /// 這個檔名該放哪；認不得的類型回 `None`（照原本的資料夾）。
+    pub fn folder(&self, name: &str) -> Option<&PathBuf> {
+        let category = Category::of(name)?;
+        let folder = &self.folders[category as usize];
+        (!folder.as_os_str().is_empty()).then_some(folder)
+    }
+}
+
+/// 要登入的下載貼的 Cookie 與標頭。只在記憶體與兩個行程之間的管道；
+/// 不寫進任何檔案，除錯輸出也不印內容。
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Secrets(Vec<(String, String)>);
+
+impl std::fmt::Debug for Secrets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_empty() {
+            "Secrets(none)"
+        } else {
+            "Secrets(hidden)"
+        })
+    }
+}
+
+/// 這些由下載程式自己決定，不讓使用者覆蓋。
+const OWN_HEADERS: [&str; 9] = [
+    "host",
+    "range",
+    "if-range",
+    "content-length",
+    "accept-encoding",
+    "transfer-encoding",
+    "connection",
+    "proxy-authorization",
+    "upgrade",
+];
+/// 全部加起來最多這麼多位元組（指令一行的上限是 64 KB）。
+const MOST_SECRET_BYTES: usize = 16 * 1024;
+
+impl Secrets {
+    /// `cookie` 是一行 Cookie（可以帶 `Cookie:`）；`headers` 一行一個 `名稱: 值`。
+    /// 看不懂回 `None`（不把內容寫進任何訊息）。
+    pub fn parse(cookie: &str, headers: &str) -> Option<Self> {
+        let mut out = Vec::new();
+        let cookie = cookie.trim();
+        let cookie = match cookie.split_once(':') {
+            Some((name, value)) if name.eq_ignore_ascii_case("cookie") => value.trim(),
+            _ => cookie,
+        };
+        if !cookie.is_empty() {
+            out.push(("Cookie".to_owned(), cookie.to_owned()));
+        }
+        for line in headers.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            let (name, value) = line.split_once(':')?;
+            out.push((name.trim().to_owned(), value.trim().to_owned()));
+        }
+        let secrets = Self(out);
+        secrets.valid().then_some(secrets)
+    }
+
+    pub fn valid(&self) -> bool {
+        let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
+        let size: usize = self.0.iter().map(|(n, v)| n.len() + v.len()).sum();
+        size <= MOST_SECRET_BYTES
+            && self.0.iter().all(|(name, value)| {
+                !name.is_empty()
+                    && name.bytes().all(token)
+                    && !OWN_HEADERS.iter().any(|own| name.eq_ignore_ascii_case(own))
+                    && !value.contains(['\r', '\n', '\0'])
+            })
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn headers(&self) -> &[(String, String)] {
+        &self.0
+    }
+}
+
+/// 清單上一項的其他資訊（也存進下載紀錄；不含任何登入資料）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ItemExtra {
+    pub extract: bool,
+    pub when: Option<When>,
+    /// 這個下載要登入資料。
+    pub login: bool,
+    /// 要登入資料、但手上沒有（檔案總管關過）：要重貼。
+    pub missing_login: bool,
+}
+
+/// 使用者的下載設定（存在 `settings.json`）。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DownloadPrefs {
+    /// 全部加起來每秒 KB；0 是不限。
+    pub speed_kb: u64,
+    /// 同時下載幾個；0 是預設。
+    pub parallel: u8,
+    /// 依類型分資料夾。
+    pub sort: bool,
+    /// 五類各放哪（順序同 [`Category::ALL`]）；空的用預設。
+    pub folders: [String; 5],
+    /// 不要提示剪貼簿裡的下載網址。
+    pub no_clipboard: bool,
+}
+
+pub const DEFAULT_PARALLEL: u8 = 3;
+pub const MAX_PARALLEL: u8 = 10;
+
+impl DownloadPrefs {
+    /// 要告訴引擎的；跟引擎的預設一樣就不用說。
+    pub fn limits(&self) -> Command {
+        Command::Limits {
+            bytes_per_second: self.speed_kb.saturating_mul(1024),
+            parallel: match self.parallel {
+                0 => DEFAULT_PARALLEL,
+                n => n.min(MAX_PARALLEL),
+            },
+        }
+    }
+
+    pub fn is_default_limits(&self) -> bool {
+        self.speed_kb == 0 && matches!(self.parallel, 0 | DEFAULT_PARALLEL)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
+// 一次傳一則的訊息（序列化成一行 JSON），大小差異不影響。
+#[allow(clippy::large_enum_variant)]
 pub enum Command {
     /// 開始；同一個 `id` 有進度檔就接著下載。
     Start(NewDownload),
@@ -293,10 +552,31 @@ pub enum Command {
     Language {
         lang: crate::i18n::Lang,
     },
+    /// 換網址接著下載；核對是同一個檔才接。
+    Retarget {
+        id: String,
+        url: String,
+    },
+    /// 核對不出來、使用者決定照樣接下去。
+    Accept {
+        id: String,
+    },
+    /// 調排隊順序：移到 `before` 前面；`None` 是最後面。
+    Move {
+        id: String,
+        before: Option<String>,
+    },
+    /// 重貼登入資料並繼續。
+    SignIn {
+        id: String,
+        secrets: Secrets,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
+// 一次傳一則的訊息（序列化成一行 JSON），大小差異不影響。
+#[allow(clippy::large_enum_variant)]
 pub enum Event {
     Item(Item),
     Removed {
@@ -340,6 +620,8 @@ pub struct Item {
     pub note: Option<String>,
     /// 失敗後能不能「繼續」「重新下載」；網址本身就不對的不能。
     pub retryable: bool,
+    #[serde(default)]
+    pub extra: ItemExtra,
 }
 
 impl Item {
@@ -375,6 +657,8 @@ pub enum ItemState {
     Done,
     /// 伺服器上已經是另一個檔案，要使用者決定重來或取消。
     Changed,
+    /// 換了網址、核對不出是不是同一個檔，要使用者決定。
+    Unsure,
     /// 要的是檔案卻拿到網頁（多半是登入或錯誤頁）。還沒下載任何東西時「繼續」表示照樣存；
     /// 下載到一半的是再試一次原本的檔案。
     WebPage,
@@ -412,6 +696,14 @@ pub trait Downloads: Send + Sync + 'static {
     }
     /// 畫面換了語言：開著的引擎跟著換；沒開著的啟動時本來就是新語言。
     fn language_changed(&self) {}
+    /// 剪貼簿的替身：`Some` 就看它、不碰系統的剪貼簿（示範模式）。
+    fn copied_text(&self) -> Option<Option<String>> {
+        None
+    }
+    /// 發一則 Windows 通知。
+    fn notify(&self, title: &str, text: &str) {
+        let _ = (title, text);
+    }
     /// 只能取一次。
     fn events(&self) -> Receiver<Event>;
     /// 還沒完成、需要先存好進度的數量。

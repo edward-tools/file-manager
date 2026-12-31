@@ -34,6 +34,8 @@ mod bin;
 mod busy;
 #[path = "ui/downloads.rs"]
 mod downloads;
+#[path = "ui/downloads_more.rs"]
+mod downloads_more;
 #[path = "ui/drag.rs"]
 mod drag;
 #[path = "ui/external.rs"]
@@ -68,6 +70,8 @@ mod review;
 mod search;
 #[path = "ui/servers.rs"]
 mod servers;
+#[path = "ui/shelf.rs"]
+mod shelf;
 #[path = "ui/shortcuts.rs"]
 mod shortcuts;
 #[path = "ui/side.rs"]
@@ -317,6 +321,9 @@ impl Backend for Fake {
     fn open_at(&self, page: &Path, section: &str) -> Reply<()> {
         self.demo.open_at(page, section)
     }
+    fn taken_times(&self, files: Vec<PathBuf>) -> Reply<Vec<Option<String>>> {
+        self.demo.taken_times(files)
+    }
     fn document(&self, file: &Path, request: DocumentRequest) -> Reply<Document> {
         let disguise = *self.disguise.lock().unwrap();
         if let Some(actual) = disguise.filter(|_| !request.web) {
@@ -341,6 +348,9 @@ impl Backend for Fake {
     }
     fn open(&self, file: &Path) -> Reply<()> {
         self.demo.open(file)
+    }
+    fn open_text(&self, file: &Path) -> Reply<()> {
+        self.demo.open_text(file)
     }
     fn shortcut_target(&self, file: &Path) -> Reply<Option<(PathBuf, Option<bool>)>> {
         if self.hold_shortcuts.load(Ordering::SeqCst) {

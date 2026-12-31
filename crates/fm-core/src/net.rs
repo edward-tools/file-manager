@@ -372,11 +372,16 @@ pub enum Command {
         /// AI 要求的：下載不能寫進某些本機位置。
         #[serde(default)]
         by_ai: bool,
+        /// 使用者允許這一次寫進「啟動」資料夾的地方。
+        #[serde(default)]
+        grant: Vec<crate::ai_job::StartupPlace>,
     },
     /// `id` 是 `Prepare` 的那個，只能用一次；`decisions` 與 `clashes` 一一對應，少的當作略過。
     Start { id: u64, decisions: Vec<Decision> },
     /// 停止列出、檢查或動作。
     Cancel { id: u64 },
+    /// 上傳、下載暫停或繼續；大檔傳到一半也停得住。
+    Pause { id: u64, paused: bool },
     /// 回答 `Ask`。
     Answer { ask: u64, answer: Answer },
     /// 關掉連線；進行中的動作會停下來。
@@ -681,6 +686,10 @@ pub trait Servers: Send + Sync + 'static {
     fn active(&self) -> usize;
     /// 停下來並結束，最多等 5 秒。半檔保留，之後可以接著傳。
     fn shut_down(&self) -> Receiver<()>;
+    /// 「編輯」用的暫存副本放哪裡；`None` 就不提供「編輯」。
+    fn edits(&self) -> Option<std::sync::Arc<dyn crate::edit::Edits>> {
+        None
+    }
 }
 
 #[cfg(test)]

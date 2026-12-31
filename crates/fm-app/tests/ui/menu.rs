@@ -132,6 +132,7 @@ fn a_file_lists_only_what_applies(cx: &mut TestAppContext) {
             "-",
             "剪下",
             "複製",
+            "加到暫存籃",
             "-",
             "改名",
             "丟到資源回收筒",
@@ -195,6 +196,7 @@ fn a_folder_has_tab_window_terminal_and_pin(cx: &mut TestAppContext) {
     assert_eq!(
         app.submenu(SubMenu::Tools),
         [
+            "加到暫存籃",
             "開新視窗",
             "-",
             "建立捷徑",
@@ -451,7 +453,7 @@ fn the_new_folder_items_fold_first(cx: &mut TestAppContext) {
     {
         assert!(menu.contains(&stays.to_owned()), "{stays}: {menu:?}");
     }
-    assert_eq!(app.submenu(SubMenu::Tools)[..1], ["開新視窗"]);
+    assert_eq!(app.submenu(SubMenu::Tools)[..2], ["加到暫存籃", "開新視窗"]);
 }
 
 /// 「貼上」要在選單打開的那一刻就在位置上，之後不插進來。

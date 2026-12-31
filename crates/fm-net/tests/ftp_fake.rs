@@ -1319,6 +1319,7 @@ impl Uploader {
                 site: "test".into(),
                 work,
                 by_ai: false,
+                grant: Vec::new(),
             })
             .unwrap();
         let (mut noted, mut told) = (Vec::new(), 0);

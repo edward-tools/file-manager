@@ -132,6 +132,22 @@ pub fn queued() -> &'static str {
     "Queued"
 }
 
+pub fn paused() -> &'static str {
+    "Paused"
+}
+
+pub fn pause() -> &'static str {
+    "Pause"
+}
+
+pub fn resume() -> &'static str {
+    "Resume"
+}
+
+pub fn start_now() -> &'static str {
+    "Start now"
+}
+
 pub fn working() -> &'static str {
     "Working"
 }
@@ -381,4 +397,12 @@ pub fn extract_selected() -> &'static str {
 
 pub fn not_extractable(name: &str, why: &str) -> String {
     format!("{name} (won't be extracted: {why})")
+}
+
+pub fn expand_short() -> &'static str {
+    "More"
+}
+
+pub fn collapse_short() -> &'static str {
+    "Less"
 }

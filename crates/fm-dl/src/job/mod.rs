@@ -82,6 +82,8 @@ pub enum Stop {
     Paused(Option<String>),
     Cancelled,
     Changed,
+    /// 換了網址、核對不出是不是同一個檔。
+    Unsure,
     /// 要的是檔案卻拿到網頁，等使用者決定。
     WebPage,
     Failed(String),
@@ -301,6 +303,25 @@ impl Job {
     }
 }
 
+impl Job {
+    /// AI 要求的下載：資料夾現在還是使用者允許的那一個嗎（按允許時已經確認那裡
+    /// AI 寫得進去，所以只要比位置）。使用者自己的下載不檢查。
+    pub(crate) fn still_allowed(&self) -> Result<(), Stop> {
+        let Some(ai) = &self.record.ai else {
+            return Ok(());
+        };
+        let plain = |path: &Path| {
+            let text = path.to_string_lossy().to_lowercase();
+            text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned()
+        };
+        let folder = disk::destination(&self.record.folder).map_err(Stop::Failed)?;
+        if plain(&folder) != plain(&ai.folder) {
+            return Err(Stop::Failed(fm_core::download::Note::AiPlaceChanged.code()));
+        }
+        Ok(())
+    }
+}
+
 fn create_if_free(path: &Path) -> Result<Option<File>, Stop> {
     match disk::create_new(path) {
         Ok(file) => Ok(Some(file)),
@@ -312,6 +333,7 @@ fn create_if_free(path: &Path) -> Result<Option<File>, Stop> {
 
 fn drive(job: &mut Job) -> Result<(), Stop> {
     job.real = disk::destination(&job.record.folder).map_err(Stop::Failed)?;
+    job.still_allowed()?;
     job.volume = job
         .env
         .disk
@@ -367,6 +389,7 @@ fn close(job: &mut Job, result: Result<(), Stop>) {
             ItemState::Paused
         }
         Err(Stop::Changed) => ItemState::Changed,
+        Err(Stop::Unsure) => ItemState::Unsure,
         Err(Stop::WebPage) => {
             if job.record.done > 0 {
                 job.record.note = Some(fm_core::download::Note::PartKept.code());

@@ -27,6 +27,24 @@ pub mod rename {
         "The new name is the same as another selected item."
     }
 
+    pub fn bad_pattern(why: &str) -> String {
+        format!("Invalid regular expression: {why}")
+    }
+
+    pub fn line_count(lines: usize, items: usize) -> String {
+        let l = if lines == 1 { "line" } else { "lines" };
+        let i = if items == 1 { "item" } else { "items" };
+        format!("Line count differs: {lines} {l} for {items} {i}")
+    }
+
+    pub fn no_taken_time() -> &'static str {
+        "No date taken"
+    }
+
+    pub fn no_modified_time() -> &'static str {
+        "No modified date"
+    }
+
     pub fn already_exists() -> &'static str {
         "The folder already has an item with that name."
     }

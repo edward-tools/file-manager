@@ -24,6 +24,7 @@ fn text_lines(
     lines: Rc<Vec<Line>>,
     numbered: bool,
     scroll: &UniformListScrollHandle,
+    mark: Option<usize>,
     colors: Palette,
 ) -> AnyElement {
     let count = lines.len();
@@ -37,6 +38,10 @@ fn text_lines(
                     .h(px(LINE_HEIGHT))
                     .flex()
                     .px(px(8.))
+                    // 搜尋內容符合的那一行。
+                    .when(mark.is_some() && item.number == mark, |this| {
+                        this.bg(colors.selected)
+                    })
                     .when(numbered, |this| {
                         this.child(
                             div()
@@ -487,7 +492,14 @@ impl Main {
                 false,
             ),
             PreviewBody::Lines { lines, numbered } => {
-                (text_lines(lines.clone(), *numbered, &scroll, colors), true)
+                let mark = match state.mark {
+                    Some(fm_core::search::Place::Line(line)) => Some(line as usize),
+                    _ => None,
+                };
+                (
+                    text_lines(lines.clone(), *numbered, &scroll, mark, colors),
+                    true,
+                )
             }
             PreviewBody::Table(rows) => (table(rows.clone(), &scroll, colors), true),
             PreviewBody::Markdown(blocks) => (

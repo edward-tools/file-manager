@@ -58,10 +58,13 @@ struct World {
     prepared: HashMap<u64, (String, Work, Vec<Clash>)>,
     running: HashMap<u64, Arc<AtomicBool>>,
     held: Vec<u64>,
+    paused: std::collections::HashSet<u64>,
     hold: bool,
     fail_prepare: bool,
     /// 關閉時扣住的工作回「不確定」，帶這個訊息。
     close_note: Option<String>,
+    /// 下一件做完之後，這個檔在伺服器上換成這麼大（別人改了）。
+    change_next: Option<(String, u64)>,
     commands: Vec<Command>,
     passwords: usize,
 }
@@ -70,6 +73,7 @@ pub struct DemoServers {
     instant: bool,
     world: Arc<Mutex<World>>,
     events: (async_channel::Sender<Event>, Receiver<Event>),
+    edits: Arc<super::DemoEdits>,
 }
 
 fn path(text: &str) -> RemotePath {
@@ -462,7 +466,13 @@ impl DemoServers {
             instant,
             world: Arc::default(),
             events: async_channel::unbounded(),
+            edits: Arc::default(),
         }
+    }
+
+    /// 「編輯」的假副本（示範與測試不寫任何檔案）。
+    pub fn demo_edits(&self) -> Arc<super::DemoEdits> {
+        self.edits.clone()
     }
 
     pub fn emit(&self, event: Event) {
@@ -487,6 +497,11 @@ impl DemoServers {
     /// 下一次 `Prepare` 回失敗（測試用）。
     pub fn fail_next_prepare(&self) {
         self.world.lock().unwrap().fail_prepare = true;
+    }
+
+    /// 下一件傳輸做完的當下，別人把這個檔改了（測試用）。
+    pub fn change_after_next(&self, at: &str, size: u64) {
+        self.world.lock().unwrap().change_next = Some((at.to_owned(), size));
     }
 
     /// 伺服器上有沒有這個路徑（測試用）。
@@ -745,9 +760,31 @@ impl DemoServers {
             return;
         }
         if self.instant || !transfer {
-            let tree = world.trees.entry(at).or_insert_with(sample_tree);
+            let tree = world.trees.entry(at.clone()).or_insert_with(sample_tree);
             let items = apply(tree, &work, &clashes, &decisions);
+            if let Work::Download {
+                items: sources,
+                into,
+            } = &work
+            {
+                for source in sources {
+                    if let (Some(name), Some(size)) = (source.path.name(), source.size) {
+                        let modified = source.modified.unwrap_or_default();
+                        self.edits.fetched(into.join(name), size, modified);
+                    }
+                }
+            }
             world.running.remove(&id);
+            if let Some((changed, size)) = world.change_next.take() {
+                world.trees.entry(at).or_insert_with(sample_tree).insert(
+                    path(&localized(&changed)),
+                    Node {
+                        kind: RemoteKind::File,
+                        size,
+                        modified: DAY,
+                    },
+                );
+            }
             return self.emit(Event::Finished {
                 left: Vec::new(),
                 id,
@@ -774,6 +811,10 @@ impl DemoServers {
         thread::spawn(move || {
             for step in 1..=STEPS {
                 thread::sleep(STEP);
+                while !cancel.load(Ordering::Acquire) && shared.lock().unwrap().paused.contains(&id)
+                {
+                    thread::sleep(STEP);
+                }
                 if cancel.load(Ordering::Acquire) {
                     break;
                 }
@@ -864,6 +905,12 @@ impl Servers for DemoServers {
                 });
             }
             Command::Start { id, decisions } => self.start(&mut world, id, decisions),
+            Command::Pause { id, paused: true } => {
+                world.paused.insert(id);
+            }
+            Command::Pause { id, paused: false } => {
+                world.paused.remove(&id);
+            }
             Command::Cancel { id } => {
                 world.prepared.remove(&id);
                 if let Some(cancel) = world.running.get(&id) {
@@ -896,6 +943,10 @@ impl Servers for DemoServers {
 
     fn active(&self) -> usize {
         self.world.lock().unwrap().running.len()
+    }
+
+    fn edits(&self) -> Option<Arc<dyn fm_core::edit::Edits>> {
+        Some(self.edits.clone())
     }
 
     fn shut_down(&self) -> Receiver<()> {

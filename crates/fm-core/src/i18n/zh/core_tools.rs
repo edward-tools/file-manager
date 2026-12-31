@@ -27,6 +27,22 @@ pub mod rename {
         "改完會跟另一個選取的項目同名。"
     }
 
+    pub fn bad_pattern(why: &str) -> String {
+        format!("規則運算式寫錯了：{why}")
+    }
+
+    pub fn line_count(lines: usize, items: usize) -> String {
+        format!("行數不一樣：有 {lines} 行，要改的項目有 {items} 個")
+    }
+
+    pub fn no_taken_time() -> &'static str {
+        "沒有拍攝時間"
+    }
+
+    pub fn no_modified_time() -> &'static str {
+        "沒有修改時間"
+    }
+
     pub fn already_exists() -> &'static str {
         "資料夾裡已經有同名的項目。"
     }

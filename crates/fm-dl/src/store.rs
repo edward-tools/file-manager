@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use fm_core::download::{Connections, Item, ItemState};
+use fm_core::download::{Connections, Item, ItemExtra, ItemState, SortFolders};
 use serde::{Deserialize, Serialize};
 
 use crate::disk::{self, FileId};
@@ -58,6 +58,21 @@ pub struct Record {
     /// 使用者答應過：拿到網頁也照樣存。
     #[serde(default)]
     pub web_ok: bool,
+    /// 解壓、定時、要不要登入（登入資料本身只在記憶體）。
+    #[serde(default)]
+    pub extra: ItemExtra,
+    /// 依類型分資料夾；決定好資料夾之前才用得到。
+    #[serde(default)]
+    pub sort: Option<SortFolders>,
+    /// 剛換過網址，接下去之前要核對。
+    #[serde(default)]
+    pub retarget: bool,
+    /// 使用者決定照樣接。
+    #[serde(default)]
+    pub accept: bool,
+    /// AI 要求的下載（見 `NewDownload::ai`）。
+    #[serde(default)]
+    pub ai: Option<fm_core::download::AiTarget>,
 }
 
 impl Record {
@@ -79,6 +94,7 @@ impl Record {
             note: self.note.clone(),
             // 網址驗不過的紀錄不留網址。
             retryable: !self.url.is_empty(),
+            extra: self.extra,
         }
         .render()
     }
@@ -113,9 +129,20 @@ pub fn load(state_dir: &Path) -> (Vec<Record>, Option<String>) {
     }
 }
 
-/// 上次沒做完的一律當成暫停，不自動繼續。
+/// 上次沒做完的一律當成暫停，不自動繼續；定時的保留排程（引擎再看時間）。
 fn settle(record: &mut Record) {
-    if matches!(
+    let scheduled = record.extra.when.is_some() && !(record.single && record.done > 0);
+    if scheduled
+        && matches!(
+            record.state,
+            ItemState::Queued
+                | ItemState::Running
+                | ItemState::Waiting { .. }
+                | ItemState::Checking
+        )
+    {
+        record.state = ItemState::Queued;
+    } else if matches!(
         record.state,
         ItemState::Queued
             | ItemState::Running

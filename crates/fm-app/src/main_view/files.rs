@@ -23,6 +23,7 @@ use gpui_kit::*;
 use super::Main;
 use super::ai_jobs::AiPasswordForm;
 use super::ai_net::AiConfirm;
+use super::ai_propose::AiAsk;
 use super::archive::{BrowseForm, JobAsk, LargeForm, PackForm, PasswordForm, WhereForm};
 use super::batch::Batch;
 use super::downloads::Form;
@@ -69,6 +70,8 @@ pub enum Dialog {
     /// 第一次開啟問語言。
     AskLanguage,
     Download(Box<Form>),
+    /// 下載設定、多個網址、換網址等。
+    DownloadMore(Box<super::downloads_more::More>),
     /// 還有下載中的就要關程式。
     ClosingDownloads,
     /// 遠端連線設定。
@@ -99,6 +102,8 @@ pub enum Dialog {
     Holders(Box<HoldersForm>),
     /// 「工具 ▸」的視窗。
     Tool(ToolDialog),
+    /// 快速前往（Ctrl+P）。
+    Quick(Box<super::quick::QuickForm>),
     /// 解壓要密碼。
     Password(Box<PasswordForm>),
     /// AI 要看內容的壓縮檔要密碼。
@@ -109,6 +114,8 @@ pub enum Dialog {
     JobAsk(JobAsk),
     /// AI 要改名、刪除、搬移或覆蓋遠端的東西。
     AiConfirm(Box<AiConfirm>),
+    /// AI 提議改名、搬移、丟回收筒，或要求下載。
+    AiAsk(Box<AiAsk>),
     /// 解到哪個資料夾。
     Where(Box<WhereForm>),
     /// 「壓縮…」。
@@ -245,6 +252,8 @@ pub enum MenuCommand {
     CopyPath,
     /// 遠端項目下載到「下載」資料夾。
     Download,
+    /// 遠端檔案「編輯」。
+    EditRemote,
     NewTab,
     NewWindow,
     Pin,
@@ -270,6 +279,10 @@ pub enum MenuCommand {
     RetryOthers,
     /// 網路磁碟、共用的「中斷連線」。
     Disconnect,
+    /// 分頁右鍵「找回剛關掉的分頁」。
+    ReopenTab,
+    /// 「加到暫存籃」。
+    AddToShelf,
 }
 
 impl MenuCommand {
@@ -930,6 +943,16 @@ impl Main {
                 _ => false,
             };
         }
+        // 暫存籃只記位置：本機、搜尋結果、遠端都可以；磁碟機不收。
+        if command == AddToShelf {
+            return match &menu.remote {
+                Some(remote) => !remote.items.is_empty(),
+                None => {
+                    some && !menu.items.iter().any(|(_, kind)| *kind == EntryKind::Drive)
+                        && menu.targets.iter().any(|t| !fm_core::site::is_key(&t.path))
+                }
+            };
+        }
         // 排序與分組只動畫面，結果與「最近」也可以用。
         if menu.results
             && !command.arranges()
@@ -971,13 +994,14 @@ impl Main {
                 Recycle => some,
                 NewFolder => folder,
                 Download => some,
+                EditRemote => some && self.edits.store.is_some(),
                 _ => false,
             };
         }
         match command {
             Download | Manual | WhatsNew | About | Settings | ExpandToCurrent | Restore
-            | EmptyBin => false,
-            DuplicateTab | CloseTab | CloseOtherTabs | CloseTabsRight => false,
+            | EmptyBin | AddToShelf | EditRemote => false,
+            DuplicateTab | CloseTab | CloseOtherTabs | CloseTabsRight | ReopenTab => false,
             SortBy(_) | SortDirection(_) | Group(_) | CollapseGroup(_) | ExpandGroup(_)
             | CollapseAll | ExpandAll | ViewEverywhere => true,
             NewFile(_) => change && menu.folder.is_some(),
@@ -1037,6 +1061,13 @@ impl Main {
                 .is_some_and(|e| ImageKind::readable(&e.to_string_lossy()))
         };
         match item {
+            ToolItem::Largest => {
+                if menu.items.is_empty() {
+                    menu.folder.is_some()
+                } else {
+                    menu.items.iter().all(|(_, kind)| *kind != EntryKind::File)
+                }
+            }
             ToolItem::Duplicates => {
                 if menu.items.is_empty() {
                     menu.folder.is_some()
@@ -1111,6 +1142,16 @@ impl Main {
         }
         self.focus_pane(window, cx);
         let pane = menu.pane;
+        if command == MenuCommand::AddToShelf {
+            match (menu.remote, self.remote_pane(pane)) {
+                (Some(remote), Some(site)) => self.shelf_add_remote(site, remote.items, window, cx),
+                _ => {
+                    let paths = menu.targets.into_iter().map(|t| t.path).collect();
+                    self.shelf_add_paths(paths, window, cx);
+                }
+            }
+            return;
+        }
         if let Some(side) = menu.side {
             return self.run_side_menu(command, side, window, cx);
         }
@@ -1129,7 +1170,7 @@ impl Main {
             return;
         }
         match command {
-            MenuCommand::Download | MenuCommand::RetryOthers => {}
+            MenuCommand::Download | MenuCommand::EditRemote | MenuCommand::RetryOthers => {}
             MenuCommand::SortBy(column) => {
                 let descending = self.ws.pane().listing.sort().descending;
                 self.set_order(Sort { column, descending }, cx);
@@ -1157,7 +1198,9 @@ impl Main {
             MenuCommand::DuplicateTab
             | MenuCommand::CloseTab
             | MenuCommand::CloseOtherTabs
-            | MenuCommand::CloseTabsRight => {}
+            | MenuCommand::CloseTabsRight
+            | MenuCommand::ReopenTab
+            | MenuCommand::AddToShelf => {}
             MenuCommand::Disconnect => {
                 if let Some((path, _)) = menu.single() {
                     self.ask_disconnect(path.to_path_buf(), window, cx);
@@ -1323,6 +1366,7 @@ impl Main {
                 }
             }
             MenuCommand::Download => self.ask_fetch(menu.items, window, cx),
+            MenuCommand::EditRemote => self.edit_remote(menu.items, cx),
             MenuCommand::Cut => self.copy_remote(true, cx),
             MenuCommand::Copy => self.copy_remote(false, cx),
             MenuCommand::Paste => self.paste_to_remote(pane, window, cx),
@@ -1482,7 +1526,9 @@ impl Main {
             }
             Some(Dialog::Ask(form)) => {
                 let ask = form.ask;
-                self.end_dialog(window, cx);
+                if let Some(mut closed) = self.end_dialog(window, cx) {
+                    Self::wipe_dialog(&mut closed, window, cx);
+                }
                 self.net.send(Command::Answer {
                     ask,
                     answer: Answer::Cancel,
@@ -1495,6 +1541,7 @@ impl Main {
             }
             Some(Dialog::JobAsk(_)) => self.answer_job(false, window, cx),
             Some(Dialog::AiConfirm(_)) => self.confirm_ai(false, window, cx),
+            Some(Dialog::AiAsk(_)) => self.answer_ai_ask(false, window, cx),
             // 沒挑就照 Windows，之後不再問。
             Some(Dialog::AskLanguage) => {
                 self.choose_language(fm_core::i18n::Language::System, window, cx);
@@ -1553,6 +1600,7 @@ impl Main {
             if !self.may_close_remote(window, cx) || !self.may_close_downloads(window, cx) {
                 return false;
             }
+            self.ai_fetch_closing();
             return self.close_after_saving(window, false, cx);
         }
         let asking = matches!(self.files.dialog, Some(Dialog::Closing));
@@ -1571,10 +1619,30 @@ impl Main {
         self.files.closing = true;
         if stop {
             self.stop_everything(window, cx);
+        } else {
+            self.resume_everything(cx);
         }
         self.end_dialog(window, cx);
         self.files.jobs_open = true;
         self.close_if_done(window, cx);
+    }
+
+    /// 「等它做完」：暫停中的自己不會做完，全部繼續。
+    fn resume_everything(&mut self, cx: &mut Context<Self>) {
+        let local: Vec<u64> = self.files.running.iter().map(|r| r.key).collect();
+        for key in local {
+            self.pause_job(key, false, cx);
+        }
+        let paused: Vec<u64> = self
+            .net
+            .jobs
+            .iter()
+            .filter(|j| j.paused)
+            .map(|j| j.id)
+            .collect();
+        for id in paused {
+            self.pause_transfer(id, false, cx);
+        }
     }
 
     /// 先擋住還在檢查與還在問的，再停進行中與排隊的。
@@ -1598,10 +1666,12 @@ impl Main {
                 Dialog::Extension
                 | Dialog::JobAsk(_)
                 | Dialog::AiConfirm(_)
+                | Dialog::AiAsk(_)
                 | Dialog::Where(_)
                 | Dialog::Pack(_)
                 | Dialog::Browse(_)
                 | Dialog::Tool(_)
+                | Dialog::Quick(_)
                 | Dialog::AiPassword(_) => {}
                 other => self.files.waiting.push_back(other),
             }
@@ -1630,6 +1700,24 @@ impl Main {
             }
             Dialog::Browse(form) => form.wipe(window, cx),
             Dialog::AiPassword(form) => drop(Self::take_secret(&form.input, window, cx)),
+            // 下載的登入資料與遠端問的密碼：同樣的做法。
+            Dialog::Download(form) => {
+                Self::take_secret(&form.cookie, window, cx);
+                form.headers
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+            }
+            Dialog::DownloadMore(more) => {
+                if let super::downloads_more::More::Login(form) = &**more {
+                    Self::take_secret(&form.cookie, window, cx);
+                    form.headers
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                }
+            }
+            Dialog::Ask(form) => {
+                for input in &form.inputs {
+                    Self::take_secret(input, window, cx);
+                }
+            }
             _ => {}
         }
     }
@@ -1664,6 +1752,7 @@ impl Main {
             {
                 return;
             }
+            self.ai_fetch_closing();
             if self.close_after_saving(window, quit, cx) {
                 window.remove_window();
                 if quit {

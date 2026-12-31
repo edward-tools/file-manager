@@ -256,6 +256,12 @@ fn shorten(answer: &mut Answer) {
         Answer::Extracted(done) => shorten_problems(&mut done.failed, &mut done.outputs),
         Answer::Compressed(done) => shorten_problems(&mut done.failed, &mut Vec::new()),
         Answer::Made(done) => shorten_problems(&mut done.failed, &mut done.outputs),
+        Answer::Proposed(done) => {
+            let room = MCP_CHARS / 3 - 500;
+            fit(&mut done.done, room);
+            fit(&mut done.failed, room);
+            fit(&mut done.unchecked, room);
+        }
         Answer::Remote(page) => shorten_remote(page),
         Answer::Transferred(done) | Answer::Changed(done) => shorten_transferred(done),
         Answer::Job(job) => {
@@ -424,6 +430,10 @@ mod tests {
                 "remote_rename",
                 "remote_delete",
                 "remote_move",
+                "propose_rename",
+                "propose_move",
+                "propose_trash",
+                "download_url",
                 "job"
             ]
         );
@@ -554,6 +564,10 @@ mod tests {
                     "string" => json!("x"),
                     "integer" => json!(1),
                     "boolean" => json!(true),
+                    // 提議改名的項目是（路徑、新名稱）。
+                    "array" if schema["items"]["type"] == "object" => {
+                        json!([{"path": "x", "name": "x"}])
+                    }
                     "array" => json!(["x"]),
                     other => panic!("{other}"),
                 };
@@ -688,7 +702,15 @@ mod tests {
                 "remote_list",
             ];
             assert_eq!(hints["readOnlyHint"], look.contains(&name), "{name}");
-            let destroys = ["remote_upload", "remote_delete", "remote_move"].contains(&name);
+            let destroys = [
+                "remote_upload",
+                "remote_delete",
+                "remote_move",
+                "propose_rename",
+                "propose_move",
+                "propose_trash",
+            ]
+            .contains(&name);
             assert_eq!(hints["destructiveHint"], destroys, "{name}");
             assert_eq!(hints["openWorldHint"], false);
             let creates = [
@@ -702,6 +724,10 @@ mod tests {
                 "remote_upload",
                 "remote_delete",
                 "remote_move",
+                "propose_rename",
+                "propose_move",
+                "propose_trash",
+                "download_url",
             ]
             .contains(&name);
             assert_eq!(hints["idempotentHint"], !creates, "{name}");

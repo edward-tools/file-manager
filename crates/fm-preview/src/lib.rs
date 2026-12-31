@@ -8,6 +8,7 @@ mod ooxml;
 mod pdf;
 mod pptx;
 pub mod protocol;
+pub mod search;
 mod sheet;
 
 use std::path::Path;

@@ -447,3 +447,183 @@ pub fn from_start() -> &'static str {
 pub fn closed_unfinished(unsure: &str) -> String {
     format!("It wasn't finished when File Manager closed. {unsure}")
 }
+
+pub fn log_empty() -> &'static str {
+    "No AI activity has been logged yet."
+}
+
+pub fn log_cleared() -> &'static str {
+    "AI activity log cleared."
+}
+
+pub fn log_not_cleared(why: &str) -> String {
+    format!("Could not clear the AI activity log: {why}")
+}
+
+pub fn ask_gone() -> &'static str {
+    "This item is no longer there."
+}
+
+pub fn ask_changed() -> &'static str {
+    "It changed while this window was open; not done."
+}
+
+pub fn ask_same_name() -> &'static str {
+    "The name is unchanged."
+}
+
+pub fn ask_name_taken() -> &'static str {
+    "The new name is already taken; it cannot be renamed."
+}
+
+pub fn ask_name_twice() -> &'static str {
+    "Another item gets the same new name."
+}
+
+pub fn ask_already_there() -> &'static str {
+    "Already in the destination."
+}
+
+pub fn ask_replaces() -> &'static str {
+    "Replaces the file of the same name there (the old one goes to the Recycle Bin)."
+}
+
+pub fn ask_keep_both() -> &'static str {
+    "The name exists there; both are kept under different names."
+}
+
+pub fn ask_timed_out() -> &'static str {
+    "The user did not answer in time; treated as not approved."
+}
+
+pub fn ask_expired() -> &'static str {
+    "An AI request was not answered in time and was treated as declined."
+}
+
+pub fn ask_declined() -> &'static str {
+    "The user pressed Cancel."
+}
+
+pub fn ask_folder_removed() -> &'static str {
+    "The folder is no longer allowed in \"AI access\"; nothing was done."
+}
+
+pub fn no_downloads() -> &'static str {
+    "This window cannot download."
+}
+
+pub fn fetch_started(host: &str) -> String {
+    format!("AI: started downloading from {host}")
+}
+
+pub fn ask_rename_title(count: usize) -> String {
+    format!("AI proposes renaming (items: {count})")
+}
+
+pub fn ask_move_title(count: usize) -> String {
+    format!("AI proposes moving (items: {count})")
+}
+
+pub fn ask_trash_title(count: usize) -> String {
+    format!("AI proposes moving to the Recycle Bin (items: {count})")
+}
+
+pub fn ask_fetch_title() -> &'static str {
+    "AI asks to download"
+}
+
+pub fn ask_by_ai() -> &'static str {
+    "This was proposed by AI. Nothing happens until you press OK; unticked items are left alone."
+}
+
+pub fn ask_move_to(into: &str) -> String {
+    format!("Move to: {into}")
+}
+
+pub fn ask_count(chosen: usize, total: usize) -> String {
+    format!("Ticked: {chosen} of {total}")
+}
+
+pub fn ask_ok() -> &'static str {
+    "OK"
+}
+
+pub fn ask_url(url: &str) -> String {
+    format!("Address: {url}")
+}
+
+pub fn ask_host(host: &str) -> String {
+    format!("Host: {host}")
+}
+
+pub fn ask_file(name: &str) -> String {
+    format!("File name: {name} (the server may rename it)")
+}
+
+pub fn ask_file_unknown() -> &'static str {
+    "decided by the server"
+}
+
+pub fn ask_size_unknown() -> &'static str {
+    "Size: known once the download starts (nothing is contacted before OK)"
+}
+
+pub fn ask_save_to(folder: &str) -> String {
+    format!("Save to: {folder}")
+}
+
+pub fn startup_title() -> &'static str {
+    "AI asks to put files in a Startup folder"
+}
+
+pub fn startup_by_ai() -> &'static str {
+    "This was requested by AI. Nothing happens unless you press Allow once."
+}
+
+pub fn startup_warning() -> &'static str {
+    "Files put here run automatically the next time you sign in to Windows."
+}
+
+pub fn startup_warning_all() -> &'static str {
+    "Files put here run automatically whenever anyone signs in."
+}
+
+pub fn startup_ok() -> &'static str {
+    "Allow once"
+}
+
+pub fn startup_not_allowed() -> &'static str {
+    "The user did not allow writing into the Startup folder; nothing was done."
+}
+
+pub fn startup_unlisted() -> &'static str {
+    "The archive contents cannot be listed, so it cannot be extracted into a Startup folder."
+}
+
+pub fn startup_by_ai_rows() -> &'static str {
+    "This was proposed by AI. Nothing happens unless you press Allow once; unticked items are left alone."
+}
+
+pub fn ask_name_swap() -> &'static str {
+    "Swaps names with another item, which can't be done"
+}
+
+pub fn items_busy() -> &'static str {
+    "These items are all busy with another operation; nothing was done."
+}
+
+pub fn fetch_paused() -> &'static str {
+    "The user paused this download."
+}
+
+pub fn fetch_left_in_list() -> &'static str {
+    "File Manager closed before the download finished; it is still in the download list, not cancelled."
+}
+
+pub fn ask_file_exact(name: &str) -> String {
+    format!("File name: {name}")
+}
+
+pub fn ask_more(count: usize) -> String {
+    format!("{count} more")
+}

@@ -12,6 +12,24 @@ use fm_core::preview::RichKind;
 use serde::{Deserialize, Serialize};
 
 pub const WORKER_ARG: &str = "--preview-worker";
+/// 搜尋內容的工作行程：一行一件（[`SearchTask`]，後面接檔案內容），做完回一行
+/// （[`SearchAnswer`]），再等下一件，讀到結尾就結束。
+pub const SEARCH_ARG: &str = "--search-worker";
+
+#[derive(Serialize, Deserialize)]
+pub struct SearchTask {
+    /// UTF-16，同 [`Task::path`]。
+    pub path: Vec<u16>,
+    /// 使用者打的字。
+    pub text: String,
+    pub size: u64,
+}
+
+/// `Err` 是讀不懂。
+pub type SearchAnswer = Result<Option<fm_core::search::ContentHit>, String>;
+
+/// 回答那一行最長這麼多（主程式不能全信工作行程）。
+pub const LONGEST_ANSWER: u64 = 64 << 10;
 
 /// 圖的邊長上限。
 pub const LONGEST_SIDE: u32 = 8192;

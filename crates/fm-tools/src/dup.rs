@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use fm_core::tools::{DupFile, DupGroup, DupReport, Skipped, ToolError};
+use fm_core::tools::{DupFile, DupGroup, DupReport, LargestReport, Skipped, ToolError};
 use sha2::{Digest, Sha256};
 
 use crate::util::{self, Meter, Tick};
@@ -18,7 +18,13 @@ type Hash = [u8; 32];
 pub fn find(roots: &[PathBuf], tick: &mut Tick) -> Result<DupReport, ToolError> {
     let mut meter = Meter::new(tick);
     let mut report = DupReport::default();
-    let files = collect(roots, &mut report, &mut meter)?;
+    let files = {
+        let mut files = Vec::new();
+        collect(roots, &mut report.skipped, &mut meter, &mut |f| {
+            files.push(f)
+        })?;
+        files
+    };
     report.scanned = files.len() as u64;
 
     let mut by_size: HashMap<u64, Vec<DupFile>> = HashMap::new();
@@ -98,20 +104,21 @@ pub fn find(roots: &[PathBuf], tick: &mut Tick) -> Result<DupReport, ToolError> 
     Ok(report)
 }
 
+/// 走過 `roots` 底下的每個檔案交給 `found`；看不到的記在 `skipped`。
 fn collect(
     roots: &[PathBuf],
-    report: &mut DupReport,
+    skipped: &mut Vec<Skipped>,
     meter: &mut Meter,
-) -> Result<Vec<DupFile>, ToolError> {
+    found: &mut dyn FnMut(DupFile),
+) -> Result<(), ToolError> {
     meter.phase(fm_core::t!(tools::finding), 0, 0)?;
-    let mut files = Vec::new();
     // 選了資料夾又選了它裡面的東西時不重複算。
     let mut seen: HashSet<String> = HashSet::new();
     let mut stack = Vec::new();
     for root in roots {
         match util::metadata(root) {
             Ok(meta) => stack.push((root.clone(), meta)),
-            Err(e) => report.skipped.push(Skipped {
+            Err(e) => skipped.push(Skipped {
                 path: root.clone(),
                 why: util::why(&e),
             }),
@@ -119,7 +126,8 @@ fn collect(
     }
     while let Some((path, meta)) = stack.pop() {
         meter.on(&path)?;
-        if !seen.insert(path.to_string_lossy().to_lowercase()) {
+        // 只有一個起點時不會走到兩次，不必記。
+        if roots.len() > 1 && !seen.insert(path.to_string_lossy().to_lowercase()) {
             continue;
         }
         let skip = |why: &str| Skipped {
@@ -127,7 +135,7 @@ fn collect(
             why: why.into(),
         };
         if util::is_link(&meta) {
-            report.skipped.push(skip(fm_core::t!(tools::link_skipped)));
+            skipped.push(skip(fm_core::t!(tools::link_skipped)));
         } else if meta.is_dir() {
             match util::entries(&path) {
                 Ok(entries) => {
@@ -135,27 +143,55 @@ fn collect(
                         let child = path.join(name);
                         match meta {
                             Ok(meta) => stack.push((child, meta)),
-                            Err(e) => report.skipped.push(Skipped {
+                            Err(e) => skipped.push(Skipped {
                                 path: child,
                                 why: util::why(&e),
                             }),
                         }
                     }
                 }
-                Err(e) => report.skipped.push(skip(&util::why(&e))),
+                Err(e) => skipped.push(skip(&util::why(&e))),
             }
         } else if util::cloud_only(&meta) {
-            report.skipped.push(skip(fm_core::t!(tools::cloud_only)));
+            skipped.push(skip(fm_core::t!(tools::cloud_only)));
         } else {
             meter.progress.done += 1;
-            files.push(DupFile {
+            found(DupFile {
                 size: meta.len(),
                 modified: meta.modified().ok(),
                 path,
             });
         }
     }
-    Ok(files)
+    Ok(())
+}
+
+/// 最大的 `limit` 個檔案。
+pub fn largest(
+    roots: &[PathBuf],
+    limit: usize,
+    tick: &mut Tick,
+) -> Result<LargestReport, ToolError> {
+    let mut report = LargestReport::default();
+    let mut meter = Meter::new(tick);
+    let mut files: Vec<DupFile> = Vec::new();
+    let order = |a: &DupFile, b: &DupFile| (b.size, &a.path).cmp(&(a.size, &b.path));
+    let mut scanned = 0;
+    collect(roots, &mut report.skipped, &mut meter, &mut |file| {
+        scanned += 1;
+        files.push(file);
+        // 整顆磁碟有幾百萬個檔案：只留有機會上榜的。
+        if files.len() >= limit.saturating_mul(2).max(1) {
+            files.sort_unstable_by(order);
+            files.truncate(limit);
+        }
+    })?;
+    files.sort_unstable_by(order);
+    files.truncate(limit);
+    report.files = files;
+    report.scanned = scanned;
+    report.skipped.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(report)
 }
 
 fn edges(file: &DupFile) -> std::io::Result<(Option<(u32, u64)>, Hash)> {

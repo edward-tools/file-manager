@@ -461,3 +461,25 @@ fn the_recycle_bin_refuses_what_is_not_a_local_file_to_take(cx: &mut TestAppCont
     }
     assert!(app.requests().is_empty());
 }
+
+#[gpui_kit::test]
+fn a_drop_from_outside_that_fails_goes_back(cx: &mut TestAppContext) {
+    let mut app = open(cx, ACTIONS);
+    let offer = outside_files();
+    let folder = app.at(0, "目的地");
+    app.over(&offer, folder, Keys::default());
+    app.cx
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(750));
+    app.settle();
+    assert_eq!(app.location(), r"D:\動作測試\目的地");
+    let at = app.blank(0);
+    app.over(&offer, at, Keys::default());
+    let failed = fm_core::api::FmError {
+        kind: fm_core::api::ErrorKind::Other,
+        message: "讀不到".into(),
+        code: None,
+    };
+    app.let_go(&offer, at, Keys::default(), Err(failed));
+    assert_eq!(app.location(), ACTIONS);
+}

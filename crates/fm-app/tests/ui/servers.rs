@@ -512,6 +512,43 @@ fn restored_tabs_wait_and_disconnect_says_why(cx: &mut TestAppContext) {
     assert!(!net.has(("retry-banner", 0)));
 }
 
+/// 下載中、遠端的確認框還開著就關視窗：那件工作要收掉，不能丟著沒人回答。
+#[gpui_kit::test]
+fn closing_while_downloading_cancels_the_unanswered_remote_job(cx: &mut TestAppContext) {
+    let servers = Arc::new(DemoServers::new(true));
+    let backend = servers.clone();
+    let downloads = Arc::new(fm_app::demo::DemoDownloads::new(true));
+    let engine = downloads.clone();
+    let app = open_extra(cx, PROJECT, None, move |_, options| {
+        options.servers = Some(backend);
+        options.downloads = Some(engine);
+    });
+    let mut net = Net { app, servers };
+    net.app.main.update(&mut net.app.cx, |m, cx| {
+        m.settings.sites = sites();
+        cx.notify();
+    });
+    net.app.settle();
+    net.connect("a");
+    downloads.set(super::downloads::item(
+        fm_core::download::ItemState::Running,
+    ));
+    net.app.settle();
+    net.pick("旅行影片.mp4");
+    net.app.keys("shift-delete");
+    assert!(!net.no_dialog());
+    let main = net.app.main.clone();
+    main.update_in(&mut net.app.cx, |m, w, cx| m.close_downloading(w, cx));
+    assert!(
+        net.servers
+            .commands()
+            .iter()
+            .any(|c| matches!(c, Command::Cancel { .. }))
+    );
+    net.app.cx.run_until_parked();
+    assert!(net.app.cx.windows().is_empty());
+}
+
 #[gpui_kit::test]
 fn remote_items_never_reach_local_paths(cx: &mut TestAppContext) {
     let remote = Arc::new(DemoRemote::new(true));
@@ -676,6 +713,28 @@ fn ctrl_c_and_v_work_inside_the_app_and_not_across_hosts(cx: &mut TestAppContext
     );
     assert_eq!(net.works().len(), 1);
     assert_eq!(net.app.ops.log.lock().unwrap().clipboard, 0);
+}
+
+#[gpui_kit::test]
+fn a_transfer_can_be_paused_and_resumed(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.connect("a");
+    net.servers.hold();
+    net.pick("旅行影片.mp4");
+    net.app.keys("enter");
+    net.app.click("fetch-ok");
+    let id = net.app.read(|m| m.net.jobs[0].id);
+    for paused in [true, false] {
+        net.tap(("pause-transfer", id as usize));
+        assert_eq!(net.app.read(|m| m.net.jobs[0].paused), paused);
+        assert_eq!(
+            net.servers.commands().last(),
+            Some(&Command::Pause { id, paused })
+        );
+    }
+    net.tap(("pause-transfer", id as usize));
+    net.tap(("cancel-transfer", id as usize));
+    assert_eq!(net.app.read(|m| m.transfers_running()), 0);
 }
 
 #[gpui_kit::test]
@@ -1514,4 +1573,296 @@ fn without_ai_the_connection_form_has_no_ai_fields(cx: &mut TestAppContext) {
     let mut net = open_net(cx);
     net.open_form("a");
     assert!(!net.app.has("site-ai"));
+}
+
+#[gpui_kit::test]
+fn a_remote_move_leaves_the_shelf_only_when_it_worked(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.connect("a");
+    let at = net.app.center("報告.pdf");
+    net.app.press(at, MouseButton::Right, 1);
+    net.app.click("加到暫存籃");
+    net.app.submit("/home/demo/照片");
+    net.servers.hold();
+    let started = |net: &Net| {
+        let commands = net.servers.commands();
+        let found = commands.iter().rev().find_map(|c| match c {
+            Command::Start { id, .. } => Some(*id),
+            _ => None,
+        });
+        found.expect("沒有開始")
+    };
+    let finish = |net: &mut Net, id: u64, state: ItemState| {
+        net.servers.emit(Event::Finished {
+            id,
+            items: vec![ItemReport {
+                brief: None,
+                source: "/home/demo/報告.pdf".into(),
+                state,
+            }],
+            cancelled: false,
+            resumable: false,
+            from_start: false,
+            left: Vec::new(),
+        });
+        net.app.settle();
+    };
+    net.app.click("shelf-move");
+    let id = started(&net);
+    assert_eq!(net.app.read(|m| m.shelf.items.len()), 1, "還沒做完");
+    let broken = ItemState::Failed {
+        message: "連線中斷。".into(),
+        kind: Default::default(),
+    };
+    finish(&mut net, id, broken);
+    assert_eq!(net.app.read(|m| m.shelf.items.len()), 1);
+    net.app.click("shelf-move");
+    let id = started(&net);
+    let done = ItemState::Done {
+        now: Some("/home/demo/照片/報告.pdf".into()),
+    };
+    finish(&mut net, id, done);
+    assert!(!net.app.has("shelf"));
+}
+
+/// 右鍵「編輯」第一個檔案：回（名稱、本機副本）。
+fn edit_one(net: &mut Net, name: &str) -> PathBuf {
+    net.app.right_click_item(name);
+    net.app.main.update_in(&mut net.app.cx, |m, w, cx| {
+        m.run_menu(MenuCommand::EditRemote, w, cx)
+    });
+    net.app.settle();
+    net.servers.demo_edits().records()[0].local.clone()
+}
+
+fn save_copy(net: &mut Net, local: &std::path::Path) {
+    net.servers.demo_edits().save(local);
+    net.app.advance(1_100);
+}
+
+fn last_start(net: &Net) -> Option<Vec<Decision>> {
+    net.servers
+        .commands()
+        .into_iter()
+        .rev()
+        .find_map(|c| match c {
+            Command::Start { decisions, .. } => Some(decisions),
+            _ => None,
+        })
+}
+
+#[gpui_kit::test]
+fn a_remote_file_is_edited_and_uploaded_only_when_asked(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.connect("a");
+    let local = edit_one(&mut net, "旅行影片.mp4");
+    assert_eq!(
+        *net.app.fake.demo.opened.lock().unwrap(),
+        std::slice::from_ref(&local)
+    );
+    assert!(!net.has(("edit-upload", 0)), "沒存檔不問");
+
+    save_copy(&mut net, &local);
+    assert!(net.has(("edit-upload", 0)));
+    // 不自動上傳。
+    assert_eq!(last_start(&net), Some(Vec::new()), "只有下載那一次");
+    net.tap(("edit-later", 0));
+    assert!(!net.has(("edit-upload", 0)));
+
+    save_copy(&mut net, &local);
+    net.tap(("edit-upload", 0));
+    assert_eq!(last_start(&net), Some(vec![Decision::Replace]));
+    assert!(!net.has(("edit-upload", 0)));
+    assert!(net.dialog(|d| d.is_none()));
+
+    // 遠端那份被別人改過：先問。
+    let remote = net.servers.demo_edits().records()[0].remote.to_string();
+    net.servers.add("a", &remote, 99);
+    save_copy(&mut net, &local);
+    net.tap(("edit-upload", 0));
+    assert!(net.dialog(|d| matches!(d, Some(Dialog::Net(_)))));
+    let starts = |net: &Net| {
+        let commands = net.servers.commands();
+        commands
+            .iter()
+            .filter(|c| matches!(c, Command::Start { .. }))
+            .count()
+    };
+    let before = starts(&net);
+    // 剛跳出來就按 Enter：什麼都不傳，不會蓋掉別人的修改。
+    net.app.cx.simulate_keystrokes("enter");
+    net.app.settle();
+    assert_eq!(starts(&net), before);
+    assert!(net.app.has("edit-overwrite") && net.app.has("edit-new-name"));
+    net.app.click("dialog-cancel");
+    assert_eq!(starts(&net), before, "取消就不傳");
+    assert!(net.has(("edit-upload", 0)), "提示條留著");
+    net.tap(("edit-upload", 0));
+    net.app.click("edit-new-name");
+    assert_eq!(last_start(&net), Some(vec![Decision::KeepBoth]));
+
+    // 關掉之後：沒改過的副本清掉。
+    assert!(net.servers.demo_edits().exists(&local));
+    assert!(net.app.cx.simulate_close());
+    net.app.cx.update(|window, _| window.remove_window());
+    net.app.cx.run_until_parked();
+    assert!(!net.servers.demo_edits().exists(&local));
+}
+
+#[gpui_kit::test]
+fn someone_else_changing_the_file_in_between_is_asked_about(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.connect("a");
+    let remote = "/home/demo/旅行影片.mp4";
+    // 下載完、問遠端樣子之前被改了。
+    net.servers.change_after_next(remote, 77);
+    let local = edit_one(&mut net, "旅行影片.mp4");
+    save_copy(&mut net, &local);
+    net.tap(("edit-upload", 0));
+    assert!(net.app.has("edit-overwrite"));
+    // 傳回去的途中又被改：傳回後查到的不拿來當基準，下次照樣問。
+    net.servers.change_after_next(remote, 55);
+    net.app.click("edit-overwrite");
+    assert!(net.no_dialog());
+    save_copy(&mut net, &local);
+    net.tap(("edit-upload", 0));
+    assert!(net.app.has("edit-overwrite"));
+}
+
+#[gpui_kit::test]
+fn a_deleted_connection_leaves_only_save_and_discard(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.connect("a");
+    let local = edit_one(&mut net, "旅行影片.mp4");
+    save_copy(&mut net, &local);
+    net.app
+        .main
+        .update_in(&mut net.app.cx, |m, w, cx| m.ask_remove_site("a", w, cx));
+    net.app.settle();
+    net.app.click("site-remove-ok");
+    assert!(!net.has(("edit-upload", 0)));
+    assert!(net.has(("edit-keep", 0)) && net.has(("edit-discard", 0)));
+    assert!(net.has(("edit-later", 0)));
+}
+
+#[gpui_kit::test]
+fn editing_the_same_file_again_never_removes_an_open_copy(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.connect("a");
+    let again = |net: &mut Net| {
+        net.app.right_click_item("旅行影片.mp4");
+        net.app.main.update_in(&mut net.app.cx, |m, w, cx| {
+            m.run_menu(MenuCommand::EditRemote, w, cx)
+        });
+    };
+    let downloads = |net: &Net| {
+        let commands = net.servers.commands();
+        commands
+            .iter()
+            .filter(|c| {
+                matches!(
+                    c,
+                    Command::Prepare {
+                        work: Work::Download { .. },
+                        ..
+                    }
+                )
+            })
+            .count()
+    };
+    let local = edit_one(&mut net, "旅行影片.mp4");
+
+    // 編輯器開著、還沒存檔：開原本那份。
+    again(&mut net);
+    net.app.settle();
+    assert_eq!(downloads(&net), 1);
+    assert_eq!(net.app.fake.demo.opened.lock().unwrap().len(), 2);
+
+    // 遠端換了新內容：下載新的一份，舊的不刪。
+    let remote = net.servers.demo_edits().records()[0].remote.to_string();
+    net.servers.add("a", &remote, 99);
+    net.app.keys("f5");
+    again(&mut net);
+    net.app.settle();
+    assert_eq!(downloads(&net), 2);
+    assert!(net.servers.demo_edits().exists(&local));
+    save_copy(&mut net, &local);
+    assert!(net.has(("edit-upload", 0)), "舊副本存檔照樣提醒");
+
+    // 還在下載時再按一次：不開第二份。
+    net.servers.add("a", &remote, 7);
+    net.app.keys("f5");
+    net.servers.hold();
+    again(&mut net);
+    again(&mut net);
+    net.app.settle();
+    assert_eq!(downloads(&net), 3);
+}
+
+#[gpui_kit::test]
+fn unsent_changes_are_shown_at_the_next_start(cx: &mut TestAppContext) {
+    let servers = Arc::new(DemoServers::new(true));
+    servers.demo_edits().leave_unsent();
+    let backend = servers.clone();
+    let app = open_extra(cx, PROJECT, None, move |_, options| {
+        options.servers = Some(backend)
+    });
+    let mut net = Net { app, servers };
+    // 連線不在（刪掉了）：不給「上傳」。
+    assert!(!net.has(("edit-upload", 0)));
+    assert!(net.has(("edit-keep", 0)) && net.has(("edit-discard", 0)));
+    net.app.main.update(&mut net.app.cx, |m, cx| {
+        m.settings.sites = sites();
+        cx.notify();
+    });
+    net.app.settle();
+    assert!(net.has(("edit-upload", 0)));
+    assert!(net.has(("edit-keep", 0)) && net.has(("edit-discard", 0)));
+    net.tap(("edit-discard", 0));
+    assert!(!net.has(("edit-upload", 0)));
+    assert!(net.servers.demo_edits().records().is_empty());
+}
+
+/// 遠端編輯的提示條、暫存籃、下載面板一起開著時，小視窗還看得到檔案清單。
+#[gpui_kit::test]
+fn the_list_stays_visible_under_the_edit_bar_shelf_and_downloads(cx: &mut TestAppContext) {
+    let servers = Arc::new(DemoServers::new(true));
+    let backend = servers.clone();
+    let downloads = Arc::new(fm_app::demo::DemoDownloads::new(true));
+    let engine = downloads.clone();
+    let app = open_extra(cx, PROJECT, None, move |_, options| {
+        options.servers = Some(backend);
+        options.downloads = Some(engine);
+    });
+    let mut net = Net { app, servers };
+    net.app.main.update(&mut net.app.cx, |m, cx| {
+        m.settings.sites = sites();
+        cx.notify();
+    });
+    net.app.settle();
+    let at = net.app.center("README.md");
+    net.app.press(at, MouseButton::Right, 1);
+    net.app.click("加到暫存籃");
+    net.connect("a");
+    let local = edit_one(&mut net, "旅行影片.mp4");
+    save_copy(&mut net, &local);
+    downloads.set(super::downloads::item(fm_core::download::ItemState::Paused));
+    net.app.settle();
+    assert!(net.app.has("downloads"));
+    for (width, height) in [(560., 600.), (900., 360.), (560., 360.)] {
+        net.app
+            .cx
+            .simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(height)));
+        net.app.settle();
+        assert!(net.has(("edit-upload", 0)) && net.app.has("shelf"));
+        let pane = net
+            .app
+            .cx
+            .update(|window, _| window.find(("pane", 0usize)).bounds());
+        let (top, tall) = (f32::from(pane.origin.y), f32::from(pane.size.height));
+        assert!(
+            tall >= 80. && top + tall <= height,
+            "{width}x{height}: {top} {tall}"
+        );
+    }
 }

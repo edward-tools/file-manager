@@ -5,6 +5,8 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use fm_core::ai_job::AiTicket;
+use fm_core::ai_log;
 use fm_core::api::Location;
 use fm_core::format::error_text;
 use fm_core::net::RemotePath;
@@ -32,6 +34,10 @@ pub struct Ai {
     pub command: String,
     /// 掛載、雜湊這類不走檔案動作的 AI 工作。
     pub rows: Vec<AiRow>,
+    /// 打開動作紀錄用的程式；測試換掉。
+    pub log_viewer: Arc<dyn Fn(&std::path::Path)>,
+    /// AI 要求、還沒下載完的：（下載編號、工作）。
+    pub(crate) fetches: Vec<(String, AiTicket)>,
     /// AI 掛載、還沒退出的光碟：（ISO、磁碟根目錄）。
     pub discs: Vec<(PathBuf, PathBuf)>,
     pub(crate) ticking: bool,
@@ -56,6 +62,11 @@ impl Ai {
                 program.display()
             ),
             rows: Vec::new(),
+            fetches: Vec::new(),
+            // 用記事本：`.jsonl` 不一定有對應的程式。
+            log_viewer: Arc::new(|file| {
+                let _ = std::process::Command::new("notepad.exe").arg(file).spawn();
+            }),
             discs: Vec::new(),
             ticking: false,
             tasks: Vec::new(),
@@ -179,6 +190,30 @@ impl Main {
         self.save_now(None, cx);
         self.apply_remote(cx);
         cx.notify();
+    }
+
+    /// AI 動作紀錄的檔案（[`fm_core::ai_log`]）；這次不存檔就沒有。
+    pub fn ai_log_file(&self) -> Option<PathBuf> {
+        self.config_dir
+            .as_ref()
+            .map(|folder| folder.join(ai_log::FILE_NAME))
+    }
+
+    pub fn open_ai_log(&mut self, cx: &mut Context<Self>) {
+        match self.ai_log_file().filter(|file| file.is_file()) {
+            Some(file) => (self.ai.log_viewer)(&file),
+            None => self.say(t!(app_ai::log_empty), cx),
+        }
+    }
+
+    pub fn clear_ai_log(&mut self, cx: &mut Context<Self>) {
+        let Some(file) = self.ai_log_file() else {
+            return;
+        };
+        match ai_log::clear(&file) {
+            Err(error) => self.say(t!(app_ai::log_not_cleared(&error.to_string())), cx),
+            Ok(()) => self.say(t!(app_ai::log_cleared), cx),
+        }
     }
 
     pub fn copy_ai_command(&mut self, cx: &mut Context<Self>) {

@@ -6,7 +6,7 @@ Contents: The user may not have allowed it, What you can and can't do, Safety ru
 
 ## The user may not have allowed it
 
-The tool list always shows every tool, but in the "AI access" window the user can turn off these four groups separately (all on by default):
+The tool list always shows every tool, but in the "AI access" window the user can turn off these groups separately (the first four are on by default, the last two off):
 
 | Switch in the window | Tools |
 |---|---|
@@ -14,6 +14,8 @@ The tool list always shows every tool, but in the "AI access" window the user ca
 | Create local files | `extract`, `compress`, `image`, `encode`, `split`, `join`, `mount`, `unmount` |
 | Download from remote | `remote_list`, `remote_download`, `remote_sites` |
 | Upload and change remote | `remote_upload`, `remote_rename`, `remote_delete`, `remote_move`, `remote_add`, `remote_sites` |
+| Propose renames, moves, deletions (off by default) | `propose_rename`, `propose_move`, `propose_trash` |
+| Ask to download from URLs (off by default) | `download_url` |
 
 `remote_sites` works when either remote switch is on. `job` follows the tool that started the job; when that group is turned off, unfinished jobs stop and give no result.
 
@@ -54,16 +56,20 @@ You can:
 | `fm-ai remote-rename <connection> <remote path> <new name>` | `remote_rename` | Rename on remote | Renames (File Manager shows a window for the user to confirm) |
 | `fm-ai remote-delete <connection> <remote path>...` | `remote_delete` | Permanently delete on remote | Deletes (File Manager shows a window for the user to confirm) |
 | `fm-ai remote-move <connection> <remote path>... --into <remote folder> [--replace]` | `remote_move` | Move within the same host | Moves (File Manager shows a window for the user to confirm) |
+| `fm-ai propose-rename` | `propose_rename` | Propose renames | Only after the user confirms |
+| `fm-ai propose-move` | `propose_move` | Propose moves | Only after the user confirms |
+| `fm-ai propose-trash` | `propose_trash` | Propose recycling | Only after the user confirms |
+| `fm-ai download-url` | `download_url` | Ask to download a URL | Adds a file after the user confirms |
 
 Other commands: `fm-ai mcp` (MCP server), `fm-ai guide` (this guide), `fm-ai skill` (SKILL.md), `fm-ai version`, `fm-ai help`. Add `--lang en` to get English from `fm-ai` whatever the program's language is.
 
-Not possible locally: reading the whole contents of ordinary files (only the text difference of `compare` carries contents), creating folders, deleting, moving, copying or renaming, running things, downloading from URLs, setting or entering archive passwords.
+Not possible locally: reading the whole contents of ordinary files (only the text difference of `compare` carries contents), creating folders, deleting, moving or renaming by yourself (only propose with `propose_...`), copying, permanently deleting, running things, setting or entering archive passwords.
 
 On remote you can list, download, upload, rename, delete, move and overwrite (for the last four File Manager asks the user first); you can't create folders, or change or delete connection settings.
 
 Neither side can change the allowed list or other settings. Don't try commands that don't exist.
 
-AI can't write to these locations, even inside an allowed folder (`not_allowed`): the Windows Startup folders, File Manager's settings folder, `%LOCALAPPDATA%\Programs` and the folder File Manager itself is in. Reading isn't affected.
+AI can't write to these locations, even inside an allowed folder (`not_allowed`): File Manager's settings folder, `%LOCALAPPDATA%\Programs` and the folder File Manager itself is in. The Windows Startup folders (yours and all users') need the user's approval: give one as the destination (it doesn't have to be in the allowed folders), the job becomes `waiting_user` and File Manager asks every time; if the user cancels, nothing is written. Moving or renaming a Startup folder or a folder containing it, moving or recycling files out of it, and extracting elsewhere with entries that would land in it are always refused. Source files must still be inside the allowed folders. Reading isn't affected.
 
 ## Safety rules
 
@@ -412,7 +418,7 @@ fm-ai job 4321001 --cancel
 |---|---|
 | `job.id` | Job number |
 | `tool` | Which tool started it |
-| `status` | `queued` waiting behind other file operations, `running`, `waiting_user` the window is asking the user, `done`, `failed`, `cancelled` |
+| `status` | `queued` waiting behind other file operations, `running`, `waiting_user` the window is asking the user, `paused` the user paused it, `done`, `failed`, `cancelled` |
 | `progress` | How far it is (not every job has it) |
 | `message` | Note while in progress (waiting for the user, stopping). The reason for failure isn't here |
 | `result` | Result when finished, in that tool's output format; when `status` is `failed` the reason is in `job.result.error.message`; after cancel it's what was already done |
@@ -443,7 +449,7 @@ fm-ai remote-sites
 {"sites":{"sites":[{"id":"18f3a2c4","name":"NAS","protocol":"sftp","host":"192.168.1.10","port":22,"user":"amy","login":"password","start":"","connected":false}]}}
 ```
 
-These are all the remote connections the user saved: "allowed folders" only applies to local paths and doesn't limit the connection list.
+Only connections the user has opened to AI are listed; the rest are left out and only counted (`note`). "Allowed folders" only applies to local paths and doesn't limit the connection list.
 
 `protocol`: `auto` (never connected; detected on first connect), `sftp`, `ftps_explicit`, `ftps_implicit`, `ftp`. `login`: `password`, `key`, `agent`. An empty `start` is the account's start folder. `port` 0: auto-detect.
 
@@ -536,6 +542,42 @@ fm-ai remote-move 'NAS' '/home/amy/a.pdf' --into '/home/amy/docs'
 ```
 
 Moves within the same host; the destination folder must exist. Without `--replace`, same names at the destination are skipped (`skipped`); with it same-named files are overwritten (folders can't be replaced). Just call it; File Manager shows a confirmation window, and pressing "Move" is consent, so don't ask again in chat.
+
+## Proposing renames, moves and recycling
+
+`propose_rename`, `propose_move` and `propose_trash` change nothing by themselves. File Manager shows a table (old name → new name, from where to where); the user unticks rows and presses OK. Ctrl+Z undoes it. Just call them; there is no need to ask again in the chat.
+
+```text
+fm-ai propose-rename 'D:\Photos\IMG_1.jpg' 'beach.jpg' 'D:\Photos\IMG_2.jpg' 'hill.jpg'
+fm-ai propose-move 'D:\Downloads\a.pdf' 'D:\Downloads\b.pdf' --into 'D:\Documents'
+fm-ai propose-trash 'D:\Downloads\old-setup.exe'
+```
+
+```json
+{"proposed":{"done":[{"from":"D:\\Photos\\IMG_1.jpg","to":"D:\\Photos\\beach.jpg"}],"done_total":1,"failed":[],"failed_total":0,"unchecked":["D:\\Photos\\IMG_2.jpg"],"unchecked_total":1,"complete":false,"notes":[]}}
+```
+
+- 1 to 500 items per call. Items and destination must be inside allowed folders; places AI can't write to (and folders containing them) are refused. If any item is refused the whole call returns `not_allowed` and no window appears.
+- `propose_rename` takes a new name without a path; an item whose new name is already taken is not done (renaming never replaces). All items must be in the same folder.
+- `propose_move` keeps both on a name clash; give `--replace` only when the user asks. The table marks what gets replaced and the old files go to the Recycle Bin.
+- You usually get `{"job":…}` with `waiting_user`: ask the user to answer in File Manager, then check with `job`. If they press Cancel, or don't answer within ten minutes, `job.status` is `cancelled` and nothing was changed.
+- `unchecked` lists what the user unticked (or cancelled); `failed` lists what was ticked but couldn't be done. Report them as they are and don't propose them again unless asked.
+
+Startup folders: `propose_move` may use one as the destination (it needn't be in the allowed folders); the same table warns that files there run at sign-in, and they move only after the user presses Allow once. Moving or recycling files out of it, or moving or renaming it or a folder containing it, is refused.
+
+## Asking to download a URL
+
+```text
+fm-ai download-url 'https://example.com/files/a.zip' --into 'D:\Downloads'
+```
+
+```json
+{"fetched":{"file":"D:\\Downloads\\a.zip","size":1048576}}
+```
+
+File Manager shows the address, host, file name and destination, and downloads only after the user presses OK. It doesn't contact the address before that, so the size is shown as unknown until the download starts. No cookies or headers, no extracting, no scheduling; no user name or password in the address. Progress appears in File Manager's download list. If it isn't done within 20 seconds you get a job number; check with `job`. Cancel, or no answer within ten minutes, gives `cancelled`.
+
+Downloading into a Startup folder: just give it as `into` (it needn't be in the allowed folders); the same window warns, and it downloads only after the user presses Allow once. The last part of the address must be a plain file name. The file is saved only under the name shown in the window (numbered already if that name exists); if the name gets taken before writing, it fails and nothing is written.
 
 ## Jobs and waiting
 

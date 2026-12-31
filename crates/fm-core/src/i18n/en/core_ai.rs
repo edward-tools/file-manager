@@ -36,3 +36,11 @@ pub fn waiting() -> &'static str {
 pub fn cancelling() -> &'static str {
     "Stopping."
 }
+
+pub fn switch_propose() -> &'static str {
+    "Propose renames, moves, deletions"
+}
+
+pub fn switch_fetch() -> &'static str {
+    "Ask to download from URLs"
+}

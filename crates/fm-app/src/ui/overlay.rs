@@ -137,6 +137,8 @@ fn row_icon(row: &MenuRow) -> IconName {
         Some(MenuCommand::DuplicateTab) => IconName::CopyPlus,
         Some(MenuCommand::CloseTab) => IconName::X,
         Some(MenuCommand::CloseOtherTabs | MenuCommand::CloseTabsRight) => IconName::X,
+        Some(MenuCommand::ReopenTab) => IconName::Undo2,
+        Some(MenuCommand::AddToShelf) => IconName::Files,
         Some(MenuCommand::Open) => IconName::FolderOpen,
         Some(MenuCommand::OpenContaining) => IconName::FolderSearch,
         Some(MenuCommand::CalcSize | MenuCommand::CalcAllSizes) => IconName::Calculator,
@@ -146,7 +148,7 @@ fn row_icon(row: &MenuRow) -> IconName {
         Some(MenuCommand::Paste) => IconName::ClipboardPaste,
         Some(MenuCommand::CopyToOther) => IconName::CopyPlus,
         Some(MenuCommand::MoveToOther) => IconName::FolderInput,
-        Some(MenuCommand::Rename) => IconName::Pencil,
+        Some(MenuCommand::Rename | MenuCommand::EditRemote) => IconName::Pencil,
         Some(MenuCommand::Recycle) => IconName::Trash,
         Some(MenuCommand::Restore) => IconName::Undo2,
         Some(MenuCommand::EmptyBin) => IconName::Trash,
@@ -778,7 +780,10 @@ impl Main {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         // AI 要改遠端東西的確認視窗。
-        let asks_for_ai = matches!(self.files.dialog, Some(Dialog::AiConfirm(_)));
+        let asks_for_ai = matches!(
+            self.files.dialog,
+            Some(Dialog::AiConfirm(_) | Dialog::AiAsk(_))
+        );
         let purging = matches!(self.files.dialog, Some(Dialog::Purge(_)));
         let content = match self.files.dialog.as_ref()? {
             Dialog::Confirm { plan, .. } => self.confirm_card(plan, colors, cx),
@@ -799,7 +804,8 @@ impl Main {
             Dialog::About => self.about_card(colors, cx),
             Dialog::Settings => self.settings_card(colors, cx),
             Dialog::AskLanguage => self.ask_language_card(colors, cx),
-            Dialog::Download(form) => self.download_card(form, colors, cx),
+            Dialog::Download(form) => self.download_card(form, window, colors, cx),
+            Dialog::DownloadMore(more) => self.download_more_card(more, window, colors, cx),
             Dialog::ClosingDownloads => self.closing_downloads_card(colors, cx),
             Dialog::Site(form) => self.site_card(form, colors, cx),
             Dialog::RemoveSite(id) => self.remove_site_card(id, colors, cx),
@@ -820,9 +826,11 @@ impl Main {
             Dialog::Large(form) => self.large_card(form, colors, cx),
             Dialog::JobAsk(ask) => self.job_ask_card(ask, colors, cx),
             Dialog::AiConfirm(card) => self.ai_confirm_card(card, colors, cx),
+            Dialog::AiAsk(ask) => self.ai_ask_card(ask, colors, cx),
             Dialog::Where(form) => self.where_card(form, colors, cx),
             Dialog::Pack(form) => self.pack_card(form, colors, cx),
             Dialog::Browse(form) => self.browse_card(form, window, colors, cx),
+            Dialog::Quick(form) => self.quick_card(form, window, colors, cx),
         };
         Some(
             div()
@@ -861,7 +869,7 @@ impl Main {
                     this.on_key_down(cx.listener(|m, event: &KeyDownEvent, w, cx| {
                         if event.keystroke.key == "enter" && m.files.dialog_focus.is_focused(w) {
                             cx.stop_propagation();
-                            m.confirm_ai(false, w, cx);
+                            m.cancel_dialog(w, cx);
                         }
                     }))
                 })

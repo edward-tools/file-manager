@@ -6,7 +6,7 @@
 
 ## 使用者可能沒有開放
 
-工具清單一律列出全部工具，但使用者可以在「AI 連線」視窗分別關掉下面四類（預設全開）：
+工具清單一律列出全部工具，但使用者可以在「AI 連線」視窗分別關掉下面幾類（前四類預設全開，後兩類預設關）：
 
 | 視窗上的開關 | 工具 |
 |---|---|
@@ -14,6 +14,8 @@
 | 在本機新增檔案 | `extract`、`compress`、`image`、`encode`、`split`、`join`、`mount`、`unmount` |
 | 從遠端下載 | `remote_list`、`remote_download`、`remote_sites` |
 | 上傳與修改遠端 | `remote_upload`、`remote_rename`、`remote_delete`、`remote_move`、`remote_add`、`remote_sites` |
+| 提出改名、搬移、刪除（預設關） | `propose_rename`、`propose_move`、`propose_trash` |
+| 要求下載網址（預設關） | `download_url` |
 
 `remote_sites` 兩個遠端開關有一個開著就能用。`job` 看它查的那件工作是哪個工具開的；那一類關掉後，還沒做完的工作會停下來，也不給結果。
 
@@ -54,16 +56,20 @@
 | `fm-ai remote-rename <連線> <遠端路徑> <新名稱>` | `remote_rename` | 遠端改名 | 改名（檔案總管會跳視窗讓使用者確認） |
 | `fm-ai remote-delete <連線> <遠端路徑>…` | `remote_delete` | 遠端永久刪除 | 刪除（檔案總管會跳視窗讓使用者確認） |
 | `fm-ai remote-move <連線> <遠端路徑>… --into <遠端資料夾> [--replace]` | `remote_move` | 同一台主機內搬移 | 搬移（檔案總管會跳視窗讓使用者確認） |
+| `fm-ai propose-rename` | `propose_rename` | 提議改名 | 使用者確認後才改 |
+| `fm-ai propose-move` | `propose_move` | 提議搬移 | 使用者確認後才搬 |
+| `fm-ai propose-trash` | `propose_trash` | 提議丟資源回收筒 | 使用者確認後才丟 |
+| `fm-ai download-url` | `download_url` | 要求下載網址 | 使用者確認後多一個檔案 |
 
 其他指令：`fm-ai mcp`（MCP 伺服器）、`fm-ai guide`（本說明）、`fm-ai skill`（SKILL.md）、`fm-ai version`、`fm-ai help`。
 
-本機不能做：讀一般檔案的全部內容（只有 `compare` 的文字差異會帶內容）、建立資料夾、刪除或搬移或複製或改名、執行、從網址下載、替壓縮檔設密碼或輸入密碼。
+本機不能做：讀一般檔案的全部內容（只有 `compare` 的文字差異會帶內容）、建立資料夾、自己直接刪除或搬移或改名（只能用 `propose_…` 提議）、複製、永久刪除、執行、替壓縮檔設密碼或輸入密碼。
 
 遠端可以列出、下載、上傳、改名、刪除、搬移、覆蓋（後四種檔案總管會先問使用者）；不能建立資料夾、不能修改或刪除連線設定。
 
 兩邊都不能改允許清單或其他設定。沒有的指令不要嘗試。
 
-AI 不能在這些位置寫入（就算在允許的資料夾底下，回 `not_allowed`）：Windows 的「啟動」資料夾、檔案總管的設定資料夾、`%LOCALAPPDATA%\Programs` 與檔案總管程式所在的資料夾。讀取不受影響。
+AI 不能在這些位置寫入（就算在允許的資料夾底下，回 `not_allowed`）：檔案總管的設定資料夾、`%LOCALAPPDATA%\Programs` 與檔案總管程式所在的資料夾。Windows 的「啟動」資料夾（目前使用者與所有使用者）要使用者同意：把它指定成目的地（不必在允許的資料夾裡），工作會是 `waiting_user`，檔案總管每次都問；使用者取消就什麼都沒寫。搬走、改名「啟動」資料夾或裝著它的資料夾、把裡面的檔案搬出或丟掉、解壓縮到別處但項目會跑進去，一律拒絕。來源檔案仍要在允許的範圍內。讀取不受影響。
 
 ## 安全規則
 
@@ -412,7 +418,7 @@ fm-ai job 4321001 --cancel
 |---|---|
 | `job.id` | 工作編號 |
 | `tool` | 是哪個工具開的 |
-| `status` | `queued` 排在別的檔案動作後面、`running`、`waiting_user` 視窗在問使用者、`done`、`failed`、`cancelled` |
+| `status` | `queued` 排在別的檔案動作後面、`running`、`waiting_user` 視窗在問使用者、`paused` 使用者按了暫停、`done`、`failed`、`cancelled` |
 | `progress` | 做到哪裡（不是每種工作都有） |
 | `message` | 進行中的說明（在等使用者、正在停止）。做不成的原因不在這裡 |
 | `result` | 做完後的結果，格式同那個工具的輸出；`status` 是 `failed` 時原因在 `job.result.error.message`；取消時是已經做掉的部分 |
@@ -443,7 +449,7 @@ fm-ai remote-sites
 {"sites":{"sites":[{"id":"18f3a2c4","name":"NAS","protocol":"sftp","host":"192.168.1.10","port":22,"user":"amy","login":"password","start":"","connected":false}]}}
 ```
 
-列的是使用者存的全部遠端連線：「允許的資料夾」只管本機路徑，不限制連線清單。
+只列使用者開放給 AI 的遠端連線，沒開放的不列、只說有幾個（`note`）。「允許的資料夾」只管本機路徑，不限制連線清單。
 
 `protocol`：`auto`（還沒連過，第一次連線時判斷）、`sftp`、`ftps_explicit`、`ftps_implicit`、`ftp`。`login`：`password`、`key`、`agent`。`start` 空的是帳號的起始資料夾。`port` 是 0：自動判斷。
 
@@ -536,6 +542,42 @@ fm-ai remote-move 'NAS' '/home/amy/a.pdf' --into '/home/amy/docs'
 ```
 
 同一台主機內搬移，目的地資料夾要已經存在。目的地同名的沒有給 `--replace` 就略過（`skipped`）；給了會蓋掉同名檔案（資料夾不能取代）。直接呼叫就好，檔案總管會跳確認視窗問使用者，使用者按「搬移」就是同意，不必在對話裡再問一次。
+
+## 提議改名、搬移、丟回收筒
+
+`propose_rename`、`propose_move`、`propose_trash` 不會直接改任何東西。檔案總管列出對照表（原名 → 新名、從哪到哪），使用者逐項取消勾選，按「確定」才做；做完可以按 Ctrl+Z 復原。直接呼叫就好，不必在對話裡再問一次。
+
+```text
+fm-ai propose-rename 'D:\照片\IMG_1.jpg' '海邊.jpg' 'D:\照片\IMG_2.jpg' '山上.jpg'
+fm-ai propose-move 'D:\下載\a.pdf' 'D:\下載\b.pdf' --into 'D:\文件'
+fm-ai propose-trash 'D:\下載\舊安裝檔.exe'
+```
+
+```json
+{"proposed":{"done":[{"from":"D:\\照片\\IMG_1.jpg","to":"D:\\照片\\海邊.jpg"}],"done_total":1,"failed":[],"failed_total":0,"unchecked":["D:\\照片\\IMG_2.jpg"],"unchecked_total":1,"complete":false,"notes":[]}}
+```
+
+- 一次 1 到 500 項。項目與目的地都要在允許的資料夾裡；AI 不能寫的位置（以及裝著它們的資料夾）一樣不行。任何一項不行，整個要求回 `not_allowed`，不跳視窗。
+- `propose_rename` 只給新名稱、不含路徑；新名稱已經有人用的那一項不會做（改名沒有取代）。一次只能改同一個資料夾裡的項目。
+- `propose_move` 同名時另外取名；使用者要求取代才給 `--replace`，表上標出會取代哪些，舊檔進資源回收筒。
+- 通常回 `{"job":…}` 且 `waiting_user`：請使用者到檔案總管回答，之後用 `job` 查。使用者按「取消」或十分鐘沒回答，`job.status` 是 `cancelled`，什麼都沒動。
+- `unchecked` 是使用者取消勾選（或整個取消）而沒做的，`failed` 是勾了但做不成的。照實告訴使用者，不要對沒做的再提一次，除非他要求。
+
+「啟動」資料夾：`propose_move` 的目的地可以是它（不必在允許的資料夾裡），同一個對照表會警告裡面的檔案登入時自動執行，使用者按「允許這一次」才搬。把裡面的檔案搬走或丟掉、搬走或改名它或裝著它的資料夾，一律拒絕。
+
+## 要求下載網址
+
+```text
+fm-ai download-url 'https://example.com/files/a.zip' --into 'D:\下載'
+```
+
+```json
+{"fetched":{"file":"D:\\下載\\a.zip","size":1048576}}
+```
+
+檔案總管跳視窗列出網址、主機、檔名、存放位置，使用者按「確定」才下載；按下之前不會連到那個網址，所以視窗上的大小是「下載開始後才知道」。不能帶 Cookie 或標頭、不能要求解壓、不能定時；網址不能帶帳號密碼。下載進度在檔案總管的下載清單。20 秒內沒下載完回工作編號，用 `job` 查；取消或十分鐘沒回答是 `cancelled`。
+
+下載到「啟動」資料夾：`into` 指定它即可（不必在允許的資料夾裡），同一個視窗會警告，使用者按「允許這一次」才下載。網址最後一段要直接看得出檔名。存下來只用視窗上列的檔名（已有同名檔時，視窗列的是加好編號的名字）；寫入前那個名字被占用就失敗，不寫。
 
 ## 工作與等待
 

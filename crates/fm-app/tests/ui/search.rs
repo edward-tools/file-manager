@@ -1,9 +1,10 @@
 //! 整機搜尋的畫面。
 
 use fm_app::demo::{DemoBackend, DemoSearch};
+use fm_app::main_view::PreviewBody;
 use fm_app::main_view::search::{SearchScope, no_changes_here};
 use fm_core::ops::Request;
-use fm_core::search::{Found, IndexStatus, Query, Search};
+use fm_core::search::{ContentHit, ContentSkips, Found, IndexStatus, Place, Query, Search};
 
 use super::*;
 
@@ -489,6 +490,86 @@ fn subfolder_search_finds_deep_files_and_shows_where(cx: &mut TestAppContext) {
     assert_eq!(app.scope(), SearchScope::Folder);
     assert_eq!(app.location(), PROJECT);
     assert_eq!(app.names(), before);
+}
+
+#[gpui_kit::test]
+fn content_search_shows_the_line_and_the_preview_jumps_to_it(cx: &mut TestAppContext) {
+    let mut app = open(cx, PROJECT);
+    app.pick("README.md");
+    let before = app.names();
+    app.click("scope-content");
+    app.type_text("快速鍵");
+    app.advance(PAUSE);
+    assert_eq!(app.scope(), SearchScope::Content);
+    assert!(app.showing_results());
+    let names = app.names();
+    assert!(names.contains(&"README.md".to_owned()), "{names:?}");
+    // 名稱裡沒有這個字，是內容符合的。
+    assert!(names.iter().all(|n| !n.contains("快速鍵")));
+    let line = app.read(|m| {
+        let entry = m.ws.pane().listing.entry(0).unwrap();
+        let hit = m.content_hit(m.active_id(), &entry.location).unwrap();
+        (hit.place.clone(), hit.text.clone())
+    });
+    assert_eq!(line, (Place::Line(7), "## 快速鍵".to_owned()));
+    // Markdown 改看原始的行，才跳得過去。
+    app.pick("README.md");
+    app.keys("space");
+    app.advance(PAUSE);
+    let shown = app.read(|m| {
+        let preview = m.preview.as_ref().unwrap();
+        let numbered = match &preview.body {
+            PreviewBody::Lines { numbered, .. } => *numbered,
+            _ => false,
+        };
+        (preview.mark.clone(), numbered)
+    });
+    assert_eq!(shown, (Some(Place::Line(7)), true));
+    app.keys("escape escape");
+    assert_eq!(app.scope(), SearchScope::Folder);
+    assert_eq!(app.names(), before);
+}
+
+#[gpui_kit::test]
+fn content_search_counts_what_it_skipped_and_can_be_stopped(cx: &mut TestAppContext) {
+    let mut app = open(cx, PROJECT);
+    app.fake
+        .hold_under
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    app.click("scope-content");
+    app.type_text("預算");
+    app.advance(PAUSE);
+    assert!(app.part("stop-search"));
+    app.answer_under(
+        0,
+        UnderEvent::Hits(vec![(
+            found("a.txt"),
+            ContentHit {
+                place: Place::Line(3),
+                text: "本週預算".into(),
+            },
+        )]),
+    );
+    app.answer_under(
+        0,
+        UnderEvent::Skipped(ContentSkips {
+            too_large: 2,
+            cloud: 1,
+            unreadable: 0,
+        }),
+    );
+    app.answer_under(
+        0,
+        UnderEvent::Done {
+            folders: 4,
+            skipped: 0,
+            truncated: false,
+        },
+    );
+    let text = app.read(|m| m.results_text(m.active_id(), 1).unwrap());
+    assert!(text.contains("略過 2 個超過 64 MB"), "{text}");
+    assert!(text.contains("1 個雲端檔案"), "{text}");
+    assert!(!app.part("stop-search"));
 }
 
 #[gpui_kit::test]

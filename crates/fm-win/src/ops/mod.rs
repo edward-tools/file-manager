@@ -30,6 +30,7 @@ mod arrive;
 mod bin;
 mod check;
 mod clipboard;
+pub(crate) mod edit;
 mod exchange;
 pub(crate) mod identity;
 mod incoming;
@@ -114,6 +115,7 @@ impl Shared {
             warnings: draft.warnings.clone(),
             need: draft.need.clone(),
             by_ai: false,
+            ai_grant: Vec::new(),
         };
         let mut plans = self.plans.lock().unwrap_or_else(PoisonError::into_inner);
         plans.insert(id, draft);
@@ -258,6 +260,7 @@ impl FileOps for WindowsFileOps {
             return job;
         };
         draft.by_ai = plan.by_ai;
+        draft.ai_grant = plan.ai_grant;
         match (draft.archive.as_deref_mut(), plan.request) {
             (Some(archive::Task::Extract(task)), Request::Extract(extract)) => {
                 task.password = extract.passwords.into_iter().next();
@@ -269,11 +272,12 @@ impl FileOps for WindowsFileOps {
         }
         let shared = self.shared.clone();
         let sender = events.clone();
+        let gate = job.gate.clone();
         let spawned = thread::Builder::new()
             .name("fm-operation".into())
             .spawn(move || {
                 let _com = crate::com::init_sta();
-                run::run(&shared, draft, &choices, sender, cancel, answers);
+                run::run(&shared, draft, &choices, sender, cancel, gate, answers);
             });
         if spawned.is_err() {
             run::not_started(&events, undo);

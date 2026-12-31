@@ -90,6 +90,10 @@ impl Sink {
         if let Some(path) = path_of(item) {
             self.control.current(&path);
         }
+        // `current` 在暫停中會停著；按取消解除等待後，這一項不可以照做。
+        if self.control.cancelled().load(Ordering::Acquire) {
+            return Err(COPYENGINE_E_USER_CANCELLED.into());
+        }
         Ok(())
     }
 

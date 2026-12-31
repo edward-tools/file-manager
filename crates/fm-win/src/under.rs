@@ -19,6 +19,7 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::core::PCWSTR;
 
+use crate::content;
 use crate::error;
 use crate::list::{Found, entry};
 use crate::meta::TypeNames;
@@ -29,12 +30,20 @@ const PROGRESS: Duration = Duration::from_millis(200);
 /// 一批最多幾個。
 const BATCH: usize = 500;
 
-pub(crate) fn start(types: std::sync::Arc<TypeNames>, query: UnderQuery) -> Receiver<UnderEvent> {
+/// `worker`：讀 Office 檔的執行檔（`None` 是自己）。
+pub(crate) fn start(
+    types: std::sync::Arc<TypeNames>,
+    query: UnderQuery,
+    worker: Option<PathBuf>,
+) -> Receiver<UnderEvent> {
     let (events, receiver) = async_channel::unbounded();
     let sender = events.clone();
     let spawned = thread::Builder::new()
         .name("fm-under".into())
-        .spawn(move || walk(&types, &query, &sender, UNDER_LIMIT));
+        .spawn(move || match query.content {
+            true => content::search(&types, &query, &sender, UNDER_LIMIT, worker),
+            false => walk(&types, &query, &sender, UNDER_LIMIT),
+        });
     if let Err(failure) = spawned {
         let _ = events.try_send(UnderEvent::Failed(error::from_io(&failure)));
     }
@@ -51,7 +60,7 @@ impl Drop for Find {
 }
 
 /// 列一個資料夾；`each` 回 false 就停。
-fn read(
+pub(crate) fn read(
     folder: &Path,
     types: &TypeNames,
     mut each: impl FnMut(Entry) -> bool,
@@ -202,6 +211,7 @@ mod tests {
                     ran.truncated = truncated;
                 }
                 UnderEvent::Failed(failure) => panic!("{failure:?}"),
+                UnderEvent::Hits(_) | UnderEvent::Skipped(_) => panic!("找名稱不送內容結果"),
             }
         }
         ran

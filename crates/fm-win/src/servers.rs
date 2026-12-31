@@ -121,6 +121,7 @@ impl Shared {
 }
 
 pub struct WindowsServers {
+    edits: Arc<crate::ops::edit::EditFolder>,
     requests: mpsc::Sender<Request>,
     events: Mutex<Option<Receiver<Event>>>,
     shared: Arc<Shared>,
@@ -137,6 +138,7 @@ impl WindowsServers {
 
     #[doc(hidden)]
     pub fn with_program(program: PathBuf, config_dir: PathBuf) -> Self {
+        let edits = Arc::new(crate::ops::edit::EditFolder::new(&config_dir));
         let (events, receiver) = async_channel::unbounded();
         let shared = Arc::new(Shared {
             events,
@@ -161,6 +163,7 @@ impl WindowsServers {
             shared.trouble(fm_core::t!(win_net::remote_failed_start(&error)));
         }
         Self {
+            edits,
             requests,
             events: Mutex::new(Some(receiver)),
             shared,
@@ -196,6 +199,10 @@ impl Servers for WindowsServers {
 
     fn language_changed(&self) {
         let _ = self.requests.send(Request::Language);
+    }
+
+    fn edits(&self) -> Option<Arc<dyn fm_core::edit::Edits>> {
+        Some(self.edits.clone())
     }
 
     fn events(&self) -> Receiver<Event> {
@@ -309,7 +316,10 @@ impl Owner {
     fn needless(&self, command: &Command) -> bool {
         match command {
             // 之後啟動時會一起送。
-            Command::Site { .. } | Command::Cancel { .. } | Command::Answer { .. } => true,
+            Command::Site { .. }
+            | Command::Cancel { .. }
+            | Command::Pause { .. }
+            | Command::Answer { .. } => true,
             Command::Disconnect { site } => {
                 self.shared.emit(Event::Disconnected {
                     site: site.clone(),

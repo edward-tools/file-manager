@@ -29,8 +29,12 @@ use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 
 const PASSWORD: &str = "S3cret-Pw-4821";
 
+#[path = "real_ai/propose.rs"]
+mod propose;
 #[path = "real_ai/remote.rs"]
 mod remote;
+#[path = "real_ai/startup.rs"]
+mod startup;
 
 /// 清掉回收筒裡原路徑在 `root` 底下的項目（只有自己丟的）。回傳清掉的原路徑。
 fn purge_bin(root: &Path) -> Vec<String> {
@@ -205,6 +209,15 @@ impl App {
         sandbox: Sandbox,
         servers: Option<Arc<dyn fm_core::net::Servers>>,
     ) -> Self {
+        Self::open_full(cx, sandbox, servers, None)
+    }
+
+    fn open_full(
+        cx: &mut TestAppContext,
+        sandbox: Sandbox,
+        servers: Option<Arc<dyn fm_core::net::Servers>>,
+        downloads: Option<Arc<dyn fm_core::download::Downloads>>,
+    ) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let pipe = format!(
             r"\\.\pipe\FileManager.AI.realai-{}-{}",
@@ -238,7 +251,7 @@ impl App {
             sizes: None,
             tools: None,
             remote: Some(remote.clone() as Arc<dyn Remote>),
-            downloads: None,
+            downloads,
             servers,
             archives: Some(Arc::new(WindowsArchives::with_worker(fm))),
             discs: Some(Arc::new(WindowsDiscs)),
@@ -1195,6 +1208,7 @@ fn mounting_allows_the_disc_until_it_is_ejected(cx: &mut TestAppContext) {
         .unwrap();
     assert!(made.status.success() && iso.is_file(), "{made:?}");
     let mut app = App::open(cx, sandbox);
+    app.remote.follow(app.sandbox.root.join(".config"));
     app.allow();
 
     /// 測試中途失敗也把自己掛的退掉。
@@ -1270,6 +1284,15 @@ fn mounting_allows_the_disc_until_it_is_ejected(cx: &mut TestAppContext) {
     });
     assert_eq!(refused(&after), Refusal::NotAllowed);
     assert!(app.main.read_with(&app.cx, |m, _| m.ai.discs.is_empty()));
+    // 掛載與退出都記在動作紀錄裡。
+    let log = app.sandbox.read(".config/ai-log.jsonl");
+    for tool in ["\"mount\"", "\"unmount\""] {
+        let line = log.lines().find(|l| l.contains(tool));
+        assert!(
+            line.is_some_and(|l| l.contains("mine.iso")),
+            "{tool}: {log}"
+        );
+    }
     app.close();
 }
 

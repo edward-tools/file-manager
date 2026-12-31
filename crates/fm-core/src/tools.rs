@@ -519,11 +519,25 @@ pub struct GitStatus {
     pub marks: BTreeMap<String, GitMark>,
 }
 
+// ---- 找最大的檔案 ----
+
+#[derive(Clone, Debug, Default)]
+pub struct LargestReport {
+    /// 大的在前。
+    pub files: Vec<DupFile>,
+    pub scanned: u64,
+    /// 沒有看到的（打不開、連結、只在雲端）。
+    pub skipped: Vec<Skipped>,
+}
+
 // ---- 接口 ----
 
 /// 只讀的工具查詢。所有方法立刻返回；丟掉 `Receiver` 就是取消。
 pub trait Tools: Send + Sync {
     fn duplicates(&self, roots: Vec<PathBuf>) -> Receiver<ToolEvent<DupReport>>;
+
+    /// 裡面最大的 `limit` 個檔案（含子資料夾），大的在前。
+    fn largest(&self, roots: Vec<PathBuf>, limit: usize) -> Receiver<ToolEvent<LargestReport>>;
 
     /// 丟進資源回收筒之前再看一次：回傳掃描之後大小或時間變了、或不見了的檔案。
     fn changed(&self, files: Vec<DupFile>) -> Receiver<ToolEvent<Vec<PathBuf>>>;

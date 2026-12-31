@@ -776,3 +776,83 @@ pub fn waiting_you() -> &'static str {
 pub fn name_text(name: impl std::fmt::Display, text: impl std::fmt::Display) -> String {
     format!("{name}：{}", text)
 }
+
+pub fn edit_ask(name: impl std::fmt::Display) -> String {
+    format!("「{name}」已修改，上傳回去？")
+}
+
+pub fn edit_carried(
+    name: impl std::fmt::Display,
+    site: impl std::fmt::Display,
+    path: impl std::fmt::Display,
+) -> String {
+    format!("「{name}」的修改還沒上傳（來自 {site}：{path}）")
+}
+
+pub fn edit_upload() -> &'static str {
+    "上傳"
+}
+
+pub fn edit_not_now() -> &'static str {
+    "先不要"
+}
+
+pub fn edit_keep() -> &'static str {
+    "另存"
+}
+
+pub fn edit_discard() -> &'static str {
+    "丟掉"
+}
+
+pub fn edit_changed_title() -> &'static str {
+    "遠端那份被改過"
+}
+
+pub fn edit_changed(name: impl std::fmt::Display) -> String {
+    format!("伺服器上的「{name}」跟下載時不一樣了。")
+}
+
+pub fn edit_gone(name: impl std::fmt::Display) -> String {
+    format!("伺服器上的「{name}」已經不在了。")
+}
+
+pub fn edit_overwrite() -> &'static str {
+    "蓋過去"
+}
+
+pub fn edit_new_name() -> &'static str {
+    "另存新名"
+}
+
+pub fn edit_uploaded(name: impl std::fmt::Display) -> String {
+    format!("已把「{name}」上傳回去")
+}
+
+pub fn edit_saved(path: impl std::fmt::Display) -> String {
+    format!("已另存到 {path}")
+}
+
+pub fn edit_discarded() -> &'static str {
+    "修改過的副本已丟到資源回收筒"
+}
+
+pub fn edit_name() -> &'static str {
+    "這個檔名在這台電腦上存不了原樣，不能編輯。"
+}
+
+pub fn edit_no_folder(why: impl std::fmt::Display) -> String {
+    format!("存不了編輯用的副本：{why}")
+}
+
+pub fn edit_not_saved(why: impl std::fmt::Display) -> String {
+    format!("沒做成：{why}")
+}
+
+pub fn edit_fetching(name: impl std::fmt::Display) -> String {
+    format!("下載「{name}」來編輯")
+}
+
+pub fn edit_no_site(name: impl std::fmt::Display) -> String {
+    format!("「{name}」已修改，但原本的連線已經刪掉了。")
+}

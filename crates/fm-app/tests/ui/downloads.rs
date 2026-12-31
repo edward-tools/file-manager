@@ -21,7 +21,7 @@ fn open_downloads(cx: &mut TestAppContext) -> (App, Arc<DemoDownloads>) {
     (app, engine)
 }
 
-fn item(state: ItemState) -> Item {
+pub(super) fn item(state: ItemState) -> Item {
     Item {
         id: "a".into(),
         name: "README.md".into(),
@@ -37,6 +37,7 @@ fn item(state: ItemState) -> Item {
         plain: false,
         note: None,
         retryable: true,
+        extra: Default::default(),
     }
 }
 

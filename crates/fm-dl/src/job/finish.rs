@@ -182,14 +182,22 @@ fn publish(job: &mut Job, temp: &File) -> Result<(), Stop> {
         .map_or_else(|| job.record.name.clone(), |f| f.name.clone());
     // 使用者答應照樣存的網頁，名稱要看得出是網頁。有的伺服器把 zip 標成網頁，
     // 所以看內容開頭真的像網頁才改。
-    if job.record.web_ok && page_stem(&wanted).is_none() && looks_like_html(temp) {
+    // AI 下載固定了檔名的（視窗上列的那一個）不改。
+    let fixed = job
+        .record
+        .ai
+        .as_ref()
+        .is_some_and(|ai| ai.forced_name().is_some());
+    if job.record.web_ok && !fixed && page_stem(&wanted).is_none() && looks_like_html(temp) {
         wanted = as_page(&wanted);
     }
-    for n in 0..1000 {
+    // 固定了檔名的只用那一個，被占用就不寫。
+    for n in 0..if fixed { 1 } else { 1000 } {
         let candidate = name::numbered(&wanted, n);
         if !name::is_single_component(&candidate) {
             break;
         }
+        job.still_allowed()?;
         let target = job.real.join(&candidate);
         match disk::rename_new(temp, &target) {
             Ok(true) => {
@@ -203,7 +211,11 @@ fn publish(job: &mut Job, temp: &File) -> Result<(), Stop> {
             Err(e) => return Err(failed(fm_core::download::Note::Rename, &e)),
         }
     }
-    Err(Stop::Failed(fm_core::download::Note::NoFreeName.code()))
+    let note = match fixed {
+        true => fm_core::download::Note::AiNameTaken,
+        false => fm_core::download::Note::NoFreeName,
+    };
+    Err(Stop::Failed(note.code()))
 }
 
 #[cfg(test)]

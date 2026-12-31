@@ -275,6 +275,40 @@ pub(super) fn described(data: &IDataObject) -> Option<Result<Vec<Described>, FmE
     )
 }
 
+/// 瀏覽器拖過來的連結：沒有真的檔案、有網址格式。圖片之類帶著內容的不算
+/// （虛擬檔案最多一個 `.url` 捷徑），照原本收檔案的做法。
+pub(super) fn link(data: &IDataObject) -> Option<String> {
+    let hglobal = TYMED_HGLOBAL.0 as u32;
+    if !dropped_paths(data).is_empty() {
+        return None;
+    }
+    if let Some(items) = described(data) {
+        let items = items.ok()?;
+        let shortcut = |d: &Described| {
+            let name = d.name.last().map(|n| n.to_string_lossy().to_lowercase());
+            name.is_some_and(|n| n.ends_with(".url"))
+        };
+        if items.len() > 1 || !items.iter().all(shortcut) {
+            return None;
+        }
+    }
+    // SAFETY: 固定的 0 結尾字串。
+    let format = unsafe { RegisterClipboardFormatW(w!("UniformResourceLocatorW")) } as u16;
+    let bytes = has(data, format, hglobal)
+        .then(|| Medium::get(data, wanted(format, -1, hglobal)).and_then(|m| m.bytes()))?
+        .ok()?;
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| u16::from_le_bytes(c))
+        .take_while(|&c| c != 0)
+        .collect();
+    let url = String::from_utf16(&units).ok()?;
+    let lower = url.to_ascii_lowercase();
+    (lower.starts_with("http://") || lower.starts_with("https://")).then_some(url)
+}
+
 /// `CF_HDROP` 的路徑；沒有是空的。
 pub(super) fn dropped_paths(data: &IDataObject) -> Vec<PathBuf> {
     let format = wanted(CF_HDROP.0, -1, TYMED_HGLOBAL.0 as u32);

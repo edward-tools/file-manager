@@ -7,13 +7,16 @@ use serde::{Deserialize, Serialize};
 pub enum Validator {
     Etag(String),
     LastModified(String),
+    /// 換過網址、伺服器沒給驗證資訊：只能靠大小與內容比對，每次接續都重新比一段。
+    Size,
 }
 
 impl Validator {
     /// 放進 `If-Range` 的值。
-    pub fn text(&self) -> &str {
+    pub fn guard(&self) -> Option<String> {
         match self {
-            Validator::Etag(v) | Validator::LastModified(v) => v,
+            Validator::Etag(v) | Validator::LastModified(v) => Some(v.clone()),
+            Validator::Size => None,
         }
     }
 }
@@ -39,6 +42,7 @@ pub fn same_version(expected: &Validator, etag: Option<&str>, modified: Option<&
     match expected {
         Validator::Etag(tag) => etag.map(str::trim) == Some(tag),
         Validator::LastModified(when) => modified.map(str::trim) == Some(when),
+        Validator::Size => true,
     }
 }
 

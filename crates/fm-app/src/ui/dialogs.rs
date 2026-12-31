@@ -3,9 +3,10 @@
 use std::ops::Range;
 
 use fm_core::remote::AiSwitch;
+use fm_core::rename_many::DatePlace;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputState, Textarea};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -98,13 +99,41 @@ impl Main {
                 "batch-number",
                 fm_core::t!(app_list::dialogs::batch_number),
             ),
+            (
+                Mode::Date,
+                "batch-date",
+                fm_core::t!(app_list::dialogs::batch_date),
+            ),
+            (
+                Mode::Text,
+                "batch-text",
+                fm_core::t!(app_list::dialogs::batch_text),
+            ),
         ];
-        let tabs = segments().children(tabs.map(|(mode, id, label)| {
-            text_button(id, label, batch.mode == mode, colors)
+        let tabs = segments()
+            .flex_wrap()
+            .children(tabs.map(|(mode, id, label)| {
+                let on = !batch.presets_open && batch.mode == mode;
+                text_button(id, label, on, colors)
+                    .h(px(24.))
+                    .on_click(cx.listener(move |m, _, w, cx| m.set_batch_mode(mode, w, cx)))
+                    .test_support()
+            }))
+            .child(div().flex_1())
+            .child(
+                text_button(
+                    "batch-presets",
+                    fm_core::t!(app_list::dialogs::batch_presets),
+                    batch.presets_open,
+                    colors,
+                )
                 .h(px(24.))
-                .on_click(cx.listener(move |m, _, w, cx| m.set_batch_mode(mode, w, cx)))
-                .test_support()
-        }));
+                .on_click(cx.listener(|m, _, w, cx| m.toggle_presets(w, cx)))
+                .test_support(),
+            );
+        if batch.presets_open {
+            return self.presets_card(batch, tabs, colors, cx);
+        }
         let fields: &[(&'static str, usize)] = match batch.mode {
             Mode::Replace => &[
                 (fm_core::t!(app_list::dialogs::find), batch::FIND),
@@ -119,9 +148,15 @@ impl Main {
                 (fm_core::t!(app_list::dialogs::start_number), batch::START),
                 (fm_core::t!(app_list::dialogs::digits), batch::DIGITS),
             ],
+            Mode::Date => &[
+                (fm_core::t!(app_list::dialogs::date_format), batch::FORMAT),
+                (fm_core::t!(app_list::dialogs::separator), batch::SEPARATOR),
+            ],
+            Mode::Text => &[],
         };
         let mut options = div()
             .flex()
+            .flex_wrap()
             .flex_shrink_0()
             .items_center()
             .gap(px(16.))
@@ -132,7 +167,7 @@ impl Main {
                     batch.stem_only,
                     colors,
                 )
-                .on_click(cx.listener(|m, _, _, cx| m.toggle_batch_option(true, cx)))
+                .on_click(cx.listener(|m, _, w, cx| m.toggle_batch_option(true, w, cx)))
                 .test_support(),
             );
         if batch.mode == Mode::Replace {
@@ -143,20 +178,99 @@ impl Main {
                     batch.ignore_case,
                     colors,
                 )
-                .on_click(cx.listener(|m, _, _, cx| m.toggle_batch_option(false, cx)))
+                .on_click(cx.listener(|m, _, w, cx| m.toggle_batch_option(false, w, cx)))
+                .test_support(),
+            );
+            options = options.child(
+                check(
+                    "batch-regex",
+                    fm_core::t!(app_list::dialogs::regex),
+                    batch.regex,
+                    colors,
+                )
+                .on_click(cx.listener(|m, _, _, cx| m.toggle_batch_regex(cx)))
                 .test_support(),
             );
         }
+        // 日期：用哪一個時間、放哪裡。
+        let dates = (batch.mode == Mode::Date).then(|| {
+            let (taken, place) = (batch.date_taken, batch.date_place);
+            let choice = |id: &'static str, label: &'static str, on: bool, taken, place| {
+                text_button(id, label, on, colors)
+                    .h(px(24.))
+                    .on_click(cx.listener(move |m, _, _, cx| m.set_batch_date(taken, place, cx)))
+                    .test_support()
+            };
+            let row = |label: &'static str| {
+                segments()
+                    .flex_wrap()
+                    .child(div().w(px(LABEL_WIDTH)).flex_shrink_0().child(label))
+            };
+            let source = row(fm_core::t!(app_list::dialogs::date_source)).children([
+                choice(
+                    "date-modified",
+                    fm_core::t!(app_list::dialogs::date_modified),
+                    !taken,
+                    false,
+                    place,
+                ),
+                choice(
+                    "date-taken",
+                    fm_core::t!(app_list::dialogs::date_taken),
+                    taken,
+                    true,
+                    place,
+                ),
+            ]);
+            let places = row(fm_core::t!(app_list::dialogs::date_place)).children(
+                [
+                    (
+                        "date-before",
+                        fm_core::t!(app_list::dialogs::date_before),
+                        DatePlace::Before,
+                    ),
+                    (
+                        "date-after",
+                        fm_core::t!(app_list::dialogs::date_after),
+                        DatePlace::After,
+                    ),
+                    (
+                        "date-whole",
+                        fm_core::t!(app_list::dialogs::date_whole),
+                        DatePlace::Whole,
+                    ),
+                ]
+                .map(|(id, label, at)| choice(id, label, place == at, taken, at)),
+            );
+            [source, places]
+        });
+        let editor = (batch.mode == Mode::Text).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+                .gap(px(4.))
+                .child(note(fm_core::t!(app_list::dialogs::text_hint), colors))
+                .child(Textarea::new(&batch.text).h(px(120.)))
+        });
         let rows = &batch.preview.rows;
         let problems = rows.iter().filter(|r| r.problem.is_some()).count();
         let changed = rows.iter().filter(|r| r.changed).count();
-        let summary = if problems > 0 {
+        let summary = if let Some(error) = &batch.preview.error {
+            error.clone()
+        } else if problems > 0 {
             fm_core::t!(app_list::dialogs::batch_problems(problems))
         } else {
             fm_core::t!(app_list::dialogs::batch_changes(changed))
         };
+        let wrong = problems > 0 || (batch.preview.error.is_some() && !batch.reading());
         // 高度跟著視窗走，小視窗也看得到按鈕。
-        let room = f32::from(window.viewport_size().height) - 360.;
+        let taken_by = match batch.mode {
+            Mode::Date => 430.,
+            Mode::Text => 470.,
+            _ => 360.,
+        };
+        let room = f32::from(window.viewport_size().height) - taken_by;
         let height = (rows.len() as f32 * PREVIEW_ROW).min(room.clamp(72., 264.));
         let list = uniform_list(
             "batch-preview",
@@ -170,14 +284,16 @@ impl Main {
         )
         .w(px(640.))
         .child(tabs)
+        .children(dates.into_iter().flatten())
         .children(
             fields
                 .iter()
                 .map(|&(label, index)| field(label, &batch.inputs[index])),
         )
+        .children(editor)
         .child(options)
         .child(framed(colors).flex_shrink_0().py(px(2.)).child(list))
-        .child(note(summary, colors).when(problems > 0, |this| this.text_color(colors.danger)))
+        .child(note(summary, colors).when(wrong, |this| this.text_color(colors.danger)))
         .child(
             buttons().child(self.cancel_button(colors, cx)).child(
                 button("batch-ok", fm_core::t!(app_list::dialogs::ok), true, colors)
@@ -186,6 +302,99 @@ impl Main {
                     .test_support(),
             ),
         )
+    }
+
+    /// 常用組合：存現在的設定、挑一個套用、刪掉。
+    fn presets_card(
+        &self,
+        batch: &Batch,
+        tabs: Div,
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let presets = &self.settings.rename_presets;
+        let can_save = batch.saved_rule(cx).is_some();
+        let save = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Input::new(&batch.inputs[batch::PRESET]).small()),
+            )
+            .child(
+                button(
+                    "preset-save",
+                    fm_core::t!(app_list::dialogs::preset_save),
+                    false,
+                    colors,
+                )
+                .when(!can_save, |this| disabled(this, colors))
+                .on_click(cx.listener(|m, _, _, cx| m.save_preset(cx)))
+                .test_support(),
+            );
+        let rows = presets.iter().enumerate().map(|(index, preset)| {
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .id(("preset", index))
+                        .flex_1()
+                        .min_w_0()
+                        .px(px(8.))
+                        .py(px(3.))
+                        .rounded(px(theme::ITEM_RADIUS))
+                        .hover(|s| s.bg(colors.hover))
+                        .child(line(preset.name.clone()))
+                        .on_click(cx.listener(move |m, _, w, cx| m.apply_preset(index, w, cx)))
+                        .test_support(),
+                )
+                .child(
+                    div()
+                        .id(("preset-remove", index))
+                        .flex_shrink_0()
+                        .p(px(5.))
+                        .rounded(px(theme::ITEM_RADIUS))
+                        .hover(|s| s.bg(colors.hover))
+                        .child(icon(IconName::X, 13., colors.muted))
+                        .on_click(cx.listener(move |m, _, _, cx| m.remove_preset(index, cx)))
+                        .test_support(),
+                )
+        });
+        let list = div()
+            .id("preset-list")
+            .min_h_0()
+            .max_h(px(260.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .py(px(4.))
+            .px(px(4.))
+            .children(rows)
+            .when(presets.is_empty(), |this| {
+                this.child(note(fm_core::t!(app_list::dialogs::preset_none), colors).px(px(8.)))
+            });
+        let hint = match (can_save, batch.presets_full) {
+            (false, _) => fm_core::t!(app_list::dialogs::preset_no_text),
+            (true, true) => fm_core::t!(app_list::dialogs::preset_full),
+            (true, false) => fm_core::t!(app_list::dialogs::preset_hint),
+        };
+        card(
+            fm_core::t!(app_list::dialogs::batch_title(batch.items.len())),
+            colors,
+        )
+        .w(px(640.))
+        .child(tabs)
+        .child(save)
+        .child(note(hint, colors).when(batch.presets_full, |this| this.text_color(colors.danger)))
+        .child(framed(colors).min_h_0().child(list))
+        .child(buttons().child(self.cancel_button(colors, cx)))
     }
 
     fn batch_rows(&mut self, range: Range<usize>, colors: Palette) -> Vec<AnyElement> {
@@ -221,6 +430,15 @@ impl Main {
                             .flex_basis(px(0.))
                             .text_color(color),
                     )
+                    .when_some(row.note, |this, why| {
+                        this.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(SMALL))
+                                .text_color(colors.muted)
+                                .child(why),
+                        )
+                    })
                     .when_some(row.problem.clone(), |this, why| {
                         this.child(
                             div()
@@ -270,7 +488,7 @@ impl Main {
             .child(self.allowed_folders(colors, cx))
             .children((!self.ai.discs.is_empty()).then(|| self.ai_discs(colors)))
             .child(self.ai_command(colors, cx))
-            .child(self.ai_log(colors))
+            .child(self.ai_log(colors, cx))
             .child(
                 buttons().child(
                     button(
@@ -293,6 +511,8 @@ impl Main {
             (AiSwitch::Create, "ai-allow-create"),
             (AiSwitch::Download, "ai-allow-download"),
             (AiSwitch::Upload, "ai-allow-upload"),
+            (AiSwitch::Propose, "ai-allow-propose"),
+            (AiSwitch::Fetch, "ai-allow-fetch"),
         ];
         div()
             .flex()
@@ -458,7 +678,9 @@ impl Main {
             )
     }
 
-    fn ai_log(&self, colors: Palette) -> Div {
+    fn ai_log(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
+        // 動作紀錄存在設定資料夾；這次不存檔就沒有。
+        let file = self.ai_log_file().is_some();
         let mut list = div()
             .id("ai-log")
             .h(px(100.))
@@ -511,7 +733,38 @@ impl Main {
             .child(
                 div()
                     .flex_shrink_0()
-                    .child(fm_core::t!(app_list::dialogs::recent_requests)),
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(fm_core::t!(app_list::dialogs::recent_requests)),
+                    )
+                    .when(file, |this| {
+                        this.child(
+                            text_button(
+                                "ai-log-open",
+                                fm_core::t!(app_list::dialogs::open_log),
+                                false,
+                                colors,
+                            )
+                            .h(px(24.))
+                            .on_click(cx.listener(|m, _, _, cx| m.open_ai_log(cx)))
+                            .test_support(),
+                        )
+                        .child(
+                            text_button(
+                                "ai-log-clear",
+                                fm_core::t!(app_list::dialogs::clear_log),
+                                false,
+                                colors,
+                            )
+                            .h(px(24.))
+                            .on_click(cx.listener(|m, _, _, cx| m.clear_ai_log(cx)))
+                            .test_support(),
+                        )
+                    }),
             )
             .child(framed(colors).min_h_0().flex().flex_col().child(list))
     }
@@ -519,6 +772,7 @@ impl Main {
     pub(super) fn download_card(
         &self,
         form: &Form,
+        window: &Window,
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -565,6 +819,13 @@ impl Main {
             .child(connections)
             .child(field("SHA-256", &form.inputs[downloads::SHA]))
             .child(note(fm_core::t!(app_list::dialogs::sha_note), colors))
+            .when(self.settings.downloads.sort, |this| {
+                this.child(note(fm_core::t!(app_downloads_more::sort_note), colors))
+            })
+            .child(self.download_extras(form, colors, cx))
+            .when(form.advanced, |this| {
+                this.child(self.download_advanced(form, window, colors, cx))
+            })
             .when_some(form.error.clone(), |this, error| {
                 this.child(div().flex_shrink_0().text_color(colors.danger).child(error))
             })
@@ -580,6 +841,129 @@ impl Main {
                     .test_support(),
                 ),
             )
+    }
+
+    /// 「進階」的開關與「多個網址」。
+    fn download_extras(&self, form: &Form, colors: Palette, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_wrap()
+            .flex_shrink_0()
+            .gap(px(8.))
+            .child(
+                text_button(
+                    "dl-advanced",
+                    fm_core::t!(app_downloads_more::advanced),
+                    form.advanced,
+                    colors,
+                )
+                .on_click(cx.listener(|m, _, _, cx| m.toggle_download_advanced(cx)))
+                .test_support(),
+            )
+            .child(
+                text_button(
+                    "dl-many",
+                    fm_core::t!(app_downloads_more::many),
+                    false,
+                    colors,
+                )
+                .on_click(cx.listener(|m, _, w, cx| m.many_downloads(w, cx)))
+                .test_support(),
+            )
+            .child(
+                text_button(
+                    "dl-settings",
+                    fm_core::t!(app_downloads_more::settings),
+                    false,
+                    colors,
+                )
+                .on_click(cx.listener(|m, _, w, cx| m.download_settings(w, cx)))
+                .test_support(),
+            )
+    }
+
+    /// 少用的：解壓、定時、登入資料。矮視窗裡自己捲動。
+    fn download_advanced(
+        &self,
+        form: &Form,
+        window: &Window,
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let room = f32::from(window.viewport_size().height) - 420.;
+        let times = |label: &'static str, index: usize| {
+            field(label, &form.inputs[index]).flex_1().min_w_0()
+        };
+        div()
+            .id("dl-advanced-body")
+            .flex()
+            .flex_col()
+            .min_h(px(60.))
+            .max_h(px(room.clamp(90., 320.)))
+            .overflow_y_scroll()
+            .gap(px(8.))
+            .child(
+                check(
+                    "dl-extract",
+                    fm_core::t!(app_downloads_more::extract),
+                    form.extract,
+                    colors,
+                )
+                .on_click(cx.listener(|m, _, _, cx| m.toggle_download_extract(cx)))
+                .test_support(),
+            )
+            .child(field(
+                fm_core::t!(app_downloads_more::start_at),
+                &form.inputs[downloads::START],
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .gap(px(8.))
+                    .child(times(
+                        fm_core::t!(app_downloads_more::only_between),
+                        downloads::FROM,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .flex_1()
+                            .min_w_0()
+                            .child(fm_core::t!(app_downloads_more::to))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Input::new(&form.inputs[downloads::TO]).small()),
+                            ),
+                    ),
+            )
+            .child(note(fm_core::t!(app_downloads_more::timer_note), colors))
+            .child(field("Cookie", &form.cookie))
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .w(px(LABEL_WIDTH))
+                            .flex_shrink_0()
+                            .child(fm_core::t!(app_downloads_more::headers)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(64.))
+                            .child(Textarea::new(&form.headers).h_full()),
+                    ),
+            )
+            .child(note(fm_core::t!(app_downloads_more::login_note), colors))
+            .into_any_element()
     }
 
     /// 關視窗前要講的話。

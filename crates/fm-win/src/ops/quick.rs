@@ -87,6 +87,13 @@ pub(super) fn copy(source: &Path, target: &Path, control: &dyn Control) -> Optio
         ..Default::default()
     };
     control.current(source);
+    // `current` 在暫停中會停著；按取消解除等待後不抄。
+    if control.cancelled().load(Ordering::Acquire) {
+        return Some(Report {
+            cancelled: true,
+            ..Report::default()
+        });
+    }
     // SAFETY: 兩個字串以 0 結尾；parameters 與 state 活到呼叫返回。
     let result = unsafe {
         CopyFile2(
@@ -147,6 +154,8 @@ mod tests {
         cancel: AtomicBool,
         /// 抄到一半回報進度時取消。
         stop_at_progress: bool,
+        /// 在 `current`（暫停中就停在這裡）裡取消。
+        stop_at_current: bool,
         reports: Cell<u32>,
         last: Cell<(u64, u64)>,
     }
@@ -162,7 +171,32 @@ mod tests {
                 self.cancel.store(true, Ordering::Release);
             }
         }
-        fn current(&self, _: &Path) {}
+        fn current(&self, _: &Path) {
+            if self.stop_at_current {
+                self.cancel.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    #[test]
+    fn cancelling_while_paused_before_an_item_leaves_it_alone() {
+        let sandbox = Sandbox::new("paused-cancel");
+        let source = sandbox.folder("from").join("a.txt");
+        fs::write(&source, b"a").unwrap();
+        for (folder, quick) in [("old", false), ("new", true)] {
+            let into = sandbox.folder(folder);
+            let control = Rc::new(Plain {
+                stop_at_current: true,
+                ..Plain::default()
+            });
+            let report = if quick {
+                new(&source, &into, &control).unwrap()
+            } else {
+                old(&source, &into, control)
+            };
+            assert!(report.cancelled, "{folder}");
+            assert!(!into.join("a.txt").exists(), "{folder}");
+        }
     }
 
     struct Sandbox(PathBuf);

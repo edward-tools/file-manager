@@ -9,9 +9,16 @@ use gpui_kit::*;
 
 use super::{icon, line, progress_bar, text_button};
 use crate::main_view::Main;
+use crate::main_view::download_url::clock_text;
+use crate::main_view::downloads_more::resumable;
 use crate::theme::{self, Palette, SMALL};
 
 const BAR: f32 = 120.;
+/// 視窗比這個窄，清單一列分成比較多行。
+const NARROW: f32 = 760.;
+/// 窄視窗時檔名最少的寬度：大約 8 個字。
+const NAME_MIN: f32 = 110.;
+const STATE_MIN: f32 = 80.;
 
 /// 這個下載接不起來：再開始就是整份重來。
 fn starts_over(item: &Item) -> bool {
@@ -20,7 +27,19 @@ fn starts_over(item: &Item) -> bool {
 
 fn state_text(item: &Item) -> String {
     match &item.state {
-        ItemState::Queued => fm_core::t!(app_downloads::queued).into(),
+        ItemState::Queued => match item.extra.when {
+            Some(when) => match (when.start, when.window) {
+                (Some(start), _) => {
+                    fm_core::t!(app_downloads_more::starts_at(clock_text(start)))
+                }
+                (None, Some((from, to))) => fm_core::t!(app_downloads_more::waits_for(
+                    clock_text(from),
+                    clock_text(to)
+                )),
+                (None, None) => fm_core::t!(app_downloads::queued).into(),
+            },
+            None => fm_core::t!(app_downloads::queued).into(),
+        },
         ItemState::Running => fm_core::t!(app_downloads::running).into(),
         ItemState::Waiting {
             seconds,
@@ -35,7 +54,11 @@ fn state_text(item: &Item) -> String {
             };
             fm_core::t!(app_downloads::offline_retry(&attempt, &next))
         }
+        ItemState::Paused if item.extra.missing_login => {
+            fm_core::t!(app_downloads_more::needs_sign_in).into()
+        }
         ItemState::Paused => fm_core::t!(app_downloads::paused).into(),
+        ItemState::Unsure => fm_core::t!(app_downloads_more::unsure).into(),
         ItemState::Checking => fm_core::t!(app_downloads::checking).into(),
         ItemState::Done => fm_core::t!(app_downloads::done).into(),
         ItemState::Changed => fm_core::t!(app_downloads::changed).into(),
@@ -107,7 +130,36 @@ fn actions(item: &Item) -> Vec<(&'static str, &'static str, Command)> {
         fm_core::t!(app_downloads::remove),
         Command::Remove { id: id.clone() },
     );
+    let sign_in = (
+        "signin",
+        fm_core::t!(app_downloads_more::sign_in),
+        Command::SignIn {
+            id: id.clone(),
+            secrets: Default::default(),
+        },
+    );
     match item.state {
+        ItemState::Paused | ItemState::Changed | ItemState::Unsure | ItemState::WebPage
+            if item.extra.missing_login =>
+        {
+            vec![sign_in, cancel]
+        }
+        ItemState::Failed { .. } if item.extra.missing_login && item.retryable => {
+            vec![sign_in, remove]
+        }
+        ItemState::Unsure => vec![
+            (
+                "accept",
+                fm_core::t!(app_downloads_more::accept),
+                Command::Accept { id: id.clone() },
+            ),
+            (
+                "restart",
+                fm_core::t!(app_downloads::restart),
+                Command::Restart { id },
+            ),
+            cancel,
+        ],
         ItemState::Queued | ItemState::Running | ItemState::Waiting { .. } => {
             vec![
                 (
@@ -223,11 +275,20 @@ impl Main {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let hint = self.download_hint(colors, cx);
         if !self.loads.open || (self.loads.items.is_empty() && self.loads.trouble.is_none()) {
-            return None;
+            return hint.map(IntoElement::into_any_element);
         }
+        let any = |wanted: fn(&Item) -> bool| self.loads.items.iter().any(wanted);
+        let busy = any(|i| {
+            matches!(
+                i.state,
+                ItemState::Queued | ItemState::Running | ItemState::Waiting { .. }
+            )
+        });
         let header = div()
             .flex()
+            .flex_wrap()
             .flex_shrink_0()
             .items_center()
             .gap(px(8.))
@@ -235,6 +296,52 @@ impl Main {
             .py(px(6.))
             .child(icon(IconName::Download, 14., colors.accent))
             .child(div().flex_1().child(fm_core::t!(app_downloads::title)))
+            .when(busy, |this| {
+                this.child(
+                    text_button(
+                        "dl-pause-all",
+                        fm_core::t!(app_downloads_more::pause_all),
+                        false,
+                        colors,
+                    )
+                    .on_click(cx.listener(|m, _, w, cx| m.pause_all(w, cx)))
+                    .test_support(),
+                )
+            })
+            .when(any(resumable), |this| {
+                this.child(
+                    text_button(
+                        "dl-resume-all",
+                        fm_core::t!(app_downloads_more::resume_all),
+                        false,
+                        colors,
+                    )
+                    .on_click(cx.listener(|m, _, _, cx| m.resume_all(cx)))
+                    .test_support(),
+                )
+            })
+            .when(any(|i| i.state == ItemState::Done), |this| {
+                this.child(
+                    text_button(
+                        "dl-clear-done",
+                        fm_core::t!(app_downloads_more::clear_done),
+                        false,
+                        colors,
+                    )
+                    .on_click(cx.listener(|m, _, _, cx| m.clear_done(cx)))
+                    .test_support(),
+                )
+            })
+            .child(
+                text_button(
+                    "dl-panel-settings",
+                    fm_core::t!(app_downloads_more::settings_short),
+                    false,
+                    colors,
+                )
+                .on_click(cx.listener(|m, _, w, cx| m.download_settings(w, cx)))
+                .test_support(),
+            )
             .child(
                 text_button(
                     "dl-new",
@@ -253,25 +360,32 @@ impl Main {
                     }))
                     .test_support(),
             );
+        let narrow = f32::from(window.viewport_size().width) < NARROW;
         // 小視窗只佔一部分，清單還看得到。
         let height = (f32::from(window.viewport_size().height) * 0.3).clamp(96., 210.);
         let mut list = div()
             .id("dl-list")
+            .min_h_0()
             .max_h(px(height))
             .overflow_y_scroll()
             .flex()
             .flex_col();
         for (index, item) in self.loads.items.iter().enumerate() {
-            list = list.child(self.download_row(index, item, colors, cx));
+            list = list.child(self.download_row(index, item, narrow, colors, cx));
         }
         Some(
             div()
                 .id("downloads")
-                .flex_shrink_0()
+                // 矮視窗放不下時由下載清單先縮。
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
                 .border_t_1()
                 .border_color(colors.border)
                 .pb(px(4.))
                 .text_size(px(SMALL))
+                .children(hint)
                 .child(header)
                 .when_some(self.loads.trouble.clone(), |this, trouble| {
                     this.child(div().px(px(16.)).text_color(colors.warning).child(trouble))
@@ -286,19 +400,29 @@ impl Main {
         &self,
         index: usize,
         item: &Item,
+        narrow: bool,
         colors: Palette,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
+        // 窄視窗：檔名至少留約 8 個字，放不下的標籤與鈕換行。
+        let name_width = |name: Div| match narrow {
+            true => name.min_w(px(NAME_MIN)).max_w(px(200.)),
+            false => name.max_w(px(360.)),
+        };
         let mut top = div()
             .flex()
+            .when(narrow, |this| this.flex_wrap())
             .items_center()
             .gap(px(8.))
-            .child(line(item.name.clone()).max_w(px(360.)))
+            .child(name_width(line(item.name.clone())))
             .when(item.plain, |this| {
                 this.child(tag(fm_core::t!(app_downloads::not_encrypted), colors))
             })
             .when(item.single && item.state != ItemState::Done, |this| {
                 this.child(tag(fm_core::t!(app_downloads::no_resume), colors))
+            })
+            .when(item.extra.login, |this| {
+                this.child(tag(fm_core::t!(app_downloads_more::login_tag), colors))
             })
             .child(
                 line(state_text(item))
@@ -308,12 +432,15 @@ impl Main {
                         this.tooltip(move |window, cx| Tooltip::new(help).build(window, cx))
                     })
                     .flex_1()
+                    // 窄視窗：剩下的位置只夠一兩個字就整段換到下一行。
+                    .when(narrow, |this| this.min_w(px(STATE_MIN)))
                     .when(
                         matches!(
                             item.state,
                             ItemState::Failed { .. }
                                 | ItemState::Changed
                                 | ItemState::WebPage
+                                | ItemState::Unsure
                                 | ItemState::Unknown(_)
                         ),
                         |this| this.text_color(colors.warning),
@@ -352,23 +479,37 @@ impl Main {
             let id = SharedString::from(format!("dl-{kind}-{index}"));
             top = top.child(
                 text_button(id, label, false, colors)
-                    .on_click(cx.listener(move |m, _, _, cx| m.press_download(command.clone(), cx)))
+                    .on_click(cx.listener(move |m, _, w, cx| {
+                        m.press_download(command.clone(), w, cx);
+                    }))
                     .test_support(),
             );
+        }
+        // 寬視窗跟其他鈕同一排，列不會變高；窄視窗放下面。
+        let extras = asking.is_none();
+        if extras && !narrow {
+            top = self.row_extras(top, index, item, colors, cx);
         }
         let fraction = item
             .total
             .filter(|&t| t > 0)
             .map(|total| (item.done.min(total) as f64 / total as f64) as f32);
         let bar = progress_bar(BAR, fraction, colors);
-        let bottom = div()
+        let mut bottom = div()
             .flex()
             .items_center()
             .gap(px(8.))
             .text_color(colors.muted)
             .child(bar)
             .child(line(details(item)).flex_1());
+        if extras && narrow {
+            bottom = self.row_extras(bottom.flex_wrap(), index, item, colors, cx);
+        }
+        let queued = item.state == ItemState::Queued;
+        let (dragged, onto) = (item.id.clone(), item.id.clone());
+        let name = SharedString::from(item.name.clone());
         div()
+            .id(("dl-row", index))
             .flex_shrink_0()
             .flex()
             .flex_col()
@@ -378,6 +519,16 @@ impl Main {
             .py(px(6.))
             .rounded(px(theme::ITEM_RADIUS))
             .hover(|s| s.bg(colors.hover))
+            // 排隊中的拖到另一列調順序。
+            .when(queued, |this| {
+                this.on_drag(Dragged(dragged), move |_, _, _, cx| {
+                    cx.new(|_| Ghost(name.clone(), colors))
+                })
+            })
+            .drag_over::<Dragged>(move |s, _, _, _| s.bg(colors.hover))
+            .on_drop(cx.listener(move |m, dragged: &Dragged, _, cx| {
+                m.drop_download(&dragged.0, &onto, cx);
+            }))
             .child(top)
             .child(bottom)
             .when_some(asking, |this, (text, yes, no)| {
@@ -401,5 +552,103 @@ impl Main {
             .when_some(item.note.clone(), |this, note| {
                 this.child(div().text_color(colors.warning).child(note))
             })
+    }
+
+    /// 那一列下面的小鈕：換網址、SHA-256、現在開始、排隊順序。
+    fn row_extras(
+        &self,
+        mut row: Div,
+        index: usize,
+        item: &Item,
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let id = |kind: &str| SharedString::from(format!("dl-{kind}-{index}"));
+        let new_url = match item.state {
+            ItemState::Paused | ItemState::Changed | ItemState::Unsure => true,
+            ItemState::Failed { .. } => item.retryable,
+            ItemState::WebPage => item.done > 0,
+            _ => false,
+        };
+        if new_url {
+            let command = Command::Retarget {
+                id: item.id.clone(),
+                url: String::new(),
+            };
+            row = row.child(
+                text_button(
+                    id("newurl"),
+                    fm_core::t!(app_downloads_more::new_url),
+                    false,
+                    colors,
+                )
+                .on_click(cx.listener(move |m, _, w, cx| m.press_download(command.clone(), w, cx)))
+                .test_support(),
+            );
+        }
+        if item.state == ItemState::Done
+            && self.shell.is_some()
+            && let Some(file) = item.file.clone()
+        {
+            row = row.child(
+                text_button(id("sha"), "SHA-256", false, colors)
+                    .on_click(cx.listener(move |m, _, w, cx| m.show_hash(file.clone(), w, cx)))
+                    .test_support(),
+            );
+        }
+        if item.state != ItemState::Queued {
+            return row;
+        }
+        if item.extra.when.is_some() {
+            let command = Command::Resume {
+                id: item.id.clone(),
+            };
+            row = row.child(
+                text_button(
+                    id("now"),
+                    fm_core::t!(app_downloads_more::start_now),
+                    false,
+                    colors,
+                )
+                .on_click(cx.listener(move |m, _, _, cx| m.download_command(command.clone(), cx)))
+                .test_support(),
+            );
+        }
+        let queued = |i: &&Item| i.state == ItemState::Queued;
+        if self.loads.items.iter().filter(queued).count() < 2 {
+            return row;
+        }
+        for (kind, label, up) in [
+            ("up", fm_core::t!(app_downloads_more::move_up), true),
+            ("down", fm_core::t!(app_downloads_more::move_down), false),
+        ] {
+            let item = item.id.clone();
+            row = row.child(
+                text_button(id(kind), label, false, colors)
+                    .on_click(cx.listener(move |m, _, _, cx| m.step_download(&item, up, cx)))
+                    .test_support(),
+            );
+        }
+        row
+    }
+}
+
+/// 拖著的那一列。
+struct Dragged(String);
+
+/// 拖曳時跟著游標的名稱。
+struct Ghost(SharedString, Palette);
+
+impl Render for Ghost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(theme::ITEM_RADIUS))
+            .border_1()
+            .border_color(self.1.border)
+            .bg(self.1.menu)
+            .text_size(px(SMALL))
+            .child(self.0.clone())
     }
 }

@@ -90,6 +90,15 @@ impl Packing {
 }
 
 impl Task {
+    /// 寫進哪一顆磁碟。
+    pub(crate) fn disk(&self) -> u64 {
+        match self {
+            Task::Extract(x) => x.into.volume(),
+            Task::Compress(c) => c.into.volume(),
+            Task::Waiting => 0,
+        }
+    }
+
     pub(crate) fn ready(&self) -> usize {
         match self {
             Task::Extract(x) => x.items.iter().filter(|p| !p.folder).count(),
@@ -629,7 +638,7 @@ fn extract(
     let all_skipped = !skipped.is_empty();
     // AI 的解壓：落在不能寫的位置的項目一個一個擋掉。
     if draft.by_ai {
-        let keep = KeepOut::new();
+        let keep = KeepOut::new().allowing(&draft.ai_grant);
         items.retain(|item| {
             let mut target = task.into.path.clone();
             target.extend(&item.parts);
@@ -1284,7 +1293,7 @@ fn name_output(
 
 fn pack(shared: &Shared, task: &Packing, draft: &Draft, live: &Rc<Live>) -> Outcome {
     let output = task.into.path.join(&task.name);
-    if draft.by_ai && crate::keep_out::blocks(&output) {
+    if draft.by_ai && KeepOut::new().allowing(&draft.ai_grant).blocks(&output) {
         return failed_outcome(&output, refused(t!(win_ai::keep_out)));
     }
     let planned: Vec<_> = task

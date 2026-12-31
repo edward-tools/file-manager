@@ -22,6 +22,8 @@ pub enum JobStatus {
     Running,
     /// 檔案總管視窗正在問使用者（密碼，或要不要繼續）。
     WaitingUser,
+    /// 使用者在檔案總管按了暫停。
+    Paused,
     Done,
     Failed,
     Cancelled,
@@ -58,11 +60,30 @@ pub struct JobInfo {
     pub result: Option<Box<Answer>>,
 }
 
+/// 這件工作要寫進「啟動」資料夾的地方；使用者按了允許才算數，只對這件工作、這些名稱有效。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartupPlace {
+    /// 真正的位置。
+    pub folder: PathBuf,
+    /// 要放進去的檔案或資料夾名稱（資料夾連同裡面的）。
+    pub names: Vec<String>,
+    /// 所有使用者的啟動資料夾。
+    pub all_users: bool,
+}
+
+/// 工作結束時叫一次（寫動作紀錄用）：狀況、結果、使用者有沒有按過確定。
+pub type OnEnd = Box<dyn FnOnce(JobStatus, Option<&Answer>, bool) + Send>;
+
 #[derive(Default)]
 struct Inner {
     status: JobStatus,
     progress: Option<JobProgress>,
     result: Option<Answer>,
+    confirmed: bool,
+    startup: Vec<StartupPlace>,
+    startup_allowed: bool,
+    note: Option<String>,
+    on_end: Option<OnEnd>,
 }
 
 #[derive(Debug)]
@@ -143,10 +164,74 @@ impl AiJob {
 
     fn end(&self, status: JobStatus, result: Option<Answer>) {
         let mut inner = self.inner();
-        if !inner.status.finished() {
-            inner.status = status;
-            inner.result = result;
+        if inner.status.finished() {
+            return;
         }
+        inner.status = status;
+        inner.result = result;
+        let Some(then) = inner.on_end.take() else {
+            return;
+        };
+        let (result, confirmed) = (inner.result.clone(), inner.confirmed);
+        drop(inner);
+        then(status, result.as_ref(), confirmed);
+    }
+
+    /// 開工作的那一方在交出去之前設。
+    pub fn ask_startup(&self, places: Vec<StartupPlace>) {
+        self.inner().startup = places;
+    }
+
+    /// 這件工作要不要問啟動資料夾、問哪些。
+    pub fn startup(&self) -> Vec<StartupPlace> {
+        self.inner().startup.clone()
+    }
+
+    /// 使用者按了允許。`names` 是視窗上列出來、開工作時還不知道的名稱（解壓縮）。
+    pub fn allow_startup(&self, names: Option<Vec<String>>) {
+        let mut inner = self.inner();
+        inner.startup_allowed = true;
+        if let Some(names) = names {
+            inner
+                .startup
+                .iter_mut()
+                .for_each(|place| place.names = names.clone());
+        }
+    }
+
+    pub fn startup_allowed(&self) -> bool {
+        self.inner().startup_allowed
+    }
+
+    /// 交給動手那一層的許可；沒按允許就是空的。
+    pub fn grant(&self) -> Vec<StartupPlace> {
+        let inner = self.inner();
+        match inner.startup_allowed {
+            true => inner.startup.clone(),
+            false => Vec::new(),
+        }
+    }
+
+    /// 還沒做完時 `job` 多說的一句（例如下載被暫停）。
+    pub fn set_note(&self, note: Option<String>) {
+        self.inner().note = note;
+    }
+
+    /// 使用者在確認視窗按了確定。
+    pub fn confirm(&self) {
+        self.inner().confirmed = true;
+    }
+
+    /// 開工作的那一方在交出去之前設。
+    pub fn on_end(&self, then: OnEnd) {
+        let mut inner = self.inner();
+        if !inner.status.finished() {
+            inner.on_end = Some(then);
+            return;
+        }
+        let (status, result, confirmed) = (inner.status, inner.result.clone(), inner.confirmed);
+        drop(inner);
+        then(status, result.as_ref(), confirmed);
     }
 
     /// 做完的結果（不含取消的）。
@@ -161,6 +246,7 @@ impl AiJob {
     pub fn info(&self) -> JobInfo {
         let inner = self.inner();
         let message = match inner.status {
+            status if !status.finished() && inner.note.is_some() => inner.note.clone(),
             JobStatus::WaitingUser => Some(t!(core_ai::waiting).to_owned()),
             status if !status.finished() && self.cancelled() => {
                 Some(t!(core_ai::cancelling).to_owned())

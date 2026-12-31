@@ -16,6 +16,7 @@ use fm_core::net::{
     uploaded_but, valid_name,
 };
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -23,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 use crate::engine::Shared;
 use crate::local;
 use crate::plan::{Node, Origin, Plan, Task, Top};
-use crate::pool::{Host, TRANSFER_LINES, TransferLane, lock};
+use crate::pool::{Host, Slot, TRANSFER_LINES, TransferLane, lock};
 use crate::resume::{Claim, Record, copies_of, copy_key, key, tag};
 use crate::run::{Left, Problem, as_seen, free_name, numbered, put_in_place, sure};
 use crate::session::{Fail, Result, Session, Stat, Writer};
@@ -43,6 +44,11 @@ const CHUNK: usize = 256 * 1024;
 /// 這個大小以下算小檔，同一條線同時傳好幾個。
 const SMALL: u64 = 1 << 20;
 const SMALL_AT_ONCE: usize = 8;
+
+tokio::task_local! {
+    /// 目前這個工作跑在哪個傳輸名額上，暫停時讓出去用。
+    static SLOT: Arc<Slot>;
+}
 /// 上傳接著傳時往回重寫這麼多：在途中的寫入不保證照順序落地。
 const OVERLAP: u64 = 1 << 20;
 /// 一個項目裡留下的東西超過這麼多個，先寫出還有幾個。
@@ -102,7 +108,8 @@ struct File {
     size: u64,
     /// 使用者選了取代時，詢問時看到的舊檔。
     replace: Option<(Option<u64>, Option<i64>)>,
-    retried: bool,
+    /// 斷線重試過（記當時暫停過幾次：停久了被對方收掉的不占掉那一次）。
+    retried: Option<usize>,
     /// 「兩個都留」改了名字：傳好後記下來，接著傳才認得。
     copy: Option<(String, Record)>,
 }
@@ -247,6 +254,9 @@ struct Job {
     upload: bool,
     into: String,
     cancel: CancellationToken,
+    paused: watch::Receiver<bool>,
+    /// 暫停過幾次。
+    pauses: AtomicUsize,
     large: Mutex<VecDeque<File>>,
     small: Mutex<VecDeque<File>>,
     outcomes: Mutex<Vec<Outcome>>,
@@ -953,6 +963,7 @@ impl Job {
         let mut buffer = vec![0; CHUNK.min(usize::try_from(size).unwrap_or(CHUNK).max(1))];
         let mut written = 0;
         loop {
+            self.hold().await;
             let read = input.read(&mut buffer).await.map_err(local_fail)?;
             if read == 0 {
                 return Ok(written);
@@ -1056,6 +1067,7 @@ impl Job {
         let mut written = offset;
         let copied: std::result::Result<(), Problem> = async {
             loop {
+                self.hold().await;
                 let read = cancellable(cancel, input.read(&mut buffer)).await?;
                 if read == 0 {
                     return Ok(());
@@ -1180,8 +1192,11 @@ impl Job {
                     return false;
                 }
                 match problem {
-                    Problem::Failed(fail) if fail.lost && !file.retried => {
-                        file.retried = true;
+                    Problem::Failed(fail)
+                        if fail.lost
+                            && file.retried != Some(self.pauses.load(Ordering::Relaxed)) =>
+                    {
+                        file.retried = Some(self.pauses.load(Ordering::Relaxed));
                         *lock(&self.note) = Some(fm_core::t!(net::reconnecting).into());
                         self.queue(file, true);
                         return true;
@@ -1205,6 +1220,45 @@ impl Job {
             }
         }
         false
+    }
+
+    /// 暫停中就停在兩塊資料之間，單一大檔傳到一半也停得住；取消照常。
+    /// 停著的時候把傳輸名額讓出去，繼續時沒有空位就顯示排隊中。
+    async fn hold(&self) {
+        let slot = SLOT.try_with(Arc::clone).ok();
+        let parked = slot.as_ref().is_some_and(|s| s.parked());
+        if !*self.paused.borrow() && !parked {
+            return;
+        }
+        if *self.paused.borrow() {
+            self.pauses.fetch_add(1, Ordering::Relaxed);
+        }
+        let mut paused = self.paused.clone();
+        loop {
+            if *paused.borrow() {
+                if let Some(slot) = &slot {
+                    slot.park();
+                }
+                tokio::select! {
+                    _ = paused.wait_for(|paused| !paused) => {}
+                    () = self.cancel.cancelled() => return,
+                }
+                continue;
+            }
+            let Some(slot) = &slot else { return };
+            if slot.try_resume() {
+                return;
+            }
+            *lock(&self.note) = Some(fm_core::t!(app_archive::queued).into());
+            tokio::select! {
+                () = slot.resume() => {
+                    *lock(&self.note) = None;
+                    return;
+                }
+                _ = paused.wait_for(|paused| *paused) => *lock(&self.note) = None,
+                () = self.cancel.cancelled() => return,
+            }
+        }
     }
 
     fn queue(&self, file: File, first: bool) {
@@ -1242,7 +1296,16 @@ async fn worker(job: Arc<Job>, small_first: bool) -> Result<()> {
     }
     let mut lane = cancellable(&job.cancel, job.host.transfer(&job.shared)).await?;
     lane.stop = job.cancel.clone();
-    while !job.cancel.is_cancelled() {
+    let slot = lane.slot.clone();
+    SLOT.scope(slot, files(&job, &mut lane, small_first)).await
+}
+
+async fn files(job: &Arc<Job>, lane: &mut TransferLane, small_first: bool) -> Result<()> {
+    while !job.cancel.is_cancelled() && job.waiting() {
+        if *job.paused.borrow() {
+            lane.yield_session();
+        }
+        job.hold().await;
         let Some(file) = job.next(small_first) else {
             break;
         };
@@ -1254,10 +1317,10 @@ async fn worker(job: Arc<Job>, small_first: bool) -> Result<()> {
             }
         };
         match session.fork() {
-            Some(fork) if file.size <= SMALL => batch(&job, &mut lane, fork, file).await,
+            Some(fork) if file.size <= SMALL => batch(job, lane, fork, file).await,
             _ => {
                 let result = job.one(session, &file).await;
-                after(&job, &mut lane, file, result).await;
+                after(job, lane, file, result).await;
             }
         }
     }
@@ -1287,12 +1350,13 @@ async fn after(
 
 async fn batch(job: &Arc<Job>, lane: &mut TransferLane, first: Box<dyn Session>, file: File) {
     let mut running = JoinSet::new();
+    let slot = lane.slot.clone();
     let start = |running: &mut JoinSet<_>, mut session: Box<dyn Session>, file: File| {
         let job = job.clone();
-        running.spawn(async move {
+        running.spawn(SLOT.scope(slot.clone(), async move {
             let result = job.one(&mut session, &file).await;
             (file, result)
-        });
+        }));
     };
     start(&mut running, first, file);
     let mut broken = false;
@@ -1304,6 +1368,10 @@ async fn batch(job: &Arc<Job>, lane: &mut TransferLane, first: Box<dyn Session>,
             let Some(fork) = session.fork() else {
                 break;
             };
+            // 暫停中不開新的；在傳的那幾個各自停在原地。
+            if *job.paused.borrow() {
+                break;
+            }
             let Some(file) = lock(&job.small).pop_front() else {
                 break;
             };
@@ -1516,7 +1584,7 @@ impl Walk<'_> {
                 dest: place,
                 size: node.size,
                 replace: node.seen.filter(|_| decision == Some(Decision::Replace)),
-                retried: false,
+                retried: None,
                 copy,
             });
         }
@@ -1554,6 +1622,7 @@ pub async fn run(
     plan: Plan,
     decisions: Vec<Decision>,
     cancel: CancellationToken,
+    paused: watch::Receiver<bool>,
 ) {
     let (items, parent, upload) = match plan.task {
         Task::Upload { items, into } => (items, Place::Remote(into), true),
@@ -1598,6 +1667,8 @@ pub async fn run(
         upload,
         into: parent.shown(),
         cancel: cancel.clone(),
+        paused,
+        pauses: AtomicUsize::new(0),
         large: Default::default(),
         small: Default::default(),
         outcomes: Mutex::new(outcomes),
@@ -1610,7 +1681,7 @@ pub async fn run(
         warned: plan.direct,
         keep_out: plan
             .by_ai
-            .then(fm_win::keep_out::KeepOut::new)
+            .then(|| fm_win::keep_out::KeepOut::new().allowing(&plan.grant))
             .map(Mutex::new),
         direct_used: AtomicBool::new(false),
         overwriting: AtomicUsize::new(0),
@@ -1639,17 +1710,21 @@ pub async fn run(
         Ok(mut lane) => {
             // 中途重新連線、正在問密碼時也停得下來。
             lane.stop = cancel.clone();
-            for (top, item) in items.iter().enumerate() {
-                let Top::Ready(node) = item else {
-                    continue;
-                };
-                if let Err(fail) = walk.walk(&mut lane, top, &parent, node, true).await {
-                    failure = Some(fail);
-                    // 這一項與後面的都沒排到。
-                    unstarted(top);
-                    break;
+            let slot = lane.slot.clone();
+            SLOT.scope(slot, async {
+                for (top, item) in items.iter().enumerate() {
+                    let Top::Ready(node) = item else {
+                        continue;
+                    };
+                    if let Err(fail) = walk.walk(&mut lane, top, &parent, node, true).await {
+                        failure = Some(fail);
+                        // 這一項與後面的都沒排到。
+                        unstarted(top);
+                        break;
+                    }
                 }
-            }
+            })
+            .await;
         }
         Err(fail) => {
             failure = Some(fail);

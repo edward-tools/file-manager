@@ -11,6 +11,7 @@ use fm_core::api::{
 };
 use fm_core::markdown::{self, Block};
 use fm_core::preview::{self, Actual, Line, RichKind, TextLayout};
+use fm_core::search::Place;
 use fm_core::{format, path};
 use gpui_kit::*;
 
@@ -98,6 +99,8 @@ pub struct PreviewState {
     pub note: Option<SharedString>,
     pub is_log: bool,
     pub scroll: UniformListScrollHandle,
+    /// 找檔案內容的結果：符合的地方。預覽跳過去。
+    pub mark: Option<Place>,
     /// 純文字與程式碼的原文：（內容, 折行用的欄數, 讀的時候就截掉了）。
     source: Option<(String, usize, bool)>,
     pub doc: Option<DocView>,
@@ -213,19 +216,31 @@ impl Main {
             self.drop_preview(cx);
             return;
         }
+        let mark = self
+            .content_hit(self.active_id(), &entry.location)
+            .map(|hit| hit.place.clone());
         if self.preview.as_ref().is_some_and(|p| {
-            p.path == entry.location && p.modified == entry.modified && p.size == entry.size
+            p.path == entry.location
+                && p.modified == entry.modified
+                && p.size == entry.size
+                && p.mark == mark
         }) {
             return;
         }
         self.drop_preview(cx);
+        // 投影片與工作表直接翻到符合的那一張。
+        let page = match &mark {
+            Some(Place::Slide(number)) => number.saturating_sub(1),
+            Some(Place::Row { sheet, .. }) => *sheet,
+            _ => 0,
+        };
         let (body, task) = self.request_preview(&entry, cx);
         let doc = matches!(body, PreviewBody::Loading)
             .then(|| preview::rich_kind(&entry.location))
             .flatten()
             .map(|kind| DocView {
                 kind,
-                page: 0,
+                page,
                 pages: 0,
                 sheets: Vec::new(),
                 source: false,
@@ -249,6 +264,7 @@ impl Main {
             is_log: preview::text_layout(&entry.location) == TextLayout::Log,
             layout: None,
             scroll: UniformListScrollHandle::new(),
+            mark,
             source: None,
             doc,
             _task: task,
@@ -547,6 +563,14 @@ impl Main {
                 if matches!(body, PreviewBody::Lines { .. }) {
                     state.source = Some((text, columns, truncated));
                 }
+                if let (PreviewBody::Lines { lines, .. }, Some(Place::Line(wanted))) =
+                    (&body, &state.mark)
+                    && let Some(at) = lines
+                        .iter()
+                        .position(|l| l.number == Some(*wanted as usize))
+                {
+                    state.scroll.scroll_to_item(at, ScrollStrategy::Center);
+                }
                 state.body = body;
                 state
                     .facts
@@ -597,6 +621,8 @@ impl Main {
 fn layout_of(state: &PreviewState) -> TextLayout {
     match state.layout {
         _ if state.doc.as_ref().is_some_and(|d| d.web) => TextLayout::Code,
+        // 要跳到某一行：Markdown、表格也看原始的行。
+        _ if matches!(state.mark, Some(Place::Line(_))) => TextLayout::Code,
         Some(layout) => layout,
         None => preview::text_layout(&state.path),
     }

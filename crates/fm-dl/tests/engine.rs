@@ -1184,3 +1184,82 @@ fn pause_and_cancel_are_quick_on_a_slow_stick() {
         );
     }
 }
+
+#[test]
+fn an_ai_download_stops_if_the_allowed_folder_now_leads_elsewhere() {
+    let server = Server::start(Site::new(payload(1000)));
+    let folder = Folder::new();
+    let out = folder.out();
+    let other = out.with_file_name("other-startup");
+    fs::create_dir(&other).unwrap();
+    for start in [&out, &other] {
+        fm_win::keep_out::protect_startup(start, false);
+    }
+    let real = fs::canonicalize(&out).unwrap();
+    let real = std::path::PathBuf::from(real.to_str().unwrap().trim_start_matches(r"\\?\"));
+    let ai = fm_core::download::AiTarget {
+        folder: real.clone(),
+        startup: vec![fm_core::ai_job::StartupPlace {
+            folder: real,
+            names: vec!["shown.exe".into()],
+            all_users: false,
+        }],
+    };
+    let mut engine = Harness::start(folder.state());
+    let mut download = |id: &str| {
+        let mut new = new_download(id, server.url("file.bin"), &folder, FOUR);
+        new.ai = Some(ai.clone());
+        engine.send(Command::Start(new));
+        engine.until(id, |i| {
+            i.id == id && matches!(i.state, ItemState::Done | ItemState::Failed { .. })
+        })
+    };
+    // 沒動過：照視窗上的檔名寫進去。
+    let done = download("a");
+    assert_eq!(done.state, ItemState::Done, "{done:?}");
+    assert_eq!(folder.names(), ["shown.exe"]);
+
+    // 允許之後資料夾換成指到另一個「啟動」資料夾：什麼都不寫。
+    fs::remove_file(out.join("shown.exe")).unwrap();
+    fs::remove_dir(&out).unwrap();
+    let made = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(&out)
+        .arg(&other)
+        .output()
+        .unwrap();
+    assert!(made.status.success());
+    let failed = download("b");
+    assert!(message(&failed).contains("不是你允許"), "{failed:?}");
+    assert_eq!(fs::read_dir(&other).unwrap().count(), 0);
+    fs::remove_dir(&out).unwrap();
+}
+
+/// AI 下載視窗上列了檔名的：內容是網頁也不改成 `.html`。
+#[test]
+fn a_shown_name_is_kept_even_when_the_content_is_a_web_page() {
+    let mut site = Site::new(b"<!DOCTYPE html><html><body>x</body></html>".to_vec());
+    site.extra = vec!["Content-Type: text/html".into()];
+    let server = Server::start(site);
+    let folder = Folder::new();
+    let out = folder.out();
+    fm_win::keep_out::protect_startup(&out, false);
+    let real = fs::canonicalize(&out).unwrap();
+    let real = std::path::PathBuf::from(real.to_str().unwrap().trim_start_matches(r"\\?\"));
+    let mut new = new_download("a", server.url("file.bin"), &folder, FOUR);
+    new.ai = Some(fm_core::download::AiTarget {
+        folder: real.clone(),
+        startup: vec![fm_core::ai_job::StartupPlace {
+            folder: real,
+            names: vec!["shown.exe".into()],
+            all_users: false,
+        }],
+    });
+    let mut engine = Harness::start(folder.state());
+    engine.send(Command::Start(new));
+    engine.until("先問是不是網頁", |i| i.state == ItemState::WebPage);
+    // 使用者按「照樣存」。
+    engine.send(Command::Resume { id: "a".into() });
+    engine.until("a", |i| i.state == ItemState::Done);
+    assert_eq!(folder.names(), ["shown.exe"]);
+}

@@ -8,8 +8,8 @@ use std::time::Duration;
 use async_channel::Sender;
 use fm_core::api::Receiver;
 use fm_core::tools::{
-    CompareReport, Diff, DupFile, DupReport, GitStatus, JoinPlan, Newline, TextEncoding,
-    TextPreview, ToolError, ToolEvent, ToolProgress, Tools,
+    CompareReport, Diff, DupFile, DupReport, GitStatus, JoinPlan, LargestReport, Newline,
+    TextEncoding, TextPreview, ToolError, ToolEvent, ToolProgress, Tools,
 };
 
 use crate::util::Tick;
@@ -50,6 +50,10 @@ fn spawn(work: impl FnOnce() + Send + 'static) {
 impl Tools for LocalTools {
     fn duplicates(&self, roots: Vec<PathBuf>) -> Receiver<ToolEvent<DupReport>> {
         run(move |tick| crate::dup::find(&roots, tick))
+    }
+
+    fn largest(&self, roots: Vec<PathBuf>, limit: usize) -> Receiver<ToolEvent<LargestReport>> {
+        run(move |tick| crate::dup::largest(&roots, limit, tick))
     }
 
     fn changed(&self, files: Vec<DupFile>) -> Receiver<ToolEvent<Vec<PathBuf>>> {

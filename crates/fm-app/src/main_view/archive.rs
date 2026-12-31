@@ -280,6 +280,7 @@ impl Dialog {
             Dialog::Where(form) => Some(form.place.clone()),
             Dialog::Pack(form) => Some(form.name.clone()),
             Dialog::Tool(tool) => tool.first_input(),
+            Dialog::Quick(form) => Some(form.input.clone()),
             Dialog::Browse(form) => match form.state {
                 BrowseState::Password { .. } => Some(form.secret.clone()),
                 _ => None,
@@ -372,7 +373,7 @@ impl Main {
     // ---- 解壓 ----
 
     #[allow(clippy::too_many_arguments)]
-    fn start_extract(
+    pub(crate) fn start_extract(
         &mut self,
         pane: u64,
         sources: Vec<PathBuf>,
@@ -528,6 +529,9 @@ impl Main {
         if let Some(Dialog::JobAsk(ask)) = self.end_dialog(window, cx)
             && let Some(running) = self.running_mut(ask.key)
         {
+            if go && let Some(ai) = &running.op.ai {
+                ai.ticket.confirm();
+            }
             running.answer(go);
         }
     }

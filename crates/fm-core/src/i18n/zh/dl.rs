@@ -309,3 +309,11 @@ pub fn not_kept() -> &'static str {
 pub fn unknown_command() -> &'static str {
     "看不懂的指令。"
 }
+
+pub fn ai_place_changed() -> &'static str {
+    "存放的位置已經不是你允許的那一個，或是 AI 不能寫的地方，所以沒有寫入。"
+}
+
+pub fn ai_name_taken() -> &'static str {
+    "視窗上列的檔名已經被用掉了，沒有寫入。"
+}

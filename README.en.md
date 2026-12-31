@@ -10,7 +10,10 @@ A home-grown file manager for Windows, written in Rust (the interface uses [GPUI
 
 ## What it does
 
-- **Tabs and dual pane**, drag and drop, undo, batch rename, file name search across the whole PC; just start typing to jump to a name.
+- **Tabs and dual pane**, drag and drop, undo, file name search across the whole PC; just start typing to jump to a name. Reopen closed tabs, and press Ctrl+P to go anywhere.
+- **Search inside files**: words in text, Word, Excel and PowerPoint files (not PDF).
+- **Tidy up**: batch rename (dates, regular expressions, edit the whole list, presets), find the largest files, a shelf to collect files.
+- **Pause copies and transfers**; copies to the same disk wait their turn.
 - **Folder tree in the navigation pane**: expand disks, pins and network locations.
 - **Recycle Bin**: view, restore, delete permanently and empty inside the program (always asks first).
 - **Box selection and grouping** in all four views; group by name, date, type or size; folders remember how you set them up.
@@ -18,8 +21,8 @@ A home-grown file manager for Windows, written in Rust (the interface uses [GPUI
 - **Find things fast**: search subfolders with filters, path autocomplete, a Recent list you can clear or turn off.
 - **Map network drive** with Windows' own dialog, and **eject** USB drives and memory cards.
 - **Preview**: pictures, text, Markdown, CSV, PDF, Word, Excel, PowerPoint (including old .doc, .xls, .ppt) and web pages, without Office.
-- **Remote connections**: SFTP, FTPS, FTP, with automatic type detection; interrupted transfers resume (except on servers that block renaming).
-- **Downloads** with multiple connections, pause and resume.
+- **Remote connections**: SFTP, FTPS, FTP, with automatic type detection; interrupted transfers resume (except on servers that block renaming). Edit a remote file directly, then press Upload to send it back.
+- **Downloads** with multiple connections, pause and resume, scheduling, extracting when done, speed limit, many addresses at once, and a cookie for files behind a sign-in.
 - **Archives** (extract and compress) and ISO mounting.
 - **Tools**: find duplicates, compare folders and text, convert images and text encodings, split and join, Git status, what's using a file.
 - **A local interface for AI tools** (command line and MCP), off by default. See [What AI can do](#what-ai-can-do).
@@ -45,7 +48,7 @@ The built-in search used `search-ms` with the default index scope: `C:\Users` in
 | New, renamed and deleted files become searchable | in about 1 s |
 | Building the list the first time | about 42 s; later starts can search after about 0.2 s |
 
-200 randomly chosen files were all found. The list uses about 200 MB more memory. Only local fixed disks (NTFS, ReFS) are searched, and file names, not contents.
+200 randomly chosen files were all found. The list uses about 200 MB more memory. Only local fixed disks (NTFS, ReFS) are searched, and file names; to find words inside files use the folder's "File contents" search.
 
 **Compressing and extracting** (median of three, against Windows' `tar.exe`)
 
@@ -83,17 +86,20 @@ The program doesn't phone home: no update check, no usage reporting. It only con
 | `remote_sites`, `remote_add`, `remote_list` | View and add connections (SFTP, FTPS, FTP); list remote folders |
 | `remote_download`, `remote_upload` | Download and upload |
 | `remote_rename`, `remote_delete`, `remote_move` | Rename, permanently delete, move on servers |
+| `propose_rename`, `propose_move`, `propose_trash` | Propose renaming, moving or recycling local files (happens when you press OK; off by default) |
+| `download_url` | Ask to download an address (happens when you press OK; off by default) |
 | `job` | Check or cancel unfinished work |
 
 - Remote rename, delete, move and overwrite **always** show a prompt and run only when you agree. Listing, downloading and uploading new files don't ask (a first connection may still ask for a password or server confirmation).
 - A connection that AI added asks you the first time it's used, before connecting.
-- AI can't write into the Windows Startup folders, File Manager's settings folder, `%LOCALAPPDATA%\Programs\` or the program's own folder.
+- AI can't write into File Manager's settings folder, `%LOCALAPPDATA%\Programs\` or the program's own folder; writing into a Windows Startup folder asks you first.
 - Clicks and keys in the first 0.8 seconds after an AI prompt appears don't count.
 - With no allowed folders, AI sees no local files but can still use remote connections; turn "AI access" off to stop everything.
-- Local files can't be deleted, moved or renamed; when extracting or compressing asks to replace, the old file goes to the Recycle Bin (you're asked first if the bin is nearly full).
+- Renaming, moving and deleting local files can only be proposed, and happens when you press OK (deletion goes to the Recycle Bin); when extracting or compressing asks to replace, the old file goes to the Recycle Bin (you're asked first if the bin is nearly full).
 - Passwords never pass through AI; File Manager asks you.
-- Four categories can be switched off separately, and each remote connection can be withheld or limited to one folder. See [agent/en/AGENT-GUIDE.md](agent/en/AGENT-GUIDE.md).
+- Six categories can be switched separately (the last two, proposals and downloads, are off by default), and each remote connection can be withheld or limited to one folder. See [agent/en/AGENT-GUIDE.md](agent/en/AGENT-GUIDE.md).
 - AI can't see the Recycle Bin page.
+- What AI did is logged on this PC (not file contents, passwords or address queries); open or clear it in the AI access window.
 
 File names, paths (and differing text when comparing), and remote host and account names go to the AI tool you connect, and with a cloud model possibly to its service. Only allow folders you're willing to show it.
 
@@ -113,7 +119,7 @@ For the portable version use the folder you extracted to. For Codex and Antigrav
 2. Check it against the SHA-256 on the release page before installing (see also [How to verify a download](#how-to-verify-a-download)):
 
    ```powershell
-   Get-FileHash -LiteralPath .\file-manager-fm-1.4.3-x64.msi
+   Get-FileHash -LiteralPath .\file-manager-fm-1.5.0-x64.msi
    ```
 
 3. Double-click to install. Windows 10 or 11 (x64), current user only, no administrator rights. The first screen asks for the language; for silent installs use `FMLANG=en` or `FMLANG=zh`.
@@ -126,13 +132,13 @@ See the [user guide](docs/user-guide.html) (download and open in a browser; afte
 
 ## How to verify a download
 
-Starting with 1.4.2, the `.msi` and `-portable.zip` on the Releases page are built from the source in this repository on GitHub's own machines, and come with a build provenance attestation. Install the [GitHub CLI](https://cli.github.com/), sign in with `gh auth login`, then run this in PowerShell from your download folder (replace `1.4.3` with the version you downloaded):
+Starting with 1.4.2, the `.msi` and `-portable.zip` on the Releases page are built from the source in this repository on GitHub's own machines, and come with a build provenance attestation. Install the [GitHub CLI](https://cli.github.com/), sign in with `gh auth login`, then run this in PowerShell from your download folder (replace `1.5.0` with the version you downloaded):
 
 ```powershell
-gh attestation verify .\file-manager-fm-1.4.3-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.4.3 --deny-self-hosted-runners
+gh attestation verify .\file-manager-fm-1.5.0-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.5.0 --deny-self-hosted-runners
 ```
 
-A successful check means this project's release workflow built that exact file from the source at tag `v1.4.3`, and it has not been changed since. If the check fails, do not install it. The four programs inside (`fm.exe`, `fm-ai.exe`, `fm-dl.exe`, `fm-net.exe`) are attested too.
+A successful check means this project's release workflow built that exact file from the source at tag `v1.5.0`, and it has not been changed since. If the check fails, do not install it. The four programs inside (`fm.exe`, `fm-ai.exe`, `fm-dl.exe`, `fm-net.exe`) are attested too.
 
 It proves where the file came from. It does not prove the program is free of problems, and it is not a Windows code signature. Without the GitHub CLI you can compare the SHA-256 with `SHA256SUMS.txt` on the same page (this only shows that the download is not damaged).
 

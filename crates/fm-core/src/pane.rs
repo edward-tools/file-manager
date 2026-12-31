@@ -79,6 +79,12 @@ pub struct Pane {
     reveal: Vec<PathBuf>,
 }
 
+/// 某一刻的位置與上一頁／下一頁（拖曳中自動打開資料夾之前記下）。
+pub struct Origin {
+    location: Location,
+    history: History,
+}
+
 /// 一次套用事件的結果。
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Applied {
@@ -218,6 +224,20 @@ impl Pane {
         };
         self.enter(visit.location, visit.cursor);
         true
+    }
+
+    pub fn origin(&self) -> Origin {
+        Origin {
+            location: self.location.clone(),
+            history: self.history.clone(),
+        }
+    }
+
+    /// 回到 [`Pane::origin`] 記下的樣子；列出來後選中 `reveal`。
+    pub fn return_to(&mut self, origin: Origin, reveal: Vec<PathBuf>) {
+        self.history = origin.history;
+        self.enter(origin.location, None);
+        self.reveal = reveal;
     }
 
     /// 換資料夾：清單與過濾一起清掉。

@@ -132,6 +132,7 @@ fn every_tool_and_parameter_is_written_everywhere() {
         JobStatus::Queued,
         JobStatus::Running,
         JobStatus::WaitingUser,
+        JobStatus::Paused,
         JobStatus::Done,
         JobStatus::Failed,
         JobStatus::Cancelled,
@@ -155,8 +156,8 @@ fn the_output_examples_have_exactly_the_real_fields() {
     let examples = examples(guide());
     assert_eq!(
         examples.len(),
-        26,
-        "state（本機、遠端分頁）、list、open、archive-list、hash、compare（檔案、資料夾）、duplicates、git-status、who-locks、extract、compress、轉檔類、mount、unmount、job、遠端八個、錯誤"
+        28,
+        "state（本機、遠端分頁）、list、open、archive-list、hash、compare（檔案、資料夾）、duplicates、git-status、who-locks、extract、compress、轉檔類、mount、unmount、job、遠端八個、提議、下載、錯誤"
     );
     for example in examples {
         let written: Value = serde_json::from_str(example).unwrap();

@@ -305,6 +305,16 @@ impl Undo {
         }
     }
 
+    /// 復原時寫進哪一顆磁碟。
+    pub(crate) fn disk(&self) -> u64 {
+        match self {
+            Undo::Moved { home, .. } | Undo::Arrived { home, .. } => home.volume(),
+            Undo::Replaced { new, .. } => new.disk(),
+            Undo::PartialMove { home, .. } => home.volume(),
+            _ => 0,
+        }
+    }
+
     pub(crate) fn bytes(&self) -> u64 {
         match self {
             Undo::Moved { now, .. } | Undo::Arrived { now, .. } if self.heavy() => now.stamp.size,

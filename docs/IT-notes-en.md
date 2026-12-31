@@ -1,4 +1,4 @@
-# File Manager FM 1.4.3: notes for IT
+# File Manager FM 1.5.0: notes for IT
 
 For your IT and security team. Only verified facts are stated; what is still open is listed at the end. There is one edition, offered as an installer and as a portable ZIP.
 
@@ -21,6 +21,7 @@ Also included: documents for the user (`docs\`: `使用說明.html` in Chinese, 
 |---|---|---|
 | `--archive-worker` | Lists, extracts and creates archives. Archives are untrusted data, so this is separate from the window | One per operation, ends when done (short-lived processes in logs). If the main program is gone or a cancel doesn't stop it, it is killed after at most 20 more seconds |
 | `--preview-worker` | Previews PDF, Office and web files, kept separate for the same reason | One per preview, ends after drawing; ended with its children on switching files, closing the preview or after 10 seconds (many short-lived processes in logs) |
+| `--search-worker` | Parses Word, Excel and PowerPoint files during a file contents search; separate because files are untrusted, with a memory limit | Up to two at once; replaced when a file takes over 10 seconds or after 200 files; ends when the search stops |
 | `--shell-menu-worker` | Right-click "Show more options": loads **other programs'** published context menu extensions | After 60 seconds idle; after running an item it stays at least 30 more seconds and until that program's window closes |
 | `--new-window` | The user chose "open in new window" or pressed `Ctrl+N` | When the user closes the window |
 
@@ -63,7 +64,7 @@ Also included: documents for the user (`docs\`: `使用說明.html` in Chinese, 
 | Program | Connections |
 |---|---|
 | `fm.exe` (including the three workers and the preview WebView2) | Makes no internet connections of its own; previews use no network. `\\server\share` paths that the user types, pins, autocompletes or searches with subfolders use Windows' SMB |
-| `fm-dl.exe` | Only the download URLs the user pastes (http/https, including redirects), using Windows WinHTTP and the Windows proxy settings. If a proxy answers 407 asking for Negotiate/NTLM, the current Windows identity answers **the proxy** (`WinHttpSetCredentials`, proxy target only; nothing is sent for a site's 401). Proxies needing a separate password aren't supported |
+| `fm-dl.exe` | Only the download URLs the user pastes, drags in or takes from the hint, or that AI asks for and the user confirms (http/https, including redirects), using Windows WinHTTP and the Windows proxy settings. If a proxy answers 407 asking for Negotiate/NTLM, the current Windows identity answers **the proxy** (`WinHttpSetCredentials`, proxy target only; nothing is sent for a site's 401). Proxies needing a separate password aren't supported. The user may paste a cookie and headers for a download; they go only to the host in the address, stay in memory and are never written to a file |
 | `fm-net.exe` | Only hosts the user sets up under remote connections. With type "Automatic" and no port it tries 22, 21 and 990 on that host, sending no user name, password or key. FTP/FTPS use passive mode, plus the data port the server names. It listens on no port |
 | `fm-ai.exe` | No network; talks to `fm.exe` over a local named pipe. File names it returns to the AI tool (and differing text when comparing) and remote connection settings (name, type, host, port, user name, sign-in method, start folder, whether connected; no passwords or keys) are usually sent on by that AI tool to its model service |
 
@@ -97,19 +98,28 @@ No automatic updates and no usage data sent back. FTPS certificates are checked 
 | Wallpaper, shortcuts, Send to | When the user chooses them; wallpaper changes the current user's desktop |
 | Duplicates, compare, images, encodings, split/join | Only on files the user selects; new files are produced, originals unchanged |
 | Git status | Reads `.git` only; runs no git or hooks |
-| Clipboard | When the user copies, cuts or pastes; pasting mail attachment content writes it out as above |
+| Clipboard | When the user copies, cuts or pastes (see the download hint below); pasting mail attachment content writes it out as above |
 | Remembers passwords | Only for remote connections with "Remember password", in Windows Credential Manager (`FileManagerFm:net:…`). Archive passwords aren't saved |
 | Marks downloads | Adds the `Zone.Identifier` stream (host name only). On drives without streams (FAT32, exFAT) the download completes without it and says so. Files from remote connections aren't marked |
 | Reads SSH files and ssh-agent | `fm-net.exe` reads `%USERPROFILE%\.ssh\known_hosts` read-only (only to say a host key has been seen); reads a key file the user selects; for "ssh-agent" sign-in connects to `\\.\pipe\openssh-ssh-agent` |
 | Lists processes | Only when `fm-ai.exe` can't reach the pipe: it looks once for the same user's `fm.exe`, to tell "not open" from "AI access off". Reads names and owners only |
 | Reads the registry | Read only: Windows version, Recycle Bin settings, WinRAR location, packaged apps' context menu items, "New" document types |
 | Foreground window | The UI library sends one simulated Alt press with `SendInput` when bringing its window forward; other programs' menu items use `AllowSetForegroundWindow`/`SetForegroundWindow` so their windows can appear |
-| AI access | Off by default. When on, for local files an AI tool can view, extract, compress, convert, split/join and mount ISOs in folders the user allows; it can't delete, move, rename or run. For remote servers it can add connections and, with the user's saved connections, list, download and upload new files (done directly, visible in the task bar, cancelable); rename, delete, move and overwrite prompt every time. Passwords don't pass through the AI, and key file paths and host fingerprints aren't given to it. "Allowed folders" apply to local paths only: the saved connection list (name, host, port, user) is visible regardless. The user can turn off four categories (below, all on by default) and set "AI can use it" and "AI can only use this folder" per connection; disallowed connections aren't listed. These are user settings with no company-wide lock. AI can't see the Recycle Bin page or permanently delete local files. The next three rows are new in 1.4.3 |
+| AI access | Off by default. When on, for local files an AI tool can view, extract, compress, convert, split/join and mount ISOs in folders the user allows; it can't run files, and it can only *propose* renaming, moving, recycling and downloading, which happen when the user presses OK (those two categories are off by default). For remote servers it can add connections and, with the user's saved connections, list, download and upload new files (done directly, visible in the task bar, cancelable); rename, delete, move and overwrite prompt every time. Passwords don't pass through the AI, and key file paths and host fingerprints aren't given to it. "Allowed folders" apply to local paths only: the saved connection list (name, host, port, user) is visible regardless. The user can switch six categories (below; the first four on by default, the last two off) and set "AI can use it" and "AI can only use this folder" per connection; disallowed connections aren't listed. These are user settings with no company-wide lock. AI can't see the Recycle Bin page or permanently delete local files. The next three rows are new in 1.4.3, the ones after them in 1.5.0 |
 | Connections added by AI | A connection added with `remote_add` prompts before its first use (before connecting), showing host, port, user and type; it connects only on "Allow". Connections the user added, and existing ones, are unaffected |
-| Places AI can't write to | Whether or not inside an allowed folder, AI can't write to: the Startup folders of the current user and all users, the settings folder actually in use, `%LOCALAPPDATA%\Programs\` and the program's own folder (checked after resolving shortcuts, junctions and short names; archive entries one by one). Reading and the user's own actions are unaffected |
+| Places AI can't write to | Whether or not inside an allowed folder, AI can't write to: the settings folder actually in use, `%LOCALAPPDATA%\Programs\` and the program's own folder (checked after resolving shortcuts, junctions and short names; archive entries one by one). Reading and the user's own actions are unaffected |
+| AI writing into Startup folders asks first | The Startup folders of the current user and all users (and below): any AI action that writes files there opens a window listing files and location and warning they run at sign-in; default Cancel, written only on "Allow once", asked every time; the real location is checked again before writing; a download there uses only the file name shown in the window and writes nothing if that name is taken; without administrator rights the all users' folder fails (no elevation). Moving or renaming that folder or a parent, or extracting elsewhere items that would land in it, is refused outright (1.4.3 refused all writes) |
 | Accident protection on AI prompts | Clicks and keys in the first 0.8 seconds don't count (counted only while the window is in front); 1 second between prompts |
+| AI proposals and download requests | `propose_rename`, `propose_move`, `propose_trash`, `download_url`: nothing is done directly; a window lists every item (for downloads the address, host, file name and folder), the default button is Cancel and only OK runs it; at most 500 items; no answer in ten minutes counts as no. Deletion goes to the Recycle Bin only. Download addresses can't carry a user name or password |
+| AI activity log | `ai-log.jsonl`, one line each: time, tool, target, result, whether the user confirmed. No passwords, key paths, file contents or error messages; for downloads only host, file name and destination, never the query string. Oldest entries are dropped past 1 MB. The user can open or clear it in the AI access window |
+| File contents search | When the user picks the "File contents" scope, reads text and Office files in the current folder and below (not text files over 64 MB, Office files over 256 MB, binaries, online-only cloud files or PDF); builds no index and writes no file |
+| Date taken for batch rename | Reads EXIF of the selected photos when the user adds the date taken |
+| Shelf | Locations only, in `shelf.dat` (encrypted like "Recent"); discarded when all windows are closed |
+| "Edit" on remote files | Downloads a copy into `edit\` in the settings folder (current user only) and opens it with the default program (scripts in Notepad; programs aren't offered); it goes back only when the user presses Upload. Unchanged copies are deleted on exit |
+| Scheduled downloads, notification, no sleep | Scheduled downloads start only while the program is open; while downloading, `SetThreadExecutionState` keeps the PC from sleeping (the screen may turn off); on completion a Windows notification is shown from a tray icon (removed after about 8 seconds; focus assist is respected) |
+| Download clipboard hint | When the window is in front, checks whether the clipboard holds an address that looks like a file and offers it once; not stored or sent (can be turned off) |
 
-**Tools behind the four "AI access" switches**
+**Tools behind the six "AI access" switches**
 
 | Switch | Tools |
 |---|---|
@@ -117,6 +127,8 @@ No automatic updates and no usage data sent back. FTPS certificates are checked 
 | Create local files | `extract`, `compress`, `image`, `encode`, `split`, `join`, `mount`, `unmount` |
 | Download from remote | `remote_list`, `remote_download`, `remote_sites` |
 | Upload and change remote | `remote_upload`, `remote_rename`, `remote_delete`, `remote_move`, `remote_add`, `remote_sites` |
+| Propose renames, moves, deletions | `propose_rename`, `propose_move`, `propose_trash` |
+| Ask to download from URLs | `download_url` |
 
 `remote_sites` works if either remote switch is on. `job` follows the category of the tool that started the job; turning it off stops unfinished jobs and withholds their results.
 
@@ -158,12 +170,15 @@ Its own data is in `%LOCALAPPDATA%\FileManagerFm\`:
 |---|---|
 | `settings.json`, `sites.json`, `settings.lock`, `sites.lock` | Settings (window position, per-folder views and paths) and remote connection list (brief `*.tmp` while saving; unreadable old files kept as `*.broken-….json`) |
 | `recent.dat`, `recent.lock` (brief `recent.dat.<n>.tmp`) | "Recent" list, DPAPI encrypted; "Clear" deletes `recent.dat` |
+| `shelf.dat`, `shelf.lock`, `shelf.alive` | Shelf (DPAPI encrypted) |
+| `edit\` | Copies and records of remote files being edited (no passwords) |
+| `ai-log.jsonl` | AI activity log (1 MB cap) |
 | `journal\` | Operation log (used to clean up unfinished temporary items) |
 | `net\journal\` | Operation log when `fm-net.exe` recycles old files |
 | `net-resume.json`, `net-resume.lock`, `net-resume.<n>.new` | Resume records for remote transfers |
 | `net-busy\` | Small markers holding destinations during transfers, removed on close |
 | `index\` (`names.fmi`, `names.tmp`, `writer.lock`) | File name list for PC search |
-| `downloads.json`, `downloads.json.tmp`, `downloads.lock`, `downloads.bad<N>.json` | Download list (including URLs of unfinished downloads) |
+| `downloads.json`, `downloads.json.tmp`, `downloads.lock`, `downloads.bad<N>.json` | Download list (including URLs of unfinished downloads; cookies and headers aren't written) |
 | `webview2\<number>\` | Temporary WebView2 data for web previews, removed after use or at next start |
 
 "Help > What's new" writes `fm-whats-new.html` in `%TEMP%` so the browser can open that section of the guide. Mail attachments dragged or pasted in use `.fm-extract-…` folders under `%TEMP%`, removed when done; those for remote uploads and after crashes are cleaned at the next start.
@@ -191,7 +206,9 @@ All other writes are results the user (or an AI tool with "AI access") asked for
 
 | Function | Why |
 |---|---|
-| `RegCreateKeyEx`, `RegSetValueEx` (`fm.exe`) | Brought in by the UI library's system notification feature, which the program doesn't use |
+| `RegCreateKeyEx`, `RegSetValueEx` (`fm.exe`) | Brought in by the UI library's system notification feature; the download notification uses `Shell_NotifyIcon` |
+| `SetThreadExecutionState` (`fm-dl.exe`) | Keeps the PC from sleeping while downloading |
+| `Shell_NotifyIcon` (`fm.exe`) | Windows notification when a download finishes |
 | `RegGetValue`, `RegOpenKeyEx`, `RegEnumKeyEx` | Reads only, see "Reads the registry" (in `fm-net.exe`, Recycle Bin settings) |
 | `CreateProcess` (`fm.exe`) | Starts `fm-dl.exe`, `fm-net.exe`, its workers, the terminal |
 | `CreateProcess`, `CreateJobObject` (`fm-net.exe`) | Come with file code shared with `fm.exe`; `fm-net.exe` starts no programs |
@@ -224,19 +241,19 @@ All other writes are results the user (or an AI tool with "AI access") asked for
 
 Each release comes with `SHA256SUMS.txt`: SHA-256 of the installer and the portable ZIP. The files are currently **not signed**, so Windows may show "Unknown publisher". Check what you receive:
 
-`Get-FileHash -LiteralPath .\file-manager-fm-1.4.3-x64.msi | Format-List`
+`Get-FileHash -LiteralPath .\file-manager-fm-1.5.0-x64.msi | Format-List`
 
 The reference is `SHA256SUMS.txt` on the GitHub release page.
 
 Since 1.4.2 the installer and portable version on the GitHub release page are built by GitHub's machines from the public source and carry a build provenance attestation. With GitHub CLI installed and signed in (the four executables can be checked the same way):
 
-`gh attestation verify .\file-manager-fm-1.4.3-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.4.3 --deny-self-hosted-runners`
+`gh attestation verify .\file-manager-fm-1.5.0-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.5.0 --deny-self-hosted-runners`
 
 It proves where the file came from. It isn't a digital signature and doesn't show the program is free of problems.
 
 Hashes change with every version; the list is with each release on the Releases page.
 
-Source code and dependency versions are locked and available to IT. Third-party packages use permissive licenses (MIT, Apache-2.0, BSD, Zlib and the like), plus one small unmodified MPL-2.0 package, `option-ext`; there is no GPL or AGPL. The character frequency table used to guess file name encodings in old archives is documented in `crates\fm-archive\src\data\NOTICE.md` (jieba: MIT; OpenCC: Apache-2.0).
+1.5.0 adds one third-party package, `regex` (regular expressions in batch rename; MIT/Apache-2.0). Source code and dependency versions are locked and available to IT. Third-party packages use permissive licenses (MIT, Apache-2.0, BSD, Zlib and the like), plus one small unmodified MPL-2.0 package, `option-ext`; there is no GPL or AGPL. The character frequency table used to guess file name encodings in old archives is documented in `crates\fm-archive\src\data\NOTICE.md` (jieba: MIT; OpenCC: Apache-2.0).
 
 ## 6. If antivirus or endpoint protection blocks it
 

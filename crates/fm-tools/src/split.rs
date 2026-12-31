@@ -96,6 +96,30 @@ pub(crate) fn split(
     })
 }
 
+/// 現在分割 `item` 會多出哪些檔名（分割片與 `.sha256`）。
+pub fn planned_names(item: &Path, part_size: u64) -> Result<Vec<String>, ToolError> {
+    let original = util::name_of(item);
+    let size = std::fs::metadata(item)
+        .map_err(|e| util::failed(item, &e))?
+        .len();
+    if part_size == 0 || size <= part_size {
+        return Err(ToolError::Failed(fm_core::t!(tools::no_need_to_split(
+            &original
+        ))));
+    }
+    let parts = size.div_ceil(part_size);
+    if parts > u64::from(u32::MAX) {
+        return Err(ToolError::Failed(fm_core::t!(tools::too_many_parts(
+            &parts
+        ))));
+    }
+    let name = free_name(item.parent().unwrap_or(item), &original, parts)?;
+    Ok((1..=parts)
+        .map(|n| part_name(&name, n as u32))
+        .chain([format!("{name}.sha256")])
+        .collect())
+}
+
 /// 全部先寫成暫存名稱，寫完、校驗值也算好了才改成正式名稱。
 fn write_set(
     item: &Path,

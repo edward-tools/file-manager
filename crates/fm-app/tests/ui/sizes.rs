@@ -134,3 +134,32 @@ fn demo_counts_and_without_sizes_there_is_no_menu(cx: &mut TestAppContext) {
     plain.right_click_item("子資料夾");
     assert!(!plain.has("sub-工具"), "沒有可用的項目就不顯示子選單");
 }
+
+#[gpui_kit::test]
+fn bars_appear_once_folder_sizes_are_known(cx: &mut TestAppContext) {
+    let (mut app, held) = open_held(cx);
+    let bars = |app: &mut App| -> Vec<(String, f32)> {
+        let names = app.names();
+        app.cx.update(|window, _| {
+            names
+                .into_iter()
+                .enumerate()
+                .filter_map(|(row, name)| {
+                    let bar = window.try_find(("size-bar", row as u64))?;
+                    Some((name, f32::from(bar.bounds().size.width)))
+                })
+                .collect()
+        })
+    };
+    assert!(bars(&mut app).is_empty(), "還沒算資料夾大小就不畫");
+    app.measure("子資料夾", "計算大小");
+    held.send("子資料夾", SizeEvent::Done(bytes(1 << 40, 0)));
+    app.settle();
+    let found = bars(&mut app);
+    let width = |wanted: &str| found.iter().find(|(n, _)| n == wanted).map(|b| b.1);
+    // 算過的資料夾占滿格，檔案的條短很多；沒算過的資料夾沒有條。
+    let folder = width("子資料夾").expect("算過的要有");
+    let file = width("使用中.docx").expect("檔案也有");
+    assert!(folder > file * 5., "{folder} {file}");
+    assert_eq!(width("目的地"), None);
+}

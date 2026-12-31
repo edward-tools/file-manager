@@ -4,11 +4,50 @@ use std::collections::HashMap;
 
 use fm_core::api::{Document, DocumentBody, DocumentRequest};
 use fm_core::markdown::Block;
+use fm_core::search::{ContentHit, Needle, Place};
 
 use crate::ooxml::{Node, Output, Package, Rich, broken};
 use crate::protocol::MOST_COLUMNS;
+use crate::search;
 
 const MAIN: &str = "ppt/presentation.xml";
+
+/// 搜尋內容：每一張投影片，表格一列算一行。
+pub(crate) fn find(data: Vec<u8>, needle: &Needle) -> Result<Option<ContentHit>, String> {
+    let mut package = Package::open(data)?;
+    let (root, _) = package.xml(MAIN)?.ok_or_else(broken)?;
+    let targets = package.relations(MAIN)?;
+    let slides = root
+        .child("sldIdLst")
+        .into_iter()
+        .flat_map(|list| list.all("sldId"))
+        .filter_map(|s| targets.get(s.attr("r:id")?));
+    for (part, number) in slides.zip(1u32..) {
+        let (slide, _) = package.xml(part)?.ok_or_else(broken)?;
+        let mut lines = Vec::new();
+        texts(&slide, &mut lines);
+        let found = search::first(needle, lines.into_iter(), |_| Place::Slide(number));
+        if found.is_some() {
+            return Ok(found);
+        }
+    }
+    Ok(None)
+}
+
+fn texts(node: &Node, lines: &mut Vec<String>) {
+    for child in &node.children {
+        match child.name.as_str() {
+            "p" => lines.push(paragraph(child).text),
+            "tr" => {
+                let mut cells = Vec::new();
+                texts(child, &mut cells);
+                lines.push(cells.join("\t"));
+            }
+            "Fallback" => {}
+            _ => texts(child, lines),
+        }
+    }
+}
 
 pub(crate) fn parse(data: Vec<u8>, request: DocumentRequest) -> Result<Document, String> {
     let mut package = Package::open(data)?;

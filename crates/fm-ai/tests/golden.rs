@@ -351,6 +351,7 @@ fn replies(out: &mut Lines) {
         create: false,
         download: false,
         upload: false,
+        ..Default::default()
     });
     r.call("look off", json!({"cmd": "list", "folder": a}));
     r.call("sites off", json!({"cmd": "remote_sites"}));

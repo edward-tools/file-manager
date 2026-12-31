@@ -220,6 +220,7 @@ impl Client {
             site: self.site.id.clone(),
             work,
             by_ai: false,
+            grant: Vec::new(),
         });
         loop {
             match self.next() {

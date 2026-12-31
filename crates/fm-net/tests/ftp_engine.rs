@@ -610,6 +610,7 @@ fn a_hidden_file_is_asked_about_and_never_overwritten() {
         site: client.site.id.clone(),
         work: to,
         by_ai: false,
+        grant: Vec::new(),
     });
     loop {
         match client.next() {

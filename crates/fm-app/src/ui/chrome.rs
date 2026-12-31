@@ -24,6 +24,7 @@ use crate::keys::{
 };
 use crate::main_view::drag::zone;
 use crate::main_view::search::{under_nowhere, under_remote};
+use crate::main_view::spring::{Spring, spring_zone};
 use crate::main_view::tree::{SideRow, TreeContent, TreeKey, TreeRow, expandable, root_path};
 use crate::main_view::{Main, PopupKind, Resizing, SIDEBAR_EDGE, SearchScope, Side, unavailable};
 use crate::theme::{self, Palette, SMALL, TEXT, UI_FONT};
@@ -35,7 +36,7 @@ const STACKED: f32 = 700.;
 const SIDEBAR_NARROW: f32 = 180.;
 const FILTER_WIDTH: f32 = 190.;
 /// 內容卡片窄於這個寬度，三顆範圍鈕收成一顆下拉，省下的寬度給網址列。
-const SCOPE_ROW: f32 = 1200.;
+const SCOPE_ROW: f32 = 1300.;
 /// 內容卡片窄於這個寬度，搜尋框與範圍下拉用短的。
 const NARROW: f32 = 1000.;
 /// 內容卡片窄於這個寬度，工具列一排放不下路徑列，讓它自己一排。
@@ -774,6 +775,7 @@ impl Main {
         let label = match self.search_scope(self.active_id()) {
             SearchScope::Folder => fm_core::t!(app_list::chrome::scope_folder_short),
             SearchScope::Under => fm_core::t!(app_list::chrome::scope_under_short),
+            SearchScope::Content => fm_core::t!(app_list::chrome::scope_content_short),
             SearchScope::Computer => fm_core::t!(app_list::chrome::scope_computer_short),
         };
         tabbable(text_button("scope-menu", label, false, colors), colors)
@@ -803,6 +805,12 @@ impl Main {
             (false, false) => under_nowhere(),
             (false, true) => fm_core::t!(app_list::chrome::search_under_tip),
         };
+        let content_tip = match (remote, folder) {
+            (false, true) => fm_core::t!(app_list::chrome::search_content_tip),
+            _ => tip,
+        };
+        // 要有資料夾才能往下找的兩個範圍。
+        let below = |value| matches!(value, SearchScope::Under | SearchScope::Content);
         let pick = |id: &'static str, label: &'static str, value: SearchScope| {
             tabbable(text_button(id, label, scope == value, colors), colors)
                 .h(px(28.))
@@ -816,11 +824,12 @@ impl Main {
                 .when(remote && value != SearchScope::Folder, |this| {
                     this.opacity(0.4)
                 })
-                .when(!folder && value == SearchScope::Under, |this| {
-                    this.opacity(0.4)
-                })
+                .when(!folder && below(value), |this| this.opacity(0.4))
                 .when(value == SearchScope::Under, |this| {
                     this.tooltip(super::tip(tip))
+                })
+                .when(value == SearchScope::Content, |this| {
+                    this.tooltip(super::tip(content_tip))
                 })
                 .on_click(cx.listener(move |m, _, w, cx| {
                     m.set_scope(value, w, cx);
@@ -847,6 +856,11 @@ impl Main {
                 "scope-under",
                 fm_core::t!(app_list::chrome::scope_under),
                 SearchScope::Under,
+            ))
+            .child(pick(
+                "scope-content",
+                fm_core::t!(app_list::chrome::scope_content),
+                SearchScope::Content,
             ))
             .when(self.can_search(), |this| {
                 this.child(pick(
@@ -993,10 +1007,29 @@ impl Main {
                 }
                 continue;
             }
+            // 拖著東西時，每一層都放得下，停一下就打開。
+            let dropped = match &location {
+                Location::Folder(path) if self.dragging() => Some(path.clone()),
+                _ => None,
+            };
+            let zones = dropped.map(|folder| {
+                let place = DropPlace::Folder {
+                    path: folder.clone(),
+                    volume: None,
+                    link: false,
+                };
+                let spring = Spring { side: None, folder };
+                [
+                    zone(&self.drop_zones, place).into_any_element(),
+                    spring_zone(&self.springs, spring).into_any_element(),
+                ]
+            });
             shown.push(
                 div()
                     .id(("crumb", index))
                     .test_support()
+                    .relative()
+                    .children(zones.into_iter().flatten())
                     .h(px(26.))
                     .px(px(6.))
                     .when(index == last, |this| this.font_weight(FontWeight::BOLD))
@@ -1072,6 +1105,13 @@ impl Main {
                 Location::RecycleBin if self.dragging() => Some(DropPlace::RecycleBin),
                 _ => None,
             };
+            let spring = match &location {
+                Location::Folder(path) if self.dragging() => Some(Spring {
+                    side: None,
+                    folder: path.clone(),
+                }),
+                _ => None,
+            };
             let disk = match &location {
                 Location::Folder(path) if path.parent().is_none() => self.disk_of(path),
                 _ => None,
@@ -1097,6 +1137,7 @@ impl Main {
                 )
                 .group(id)
                 .children(drop.map(|place| zone(&self.drop_zones, place)))
+                .children(spring.map(|s| spring_zone(&self.springs, s)))
                 .on_click(cx.listener(move |m, _, w, cx| {
                     m.go(location.clone(), w, cx);
                     m.focus_pane(w, cx);
@@ -1709,6 +1750,7 @@ impl Main {
             .border_color(colors.border)
             .text_size(px(SMALL))
             .text_color(colors.muted)
+            .relative()
             // 左邊的文字放不下就截尾，右邊的按鈕不可以被擠出去。
             .child(
                 div()
@@ -1734,7 +1776,7 @@ impl Main {
                             .text_color(colors.warning),
                     ),
             )
-            .children(job)
+            .children(job.into_iter().flatten())
             .when(ai, |this| {
                 let label = match (tight, self.ai.clients > 0) {
                     (true, _) => "AI",
@@ -1812,6 +1854,8 @@ impl Main {
                     }),
                 ),
             )
+            // 籃子空的時候，拖著檔案才出現放的地方（不推版面）。
+            .children(self.shelf_hint(colors))
     }
 }
 

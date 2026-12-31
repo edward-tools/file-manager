@@ -102,6 +102,20 @@ fn remaining(progress: &WorkProgress) -> Option<String> {
 
 /// 一件遠端工作現在的狀況。
 pub fn transfer_status(job: &Transfer) -> String {
+    if job.paused && !job.cancelling {
+        let p = &job.progress;
+        let mut text = fm_core::t!(app_archive::paused).to_owned();
+        if p.bytes_total > 0 {
+            text = format!(
+                "{text} · {}",
+                fm_core::t!(app_remote::done_of_total(
+                    size_text(p.bytes_done),
+                    size_text(p.bytes_total)
+                ))
+            );
+        }
+        return text;
+    }
     status_text(job.cancelling, job.stage == Stage::Running, &job.progress)
 }
 
@@ -949,6 +963,63 @@ impl Main {
             body
         };
         match dialog {
+            NetDialog::Edited {
+                name,
+                changed,
+                clash,
+                warnings,
+                ..
+            } => {
+                let title = if *changed {
+                    fm_core::t!(app_remote::edit_changed_title)
+                } else {
+                    fm_core::t!(app_remote::check_first)
+                };
+                let body = changed.then(|| {
+                    text(if *clash {
+                        fm_core::t!(app_remote::edit_changed(name))
+                    } else {
+                        fm_core::t!(app_remote::edit_gone(name))
+                    })
+                });
+                let go = if !*changed {
+                    fm_core::t!(app_remote::edit_upload)
+                } else if *clash {
+                    fm_core::t!(app_remote::edit_overwrite)
+                } else {
+                    fm_core::t!(app_remote::edit_upload)
+                };
+                // 遠端那份被別人改過：主要按鈕是「另存新名」，「蓋過去」是一般按鈕。
+                let overwrite = *changed && *clash;
+                let id = if overwrite {
+                    "edit-overwrite"
+                } else {
+                    "dialog-continue"
+                };
+                let row = buttons()
+                    .child(self.cancel_button(colors, cx))
+                    .child(
+                        button(id, go, !overwrite, colors)
+                            .on_click(cx.listener(|m, _, w, cx| m.confirm_net(w, cx)))
+                            .test_support(),
+                    )
+                    .when(overwrite, |this| {
+                        this.child(
+                            button(
+                                "edit-new-name",
+                                fm_core::t!(app_remote::edit_new_name),
+                                true,
+                                colors,
+                            )
+                            .on_click(cx.listener(|m, _, w, cx| m.upload_as_new(w, cx)))
+                            .test_support(),
+                        )
+                    });
+                card(title, colors)
+                    .children(body)
+                    .child(refused_list(&[], warnings))
+                    .child(row)
+            }
             NetDialog::Delete {
                 names,
                 folders,
@@ -1169,7 +1240,7 @@ impl Main {
             .net
             .jobs
             .iter()
-            .filter(|j| j.stage != Stage::Asking)
+            .filter(|j| j.stage != Stage::Asking && !j.hidden())
             .collect();
         let ai: Vec<&AiTransfer> = self.net.ai.iter().filter(|j| j.shown()).collect();
         if !shown.is_empty() || !ai.is_empty() {
@@ -1190,10 +1261,36 @@ impl Main {
                         .flex_shrink_0()
                         .child(
                             row()
-                                .child(line(job.title.clone()).flex_1())
+                                .flex_wrap()
+                                .justify_end()
+                                .child(line(job.title.clone()).flex_1().min_w(px(160.)))
                                 .when_some(fraction, |this, fraction| {
                                     this.child(progress_bar(90., Some(fraction), colors))
                                 })
+                                .when(
+                                    job.stage == Stage::Running
+                                        && job.moves_files()
+                                        && !job.cancelling,
+                                    |this| {
+                                        let paused = job.paused;
+                                        this.child(
+                                            text_button(
+                                                ("pause-transfer", id as usize),
+                                                if paused {
+                                                    fm_core::t!(app_archive::resume)
+                                                } else {
+                                                    fm_core::t!(app_archive::pause)
+                                                },
+                                                false,
+                                                colors,
+                                            )
+                                            .on_click(cx.listener(move |m, _, _, cx| {
+                                                m.pause_transfer(id, !paused, cx)
+                                            }))
+                                            .test_support(),
+                                        )
+                                    },
+                                )
                                 .child(
                                     text_button(
                                         ("cancel-transfer", id as usize),

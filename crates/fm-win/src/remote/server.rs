@@ -39,6 +39,7 @@ use super::answer::{self, Request};
 use super::extra::Scanned;
 use super::guard::Allowed;
 use super::jobs::Jobs;
+use super::record::Record;
 use super::tools::Listed;
 use crate::error;
 
@@ -119,9 +120,7 @@ impl Shared {
 
     /// 關掉的那幾類，還沒做完的工作停掉（排隊、等確認的也是）。
     fn cancel_switched_off(&self, allow: AiSwitches) {
-        if !allow.all_on() {
-            self.jobs.cancel_tools(|tool| allow.refusal(tool).is_some());
-        }
+        self.jobs.cancel_tools(|tool| allow.refusal(tool).is_some());
     }
 
     /// 停掉碰到這些資料夾（加上還讀得到的光碟）以外的工作。
@@ -441,6 +440,7 @@ fn respond(shared: &Arc<Shared>, line: &[u8]) -> Option<Answer> {
             let what = answer::describe(&ask);
             let created = Cell::new(None);
             let tool = ask.tool();
+            let record = Record::of(shared, &ask);
             let answer = match allow.refusal(tool) {
                 Some(why) => Answer::error(Refusal::NotAllowed, why),
                 None => handle(shared, ask, generation, (folders.clone(), allow), &created),
@@ -458,6 +458,12 @@ fn respond(shared: &Arc<Shared>, line: &[u8]) -> Option<Answer> {
                     .filter(|_| allow.refusal(tool).is_none())
                     .map(|why| Answer::error(Refusal::NotAllowed, why)),
             };
+            if let Some(record) = record {
+                match created.get().and_then(|id| shared.jobs.get(id)) {
+                    Some(job) => record.follow(shared, &job),
+                    None => record.answered(shared, revoked.as_ref().unwrap_or(&answer)),
+                }
+            }
             if revoked.is_some()
                 && let Some(job) = created.get().and_then(|id| shared.jobs.get(id))
             {

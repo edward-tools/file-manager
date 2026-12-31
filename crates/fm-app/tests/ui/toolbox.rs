@@ -1,5 +1,6 @@
 //! 「工具 ▸」：項目什麼時候出現、各視窗走完整套流程、Git 標記。
 
+use fm_core::ops::Request;
 use std::sync::atomic::Ordering::SeqCst;
 
 use fm_app::demo::{DEMO_TOOLS, DemoShell, DemoTools};
@@ -295,4 +296,44 @@ fn the_list_is_fixed_when_recycling_duplicates_is_pressed(cx: &mut TestAppContex
     app.settle();
     let left = app.names().iter().filter(|n| n.starts_with("照片")).count();
     assert_eq!(left, 1, "按下時沒勾的那一個不可以被回收");
+}
+
+#[gpui_kit::test]
+fn the_largest_files_can_be_opened_where_they_are_or_recycled(cx: &mut TestAppContext) {
+    let (mut app, _) = open_tools(cx, r"D:\工具示範");
+    app.use_tool(&["左邊", "右邊"], "找最大的檔案");
+    let files = app.tool(|t| match t {
+        ToolDialog::Largest(form) => match &form.state {
+            Load::Ready(view) => view.report.files.clone(),
+            _ => panic!("還沒好"),
+        },
+        _ => panic!("不是這個視窗"),
+    });
+    assert!(files.len() > 1);
+    assert!(files.windows(2).all(|w| w[0].size >= w[1].size), "大的在前");
+
+    // 勾第一個丟回收筒。
+    app.click("largest-0");
+    app.click("largest-recycle");
+    assert!(app.no_dialog());
+    let requests = app.requests();
+    let Some(Request::Recycle { items }) = requests.last() else {
+        panic!("沒有送出回收：{requests:?}");
+    };
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].path, files[0].path);
+
+    // 開啟所在位置。
+    app.use_tool(&["左邊", "右邊"], "找最大的檔案");
+    let first = app.tool(|t| match t {
+        ToolDialog::Largest(form) => match &form.state {
+            Load::Ready(view) => view.report.files[0].path.clone(),
+            _ => panic!("還沒好"),
+        },
+        _ => panic!("不是這個視窗"),
+    });
+    app.click("largest-open-0");
+    assert!(app.no_dialog());
+    let parent = first.parent().unwrap().display().to_string();
+    assert_eq!(app.location(), parent);
 }

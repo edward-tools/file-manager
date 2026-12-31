@@ -9,6 +9,7 @@ mod archives;
 mod bitmap;
 mod child;
 mod com;
+mod content;
 mod devices;
 mod disc;
 mod disk;
@@ -29,6 +30,7 @@ mod list;
 mod locale;
 mod meta;
 mod netdrive;
+mod notify;
 mod open;
 mod ops;
 mod path;
@@ -37,6 +39,7 @@ mod preview;
 mod preview_cleanup;
 mod preview_session;
 mod preview_worker;
+mod quiet;
 mod recycled;
 mod remote;
 mod reply;
@@ -47,6 +50,7 @@ mod shell;
 mod shell_menu;
 mod shell_new;
 mod sizes;
+mod taken;
 mod thumbnail;
 mod under;
 mod walk;
@@ -70,6 +74,7 @@ pub use crate::index::WindowsSearch;
 pub use crate::ops::WindowsFileOps;
 #[doc(hidden)]
 pub use crate::ops::pretend_recycle_bin;
+pub use crate::quiet::keep_windows_off_screen;
 pub use crate::remote::WindowsRemote;
 use crate::sched::{Priority, Scheduler};
 pub use crate::servers::WindowsServers;
@@ -97,6 +102,12 @@ pub fn run_preview_worker() -> i32 {
     preview_worker::run()
 }
 pub use fm_preview::protocol::WORKER_ARG as PREVIEW_WORKER_ARG;
+
+/// `fm.exe --search-worker` 的本體（搜尋檔案內容時讀 Office 檔）。
+pub fn run_search_worker() -> i32 {
+    preview_worker::search()
+}
+pub use fm_preview::protocol::SEARCH_ARG as SEARCH_WORKER_ARG;
 
 /// 等多久算慢、網路位置等多久放棄。
 #[derive(Clone, Copy)]
@@ -239,6 +250,10 @@ impl Backend for WindowsBackend {
         open::start(file.to_path_buf())
     }
 
+    fn open_text(&self, file: &Path) -> Reply<()> {
+        open::notepad(file.to_path_buf())
+    }
+
     fn open_at(&self, page: &Path, section: &str) -> Reply<()> {
         // 寫不了暫存檔：至少打開說明本身（要看的那一段就在最前面）。
         let jump = ops::jump_page(&std::env::temp_dir(), page, section);
@@ -254,7 +269,11 @@ impl Backend for WindowsBackend {
     }
 
     fn search_under(&self, query: UnderQuery) -> Receiver<UnderEvent> {
-        under::start(self.types.clone(), query)
+        under::start(self.types.clone(), query, self.preview.program.clone())
+    }
+
+    fn taken_times(&self, files: Vec<std::path::PathBuf>) -> Reply<Vec<Option<String>>> {
+        taken::start(files)
     }
 
     fn connect_drive(&self) -> Reply<bool> {

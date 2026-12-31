@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>檔案總管 FM 1.4.3 安裝與使用說明</title>
+<title>檔案總管 FM 1.5.0 安裝與使用說明</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath fill='%230d7580' d='M32 48H122L144 24H224Q240 24 240 40V200H16V64Q16 48 32 48Z'/%3E%3Crect x='8' y='76' width='240' height='156' rx='20' fill='%231fb5a8'/%3E%3Crect x='44' y='112' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='112' width='124' height='32' rx='10' fill='%23fff'/%3E%3Crect x='44' y='170' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='170' width='92' height='32' rx='10' fill='%23fff'/%3E%3C/svg%3E">
 <style>
 :root{color-scheme:light dark;--bg:#fdfeff;--side:#f3f6fa;--card:#f7f9fc;--fg:#1b2430;--dim:#56627a;--line:#dfe4ec;--accent:#1f66d8;--soft:#dbe9ff;--warn:#fdf3dd;--warnline:#b36b00;--mark:#d6336c}
@@ -97,11 +97,11 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <div class="layout">
 <nav aria-label="目錄">
 <p class="brand">檔案總管 FM</p>
-<small>版本 1.4.3 安裝與使用說明</small>
+<small>版本 1.5.0 安裝與使用說明</small>
 <input id="q" type="search" placeholder="搜尋說明" aria-label="搜尋說明" autocomplete="off">
 <div id="hits" aria-live="polite"></div>
 <ol>
-<li><a href="#new">這一版更新了什麼（1.4.3）</a></li>
+<li><a href="#new">這一版更新了什麼（1.5.0）</a></li>
 <li><a href="#install">1　安裝、升級、移除</a></li>
 <li class="sub"><a href="#upgrade">升級</a></li>
 <li class="sub"><a href="#portable">免安裝版</a></li>
@@ -112,6 +112,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li class="sub"><a href="#tabs">3.1 分頁與雙欄</a></li>
 <li class="sub"><a href="#sidebar">3.2 側欄與資料夾樹</a></li>
 <li class="sub"><a href="#path">3.3 路徑列與「最近」</a></li>
+<li class="sub"><a href="#quick">快速前往</a></li>
 <li class="sub"><a href="#view">3.4 檢視、排序、過濾</a></li>
 <li class="sub"><a href="#group">3.5 分組與記住顯示方式</a></li>
 <li class="sub"><a href="#resize">3.6 拉寬側欄與預覽</a></li>
@@ -122,6 +123,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li class="sub"><a href="#select">4.2 選取與框選</a></li>
 <li class="sub"><a href="#copy">4.3 複製、搬移與衝突</a></li>
 <li class="sub"><a href="#dnd">4.4 拖放</a></li>
+<li class="sub"><a href="#shelf">暫存籃</a></li>
 <li class="sub"><a href="#rename">4.5 改名與批次改名</a></li>
 <li class="sub"><a href="#delete">4.6 刪除與復原</a></li>
 <li class="sub"><a href="#bin">4.7 資源回收筒</a></li>
@@ -144,6 +146,8 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li class="sub"><a href="#ai">9.1 打開 AI 連線</a></li>
 <li class="sub"><a href="#ai-allow">9.2 決定 AI 可以做哪些</a></li>
 <li class="sub"><a href="#ai-remote">9.3 讓 AI 操作遠端連線</a></li>
+<li class="sub"><a href="#ai-propose">AI 提出改名與下載</a></li>
+<li class="sub"><a href="#ai-log">AI 動作紀錄</a></li>
 <li class="sub"><a href="#tools">9.4 接上你的 AI 工具</a></li>
 <li><a href="#keys">10　快速鍵</a></li>
 <li><a href="#limits">11　已知限制</a></li>
@@ -154,27 +158,26 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 </nav>
 <main>
 <h1>檔案總管 FM 安裝與使用說明</h1>
-<p class="lead">版本 1.4.3。取代 Windows 檔案總管的檔案管理程式。圖片點一下可以放大。圖裡的檔案、主機與連線都是示範資料。</p>
-<h2 id="new">這一版更新了什麼（1.4.3）</h2>
+<p class="lead">版本 1.5.0。取代 Windows 檔案總管的檔案管理程式。圖片點一下可以放大。圖裡的檔案、主機與連線都是示範資料。</p>
+<h2 id="new">這一版更新了什麼（1.5.0）</h2>
 <ul>
-<li><b>英文介面。</b>安裝時可以選繁體中文或英文，之後在程式裡隨時可以換。<a href="#language">怎麼換</a></li>
-<li><b>複製很多小檔快很多</b>（我們測試：5,000 個 4 KB 的檔案從 48 秒變成 5.4 秒；500 個 1 MB 從 5.5 秒變成 0.6 秒）。</li>
-<li><b>網路不好時，自動下載比較快。</b></li>
-<li>沒有 <code>MLST</code> 功能的 FTP 伺服器，少列幾次資料夾。</li>
-<li><b>AI 新增的連線，第一次使用會先問你。</b><a href="#ai-first">細節</a></li>
-<li><b>AI 不能寫進敏感的位置</b>，例如 Windows 的「啟動」資料夾。<a href="#ai-keepout">細節</a></li>
-<li><b>AI 的確認視窗出現後 0.8 秒內的點擊和按鍵不算</b>，避免手滑按到同意。<a href="#ai-remote">細節</a></li>
-<li>程式只從 Windows 的系統資料夾載入系統元件（安全性修正）。</li>
-<li>免安裝版請放在自己的資料夾裡。<a href="#portable">原因</a></li>
+<li><b>分頁與導覽。</b>關掉的分頁找得回來；拖著檔案停在資料夾上會自動打開；按 <kbd>Ctrl</kbd>+<kbd>P</kbd> 快速前往。<a href="#tabs">分頁</a>、<a href="#quick">快速前往</a></li>
+<li><b>找檔案內容。</b>可以搜尋 Word、Excel、PowerPoint 和文字檔裡面寫的字。<a href="#content-search">怎麼用</a></li>
+<li><b>整理檔案。</b>批次改名多了加日期、規則運算式、整批編輯和常用組合；可以找出最大的檔案、看誰佔空間；暫存籃讓你分幾次挑檔案。<a href="#rename">改名</a>、<a href="#largest">找大檔</a>、<a href="#shelf">暫存籃</a></li>
+<li><b>複製與傳輸可以暫停。</b>寫進同一顆磁碟的複製會排隊。<a href="#pause">說明</a></li>
+<li><b>遠端檔案可以直接編輯。</b>存檔後問你要不要傳回去。<a href="#remote-editfile">說明</a></li>
+<li><b>下載更完整。</b>可以定時、下載完解壓、一次貼很多網址、限速、換網址，登入才能下載的檔案也能貼上 Cookie。<a href="#download">下載</a></li>
+<li><b>AI 可以提出改名、搬移、刪除，和要求下載。</b>一定要你按「確定」才做；AI 做過什麼留有紀錄。<a href="#ai-propose">說明</a></li>
+<li><b>AI 要放檔案進「啟動」資料夾，改成先問你</b>（之前一律拒絕）。<a href="#ai-startup">說明</a></li>
 </ul>
 
 <h2 id="install">1　安裝、升級、移除</h2>
 <ol start="0">
 <li><b>先核對檔案。</b>在安裝檔所在的資料夾開 PowerShell，打：
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.4.3-x64.msi | Format-List</pre></div>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.5.0-x64.msi | Format-List</pre></div>
 拿到的是中文檔名的安裝檔，改打這一行：
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\檔案總管FM-1.4.3-x64.msi | Format-List</pre></div>
-畫面的 <code>Hash</code> 要跟 GitHub 發佈頁上 <code>SHA256SUMS.txt</code> 裡 <code>file-manager-fm-1.4.3-x64.msi</code> 那一串一模一樣（大小寫不拘）。中文檔名只是名字不同，比對同一串。不一樣就不要裝。</li>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\檔案總管FM-1.5.0-x64.msi | Format-List</pre></div>
+畫面的 <code>Hash</code> 要跟 GitHub 發佈頁上 <code>SHA256SUMS.txt</code> 裡 <code>file-manager-fm-1.5.0-x64.msi</code> 那一串一模一樣（大小寫不拘）。中文檔名只是名字不同，比對同一串。不一樣就不要裝。</li>
 <li>點兩下那個 <code>.msi</code> 安裝檔。第一個畫面會問要用哪種語言。</li>
 <li>裝完後，開始功能表和桌面會有「檔案總管 FM」。</li>
 </ol>
@@ -194,10 +197,10 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <h4 id="attest">想再確認安裝檔是哪裡編出來的（選做）</h4>
 <p>從 1.4.2 起，發佈頁上的安裝檔與免安裝版是 GitHub 的機器從公開的原始碼編譯的，附有「來源證明」。要核對的話，需要另外裝 GitHub CLI 並登入，指令寫在 GitHub 專案首頁的「怎麼驗證安裝檔」。它只證明檔案從哪裡來，不是 Windows 的數位簽章，上面的警告還是會出現。</p>
 <h3 id="upgrade">升級</h3>
-<p>從舊版直接執行 1.4.3 的安裝檔就好，不用先移除，設定、圖釘、分頁、遠端連線都會留著（只有很早以前裝在 <code>C:\Program Files\FileManagerFm\</code> 的那種要先移除）。檔案總管<b>開著也能裝</b>，不會被強制關掉；<b>全部關掉再開</b>，才會用到新版。裝舊版會被擋下。</p>
+<p>從舊版直接執行 1.5.0 的安裝檔就好，不用先移除，設定、圖釘、分頁、遠端連線都會留著（只有很早以前裝在 <code>C:\Program Files\FileManagerFm\</code> 的那種要先移除）。檔案總管<b>開著也能裝</b>，不會被強制關掉；<b>全部關掉再開</b>，才會用到新版。裝舊版會被擋下。</p>
 <p>升級後如果舊的視窗某一列寫「請重新開啟檔案總管」，把視窗關掉再開就好。要確認是不是新版，按工具列的說明 → <b class="ui">關於</b>。從 1.4.2 以前的版本升級，會問一次要用哪種語言。</p>
 <h3 id="portable">免安裝版</h3>
-<p>把 <code>file-manager-fm-1.4.3-x64-portable.zip</code> 整個解壓縮，執行裡面的 <code>fm.exe</code>，不用安裝。第一次打開會問要用哪種語言。</p>
+<p>把 <code>file-manager-fm-1.5.0-x64-portable.zip</code> 整個解壓縮，執行裡面的 <code>fm.exe</code>，不用安裝。第一次打開會問要用哪種語言。</p>
 <div class="box warn"><b>請放在自己的一個資料夾裡</b>，例如 <code>下載\FM</code>。AI 不能寫進程式所在的資料夾（見<a href="#ai-keepout">AI 不能寫進的位置</a>），所以如果直接把檔案放在「下載」裡，AI 就不能存檔到整個「下載」資料夾。</div>
 <!--shot:lang-first|標題是語言的小視窗，有跟 Windows 一樣、繁體中文、English 三個選項|免安裝版第一次打開時的詢問。-->
 <h3 id="language">語言</h3>
@@ -259,13 +262,14 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <ul>
 <li>新分頁 <kbd>Ctrl</kbd>+<kbd>T</kbd>，關分頁 <kbd>Ctrl</kbd>+<kbd>W</kbd>，切換 <kbd>Ctrl</kbd>+<kbd>Tab</kbd>（反向加 <kbd>Shift</kbd>）。<kbd>Ctrl</kbd>+<kbd>1</kbd>～<kbd>8</kbd> 跳到第幾個分頁，<kbd>Ctrl</kbd>+<kbd>9</kbd> 跳到最後一個。</li>
 <li>換順序：按住分頁左右拖，經過哪一個就換到那裡。</li>
-<li>在分頁上按右鍵：<b class="ui">複製分頁</b>、<b class="ui">關閉分頁</b>、<b class="ui">關閉其他分頁</b>、<b class="ui">關閉右側的分頁</b>。</li>
+<li>在分頁上按右鍵：<b class="ui">複製分頁</b>、<b class="ui">關閉分頁</b>、<b class="ui">關閉其他分頁</b>、<b class="ui">關閉右側的分頁</b>、<b class="ui">找回剛關掉的分頁</b>。</li>
 <li>用滑鼠中鍵點分頁可以關掉它；中鍵點資料夾或側欄項目，會開在新分頁。</li>
+<li id="reopen"><b>關錯分頁了</b>：按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>，或在分頁上按右鍵 → <b class="ui">找回剛關掉的分頁</b>。可以一直按，一個一個找回來（最多 20 個，只限這次開程式之後）。遠端分頁找回來後不會自動連線，要自己按一下。</li>
 <li>按 <kbd>F9</kbd> 或工具列的雙欄按鈕，左右各看一個資料夾。上面標藍的那一欄是「目前這欄」。</li>
 <li>雙欄時，右鍵選單多了 <b class="ui">複製到另一欄</b> 與 <b class="ui">搬移到另一欄</b>（另一欄是遠端時叫 <b class="ui">上傳到另一欄</b>）。</li>
 <li>側欄「常用位置」的釘選，滑鼠移上去可以 <b class="ui">往上移</b>、<b class="ui">往下移</b>、<b class="ui">取消釘選</b>。</li>
 </ul>
-<!--shot:tab-menu|分頁上按右鍵出現複製分頁、關閉分頁、關閉其他分頁、關閉右側的分頁|分頁的右鍵選單。-->
+<!--shot:tab-menu|分頁上按右鍵出現複製分頁、關閉分頁、關閉其他分頁、關閉右側的分頁、找回剛關掉的分頁|分頁的右鍵選單。-->
 <!--shot:dual|雙欄畫面，左右兩個資料夾並排|雙欄：左右各看一個資料夾。-->
 <ul>
 <li><kbd>Ctrl</kbd>+<kbd>N</kbd> 在目前的資料夾另外開一個視窗（遠端資料夾不行）。</li>
@@ -315,6 +319,12 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li><b>注意：</b>清除「最近」不會清掉<a href="#remember">每個資料夾的顯示方式</a>。你改過顯示方式的資料夾，路徑還留在那一份裡。</li>
 </ul>
 <!--shot:recent|最近頁面，列出最近開過的檔案與去過的資料夾，上方有記錄與清除|「最近」。-->
+<h4 id="quick">快速前往</h4>
+<p>按 <kbd>Ctrl</kbd>+<kbd>P</kbd>，打幾個字找要去的地方：開著的分頁、釘選、最近去過的資料夾、遠端連線、磁碟。名字裡有那幾個字就算，不分大小寫。</p>
+<ul>
+<li><kbd>↑</kbd><kbd>↓</kbd> 選，<kbd>Enter</kbd> 前往，<kbd>Ctrl</kbd>+<kbd>Enter</kbd> 開在新分頁，<kbd>Esc</kbd> 取消。也可以用滑鼠點。</li>
+</ul>
+<!--shot:quick|快速前往視窗，打了幾個字，列出分頁、釘選、遠端連線與磁碟|<kbd>Ctrl</kbd>+<kbd>P</kbd> 快速前往。-->
 <h3 id="view">3.4 檢視、排序、過濾</h3>
 <div class="how">
 <p><b>做什麼</b>換清單的樣子、排順序、只看符合的。</p>
@@ -331,10 +341,11 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li>檢視、排序改了之後，這個資料夾會<a href="#remember">記住</a>；想全部資料夾都一樣，在空白處按右鍵 → <b class="ui">所有資料夾都用這個顯示方式</b>。</li>
 <li>隱藏檔：按右下角的 <b class="ui">隱藏檔</b>，或 <kbd>Ctrl</kbd>+<kbd>H</kbd>，顯示或收起。</li>
 <li>過濾：按 <kbd>Ctrl</kbd>+<kbd>F</kbd> 打字，清單只留下名字符合的。</li>
-<li>資料夾大小：按右鍵 → <b class="ui">工具 → 計算大小</b> 或 <b class="ui">工具 → 計算這裡所有資料夾的大小</b>。讀不到的部分會寫「至少」。</li>
+<li>資料夾大小：按右鍵 → <b class="ui">工具 → 計算大小</b> 或 <b class="ui">工具 → 計算這裡所有資料夾的大小</b>。讀不到的部分會寫「至少」。算出來以後，「大小」欄多一條長條，一眼看出誰佔最多。</li>
 </ul>
 <!--shot:list-view|清單檢視：只有圖示與檔名，由上往下排成多欄|「清單」檢視。-->
 <!--shot:thumbs|縮圖檢視，照片以小圖顯示|縮圖檢視。-->
+<!--shot:size-bars|大小欄的數字旁有長短不一的長條|算完資料夾大小之後，長條越長佔越多。-->
 <h4 id="typeahead">打字跳到檔名</h4>
 <p>點一下檔案清單後直接打字，游標跳到名稱<b>開頭</b>是那幾個字的項目（不分大小寫）。程式也支援用注音等輸入法打中文：還沒組好的字會顯示在清單左下角，組好了才去找（這部分還沒用真的注音輸入法操作過）。</p>
 <ul>
@@ -438,7 +449,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <!--shot:preview-pdf-dark|深色外觀下的 PDF 預覽|深色外觀下的 PDF。-->
 <h3 id="search">3.8 搜尋</h3>
 <div class="how">
-<p><b>做什麼</b>依檔名找東西。</p>
+<p><b>做什麼</b>依檔名或檔案內容找東西。</p>
 <p><b>怎麼按</b>先選範圍，再在右上角的框打字。</p>
 </div>
 <table>
@@ -446,13 +457,14 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <tr><td><b class="ui">這個資料夾</b></td><td>只過濾目前這一層（<kbd>Ctrl</kbd>+<kbd>F</kbd>）。</td></tr>
 <tr><td><b class="ui">含子資料夾</b></td><td>目前資料夾和裡面每一層。</td></tr>
 <tr><td><b class="ui">整台電腦</b></td><td>本機硬碟（<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>）。</td></tr>
+<tr><td><b class="ui">檔案內容</b></td><td>目前資料夾和子資料夾裡，<a href="#content-search">檔案裡面寫的字</a>。</td></tr>
 </table>
-<p>工具列不夠寬時，範圍是一顆下拉按鈕，寫 <b class="ui">資料夾</b>、<b class="ui">子資料夾</b> 或 <b class="ui">整台</b>。用鍵盤選範圍：<kbd>Tab</kbd> 走到範圍按鈕，按 <kbd>Enter</kbd>。</p>
+<p>工具列不夠寬時，範圍是一顆下拉按鈕，寫 <b class="ui">資料夾</b>、<b class="ui">子資料夾</b>、<b class="ui">整台</b> 或 <b class="ui">內容</b>。用鍵盤選範圍：<kbd>Tab</kbd> 走到範圍按鈕，按 <kbd>Enter</kbd>。</p>
 <h4 id="under">含子資料夾</h4>
 <ul>
 <li>本機資料夾和 <code>\\伺服器\共用</code> 可以用。遠端（SFTP、FTP）、「最近」、「本機」和伺服器清單不行，點了會告訴你原因。</li>
 <li>邊找邊列，下方寫找到幾個、看了幾個資料夾。按 <b class="ui">停止</b>，找到的留著；按 <kbd>Esc</kbd> 離開搜尋、回原本的資料夾。</li>
-<li>空格表示「都要有」，不分大小寫；有 <code>*</code> 或 <code>?</code> 的詞要符合整個名稱（例如 <code>*.pdf</code>）。只比對名稱，不找檔案內容。</li>
+<li>空格表示「都要有」，不分大小寫；有 <code>*</code> 或 <code>?</code> 的詞要符合整個名稱（例如 <code>*.pdf</code>）。只比對名稱；要找檔案裡的字，用 <a href="#content-search">檔案內容</a>。</li>
 <li>上方三個下拉再縮小範圍：類型、修改日期、大小（大小的分法跟<a href="#group">分組</a>一樣，一週從哪天開始照 Windows 的地區設定）。選了大小就不列資料夾。下拉和 <b class="ui">停止</b> 也可以用 <kbd>Tab</kbd> 走過去按 <kbd>Enter</kbd>，在按鈕上按 <kbd>Esc</kbd> 回清單。</li>
 <li>搜尋框是空的時候不會開始找，三個下拉也不會出現。只想用類型、日期、大小來篩時，在框裡打一個 <code>*</code>。</li>
 <li>不走進資料夾捷徑式的連結；讀不到的資料夾略過，並寫略過幾個。</li>
@@ -460,6 +472,16 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li>網路位置的資料夾很大時要找很久，隨時可以停。</li>
 </ul>
 <!--shot:under-search|含子資料夾搜尋的結果，上方有類型、日期、大小三個下拉，欄位有名稱與位置|含子資料夾的搜尋結果。-->
+<h4 id="content-search">找檔案內容</h4>
+<p>範圍選 <b class="ui">檔案內容</b>，打幾個字，程式讀目前資料夾和子資料夾裡的檔案，列出裡面有那些字的。</p>
+<ul>
+<li>可以找：純文字檔（UTF-8、UTF-16、Big5）、Word、Excel、PowerPoint（新舊格式都可以）。<b>PDF 不找</b>；程式、壓縮檔這類不讀。</li>
+<li>空格分開的幾個詞，要出現在<b>同一行</b>才算。不分大小寫。</li>
+<li>結果下面寫在哪裡、那一行寫什麼：文字檔是第幾行、Word 是第幾段、Excel 是哪個工作表第幾列、PowerPoint 是第幾張投影片。開著預覽時點一下結果，文字檔會跳到那一行；Word 的預覽不會跳到那一段。</li>
+<li>邊找邊列，隨時可以按 <b class="ui">停止</b>。上方的類型、日期、大小篩選一樣可以用。</li>
+<li>超過 64 MB 的文字檔、超過 256 MB 的 Office 檔、沒下載的雲端檔案、打不開的檔案不找，下方寫略過幾個。</li>
+</ul>
+<!--shot:content-search|檔案內容搜尋的結果，每個檔案下面有一行寫找到的位置與那行字|檔案內容的搜尋結果。-->
 <h4>整台電腦</h4>
 <ul>
 <li>第一次用會先掃一遍本機硬碟的檔名。掃的時候就能搜，只是還不完整。</li>
@@ -526,6 +548,13 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li>超過 1 秒的工作會在下方顯示進度，可以 <b class="ui">取消</b>。做完的保留，正在做的那個不會留下半個檔。例外：複製到網路位置（或從那裡複製）時網路中途斷線，可能在目的地留下半個檔案，重做前先看一下。</li>
 <li>同一個資料夾裡複製，會叫「名稱 - 複製」。</li>
 </ul>
+<h4 id="pause">暫停與排隊</h4>
+<ul>
+<li>複製、搬移、上傳、下載遠端檔案時，工作列上有 <b class="ui">暫停</b> 和 <b class="ui">繼續</b>。抄到一半的大檔也停得住。</li>
+<li>好幾件工作要寫進同一顆磁碟時，後面的顯示「排隊中」，前面做完就接著做。不想等可以按 <b class="ui">立刻開始</b>。</li>
+<li>同一顆磁碟裡的搬移、刪除、新增資料夾很快，不用排隊。</li>
+</ul>
+<!--shot:pause|下方工作列：一件已暫停、一件排隊中，旁邊有繼續與立刻開始|暫停與排隊。-->
 <p>目的地已經有同名的，會先問你。每一項可以選：</p>
 <table>
 <tr><th>選項</th><th>結果</th></tr>
@@ -557,11 +586,22 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li>側欄的常用位置、磁碟；拖到遠端連線上是上傳到它的起始位置（必須正在連線中；中斷了或重開程式後要先點它連上）。</li>
 <li>側欄的 <b class="ui">資源回收筒</b>：放上去跟按 <kbd>Delete</kbd> 一樣，丟進回收筒，可以 <kbd>Ctrl</kbd>+<kbd>Z</kbd> 復原。從別的程式拖進來的本機檔案也收；遠端資料夾的項目不收。</li>
 <li>分頁：停大約 0.7 秒會切過去，再放到清單裡。</li>
+<li><b>資料夾自動打開</b>：拖著停在資料夾（清單、側欄、上方路徑列）大約 0.7 秒，就打開它，可以一層一層走下去再放。放開在不能放的地方、按 <kbd>Esc</kbd> 或沒放成，會回到原本的資料夾。遠端或連不上的位置不會自己打開。</li>
 <li>停在清單上下邊緣會自動捲動。</li>
 </ul>
 <p><b>取消：</b>拖到一半按 <kbd>Esc</kbd>。放回原來的資料夾、放到自己底下：不能放，什麼都不會發生。</p>
 <p>本機的拖放和右鍵動作走同一套檢查：同名會先問，可以 <kbd>Ctrl</kbd>+<kbd>Z</kbd> 復原。遠端的上傳、下載、搬移沒有復原。</p>
 <!--shot:drag-local|拖著檔案到右欄，游標旁寫著搬移 1 個項目到 目的地|本機拖放：游標旁的字先告訴你會做什麼。-->
+<h4 id="shelf">暫存籃：先收集，再一次處理</h4>
+<p>要處理的檔案散在好幾個資料夾時，先放進暫存籃，最後一次做完。</p>
+<ul>
+<li>放進去：在項目上按右鍵 → <b class="ui">加到暫存籃</b>（選單項目多時收在 <b class="ui">工具</b> 裡）；或直接拖到視窗下方出現的「拖到這裡放進暫存籃」。可以換資料夾繼續加。</li>
+<li>處理：走到目的地，按 <b class="ui">全部複製到這裡</b>、<b class="ui">搬到這裡</b> 或 <b class="ui">壓縮…</b>。按 <b class="ui">全部移出</b> 清空（檔案本身不動）。</li>
+<li>暫存籃只記位置，不會動到檔案。已經不在的項目寫「找不到」。</li>
+<li>開幾個視窗看到的是同一個暫存籃；檔案總管全部關掉就清空。</li>
+<li>遠端檔案也能放進去，能做的動作跟平常遠端傳檔一樣。</li>
+</ul>
+<!--shot:shelf|視窗下方的暫存籃，寫著幾個項目，有全部複製到這裡、搬到這裡、壓縮、全部移出|暫存籃。-->
 <p>上面的表是在檔案總管 FM 裡面拖的規則。跟別的程式之間不一樣：</p>
 <h4 id="interop">跟別的程式互相拖檔案</h4>
 <p>用的是 Windows 標準的拖放。<b>我們還沒有用滑鼠實際拖到郵件軟體、瀏覽器這些程式試過</b>，哪些程式收得下、拖出來長什麼樣，要看對方程式。重要的檔案先拿不要緊的試一次。</p>
@@ -596,14 +636,19 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li>改到一半切到別的分頁或關掉雙欄，跟點別的地方一樣，會照你打的字改名。</li>
 </ul>
 <!--shot:rename|清單中的檔名變成可以輸入的框|原地改名。-->
-<p>選 2 個以上按 <kbd>F2</kbd> 就是批次改名，有三種做法：</p>
+<p>選 2 個以上按 <kbd>F2</kbd> 就是批次改名。有這幾種做法：</p>
 <ul>
 <li><b class="ui">取代文字</b>：<b class="ui">要找的字</b> 換成 <b class="ui">換成</b> 的字。</li>
 <li><b class="ui">加在前面或後面</b>：<b class="ui">前面加</b>、<b class="ui">後面加</b>。</li>
 <li><b class="ui">編號</b>：<b class="ui">新名稱</b>、<b class="ui">起始號碼</b>、<b class="ui">位數</b>。</li>
+<li><b class="ui">加日期</b>：用檔案的修改時間，或照片的拍攝時間，放在名稱前面、後面或直接取代名稱；格式可以自己打（<code>YYYY</code> 年、<code>MM</code> 月、<code>DD</code> 日、<code>hh</code> 時、<code>mm</code> 分、<code>ss</code> 秒）。沒有拍攝時間的照片會略過並寫原因。</li>
+<li><b class="ui">規則運算式</b>：在「取代文字」勾選它。<code>$1</code> 代表括號裡抓到的字。寫錯時馬上在下面說哪裡錯。</li>
+<li><b class="ui">整批編輯</b>：一行一個新名稱，順序跟下面的清單一樣，可以從 Excel 貼一整欄。行數要跟項目數一樣。</li>
+<li><b class="ui">常用組合</b>：把目前的設定存起來，下次點一下就套用。最多 20 個，同名蓋掉舊的；整批編輯不能存。</li>
 </ul>
 <p>預設勾選 <b class="ui">只改主檔名（副檔名不動）</b>。下面先列出改前改後，看過再按 <b class="ui">確定</b>。</p>
 <!--shot:batch|批次改名視窗，把簡報換成提案，下方列出改名前後對照|批次改名：確定前先看對照表。-->
+<!--shot:batch-date|批次改名的加日期做法，有日期來源、位置、格式與分隔字元|加日期。-->
 <h3 id="delete">4.6 刪除與復原</h3>
 <div class="how">
 <p><b>做什麼</b>丟到資源回收筒，做錯可以復原。</p>
@@ -663,6 +708,14 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li>按 <b class="ui">丟到資源回收筒</b>。整組都勾的話那份內容一個都不剩，視窗會提醒。掃描之後改過的檔案不會動。</li>
 </ol>
 <!--shot:tools-light-duplicates|找重複檔案的結果|重複檔案。-->
+<h4 id="largest">找最大的檔案</h4>
+<ol>
+<li>在資料夾上（或空白處）按右鍵 → <b class="ui">工具 → 找最大的檔案</b>。</li>
+<li>掃完列出最大的 200 個檔案和位置；中途可以取消。</li>
+<li>按 <b class="ui">開啟所在位置</b> 過去看，或勾選後丟到資源回收筒（會先問）。</li>
+</ol>
+<p>打不開的資料夾、捷徑式連結、只在雲端的檔案沒有算進去，下方寫幾個。</p>
+<!--shot:largest|找最大的檔案的結果：大小、名稱與位置|最大的檔案。-->
 <h4>比較兩邊資料夾</h4>
 <p>開雙欄（<kbd>F9</kbd>），兩邊各開一個資料夾，右鍵 → <b class="ui">工具 → 比較兩邊資料夾</b>。分成只在左、只在右、內容不同、相同。勾選後按 <b class="ui">← 複製到左邊</b> 或 <b class="ui">複製到右邊 →</b>。不勾 <b class="ui">比對內容</b> 時只比大小與修改時間。</p>
 <!--shot:tools-light-compare|比較兩邊資料夾的視窗|資料夾比較。-->
@@ -824,9 +877,22 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <!--shot:remote-dual|左欄本機資料夾，右欄遠端資料夾|雙欄：左邊本機、右邊遠端。-->
 <!--shot:remote-drag|把本機檔案拖到右欄，游標旁寫上傳 1 個項目到 demo|拖過去就是上傳。-->
 <!--shot:remote-menu|遠端檔案的右鍵選單：開啟、剪下、複製、貼上、下載到下載資料夾、改名、永久刪除等|遠端項目的右鍵選單。-->
-<p>傳輸會出現在下方：進度、速度、剩餘時間、<b class="ui">取消</b>。同時傳 2 個檔案（SFTP 傳很多 1 MB 以下的小檔時，同時最多 8 個）。</p>
+<p>傳輸會出現在下方：進度、速度、剩餘時間、<b class="ui">取消</b>。同時傳 2 個檔案（SFTP 傳很多 1 MB 以下的小檔時，同時最多 8 個）。按 <b class="ui">暫停</b> 的傳輸會把線讓給排隊中的其他傳輸；按 <b class="ui">繼續</b> 時沒有空的線，會先顯示「排隊中」。</p>
 <!--shot:remote-progress|下方顯示下載進度、速度、剩餘時間與取消|傳輸中。-->
 <p>同名會先問：<b class="ui">略過</b>（預設）、<b class="ui">兩個都留</b>、<b class="ui">取代</b>。<b>上傳選「取代」，遠端原本的檔案會消失、不能復原</b>；下載選「取代」，電腦裡舊的進資源回收筒。</p>
+<h4 id="remote-editfile">直接編輯遠端檔案</h4>
+<ol>
+<li>在遠端檔案上按右鍵 → <b class="ui">編輯</b>。程式下載一份到設定資料夾裡的 <code>edit</code>，用平常開這種檔的程式打開。</li>
+<li>存檔後，下方問「已修改，上傳回去？」，按 <b class="ui">上傳</b> 或 <b class="ui">先不要</b>。</li>
+<li>上傳前先看伺服器那份有沒有被別人改過。改過了會問：<b class="ui">蓋過去</b>、<b class="ui">另存新名</b> 或 <b class="ui">取消</b>，主要按鈕是 <b class="ui">另存新名</b>。</li>
+</ol>
+<ul>
+<li>改了還沒傳就關掉程式，下次打開會提醒：可以 <b class="ui">上傳</b>、<b class="ui">另存</b>（存一份到「下載」資料夾）或 <b class="ui">丟掉</b>（丟到資源回收筒）。</li>
+<li>指令檔（<code>.bat</code>、<code>.ps1</code> 這類）一律用記事本開，不會被執行。程式檔（<code>.exe</code>、<code>.msi</code> 這類）不能用「編輯」。</li>
+<li>檔名在這台電腦存不了原樣的，不能編輯。</li>
+</ul>
+<!--shot:remote-edit-menu|遠端檔案右鍵選單有編輯|遠端檔案右鍵 → 編輯。-->
+<!--shot:remote-edit-ask|下方提示：檔案已修改，上傳回去？有上傳與先不要兩個鈕|存檔後問你要不要傳回去。-->
 <h4 id="merge">遇到同名資料夾</h4>
 <table>
 <tr><th>動作</th><th>同名資料夾怎麼處理</th></tr>
@@ -902,16 +968,37 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li>網站有給 <b class="ui">SHA-256</b> 才填。</li>
 <li>按 <b class="ui">開始下載</b>。</li>
 </ol>
+<p>也可以從瀏覽器把連結拖進檔案總管的視窗。複製到一個看起來是檔案的網址時，切回檔案總管，上方會提示一行，按 <b class="ui">下載</b> 就帶進去（可以在下載設定關掉）。</p>
 <!--shot:download-new|下載檔案視窗：網址、存到哪、連線數、SHA-256|新增下載。-->
+<h3 id="download-advanced">進階：定時、解壓、要登入的檔案</h3>
+<p>下載視窗按 <b class="ui">進階</b>：</p>
 <ul>
-<li>可以 <b class="ui">暫停</b>、<b class="ui">繼續</b>。<b class="ui">取消</b> 會刪掉暫存檔。</li>
+<li><b class="ui">下載完解壓到同名資料夾</b>。</li>
+<li><b class="ui">開始時間</b>：例如 <code>23:00</code>，到時候才開始。<b class="ui">只在時段</b>：例如 23:00 到 07:00 之間才下載，時間到了沒下載完就停下來，下次時段再接著；不能接著傳的會下載完。定時下載要檔案總管開著、電腦沒睡眠才有效；錯過時間（當時沒開），按 <b class="ui">繼續</b> 就開始（有設時段的還是等時段）。</li>
+<li><b class="ui">Cookie</b> 與 <b class="ui">其他標頭</b>：有些檔案要先登入網站才能下載。從瀏覽器複製 Cookie 貼上來就可以。登入資料只留在記憶體、只送給網址裡的那一台；關掉檔案總管後就沒了，要重貼。</li>
+</ul>
+<!--shot:download-advanced|下載視窗展開進階：解壓、開始時間、只在時段、Cookie 與其他標頭|進階選項。-->
+<h3 id="download-many">一次下載很多個</h3>
+<ol>
+<li>按 <b class="ui">多個網址…</b>，一行貼一個網址。連號檔可以寫一次，例如 <code>https://example.com/photo/[001-120].jpg</code>。一次最多 500 個。</li>
+<li>按 <b class="ui">列出</b>，勾選要的，按 <b class="ui">下載 n 個</b>。</li>
+</ol>
+<p>網址裡本來就有 <code>[...]</code> 這種字、不是要連號時，按 <b class="ui">照原網址下載</b>。「多個網址…」下載的不會帶 Cookie。</p>
+<!--shot:download-many|多個網址的清單，可以勾選要下載哪些|一次下載很多個。-->
+<h3 id="download-list">下載清單</h3>
+<ul>
+<li>可以 <b class="ui">暫停</b>、<b class="ui">繼續</b>。<b class="ui">取消</b> 會刪掉暫存檔。上方有 <b class="ui">全部暫停</b>、<b class="ui">全部繼續</b>、<b class="ui">清掉已完成</b>。</li>
+<li>排隊中的可以按 <b class="ui">往前排</b>、<b class="ui">往後排</b>，或用滑鼠拖著換順序。設了時間的可以按 <b class="ui">現在開始</b>。</li>
+<li>網址過期了（常見於限時連結）按 <b class="ui">換網址</b>，貼上同一個檔案的新網址；程式比對大小，並一定抽查一小段已經下載的內容，一樣才接著下載，確認不了會問你。</li>
+<li>要登入的下載停在「要重貼登入資料」時，按 <b class="ui">重貼登入資料</b>。</li>
+<li>下完跳出 Windows 通知。下完的那一筆可以按 <b class="ui">SHA-256</b> 算出指紋、貼上別人給的值比對。</li>
+<li>下載中電腦不會自己睡眠（螢幕可以關）。</li>
 <li>已經下載 100 MB 以上時按取消（或移除、重新下載一個失敗的下載），會先在那一列問「會刪掉這些部分」。</li>
 <li>標「<b class="ui">不能續傳</b>」的下載（網站不支援分段，或沒有提供可以核對的資訊）暫停或斷線後只能從頭下載。已經下載了一部分時，暫停、繼續前會先問；關掉程式時也會先講。</li>
-<li>網站給的是網頁、不是你要的檔案（常見於要先登入的 Wi-Fi 或網站），那一列會說明。還沒開始下載時，可以按 <b class="ui">照樣存</b> 把網頁存下來；Wi-Fi 的登入頁，登入後按 <b class="ui">取消</b> 再新增一次。已經下載了一部分時沒有「照樣存」，Wi-Fi 登入後按 <b class="ui">繼續</b>。網站要登入的，請改用瀏覽器下載。</li>
+<li>網站給的是網頁、不是你要的檔案（常見於要先登入的 Wi-Fi 或網站），那一列會說明。還沒開始下載時，可以按 <b class="ui">照樣存</b> 把網頁存下來；Wi-Fi 的登入頁，登入後按 <b class="ui">取消</b> 再新增一次。已經下載了一部分時沒有「照樣存」，Wi-Fi 登入後按 <b class="ui">繼續</b>。</li>
 <li>網路斷了（例如電腦剛睡醒），已經下載到一半的會重試幾分鐘（約 8 分鐘），連上後接著下載。</li>
 <li>公司代理伺服器要用 Windows 帳號登入的，會自動用目前登入的帳號（限 Negotiate／NTLM 這兩種驗證方式）；要另外打帳號密碼的代理不支援。</li>
 <li>下載中會在資料夾裡看到 <code>名稱.fmdl</code>（內容）和 <code>名稱.fmdl.json</code>（進度），下完就不見。不用理它們，也不要改。同名會自動加 <code> (1)</code>。</li>
-<li>同時最多下載 3 個，其他排隊。</li>
 <li>下載好的不會自動打開，並標記為「來自網際網路」，讓 Windows 與防毒照常檢查。</li>
 <li>FAT32、exFAT 的隨身碟或記憶卡存不了這個標記：照樣下載完成，那一筆下面會寫明，打開前請自己確認來源。</li>
 <li>FAT32 的磁碟單一檔案最大 4 GB，更大的檔案下載不了，請改存到別顆磁碟。</li>
@@ -922,6 +1009,15 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 </ul>
 <!--shot:download-panel|下載清單：下載中、已暫停且不能續傳、網站上的檔案換過了、失敗四種狀態|下載清單。圖裡是四種常見狀態，第二個標著「不能續傳」。-->
 <!--shot:download-confirm|下載清單中一筆下載正在問取消會刪掉已下載的部分，有刪掉並取消、不取消兩個鈕|取消已經下載很多的檔案，先問一次。-->
+<h3 id="download-settings">下載設定</h3>
+<ul>
+<li><b class="ui">限速</b>：全部下載加起來每秒最多幾 KB；空白是不限。</li>
+<li><b class="ui">同時下載</b>：1～10 個，預設 3 個，其他排隊。</li>
+<li><b class="ui">依類型分資料夾</b>（預設關）：文件、圖片、影片、壓縮檔、程式各放到你指定的資料夾；下載時你自己改過位置的照你改的。</li>
+<li><b class="ui">複製到檔案網址時提示一行</b>（預設開）。</li>
+</ul>
+<!--shot:download-settings|下載設定：限速、同時下載、依類型分資料夾、提示開關|下載設定。-->
+
 <h2 id="nas">8　網路位置與 NAS</h2>
 <ul>
 <li>在路徑列打 <code>\\伺服器\共用資料夾</code>，再按圖釘，它就會留在側欄「網路位置」。也可以用 Windows 已經連好的網路磁碟機代號。</li>
@@ -963,32 +1059,43 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 </ol>
 <table>
 <tr><th>本機檔案：AI 可以</th><th>本機檔案：AI 不可以</th></tr>
-<tr><td>知道目前資料夾與選取的檔案<br>在允許的資料夾裡列出、搜尋檔名<br>讓檔案總管切到某個位置<br>看壓縮檔內容、解壓縮、壓縮<br>掛載與退出 ISO<br>算 SHA-256、比對、找重複（只列出）<br>圖片轉檔、編碼轉換、分割合併（另存新檔）<br>看 Git 狀態、查誰占用檔案</td><td>刪除、改名、搬移、複製<br>執行或下載<br>輸入或設定壓縮檔密碼<br>讀整個檔案的內容（比對時只看得到差異的字）<br>看允許清單以外的資料夾</td></tr>
+<tr><td>知道目前資料夾與選取的檔案<br>在允許的資料夾裡列出、搜尋檔名<br>讓檔案總管切到某個位置<br>看壓縮檔內容、解壓縮、壓縮<br>掛載與退出 ISO<br>算 SHA-256、比對、找重複（只列出）<br>圖片轉檔、編碼轉換、分割合併（另存新檔）<br>看 Git 狀態、查誰占用檔案<br>提出改名、搬移、丟回收筒（你按確定才做，預設關）<br>要求下載網址（你按確定才做，預設關）</td><td>自己刪除、改名、搬移、複製<br>執行程式<br>輸入或設定壓縮檔密碼<br>讀整個檔案的內容（比對時只看得到差異的字）<br>看允許清單以外的資料夾</td></tr>
 </table>
 <div class="box warn">檔名（比對檔案時還有差異的內容），以及遠端連線的設定（名稱、類型、主機、埠、帳號名稱、登入方式、起始資料夾、有沒有連上；不含密碼與金鑰），會交給 AI 工具，它通常會再送到背後的模型服務。只開放可以給它看的資料夾。</div>
 <ul>
 <li><b>密碼不經過 AI。</b>要密碼時是檔案總管自己問你，視窗寫「AI 要求。密碼只在這裡使用，不會交給 AI。」。</li>
-<li>AI 做的事在下面的工作列標著「AI 要求」，你可以取消。已經掛上或退出的光碟，取消後仍照實際結果回報。</li>
+<li>AI 做的事在下面的工作列標著「AI 要求」，你可以取消。你按了暫停的工作，AI 查到的狀態是「暫停」（paused）。已經掛上或退出的光碟，取消後仍照實際結果回報。</li>
 <li>AI 只有在你明確要求時才該取代同名檔；取代掉的舊檔在資源回收筒。</li>
 </ul>
 <p><b class="ui">最近的要求</b> 列出 AI 問過什麼、哪些被擋（最多 50 筆，關掉程式就清掉）。要全部停掉，選 <b class="ui">關閉</b>。</p>
-<!--shot:ai|AI 連線視窗：開關、四個可以做的勾選、允許的資料夾、安裝指令、最近的要求|AI 連線視窗。-->
+<!--shot:ai|AI 連線視窗：開關、可以做的勾選、允許的資料夾、動作紀錄按鈕、安裝指令、最近的要求|AI 連線視窗。-->
 <h4 id="ai-keepout">AI 不能寫進的位置</h4>
-<p>就算在允許的資料夾底下，AI 也不能在下面這些地方寫任何東西（解壓縮、壓縮、轉檔、分割合併、下載等等）：</p>
+<p>就算在允許的資料夾底下，AI 也不能在下面這些地方寫任何東西：</p>
 <ul>
-<li>Windows 的<b>「啟動」資料夾</b>（你自己的和所有使用者的）；</li>
 <li>檔案總管的<b>設定資料夾</b>（免安裝版也算）；</li>
 <li><code>%LOCALAPPDATA%\Programs\</code>，以及檔案總管程式自己所在的資料夾。</li>
 </ul>
 <p>捷徑、接合點指到這些地方也一樣算；壓縮檔裡的項目會一個一個比對。AI 讀檔案不受影響；你自己在畫面上操作也不受影響。AI 被擋下時會收到原因。</p>
+<h4 id="ai-startup">「啟動」資料夾：先問你</h4>
+<p>放在 Windows「啟動」資料夾的檔案，下次登入 Windows 會自動執行。AI 要把檔案放進去時（解壓縮、壓縮、轉檔、分割合併、下載、提出改名或搬移、要求下載網址），檔案總管跳視窗寫明是 AI 要求的、要放進哪些檔案、完整位置，按 <b class="ui">允許這一次</b> 才寫；預設是 <b class="ui">取消</b>。</p>
+<ul>
+<li>每次都問，沒有「不再詢問」。所有使用者的啟動資料夾，視窗會寫「任何人登入都會自動執行」；沒有系統管理員權限寫不進去時就是失敗。</li>
+<li>不用先把啟動資料夾加進允許的資料夾；來源檔案仍要在允許的資料夾裡，AI 寫入的勾選關著時照舊拒絕。</li>
+<li>按「取消」或 10 分鐘沒回答，就不做。</li>
+<li>把檔案搬進去、下載進去，也一樣要按 <b class="ui">允許這一次</b>。下載只用視窗上列的那個檔名（開視窗時已經有同名的會先加編號）；寫入時那個名字被占用，就不寫。</li>
+<li>AI 不能把裡面的東西搬走或丟掉，也不能搬走、丟掉、改名啟動資料夾本身；解壓縮到別處但裡面的項目會跑進啟動資料夾也一樣：直接拒絕，不問。</li>
+</ul>
+<!--shot:ai-startup|確認視窗寫著 AI 要把檔案放進啟動資料夾、下次登入會自動執行，有允許這一次與取消|寫進啟動資料夾前先問你。-->
 <h3 id="ai-allow">9.2 決定 AI 可以做哪些</h3>
-<p>「AI 連線」打開後，有四個勾選，取消勾選的那一類 AI 就不能做：</p>
+<p>「AI 連線」打開後，有六個勾選，沒勾的那一類 AI 就不能做：</p>
 <table>
 <tr><th>勾選</th><th>AI 可以做的事</th></tr>
 <tr><td><b class="ui">看本機檔案</b></td><td>在允許的資料夾裡看清單、找檔名、比對、找重複、算 SHA-256、看壓縮檔內容、看 Git 狀態、查誰占用檔案；知道你目前開的位置與選取的檔案；讓檔案總管切到某個位置</td></tr>
 <tr><td><b class="ui">在本機新增檔案</b></td><td>解壓縮、壓縮、圖片轉檔、文字編碼轉換、分割與合併、掛載與退出 ISO</td></tr>
 <tr><td><b class="ui">從遠端下載</b></td><td>列出遠端資料夾、下載</td></tr>
 <tr><td><b class="ui">上傳與修改遠端</b></td><td>上傳、遠端改名、刪除、搬移、新增連線</td></tr>
+<tr><td><b class="ui">提出改名、搬移、刪除</b>（預設關）</td><td><a href="#ai-propose">提出本機改名、搬移、丟回收筒</a>，你按確定才做</td></tr>
+<tr><td><b class="ui">要求下載網址</b>（預設關）</td><td><a href="#ai-propose">要求下載一個網址</a>，你按確定才下載</td></tr>
 </table>
 <p>每個遠端連線另外有兩項，在那個連線的 <b class="ui">編輯</b> 視窗裡：</p>
 <ul>
@@ -996,7 +1103,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li><b class="ui">AI 只能用這個資料夾底下</b>：填遠端的路徑（用 <code>/</code> 開頭，例如 <code>/srv/share</code>），留空就是不限。限定之後，列出、下載、上傳、改名、刪除、搬移的來源與目的都要在那底下（分大小寫）；那個資料夾本身不能改名、刪除、搬走；路上是捷徑式連結的不做。</li>
 </ul>
 <ul>
-<li>已經在用的人不用重設：升級後保留你原本的勾選與連線設定；從 1.4.1 以前升上來的，四個都是勾著的，連線不限資料夾。新安裝也是四個都勾著（「AI 連線」本身預設是關閉的）。</li>
+<li>已經在用的人不用重設：升級後保留你原本的勾選與連線設定；從 1.4.1 以前升上來的，四個都是勾著的，連線不限資料夾。新安裝時前四個勾著（「AI 連線」本身預設是關閉的）；後兩個新的項目不管新裝或升級都是關著的。</li>
 <li>遠端改名、刪除、搬移、覆蓋，還是每一次都跳視窗問你。</li>
 <li>AI 做沒開放的事，會收到原因和在哪裡打開。排隊中或等你確認的工作，在你取消勾選後也不會做。</li>
 </ul>
@@ -1021,9 +1128,20 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li>遠端刪除救不回來（伺服器上沒有資源回收筒）。</li>
 </ul>
 <!--shot:ai-delete|AI 要求永久刪除的確認視窗|刪除前的確認。-->
+<h3 id="ai-propose">AI 提出改名、搬移、刪除與下載</h3>
+<p>勾了對應的項目後，AI 可以<b>提出</b>，但一定要你按確定才做：</p>
+<ul>
+<li>改名、搬移、丟回收筒：檔案總管跳視窗列出每一項「原本 → 之後」，預設全勾，可以逐項取消勾選（一項都沒勾時「確定」按不了）。很長的名稱中間會省略，滑鼠停在上面看全名。按 <b class="ui">確定</b> 才做，做完可以 <kbd>Ctrl</kbd>+<kbd>Z</kbd> 復原。只在允許的資料夾裡；一次最多 500 項。視窗開著的時候檔案被改過，那一項不做。</li>
+<li>下載網址：視窗寫出網址、主機、檔名（用網址最後一段，伺服器可能改名）、存到哪，按 <b class="ui">確定</b> 才開始下載（按之前不會連到那個網站，所以大小下載開始後才知道）。AI 不能帶 Cookie、不能設定時間。</li>
+<li>視窗出現後 0.8 秒內的點擊和按鍵不算，預設按鈕是取消。十分鐘沒回答，當作沒同意。</li>
+</ul>
+<!--shot:ai-propose|AI 提議改名的確認視窗，每一項有勾選框與原名新名|AI 提議改名，你勾選後按確定。-->
+<!--shot:ai-download|AI 要求下載的確認視窗，寫著網址、主機、檔名與存放位置|AI 要求下載。-->
+<h3 id="ai-log">AI 做過什麼：動作紀錄</h3>
+<p>AI 做過的動作（新增或改動檔案、遠端傳輸、下載，包括被拒絕的；只是查看的不記）記在這台電腦：時間、做了什麼、對哪個檔案或主機、結果、有沒有經過你確認。紀錄是文字檔，結果寫英文：<code>done</code> 完成、<code>partial</code> 部分完成、<code>failed</code> 失敗、<code>cancelled</code> 取消、<code>refused</code> 拒絕。在「AI 連線」視窗按 <b class="ui">開啟紀錄</b> 看、<b class="ui">清除紀錄</b> 清掉。不記密碼、金鑰位置、檔案內容；下載網址只記主機、檔名和存到哪裡，網址後面的參數不記。檔案超過 1 MB 會丟掉最舊的。</p>
 <h3 id="tools">9.4 接上你的 AI 工具</h3>
 <p>先照上面的 <a href="#ai">9.1</a> 打開。用 AI 工具時檔案總管要開著。下面的指令在 PowerShell 執行。免安裝版把路徑換成你解壓縮的資料夾裡的 <code>fm-ai.exe</code>（複製技能檔的來源路徑也換成那個資料夾）。</p>
-<p>有兩種接法，可以一起裝：<b>MCP</b>（建議，AI 直接看到 27 個工具）；<b>技能檔</b> <code>SKILL.md</code>（讓 AI 知道什麼時候該用）。</p>
+<p>有兩種接法，可以一起裝：<b>MCP</b>（建議，AI 直接看到 31 個工具）；<b>技能檔</b> <code>SKILL.md</code>（讓 AI 知道什麼時候該用）。</p>
 <h4>Claude Code</h4>
 <div class="cmd"><pre>claude mcp add --scope user fm -- "$env:LOCALAPPDATA\Programs\FileManagerFm\fm-ai.exe" mcp</pre></div>
 <p>技能檔：</p>
@@ -1048,7 +1166,7 @@ omit_skill_descriptions = false</pre></div>
     "allow": ["mcp(fm/*)"]
   }
 }</pre></div>
-<p>之後 AI 新增連線、下載、上傳新檔不會再問，只有改名、刪除、搬移、覆蓋，以及第一次使用 AI 新增的連線，會跳視窗。</p>
+<p>之後 AI 新增連線、下載、上傳新檔不會再問，只有改名、刪除、搬移、覆蓋、提出改名搬移刪除、要求下載網址，以及第一次使用 AI 新增的連線，會跳視窗。</p>
 <p>其他工具與手動改設定檔的寫法，見安裝資料夾裡的 <code>agent\安裝到AI工具.md</code>。</p>
 <h2 id="keys">10　快速鍵</h2>
 <table>
@@ -1062,6 +1180,8 @@ omit_skill_descriptions = false</pre></div>
 <tr><td><kbd>Ctrl</kbd>+<kbd>L</kbd>、<kbd>Alt</kbd>+<kbd>D</kbd>、<kbd>F4</kbd></td><td>輸入路徑</td></tr>
 <tr><td><kbd>F5</kbd></td><td>重新整理</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>T</kbd>／<kbd>W</kbd></td><td>新分頁／關分頁</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd></td><td>找回剛關掉的分頁</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td><a href="#quick">快速前往</a></td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Tab</kbd>／<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>下一個／上一個分頁</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>1</kbd>～<kbd>8</kbd>／<kbd>Ctrl</kbd>+<kbd>9</kbd></td><td>跳到第幾個分頁／最後一個分頁</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>N</kbd></td><td>在目前的資料夾開新視窗</td></tr>
@@ -1123,13 +1243,14 @@ omit_skill_descriptions = false</pre></div>
 <li><b>合併分割檔</b>沒有 <code>.sha256</code> 時，沒辦法確認最後面有沒有少片。</li>
 <li><b>Git 狀態</b>只看不改，不看子模組。</li>
 <li><b>整台搜尋</b>只找本機硬碟的檔名，不找內容、不找 NAS，最多列 1000 個。</li>
+<li><b>找檔案內容</b>：多個詞要在同一行；PDF 不找；Word 預覽不會跳到找到的那一段；超過 64 MB 的文字檔、超過 256 MB 的 Office 檔與沒下載的雲端檔案不找。</li>
 <li><b>預覽</b>不支援影音、資料夾；Word、PowerPoint 只顯示內容，版面跟原本程式不一樣；試算表最多 2000 列、30 欄；PowerPoint 95 以前的簡報看不了；網頁不執行指令碼、不連網路。</li>
 <li><b>復原</b>只記這次開程式後最近 20 個動作（AI 做的另外記 20 個，要從完成提示復原）。</li>
 <li><b>下載</b>到 FAT32、exFAT 的磁碟不會帶「來自網際網路」標記；FAT32 單一檔案最大 4 GB。</li>
-<li><b>下載</b>只支援 http／https 的直接網址：不能下影音網站、BT、要登入的檔案；畫面上沒有限速設定。伺服器不支援分段時只能一條、不能續傳；需要帳號密碼的代理伺服器不支援。</li>
+<li><b>下載</b>只支援 http／https 的直接網址：不能下影音網站、BT。要登入的檔案要自己貼 Cookie。定時下載要檔案總管開著。「多個網址…」那批不帶 Cookie。伺服器不支援分段時只能一條、不能續傳；需要帳號密碼的代理伺服器不支援。</li>
 <li><b>沒有數位簽章</b>，安裝時會有警告。</li>
 <li><b>沒有自動更新</b>，新版要自己裝。</li>
-<li><b>遠端資料夾沒有</b>預覽、縮圖、整台電腦搜尋、大小統計、<kbd>Ctrl</kbd>+<kbd>Z</kbd> 復原、Windows 剪貼簿；遠端檔案不能直接打開（要先下載）。</li>
+<li><b>遠端資料夾沒有</b>預覽、縮圖、整台電腦搜尋、大小統計、<kbd>Ctrl</kbd>+<kbd>Z</kbd> 復原、Windows 剪貼簿；遠端檔案點兩下不會直接打開（要下載，或用右鍵的<a href="#remote-editfile">編輯</a>）。</li>
 <li><b>直接用正式名稱上傳</b>的連線沒有續傳；取代時直接蓋掉原檔。</li>
 <li><b>兩台遠端主機之間不能直接傳</b>；同一台主機內只能搬移、不能複製。</li>
 <li><b>FTP／FTPS 只有被動模式</b>，只能用密碼登入。</li>
@@ -1137,7 +1258,7 @@ omit_skill_descriptions = false</pre></div>
 <li>不支援舊的不安全加密（SSH 的 SHA-1、CBC、DSA；TLS 1.0／1.1）。</li>
 <li>名稱解不出來的檔案只顯示、不能操作（可改 <b class="ui">檔名編碼</b>）。</li>
 <li>從遠端下載的檔案不會加上「來自網際網路」標記，打開前自己確認來源。</li>
-<li>沒有遠端檔案改完自動傳回、改權限、限速、同步、掛成磁碟機。</li>
+<li>遠端檔案改完不會自動傳回（要按「上傳」）；沒有改權限、限速、同步、掛成磁碟機。</li>
 </ul>
 <h2 id="trouble">12　遇到問題</h2>
 <details open><summary>程式打不開</summary>
@@ -1185,8 +1306,8 @@ omit_skill_descriptions = false</pre></div>
 </ol></details>
 <details open><summary>搜尋找不到</summary>
 <ol>
-<li>看範圍選的是哪一個：找子資料夾裡的用 <b class="ui">含子資料夾</b>，找整台的用 <b class="ui">整台電腦</b>（看上方提示是不是還在建立清單）。含子資料夾的結果要確認上方三個篩選有沒有選到別的。</li>
-<li>用整台電腦找：確認檔案在本機硬碟（不是 NAS）。兩種搜尋都只比對名稱，不找內容。</li>
+<li>看範圍選的是哪一個：找檔案裡面寫的字用 <b class="ui">檔案內容</b>，找子資料夾裡的用 <b class="ui">含子資料夾</b>，找整台的用 <b class="ui">整台電腦</b>（看上方提示是不是還在建立清單）。含子資料夾的結果要確認上方三個篩選有沒有選到別的。</li>
+<li>用整台電腦找：確認檔案在本機硬碟（不是 NAS）。這兩種只比對名稱。</li>
 <li>出現「清單建不起來」：關掉程式，刪掉 <code>%LOCALAPPDATA%\FileManagerFm\index\</code> 再開，重新建。</li>
 </ol></details>
 <details open><summary>拖不到別的程式、或拖不進來</summary>
@@ -1197,7 +1318,7 @@ omit_skill_descriptions = false</pre></div>
 </ol></details>
 <details open><summary>下載停住</summary>
 <ol>
-<li>看那一列的說明：「網站要求慢一點」等一下就好；「網站上的檔案換過了」按 <b class="ui">重新下載</b>；「失敗」按 <b class="ui">繼續</b> 或 <b class="ui">重新下載</b>；寫「伺服器給的是網頁」多半要先登入（見<a href="#download">下載</a>）；「連不上這台伺服器，正在重試」先檢查網路。</li>
+<li>看那一列的說明：「網站要求慢一點」等一下就好；「網站上的檔案換過了」按 <b class="ui">重新下載</b>；「失敗」按 <b class="ui">繼續</b> 或 <b class="ui">重新下載</b>；寫「伺服器給的是網頁」多半要先登入（貼 Cookie，見<a href="#download-advanced">進階</a>）；「要重貼登入資料」按 <b class="ui">重貼登入資料</b>；「連不上這台伺服器，正在重試」先檢查網路。</li>
 <li>確認磁碟空間夠。一直失敗就換用瀏覽器下載（網站可能需要登入）。</li>
 </ol></details>
 <details open><summary>隨身碟退不出來</summary>
@@ -1220,7 +1341,7 @@ omit_skill_descriptions = false</pre></div>
 <ol>
 <li>檔案總管要開著，而且「AI 連線」是 <b class="ui">開啟</b>。要處理本機檔案（包括下載、上傳），允許的資料夾不能是空的。</li>
 <li>AI 回覆「檔案總管已經更新，請使用者把檔案總管關掉再打開」：剛升級過、舊的程式還開著。把檔案總管全部關掉再開，然後請 AI 再做一次。</li>
-<li>AI 說使用者沒有開放：到「AI 連線」視窗看<a href="#ai-allow">四個勾選</a>；遠端的話，看那個連線的 <b class="ui">AI 可以用</b> 和限定的資料夾；要寫的地方是不是<a href="#ai-keepout">AI 不能寫進的位置</a>。</li>
+<li>AI 說使用者沒有開放：到「AI 連線」視窗看<a href="#ai-allow">勾選的項目</a>；遠端的話，看那個連線的 <b class="ui">AI 可以用</b> 和限定的資料夾；要寫的地方是不是<a href="#ai-keepout">AI 不能寫進的位置</a>。</li>
 <li>重開 AI 工具。還是不行就先移除再加一次（指令見<a href="#tools">接上你的 AI 工具</a>）。</li>
 </ol></details>
 <h3 id="files">設定與紀錄檔在哪</h3>
@@ -1233,11 +1354,14 @@ omit_skill_descriptions = false</pre></div>
 <tr><td><code>net-resume.json</code></td><td>接著傳需要的紀錄（沒有密碼）</td></tr>
 <tr><td><code>journal\</code></td><td>操作紀錄（復原與「上次沒做完」用），保留 30 天</td></tr>
 <tr><td><code>index\</code></td><td>整台搜尋的檔名清單</td></tr>
-<tr><td><code>downloads.json</code></td><td>下載清單</td></tr>
+<tr><td><code>downloads.json</code></td><td>下載清單（不含 Cookie 與標頭）</td></tr>
+<tr><td><code>shelf.dat</code></td><td>暫存籃（加密，只記位置）</td></tr>
+<tr><td><code>edit\</code></td><td>遠端檔案「編輯」時下載的副本，沒上傳的修改也在這裡</td></tr>
+<tr><td><code>ai-log.jsonl</code></td><td>AI 動作紀錄</td></tr>
 </table>
 <h2 id="version">13　版本與授權</h2>
 <ul>
-<li><b>目前版本：1.4.3</b>。在工具列的說明 → <b class="ui">關於</b> 看得到版本，也可以複製版本資訊給協助你的人。</li>
+<li><b>目前版本：1.5.0</b>。在工具列的說明 → <b class="ui">關於</b> 看得到版本，也可以複製版本資訊給協助你的人。</li>
 <li><b>授權：MIT。</b>程式用到的其他套件與它們的授權，在 <b class="ui">關於</b> 視窗可以打開清單，也放在安裝資料夾的 <code>docs</code> 裡。</li>
 <li>沒有自動更新，新版要自己裝。安裝檔還沒有數位簽章，安裝時會有警告。</li>
 </ul>
@@ -1245,6 +1369,7 @@ omit_skill_descriptions = false</pre></div>
 <!--shot:help|按下說明按鈕出現使用說明、這一版更新了什麼、關於、語言（Language）|說明按鈕。-->
 <table>
 <tr><th style="white-space:nowrap">版本</th><th>重點</th></tr>
+<tr><td style="white-space:nowrap">1.5.0</td><td>搜尋檔案內容；找大檔、暫存籃、批次改名加日期；暫停與排隊；直接編輯遠端檔案；下載定時、解壓、限速；AI 可提出改名、搬移、刪除與下載。</td></tr>
 <tr><td style="white-space:nowrap">1.4.3</td><td>英文介面；複製小檔快很多；網路不好時自動下載較快；AI 操作更安全、安全性修正。</td></tr>
 <tr><td style="white-space:nowrap">1.4.2</td><td>側欄資料夾樹；資源回收筒；AI 權限分開勾；短檔名路徑的復原修正；安裝檔改由 GitHub 編譯。</td></tr>
 <tr><td style="white-space:nowrap">1.4.1</td><td>滑鼠框選；分組，改過顯示方式的資料夾會記住；跟別的程式互拖；含子資料夾搜尋與篩選；打路徑自動完成、路徑列的箭頭；「最近」；連線網路磁碟機。</td></tr>

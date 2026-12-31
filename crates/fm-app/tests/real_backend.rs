@@ -58,6 +58,9 @@ impl Backend for Counting {
     fn open(&self, _: &Path) -> Reply<()> {
         unreachable!("這個測試不開啟檔案")
     }
+    fn open_text(&self, _: &Path) -> Reply<()> {
+        unreachable!("這個測試不開啟檔案")
+    }
     fn places(&self, reread: u32) -> Reply<Vec<Place>> {
         self.real.places(reread)
     }

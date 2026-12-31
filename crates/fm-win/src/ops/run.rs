@@ -1,7 +1,7 @@
 //! 一個動作的執行：排隊、進度、「沒有回應」、紀錄、結果。
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use async_channel::Sender;
 use fm_core::api::{ErrorKind, FmError};
-use fm_core::ops::{Choice, ItemOutcome, ItemResult, OpEvent, Outcome, Progress, UndoToken};
+use fm_core::ops::{Choice, Gate, ItemOutcome, ItemResult, OpEvent, Outcome, Progress, UndoToken};
 
 use super::Shared;
 use super::act::{self, Context, Did};
@@ -23,12 +23,20 @@ use crate::error;
 const REPORT_EVERY: Duration = Duration::from_millis(100);
 const QUEUE_POLL: Duration = Duration::from_millis(50);
 
-/// 要搬資料的一次做一件，照順序。
+/// 要搬資料的照目的磁碟排隊：同一顆一次做一件，照順序；不同顆各做各的。
 #[derive(Default)]
 pub(crate) struct Queue {
-    waiting: Mutex<VecDeque<u64>>,
+    waiting: Mutex<Vec<Entry>>,
     moved: Condvar,
     next: AtomicU64,
+}
+
+struct Entry {
+    ticket: u64,
+    /// 目的磁碟區。
+    disks: BTreeSet<u64>,
+    running: bool,
+    gate: Arc<Gate>,
 }
 
 /// 輪到自己；丟掉時讓出。
@@ -40,27 +48,59 @@ struct Turn<'a> {
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
         let mut waiting = self.queue.lock();
-        waiting.retain(|&t| t != self.ticket);
+        waiting.retain(|e| e.ticket != self.ticket);
         self.queue.moved.notify_all();
     }
 }
 
+/// 目的磁碟沒有別件在做，前面也沒有在等它的（暫停著的等待不擋後面的）。
+fn free(waiting: &[Entry], at: usize) -> bool {
+    let me = &waiting[at];
+    !me.gate.paused()
+        && waiting.iter().enumerate().all(|(other, e)| {
+            other == at
+                || e.disks.is_disjoint(&me.disks)
+                || (!e.running && (other > at || e.gate.paused()))
+        })
+}
+
 impl Queue {
-    fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<u64>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Entry>> {
         self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// 排到了或被取消才返回。
-    fn wait(&self, cancel: &AtomicBool, queued: impl FnOnce()) -> Turn<'_> {
+    /// 排到了、按了「立刻開始」或被取消才返回。
+    fn wait(
+        &self,
+        disks: BTreeSet<u64>,
+        cancel: &AtomicBool,
+        gate: &Arc<Gate>,
+        queued: impl FnOnce(),
+    ) -> Turn<'_> {
         let ticket = self.next.fetch_add(1, Ordering::Relaxed);
         let turn = Turn {
             queue: self,
             ticket,
         };
         let mut waiting = self.lock();
-        waiting.push_back(ticket);
+        waiting.push(Entry {
+            ticket,
+            disks,
+            running: false,
+            gate: gate.clone(),
+        });
         let mut queued = Some(queued);
-        while waiting.front() != Some(&ticket) && !cancel.load(Ordering::Acquire) {
+        loop {
+            let Some(at) = waiting.iter().position(|e| e.ticket == ticket) else {
+                return turn;
+            };
+            if cancel.load(Ordering::Acquire) {
+                return turn;
+            }
+            if gate.starts_now() || free(&waiting, at) {
+                waiting[at].running = true;
+                return turn;
+            }
             if let Some(tell) = queued.take() {
                 tell();
             }
@@ -70,8 +110,29 @@ impl Queue {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
-        turn
     }
+}
+
+/// 這件要寫進哪幾顆磁碟；`None`＝不用排隊。
+fn destinations(draft: &Draft) -> Option<BTreeSet<u64>> {
+    if let Some(task) = &draft.archive {
+        return Some([task.disk()].into());
+    }
+    if let Some(what) = &draft.make {
+        // 輸出放在來源旁邊。
+        let volume = |source: &std::path::PathBuf| {
+            let folder = super::identity::stamp_folder(source.parent()?).ok()?;
+            Some(folder.id.map_or(0, |id| id.volume))
+        };
+        return Some(
+            what.sources()
+                .iter()
+                .map(|s| volume(s).unwrap_or(0))
+                .collect(),
+        );
+    }
+    let disks: BTreeSet<u64> = draft.steps.iter().filter_map(Step::disk).collect();
+    (!disks.is_empty()).then_some(disks)
 }
 
 /// 最後一次有動靜的時間，以及是否已經說過「沒有回應」。
@@ -79,6 +140,7 @@ type Pulse = Arc<Mutex<(Instant, bool)>>;
 
 pub(crate) struct Live {
     cancel: Arc<AtomicBool>,
+    gate: Arc<Gate>,
     events: Sender<OpEvent>,
     pulse: Pulse,
     progress: RefCell<Progress>,
@@ -103,6 +165,15 @@ impl Live {
     fn send_sometimes(&self) {
         if self.sent.get().elapsed() >= REPORT_EVERY {
             self.send();
+        }
+    }
+
+    /// 暫停中就停在這裡（複製函式的進度回呼裡也一樣，單一大檔抄到一半停得住）。
+    /// 停著不算「沒有回應」；取消照常。
+    fn hold(&self) {
+        while self.gate.paused() && !self.cancel.load(Ordering::Acquire) {
+            self.beat();
+            thread::sleep(QUEUE_POLL);
         }
     }
 }
@@ -136,9 +207,11 @@ impl Control for Live {
         self.beat();
         self.progress.borrow_mut().bytes_done = self.base.get() + bytes.min(self.step.get());
         self.send_sometimes();
+        self.hold();
     }
 
     fn current(&self, path: &Path) {
+        self.hold();
         self.beat();
         self.progress.borrow_mut().current = path.to_path_buf();
         self.send_sometimes();
@@ -324,12 +397,11 @@ pub(crate) fn run(
     choices: &[Choice],
     events: Sender<OpEvent>,
     cancel: Arc<AtomicBool>,
+    gate: Arc<Gate>,
     answers: async_channel::Receiver<bool>,
 ) {
-    let heavy =
-        draft.archive.is_some() || draft.make.is_some() || draft.steps.iter().any(Step::heavy);
-    let _turn = heavy.then(|| {
-        shared.queue.wait(&cancel, || {
+    let _turn = destinations(&draft).map(|disks| {
+        shared.queue.wait(disks, &cancel, &gate, || {
             let _ = events.try_send(OpEvent::Queued);
         })
     });
@@ -343,6 +415,7 @@ pub(crate) fn run(
     watch_stall(&pulse, &done, events.clone(), shared.stall);
     let live = Rc::new(Live {
         cancel: cancel.clone(),
+        gate,
         events: events.clone(),
         pulse,
         progress: RefCell::new(progress),
@@ -446,27 +519,157 @@ mod tests {
         done.store(true, Ordering::Release);
     }
 
+    /// 抄到一半時按暫停，其餘照 `Live`。
+    struct PauseMidway {
+        live: Live,
+        done: Cell<bool>,
+        held: std::sync::mpsc::Sender<()>,
+    }
+
+    impl Control for PauseMidway {
+        fn cancelled(&self) -> &AtomicBool {
+            self.live.cancelled()
+        }
+        fn progress(&self, bytes: u64, total: u64) {
+            if !self.done.get() && bytes > 0 && bytes < total {
+                self.done.set(true);
+                self.live.gate.pause(true);
+                self.held.send(()).unwrap();
+            }
+            self.live.progress(bytes, total);
+        }
+        fn current(&self, path: &Path) {
+            self.live.current(path);
+        }
+    }
+
     #[test]
-    fn heavy_jobs_take_turns_and_a_waiting_one_can_be_cancelled() {
+    fn one_large_file_stops_midway_and_then_finishes_or_cancels() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(r"..\..\target\testdata")
+            .join(format!("pause-{}", std::process::id()));
+        let folder = std::path::absolute(folder).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        let source = folder.join("large.bin");
+        let content: Vec<u8> = (0..64u32 << 20).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&source, &content).unwrap();
+        for stop in [false, true] {
+            let target = folder.join(format!("copy-{stop}.bin"));
+            let gate = Arc::<Gate>::default();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let (events, received) = async_channel::unbounded();
+            let (held, holding) = std::sync::mpsc::channel();
+            let copying = {
+                let (source, target) = (source.clone(), target.clone());
+                let (gate, cancel) = (gate.clone(), cancel.clone());
+                thread::spawn(move || {
+                    let pulse: Pulse = Arc::new(Mutex::new((Instant::now(), false)));
+                    let done = Arc::new(AtomicBool::new(false));
+                    watch_stall(&pulse, &done, events.clone(), SOON);
+                    let control = PauseMidway {
+                        live: Live {
+                            cancel,
+                            gate,
+                            events,
+                            pulse,
+                            progress: RefCell::default(),
+                            base: Cell::new(0),
+                            step: Cell::new(u64::MAX),
+                            sent: Cell::new(Instant::now()),
+                        },
+                        done: Cell::new(false),
+                        held,
+                    };
+                    let report = super::super::quick::copy(&source, &target, &control);
+                    done.store(true, Ordering::Release);
+                    report
+                })
+            };
+            holding.recv_timeout(LATE).unwrap();
+            // 停得比「沒有回應」的期限久。
+            thread::sleep(SOON * 3);
+            assert!(!copying.is_finished());
+            while let Ok(event) = received.try_recv() {
+                assert!(!matches!(event, OpEvent::Stalled), "暫停不算沒有回應");
+            }
+            if stop {
+                cancel.store(true, Ordering::Release);
+            } else {
+                gate.pause(false);
+            }
+            let report = copying.join().unwrap().unwrap();
+            assert_eq!(report.cancelled, stop);
+            if stop {
+                assert!(!target.exists());
+            } else {
+                assert!(std::fs::read(&target).unwrap() == content);
+            }
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    type Signal = std::sync::mpsc::Receiver<()>;
+
+    /// 另一條執行緒去排隊：回傳（說了在排隊、輪到了）。
+    fn line_up(queue: &Arc<Queue>, disk: u64, gate: &Arc<Gate>) -> (Signal, Signal) {
+        let (told, waiting) = std::sync::mpsc::channel();
+        let (finished, turn) = std::sync::mpsc::channel();
+        let (queue, gate) = (queue.clone(), gate.clone());
+        thread::spawn(move || {
+            let cancel = AtomicBool::new(false);
+            let _turn = queue.wait([disk].into(), &cancel, &gate, || {
+                let _ = told.send(());
+            });
+            let _ = finished.send(());
+        });
+        (waiting, turn)
+    }
+
+    const SOON: Duration = Duration::from_millis(300);
+    const LATE: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn jobs_on_one_disk_take_turns_and_a_waiting_one_can_be_cancelled() {
         let queue = Arc::new(Queue::default());
         let cancel = AtomicBool::new(false);
-        let first = queue.wait(&cancel, || panic!("不用排隊"));
-        let (told, waiting) = std::sync::mpsc::channel();
-        let (finished, order) = std::sync::mpsc::channel();
-        let second = {
-            let queue = queue.clone();
-            thread::spawn(move || {
-                let cancel = AtomicBool::new(false);
-                let _turn = queue.wait(&cancel, || told.send(()).unwrap());
-                finished.send(()).unwrap();
-            })
-        };
-        waiting.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(order.recv_timeout(Duration::from_millis(200)).is_err());
+        let gate = Arc::<Gate>::default();
+        let first = queue.wait([1].into(), &cancel, &gate, || panic!("不用排隊"));
+        // 別顆磁碟不用等。
+        let (_, turn) = line_up(&queue, 2, &Arc::default());
+        turn.recv_timeout(LATE).unwrap();
+        let (waiting, turn) = line_up(&queue, 1, &Arc::default());
+        waiting.recv_timeout(LATE).unwrap();
+        assert!(turn.recv_timeout(SOON).is_err());
         let cancelled = AtomicBool::new(true);
-        drop(queue.wait(&cancelled, || panic!("取消的不用說在排隊")));
+        drop(queue.wait([1].into(), &cancelled, &Arc::default(), || {
+            panic!("取消的不用說在排隊")
+        }));
         drop(first);
-        order.recv_timeout(Duration::from_secs(5)).unwrap();
-        second.join().unwrap();
+        turn.recv_timeout(LATE).unwrap();
+    }
+
+    #[test]
+    fn start_now_does_not_wait_and_a_paused_waiter_does_not_hold_others_back() {
+        let queue = Arc::new(Queue::default());
+        let cancel = AtomicBool::new(false);
+        let first = queue.wait([1].into(), &cancel, &Arc::default(), || panic!("不用排隊"));
+        let paused = Arc::<Gate>::default();
+        let (waiting, held) = line_up(&queue, 1, &paused);
+        waiting.recv_timeout(LATE).unwrap();
+        paused.pause(true);
+        let third = Arc::<Gate>::default();
+        let (waiting, turn) = line_up(&queue, 1, &third);
+        waiting.recv_timeout(LATE).unwrap();
+        assert!(turn.recv_timeout(SOON).is_err());
+        third.start_now();
+        turn.recv_timeout(LATE).unwrap();
+        let (waiting, last) = line_up(&queue, 1, &Arc::default());
+        waiting.recv_timeout(LATE).unwrap();
+        drop(first);
+        // 暫停著的不動，後面的先做。
+        last.recv_timeout(LATE).unwrap();
+        assert!(held.recv_timeout(SOON).is_err());
+        paused.pause(false);
+        held.recv_timeout(LATE).unwrap();
     }
 }

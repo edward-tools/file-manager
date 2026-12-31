@@ -256,6 +256,7 @@ fn running_jobs_are_asked_about_first(cx: &mut TestAppContext) {
                 plain: false,
                 note: None,
                 retryable: true,
+                extra: Default::default(),
             });
         }
         cx.notify();
@@ -653,6 +654,7 @@ fn jobs_on_the_mapped_share_count_for_the_drive(cx: &mut TestAppContext) {
                 plain: false,
                 note: None,
                 retryable: true,
+                extra: Default::default(),
             });
         }
         cx.notify();

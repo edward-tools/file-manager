@@ -15,6 +15,8 @@ use crate::net::{RemotePath, Site};
 use crate::pane::{ThumbSize, ViewMode};
 use crate::recent::{self, Recent, Seal};
 use crate::remote::{AiSwitch, AiSwitches, RemoteSettings};
+use crate::rename_many::DatePlace;
+use crate::shelf::{self, ShelfItem};
 
 /// 存檔時代表「最近」分頁。
 const RECENT_SAVED: &str = "::recent";
@@ -269,6 +271,10 @@ pub struct Settings {
     pub default_view: Option<ViewPrefs>,
     /// 不記錄最近開過的檔案與去過的資料夾。
     pub recent_off: bool,
+    /// 批次改名存起來的常用組合。
+    pub rename_presets: Vec<RenamePreset>,
+    /// 下載：限速、同時幾個、依類型分資料夾、剪貼簿提示。
+    pub downloads: crate::download::DownloadPrefs,
     /// 畫面語言；`None` 是沒選過（跟安裝時選的或 Windows）。
     /// 存在 `language.json`，不寫進 `settings.json`。
     #[serde(skip)]
@@ -369,7 +375,73 @@ fn pick<T: Clone + PartialEq>(base: &T, mine: &T, theirs: &T) -> T {
     if mine == base { theirs } else { mine }.clone()
 }
 
+/// 常用組合最多幾個。
+pub const PRESETS_MAX: usize = 20;
+
+/// 存起來的一組批次改名規則。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenamePreset {
+    pub name: String,
+    pub stem_only: bool,
+    pub rule: SavedRule,
+}
+
+/// 可以重複用的規則（「整批當文字編輯」的內容只屬於那一批，不存）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SavedRule {
+    Replace {
+        find: String,
+        with: String,
+        ignore_case: bool,
+        regex: bool,
+    },
+    Affix {
+        before: String,
+        after: String,
+    },
+    Number {
+        name: String,
+        start: String,
+        digits: String,
+    },
+    Date {
+        taken: bool,
+        place: DatePlace,
+        format: String,
+        separator: String,
+    },
+}
+
+/// 兩個視窗各存各的：同名的留後存的，超過上限丟最舊的。
+fn merged_presets(base: &Settings, mine: &Settings, theirs: &Settings) -> Vec<RenamePreset> {
+    let mut out = merged_list(
+        &base.rename_presets,
+        &mine.rename_presets,
+        &theirs.rename_presets,
+    );
+    let mut seen = std::collections::HashSet::new();
+    out.reverse();
+    out.retain(|p| seen.insert(p.name.clone()));
+    out.truncate(PRESETS_MAX);
+    out.reverse();
+    out
+}
+
 impl Settings {
+    /// 同名的蓋掉（位置不變）。已經有 [`PRESETS_MAX`] 個、又是新名稱時不存，回 `false`。
+    pub fn save_preset(&mut self, preset: RenamePreset) -> bool {
+        let same = self
+            .rename_presets
+            .iter()
+            .position(|p| p.name == preset.name);
+        match same {
+            Some(at) => self.rename_presets[at] = preset,
+            None if self.rename_presets.len() >= PRESETS_MAX => return false,
+            None => self.rename_presets.push(preset),
+        }
+        true
+    }
+
     /// 兩個以上的行程共用設定檔：`base` 是這個行程上次讀或存時的值，`mine` 是現在的，
     /// `theirs` 是磁碟上的。只有自己真的改過的欄位蓋過去。
     pub fn merged(base: &Self, mine: &Self, theirs: &Self) -> Self {
@@ -415,6 +487,8 @@ impl Settings {
             folders: merged_folders(base, mine, theirs),
             default_view: merged_default(base, mine, theirs),
             recent_off: pick(&base.recent_off, &mine.recent_off, &theirs.recent_off),
+            rename_presets: merged_presets(base, mine, theirs),
+            downloads: pick(&base.downloads, &mine.downloads, &theirs.downloads),
             language: pick(&base.language, &mine.language, &theirs.language),
         }
     }
@@ -667,18 +741,54 @@ impl Store {
         }
     }
 
+    /// [`Store::read`]，但 1.5 每次都寫、檔案裡卻整個沒有的欄位用 `mine` 的：
+    /// 那是還開著的舊版（1.4.3）存檔時丟掉的，不是誰改回預設。第二個值是「有沒有缺」。
+    pub fn read_over(&self, mine: &Settings) -> io::Result<Option<(Settings, bool)>> {
+        let bytes = match fs::read(self.file()) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let invalid = |e| io::Error::new(io::ErrorKind::InvalidData, e);
+        let mut settings: Settings = serde_json::from_slice(&bytes).map_err(invalid)?;
+        let written: serde_json::Value = serde_json::from_slice(&bytes).map_err(invalid)?;
+        let mut missing = false;
+        if written.get("downloads").is_none() {
+            settings.downloads = mine.downloads.clone();
+            missing = true;
+        }
+        if written.get("rename_presets").is_none() {
+            settings.rename_presets = mine.rename_presets.clone();
+            missing = true;
+        }
+        for (key, which) in [("propose", AiSwitch::Propose), ("fetch", AiSwitch::Fetch)] {
+            let there = written.pointer(&format!("/remote/allow/{key}"));
+            if there.is_none() {
+                settings
+                    .remote
+                    .allow
+                    .set(which, mine.remote.allow.get(which));
+                missing = true;
+            }
+        }
+        Ok(Some((self.with_language(settings), missing)))
+    }
+
     /// 鎖住、重讀、只套用自己改過的部分、換檔。回傳合併後的整份。
     /// 重讀失敗（檔案壞掉、被占用）回錯誤，什麼都不寫。
     pub fn update(&self, base: &Settings, mine: &Settings) -> io::Result<Settings> {
         let _lock = self.lock(SETTINGS_LOCK)?;
-        let theirs = self.read()?;
+        let (theirs, missing) = match self.read_over(mine)? {
+            Some((theirs, missing)) => (Some(theirs), missing),
+            None => (None, false),
+        };
         let merged = Settings::merged(base, mine, theirs.as_ref().unwrap_or(base));
         // `sites` 不在這個檔案裡，比較時不算。
         let written = theirs.map(|t| Settings {
             sites: merged.sites.clone(),
             ..t
         });
-        if written.as_ref() != Some(&merged) {
+        if missing || written.as_ref() != Some(&merged) {
             self.save(&merged)?;
         }
         Ok(merged)
@@ -734,6 +844,62 @@ impl Store {
     }
 }
 
+/// 暫存籃（[`crate::shelf`]）：所有視窗共用，最後一個關掉就不算數。
+impl Store {
+    /// 開著的視窗拿著回傳的檔案；沒有別人拿著時，上次留下的清單丟掉。
+    pub fn hold_shelf(&self) -> io::Result<fs::File> {
+        let _lock = self.lock("shelf.lock")?;
+        let alive = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.folder().join("shelf.alive"))?;
+        if alive.try_lock().is_ok() {
+            match fs::remove_file(self.folder().join(shelf::FILE_NAME)) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+            alive.unlock()?;
+        }
+        alive.lock_shared()?;
+        Ok(alive)
+    }
+
+    pub fn read_shelf(&self, open: &Seal) -> io::Result<Vec<ShelfItem>> {
+        let sealed = match fs::read(self.folder().join(shelf::FILE_NAME)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        // 解不開、讀不懂就當空的。
+        let plain = open(&sealed);
+        Ok(plain
+            .and_then(|p| serde_json::from_slice(&p).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn update_shelf(
+        &self,
+        seal: &Seal,
+        open: &Seal,
+        change: impl FnOnce(&mut Vec<ShelfItem>),
+    ) -> io::Result<Vec<ShelfItem>> {
+        let _lock = self.lock("shelf.lock")?;
+        let mut items = self.read_shelf(open)?;
+        change(&mut items);
+        let file = self.folder().join(shelf::FILE_NAME);
+        let plain = serde_json::to_vec(&items).map_err(io::Error::other)?;
+        let sealed =
+            seal(&plain).ok_or_else(|| io::Error::other(crate::t!(core::misc::encrypt_failed)))?;
+        let temp = self
+            .folder()
+            .join(format!("{}.{}.tmp", shelf::FILE_NAME, std::process::id()));
+        fs::write(&temp, sealed)?;
+        fs::rename(&temp, file)?;
+        Ok(items)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -764,6 +930,42 @@ mod tests {
         let merged = store.update(&mine, &mine).unwrap();
         assert_eq!(merged.language, Some(Language::En));
         assert!(merged.show_hidden);
+    }
+
+    /// 升級當下還開著的 1.4.3 存檔時會丟掉它不認得的欄位。
+    #[test]
+    fn an_older_window_dropping_new_fields_does_not_reset_them() {
+        let store = Store::new(scratch("older-fields"));
+        let old = r#"{"show_hidden":true,"remote":{"enabled":true,"folders":[]}}"#;
+        // 直接升級：檔案本來就沒有，用預設值，AI 兩個新開關關著。
+        fs::create_dir_all(store.folder()).unwrap();
+        fs::write(store.file(), old).unwrap();
+        let fresh = store.load().unwrap().0;
+        assert_eq!(fresh.downloads, Settings::default().downloads);
+        assert!(!fresh.remote.allow.propose && !fresh.remote.allow.fetch);
+
+        let mut mine = fresh.clone();
+        mine.remote.allow.set(AiSwitch::Propose, true);
+        mine.remote.allow.set(AiSwitch::Fetch, true);
+        mine.downloads.speed_kb = 1234;
+        mine.rename_presets.push(RenamePreset {
+            name: "a".into(),
+            stem_only: true,
+            rule: SavedRule::Affix {
+                before: "x".into(),
+                after: String::new(),
+            },
+        });
+        let mine = store.update(&fresh, &mine).unwrap();
+        fs::write(store.file(), old).unwrap();
+        assert_eq!(store.update(&mine, &mine).unwrap(), mine);
+        assert_eq!(store.load().unwrap().0, mine);
+
+        // 1.5 的另一個視窗關掉的照樣算數。
+        let mut other = mine.clone();
+        other.remote.allow.set(AiSwitch::Propose, false);
+        store.update(&mine, &other).unwrap();
+        assert!(!store.update(&mine, &mine).unwrap().remote.allow.propose);
     }
 
     #[test]
@@ -1324,5 +1526,102 @@ mod folder_tests {
                 folder("b", ViewMode::Thumbnails)
             ]
         );
+    }
+
+    #[test]
+    fn presets_overwrite_by_name_stop_at_twenty_and_merge_between_windows() {
+        let preset = |name: &str, before: &str| RenamePreset {
+            name: name.into(),
+            stem_only: true,
+            rule: SavedRule::Affix {
+                before: before.into(),
+                after: String::new(),
+            },
+        };
+        // 舊版設定檔沒有這個欄位。
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert!(old.rename_presets.is_empty());
+        let mut full = old.clone();
+        for n in 0..PRESETS_MAX {
+            assert!(full.save_preset(preset(&n.to_string(), "a")));
+        }
+        assert!(!full.save_preset(preset("多一個", "a")));
+        assert!(full.save_preset(preset("3", "b")));
+        assert_eq!(full.rename_presets.len(), PRESETS_MAX);
+        assert_eq!(full.rename_presets[3], preset("3", "b"));
+        let text = serde_json::to_string(&full).unwrap();
+        let back: Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.rename_presets, full.rename_presets);
+        // 兩個視窗各存一個，都留著。
+        let mut mine = old.clone();
+        mine.save_preset(preset("甲", "a"));
+        let mut theirs = old.clone();
+        theirs.save_preset(preset("乙", "a"));
+        let merged = Settings::merged(&old, &mine, &theirs);
+        assert_eq!(merged.rename_presets.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod shelf_tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/testdata/shelf")
+            .join(format!("{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        folder
+    }
+
+    /// 兩個視窗同時加：鎖住讀改寫，不會互相蓋掉。
+    #[test]
+    fn two_writers_at_once_keep_every_item() {
+        let folder = scratch("two-writers");
+        let writers: Vec<_> = ["a", "b"]
+            .into_iter()
+            .map(|who| {
+                let store = Store::new(&folder);
+                std::thread::spawn(move || {
+                    let plain = |bytes: &[u8]| Some(bytes.to_vec());
+                    for n in 0..25 {
+                        let item = ShelfItem::Local(format!("D:\\{who}{n}").into());
+                        store
+                            .update_shelf(&plain, &plain, |list| list.push(item))
+                            .unwrap();
+                    }
+                })
+            })
+            .collect();
+        writers.into_iter().for_each(|w| w.join().unwrap());
+        let plain = |bytes: &[u8]| Some(bytes.to_vec());
+        assert_eq!(Store::new(&folder).read_shelf(&plain).unwrap().len(), 50);
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn the_shelf_is_shared_while_open_and_gone_after_the_last_window() {
+        let folder = scratch("shelf");
+        let store = Store::new(&folder);
+        let plain = |bytes: &[u8]| Some(bytes.to_vec());
+        let first = store.hold_shelf().unwrap();
+        let item = ShelfItem::Local("D:\\a.txt".into());
+        store
+            .update_shelf(&plain, &plain, |list| list.push(item.clone()))
+            .unwrap();
+        // 第二個視窗看得到，也不會清掉。
+        let second = store.hold_shelf().unwrap();
+        assert_eq!(
+            store.read_shelf(&plain).unwrap(),
+            std::slice::from_ref(&item)
+        );
+        drop(first);
+        let third = store.hold_shelf().unwrap();
+        assert_eq!(store.read_shelf(&plain).unwrap(), [item]);
+        drop(second);
+        drop(third);
+        let _again = store.hold_shelf().unwrap();
+        assert!(store.read_shelf(&plain).unwrap().is_empty());
+        let _ = fs::remove_dir_all(folder);
     }
 }

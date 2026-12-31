@@ -11,7 +11,7 @@ pub struct Visit {
     pub cursor: Option<PathBuf>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct History {
     back: Vec<Visit>,
     forward: Vec<Visit>,

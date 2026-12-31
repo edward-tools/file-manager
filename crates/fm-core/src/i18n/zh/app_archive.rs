@@ -128,6 +128,22 @@ pub fn queued() -> &'static str {
     "排隊中"
 }
 
+pub fn paused() -> &'static str {
+    "已暫停"
+}
+
+pub fn pause() -> &'static str {
+    "暫停"
+}
+
+pub fn resume() -> &'static str {
+    "繼續"
+}
+
+pub fn start_now() -> &'static str {
+    "立刻開始"
+}
+
 pub fn working() -> &'static str {
     "進行中"
 }
@@ -366,4 +382,12 @@ pub fn extract_selected() -> &'static str {
 
 pub fn not_extractable(name: &str, why: &str) -> String {
     format!("{name}（不會解：{why}）")
+}
+
+pub fn expand_short() -> &'static str {
+    "展開"
+}
+
+pub fn collapse_short() -> &'static str {
+    "收起"
 }

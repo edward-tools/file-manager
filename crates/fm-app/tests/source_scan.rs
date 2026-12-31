@@ -54,7 +54,8 @@ fn all_sources() -> Vec<PathBuf> {
 fn no_call_can_change_user_files() {
     let mut hits = Vec::new();
     for file in all_sources() {
-        if file.ends_with("fm-core/src/settings.rs") {
+        // AI 動作紀錄只寫、只刪設定資料夾裡的 ai-log.jsonl。
+        if file.ends_with("fm-core/src/settings.rs") || file.ends_with("fm-core/src/ai_log.rs") {
             continue;
         }
         let text = fs::read_to_string(&file).unwrap();
@@ -77,6 +78,8 @@ fn nothing_loads_from_a_string() {
             || file.ends_with("demo.rs")
             || file.ends_with("download.rs")
             || file.ends_with("download_url.rs")
+            // 紀錄裡的下載網址只切字串留主機與檔名，不連網。
+            || file.ends_with("ai_log.rs")
             // 語言檔只有畫面上的字（下載的提示裡有網址開頭）。
             || file.parent().and_then(Path::parent).is_some_and(|p| p.ends_with("i18n"))
         {

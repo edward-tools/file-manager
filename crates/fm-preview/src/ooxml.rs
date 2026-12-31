@@ -277,6 +277,27 @@ impl Rich {
     }
 }
 
+// 搜尋內容用（見 [`Unlimited`]）。
+thread_local! {
+    static UNLIMITED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 這個物件還在的時候，這條執行緒的 [`Output`] 不限段數（搜尋內容要整份看完）。
+pub(crate) struct Unlimited;
+
+impl Unlimited {
+    pub(crate) fn new() -> Unlimited {
+        UNLIMITED.set(true);
+        Unlimited
+    }
+}
+
+impl Drop for Unlimited {
+    fn drop(&mut self) {
+        UNLIMITED.set(false);
+    }
+}
+
 /// 收集區塊與圖片，到上限就停。
 pub(crate) struct Output {
     pub(crate) blocks: Vec<Block>,
@@ -296,7 +317,7 @@ impl Output {
     }
 
     pub(crate) fn push(&mut self, block: Block) {
-        if self.blocks.len() < MOST_BLOCKS {
+        if !self.full() {
             self.blocks.push(block);
         } else {
             self.truncated = true;
@@ -304,7 +325,7 @@ impl Output {
     }
 
     pub(crate) fn full(&self) -> bool {
-        self.blocks.len() >= MOST_BLOCKS
+        self.blocks.len() >= MOST_BLOCKS && !UNLIMITED.get()
     }
 
     /// 內嵌圖片：縮到窗格寬度。解不開的格式（EMF、WMF…）寫一行代替。

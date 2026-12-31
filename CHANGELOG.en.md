@@ -2,6 +2,29 @@
 
 [繁體中文](CHANGELOG.md)
 
+## 1.5.0 (2026-12-31)
+
+**New**
+
+- Reopen a closed tab (Ctrl+Shift+T or the tab menu); hold a dragged file over a folder to open it; Ctrl+P goes to tabs, pinned and recent folders, remote connections and drives.
+- Search inside files: text, Word, Excel and PowerPoint (not PDF).
+- Batch rename can add dates (modified or date taken), use regular expressions, edit the whole list and save presets.
+- Find the largest files; after folder sizes are calculated, the Size column shows bars.
+- Shelf: collect files over several visits, then copy, move or compress them together.
+- Copies, moves and remote transfers can be paused and resumed; copies to the same disk wait their turn.
+- Right-click a remote file and choose Edit; after saving you're asked whether to upload it back.
+- Downloads: start times and time ranges, extract when done, speed limit, how many at once, folders by type, paste many addresses, change the address, paste a cookie for files behind a sign-in, completion notification, drag links from a browser, SHA-256 check, a hint when a file address is copied.
+- AI can propose renaming, moving and recycling local files and ask to download an address; nothing happens until you press OK (off by default). What AI did is logged.
+
+**Changed**
+
+- AI writing into a Windows Startup folder used to be refused; now a window opens and it's written only if you choose "Allow once" (asked every time). File Manager's settings folder, its program folder and `%LOCALAPPDATA%\Programs` are still refused.
+
+**Limitations**
+
+- In file contents search all words must be on one line; PDF isn't searched; the Word preview doesn't jump to the paragraph.
+- Scheduled downloads need File Manager open; "Several URLs" downloads send no cookie.
+
 ## 1.4.3 (2026-12-31)
 
 The security fixes in this version come from an external security review. **Reported by Edward.dw.Hsieh**. Thank you.

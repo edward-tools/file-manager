@@ -114,11 +114,23 @@ fn the_tab_menu_duplicates_and_closes(cx: &mut TestAppContext) {
     app.click("關閉右側的分頁");
     assert_eq!(folders(&mut app), [PROJECT.to_owned(), spec()]);
     menu_on(&mut app, 1);
-    assert_eq!(app.menu(), ["複製分頁", "-", "關閉分頁", "關閉其他分頁"]);
+    assert_eq!(
+        app.menu(),
+        [
+            "複製分頁",
+            "找回剛關掉的分頁",
+            "-",
+            "關閉分頁",
+            "關閉其他分頁"
+        ]
+    );
     app.click("關閉其他分頁");
     assert_eq!(folders(&mut app), [spec()]);
     menu_on(&mut app, 0);
-    assert_eq!(app.menu(), ["複製分頁", "-", "關閉分頁"]);
+    assert_eq!(
+        app.menu(),
+        ["複製分頁", "找回剛關掉的分頁", "-", "關閉分頁"]
+    );
 }
 
 #[gpui_kit::test]
@@ -226,4 +238,89 @@ fn the_list_view_measures_its_column_only_when_the_names_change(cx: &mut TestApp
     app.keys("ctrl-f");
     app.type_text("1");
     assert!(measures(&mut app) > before);
+}
+
+#[gpui_kit::test]
+fn a_closed_tab_comes_back_with_the_keyboard_and_the_tab_menu(cx: &mut TestAppContext) {
+    let mut app = three(cx);
+    let before = folders(&mut app);
+    app.keys("ctrl-2");
+    app.keys("ctrl-w");
+    assert_eq!(folders(&mut app).len(), 2);
+    app.keys("ctrl-shift-t");
+    assert_eq!(folders(&mut app), before);
+    assert_eq!(app.read(|m| m.ws.active_index()), 1);
+
+    app.keys("ctrl-w");
+    let at = app.bounds_of(("tab", 0usize)).center();
+    app.press(at, MouseButton::Right, 1);
+    app.click("找回剛關掉的分頁");
+    assert_eq!(folders(&mut app), before);
+}
+
+fn quick_names(app: &mut App) -> Vec<String> {
+    let main = app.main.clone();
+    app.cx.update(|_, cx| {
+        let items = main.read(cx).quick_items(cx);
+        items.into_iter().map(|i| i.name).collect()
+    })
+}
+
+#[gpui_kit::test]
+fn ctrl_p_finds_by_a_middle_piece_and_goes_there(cx: &mut TestAppContext) {
+    let mut app = three(cx);
+    app.keys("ctrl-1");
+    app.keys("ctrl-p");
+    assert!(app.has("dialog"));
+    let all = quick_names(&mut app);
+    assert!(all.len() > 2, "{all:?}");
+    app.type_text("(c:");
+    assert_eq!(quick_names(&mut app), ["系統 (C:)"]);
+    app.keys("enter");
+    assert!(!app.has("dialog"));
+    assert_eq!(app.location(), r"C:\");
+
+    // 打不到東西時按 Enter 什麼都不做；Esc 關掉。
+    app.keys("ctrl-p");
+    app.type_text("zzzz");
+    assert!(app.has("quick-none"));
+    app.keys("enter");
+    assert!(app.has("dialog"));
+    app.keys("escape");
+    assert!(!app.has("dialog"));
+    assert_eq!(app.location(), r"C:\");
+}
+
+#[gpui_kit::test]
+fn ctrl_enter_opens_a_new_tab_and_the_arrows_pick(cx: &mut TestAppContext) {
+    let mut app = three(cx);
+    app.keys("ctrl-1");
+    app.keys("ctrl-p");
+    app.type_text("(");
+    let found = quick_names(&mut app);
+    assert!(found.len() >= 2, "{found:?}");
+    app.keys("down");
+    app.keys("ctrl-enter");
+    assert_eq!(folders(&mut app).len(), 4);
+    assert_eq!(app.location(), PROJECT);
+
+    // 開著的分頁：Enter 就切過去。
+    app.keys("ctrl-p");
+    let at = app.bounds_of(("quick-item", 0usize)).center();
+    app.press(at, MouseButton::Left, 1);
+    assert_eq!(app.read(|m| m.ws.active_index()), 1);
+}
+
+#[gpui_kit::test]
+fn ctrl_p_calls_network_places_what_the_sidebar_does(cx: &mut TestAppContext) {
+    use fm_app::main_view::quick::QuickKind;
+
+    let mut app = open(cx, PROJECT);
+    app.keys("ctrl-p");
+    let main = app.main.clone();
+    let items = app.cx.update(|_, cx| main.read(cx).quick_items(cx));
+    let kind = |name: &str| items.iter().find(|i| i.name == name).map(|i| i.kind);
+    assert_eq!(kind("home (Z:)"), Some(QuickKind::Network));
+    assert_eq!(kind("nas"), Some(QuickKind::Network));
+    assert_eq!(kind("系統 (C:)"), Some(QuickKind::Drive));
 }

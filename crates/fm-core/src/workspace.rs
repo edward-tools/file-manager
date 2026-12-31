@@ -9,6 +9,9 @@ use crate::settings::{SavedPane, SavedTab, Settings};
 pub const LEFT: usize = 0;
 pub const RIGHT: usize = 1;
 
+/// 剛關掉的分頁記這麼多個（只在這次開著的期間）。
+pub const CLOSED_LIMIT: usize = 20;
+
 pub struct Tab {
     pub panes: [Pane; 2],
     pub dual: bool,
@@ -48,6 +51,8 @@ impl Tab {
 
 pub struct Workspace {
     tabs: Vec<Tab>,
+    /// 剛關掉的分頁：（原本排第幾, 內容）；最後關的在最後面。
+    closed: Vec<(usize, SavedTab)>,
     active: usize,
     next_id: u64,
     show_hidden: bool,
@@ -58,20 +63,14 @@ impl Workspace {
     pub fn new(saved: &[SavedTab], active: usize, show_hidden: bool) -> Self {
         let mut workspace = Self {
             tabs: Vec::new(),
+            closed: Vec::new(),
             active: 0,
             next_id: 1,
             show_hidden,
         };
         for tab in saved {
-            let panes = [
-                workspace.restore_pane(&tab.panes[LEFT]),
-                workspace.restore_pane(&tab.panes[RIGHT]),
-            ];
-            workspace.tabs.push(Tab {
-                panes,
-                dual: tab.dual,
-                active: tab.active.min(RIGHT),
-            });
+            let tab = workspace.restore_tab(tab);
+            workspace.tabs.push(tab);
         }
         if workspace.tabs.is_empty() {
             let tab = workspace.fresh_tab(Location::ThisPc);
@@ -79,6 +78,17 @@ impl Workspace {
         }
         workspace.active = active.min(workspace.tabs.len() - 1);
         workspace
+    }
+
+    fn restore_tab(&mut self, saved: &SavedTab) -> Tab {
+        Tab {
+            panes: [
+                self.restore_pane(&saved.panes[LEFT]),
+                self.restore_pane(&saved.panes[RIGHT]),
+            ],
+            dual: saved.dual,
+            active: saved.active.min(RIGHT),
+        }
     }
 
     fn restore_pane(&mut self, saved: &SavedPane) -> Pane {
@@ -165,6 +175,10 @@ impl Workspace {
             return Vec::new();
         }
         let closed = self.tabs.remove(index);
+        self.closed.push((index, saved_tab(&closed)));
+        if self.closed.len() > CLOSED_LIMIT {
+            self.closed.remove(0);
+        }
         if self.tabs.is_empty() {
             let tab = self.fresh_tab(Location::ThisPc);
             self.tabs.push(tab);
@@ -174,6 +188,21 @@ impl Workspace {
         }
         self.active = self.active.min(self.tabs.len() - 1);
         closed.panes.iter().map(|p| p.id).collect()
+    }
+
+    pub fn can_reopen(&self) -> bool {
+        !self.closed.is_empty()
+    }
+
+    /// 把最後關掉的分頁放回原本的位置並切過去；回傳它兩欄的位置。
+    pub fn reopen_tab(&mut self) -> Option<[Location; 2]> {
+        let (index, saved) = self.closed.pop()?;
+        let tab = self.restore_tab(&saved);
+        let at = index.min(self.tabs.len());
+        let places = [LEFT, RIGHT].map(|side| tab.panes[side].location.clone());
+        self.tabs.insert(at, tab);
+        self.active = at;
+        Some(places)
     }
 
     /// 拖分頁改順序。作用中的分頁跟著它走。
@@ -239,25 +268,26 @@ impl Workspace {
     }
 
     pub fn saved_tabs(&self) -> Vec<SavedTab> {
-        let save = |pane: &Pane| SavedPane {
-            location: (&pane.location).into(),
-            sort: pane.listing.sort(),
-            view: match pane.view {
-                ViewMode::List => ViewMode::Details,
-                view => view,
-            },
-            thumb: pane.thumb,
-            list: pane.view == ViewMode::List,
-            group: pane.listing.group_by(),
-        };
-        self.tabs
-            .iter()
-            .map(|tab| SavedTab {
-                panes: [save(&tab.panes[LEFT]), save(&tab.panes[RIGHT])],
-                dual: tab.dual,
-                active: tab.active,
-            })
-            .collect()
+        self.tabs.iter().map(saved_tab).collect()
+    }
+}
+
+fn saved_tab(tab: &Tab) -> SavedTab {
+    let save = |pane: &Pane| SavedPane {
+        location: (&pane.location).into(),
+        sort: pane.listing.sort(),
+        view: match pane.view {
+            ViewMode::List => ViewMode::Details,
+            view => view,
+        },
+        thumb: pane.thumb,
+        list: pane.view == ViewMode::List,
+        group: pane.listing.group_by(),
+    };
+    SavedTab {
+        panes: [save(&tab.panes[LEFT]), save(&tab.panes[RIGHT])],
+        dual: tab.dual,
+        active: tab.active,
     }
 }
 
@@ -289,6 +319,38 @@ mod tests {
         ws.close_tab(0);
         assert_eq!(ws.active_index(), 0);
         assert_eq!(ws.pane().location, Location::Folder(r"D:\b".into()));
+    }
+
+    #[test]
+    fn closed_tabs_come_back_in_place_up_to_the_limit() {
+        let mut ws = Workspace::new(&[], 0, false);
+        for name in ["a", "b", "c"] {
+            ws.open_tab(Location::Folder(name.into()), true);
+        }
+        ws.close_tab(2);
+        ws.close_tab(1);
+        assert!(ws.can_reopen());
+        ws.reopen_tab();
+        ws.reopen_tab();
+        let names: Vec<Location> = ws
+            .tabs()
+            .iter()
+            .map(|t| t.pane().location.clone())
+            .collect();
+        assert_eq!(names[1], Location::Folder("a".into()));
+        assert_eq!(names[2], Location::Folder("b".into()));
+        assert_eq!(ws.active_index(), 2);
+        assert!(ws.reopen_tab().is_none());
+
+        for _ in 0..CLOSED_LIMIT + 5 {
+            ws.open_tab(Location::ThisPc, true);
+            ws.close_tab(ws.active_index());
+        }
+        let mut back = 0;
+        while ws.reopen_tab().is_some() {
+            back += 1;
+        }
+        assert_eq!(back, CLOSED_LIMIT);
     }
 
     #[test]

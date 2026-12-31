@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use fm_core::net::{
     Answer, Command, Event, FailKind, ItemReport, ItemState, Question, RemotePath, Site,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::cred::Vault;
@@ -52,6 +52,7 @@ struct Job {
     number: u64,
     site: String,
     cancel: CancellationToken,
+    pause: watch::Sender<bool>,
 }
 
 pub struct Shared {
@@ -254,22 +255,28 @@ impl Engine {
     }
 
     /// 開一個工作。同一個 `id` 的舊工作會先取消。
-    fn spawn<F>(&self, id: u64, site: &str, work: impl FnOnce(Arc<Shared>, CancellationToken) -> F)
-    where
+    fn spawn<F>(
+        &self,
+        id: u64,
+        site: &str,
+        work: impl FnOnce(Arc<Shared>, CancellationToken, watch::Receiver<bool>) -> F,
+    ) where
         F: Future<Output = ()> + Send + 'static,
     {
         let cancel = CancellationToken::new();
+        let (pause, paused) = watch::channel(false);
         let number = self.shared.next.fetch_add(1, Ordering::SeqCst);
         let job = Job {
             number,
             site: site.to_owned(),
             cancel: cancel.clone(),
+            pause,
         };
         if let Some(old) = lock(&self.shared.jobs).insert(id, job) {
             old.cancel.cancel();
         }
         let shared = self.shared.clone();
-        let running = work(shared.clone(), cancel);
+        let running = work(shared.clone(), cancel, paused);
         tokio::spawn(async move {
             // 工作自己 panic 也要從清單拿掉。
             if tokio::spawn(running).await.is_err() {
@@ -293,7 +300,7 @@ impl Engine {
             Command::Site { site } => self.site(*site),
             Command::List { id, site, path } => {
                 let name = site.clone();
-                self.spawn(id, &name, |shared, cancel| async move {
+                self.spawn(id, &name, |shared, cancel, _| async move {
                     let work = async {
                         let host = shared.host(&site)?;
                         list(&shared, &host, id, path).await
@@ -312,9 +319,10 @@ impl Engine {
                 site,
                 work,
                 by_ai,
+                grant,
             } => {
                 let name = site.clone();
-                self.spawn(id, &name, |shared, cancel| async move {
+                self.spawn(id, &name, |shared, cancel, _| async move {
                     let checking = async {
                         let host = shared.host(&site)?;
                         plan::prepare(&shared, &host, work).await
@@ -327,6 +335,7 @@ impl Engine {
                         Ok(mut plan) => {
                             plan.site = site;
                             plan.by_ai = by_ai;
+                            plan.grant = grant;
                             let event = plan.prepared(id);
                             let mut plans = lock(&shared.plans);
                             plans.insert(id, plan);
@@ -360,9 +369,11 @@ impl Engine {
                     return;
                 };
                 let name = plan.site.clone();
-                self.spawn(id, &name, |shared, cancel| async move {
+                self.spawn(id, &name, |shared, cancel, paused| async move {
                     match shared.host(&plan.site) {
-                        Ok(host) => run::run(shared, host, id, plan, decisions, cancel).await,
+                        Ok(host) => {
+                            run::run(shared, host, id, plan, decisions, cancel, paused).await
+                        }
                         Err(fail) => failed(&shared, id, fail),
                     }
                 });
@@ -371,6 +382,11 @@ impl Engine {
                 lock(&shared.plans).remove(&id);
                 if let Some(job) = lock(&shared.jobs).get(&id) {
                     job.cancel.cancel();
+                }
+            }
+            Command::Pause { id, paused } => {
+                if let Some(job) = lock(&shared.jobs).get(&id) {
+                    job.pause.send_replace(paused);
                 }
             }
             Command::Answer { ask, answer } => {

@@ -6,12 +6,14 @@ pub mod engine;
 pub mod headers;
 pub mod job;
 pub mod limit;
+pub mod login;
 pub mod name;
 pub mod net;
 pub mod plan;
 pub mod progress;
 pub mod scale;
 pub mod store;
+pub mod system;
 pub mod url;
 pub mod winhttp;
 
@@ -81,7 +83,7 @@ pub fn serve(state_dir: PathBuf) -> i32 {
     let (sender, messages) = mpsc::channel();
     let output = Box::new(|event: Event| write_event(&event));
     let engine = match Engine::new(env, state_dir, sender.clone(), output) {
-        Ok(engine) => engine,
+        Ok(engine) => engine.with_system(Box::new(system::Real)),
         Err(message) => return trouble(message),
     };
     thread::spawn(move || read_commands(&sender));

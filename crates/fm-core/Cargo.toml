@@ -11,3 +11,5 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 pulldown-cmark = { version = "0.13", default-features = false }
 zeroize = "1"
+# 批次改名的規則運算式（MIT／Apache-2.0；畫面套件本來就帶著它）。
+regex = "1"

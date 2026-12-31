@@ -141,6 +141,14 @@ impl DropSink for Sink {
         self.with(|main, _, cx| main.external_leave(cx));
     }
 
+    fn link_over(&self, _: i32, _: i32) -> bool {
+        self.with(|main, _, _| main.takes_links()).unwrap_or(false)
+    }
+
+    fn link_dropped(&self, url: &str, _: i32, _: i32) {
+        self.with(|main, window, cx| main.link_dropped(url, window, cx));
+    }
+
     fn dropped(
         &self,
         offer: &Offer,
@@ -352,7 +360,9 @@ impl Main {
         if let Some(drag) = drag.filter(|d| d.outside) {
             let action = drag::decide(&drag.what, &place, keys, &self.mapped_drives());
             if let Some(action) = action {
+                let before = self.spring_before();
                 self.drop_on(drag.pane, drag.what, place, action, window, cx);
+                self.spring_dropped(before);
             }
             return effect(action);
         }
@@ -378,6 +388,10 @@ impl Main {
         let Some(action) = drag::decide(&what, &place, keys, &self.mapped_drives()) else {
             return Effect::None;
         };
+        if place == DropPlace::Shelf {
+            self.shelf_add_paths(paths, window, cx);
+            return effect(Some(action));
+        }
         let taking = place == DropPlace::RecycleBin;
         let to = Destination {
             place,
@@ -386,6 +400,7 @@ impl Main {
             count: offer.count,
             copy_only: offer.copy_only,
         };
+        let before = self.spring_before();
         let taken = match content {
             Arrival::Ready(_) => self.take_in(to, paths, staged, window, cx),
             Arrival::Coming(receiving) => {
@@ -401,6 +416,7 @@ impl Main {
                 fits
             }
         };
+        self.spring_dropped(before);
         match effect(taken.then_some(action)) {
             Effect::Move if taking => Effect::Take,
             other => other,
@@ -477,7 +493,9 @@ impl Main {
             |main, result, window, cx| match result {
                 Some(Ok(incoming)) => {
                     let staged = main.staged(&incoming);
+                    let before = main.spring_before();
                     main.take_in(to, incoming.paths, staged, window, cx);
+                    main.spring_dropped(before);
                 }
                 Some(Err(error)) => main.say(
                     fm_core::t!(app_list::external::not_added(&error_text(&error))),

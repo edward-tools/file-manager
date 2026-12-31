@@ -208,6 +208,10 @@ pub mod window {
         "Search this PC"
     }
 
+    pub fn search_content_hint() -> &'static str {
+        "Search file contents"
+    }
+
     pub fn search_under_hint() -> &'static str {
         "Search with subfolders"
     }
@@ -372,6 +376,37 @@ pub mod search {
         format!("  More than {limit}, only the first ones are listed")
     }
 
+    pub fn skipped_large(count: u64) -> String {
+        let files = if count == 1 { "file" } else { "files" };
+        format!("  Skipped {count} {files} over 64 MB")
+    }
+
+    pub fn skipped_cloud(count: u64) -> String {
+        let files = if count == 1 { "file" } else { "files" };
+        format!("  {count} online-only {files} not searched")
+    }
+
+    pub fn skipped_unreadable(count: u64) -> String {
+        let files = if count == 1 { "file" } else { "files" };
+        format!("  Skipped {count} unreadable {files}")
+    }
+
+    pub fn hit_line(line: u32, text: &str) -> String {
+        format!("Line {line}: {text}")
+    }
+
+    pub fn hit_paragraph(number: u32, text: &str) -> String {
+        format!("Paragraph {number}: {text}")
+    }
+
+    pub fn hit_row(sheet: &str, row: u32, text: &str) -> String {
+        format!("{sheet} row {row}: {text}")
+    }
+
+    pub fn hit_slide(number: u32, text: &str) -> String {
+        format!("Slide {number}: {text}")
+    }
+
     pub fn unreadable_folders(count: u64, shown: &str) -> String {
         match count {
             1 => format!("  {shown} folder couldn't be read and was skipped"),
@@ -459,6 +494,18 @@ pub mod chrome {
 
     pub fn scope_under_short() -> &'static str {
         "Subfolders"
+    }
+
+    pub fn scope_content_short() -> &'static str {
+        "Contents"
+    }
+
+    pub fn scope_content() -> &'static str {
+        "File contents"
+    }
+
+    pub fn search_content_tip() -> &'static str {
+        "Find files in this folder and subfolders whose contents include these words"
     }
 
     pub fn scope_computer_short() -> &'static str {
@@ -643,6 +690,82 @@ pub mod dialogs {
         "Add before or after"
     }
 
+    pub fn batch_date() -> &'static str {
+        "Date"
+    }
+
+    pub fn batch_text() -> &'static str {
+        "Edit list"
+    }
+
+    pub fn batch_presets() -> &'static str {
+        "Presets"
+    }
+
+    pub fn regex() -> &'static str {
+        "Regular expression"
+    }
+
+    pub fn date_source() -> &'static str {
+        "Date from"
+    }
+
+    pub fn date_modified() -> &'static str {
+        "Modified"
+    }
+
+    pub fn date_taken() -> &'static str {
+        "Date taken"
+    }
+
+    pub fn date_place() -> &'static str {
+        "Position"
+    }
+
+    pub fn date_before() -> &'static str {
+        "Before name"
+    }
+
+    pub fn date_after() -> &'static str {
+        "After name"
+    }
+
+    pub fn date_whole() -> &'static str {
+        "Replace name"
+    }
+
+    pub fn date_format() -> &'static str {
+        "Format"
+    }
+
+    pub fn separator() -> &'static str {
+        "Separator"
+    }
+
+    pub fn text_hint() -> &'static str {
+        "One name per line, in the order shown below. You can paste a column from Excel."
+    }
+
+    pub fn preset_save() -> &'static str {
+        "Save current"
+    }
+
+    pub fn preset_none() -> &'static str {
+        "No presets saved yet."
+    }
+
+    pub fn preset_hint() -> &'static str {
+        "Click a name to use it. Saving under the same name replaces it."
+    }
+
+    pub fn preset_full() -> &'static str {
+        "You can keep up to 20 presets. Delete one first."
+    }
+
+    pub fn preset_no_text() -> &'static str {
+        "Names typed in \"Edit list\" belong to these items only and can't be saved."
+    }
+
     pub fn batch_number() -> &'static str {
         "Numbering"
     }
@@ -725,7 +848,7 @@ pub mod dialogs {
     }
 
     pub fn ai_local_note() -> &'static str {
-        "Only checked actions are allowed. Local files: AI can use only files in these folders: view names and contents, extract, compress and mount ISOs. What it does is listed in the task bar and can be canceled. It can't delete, rename or move."
+        "Only checked actions are allowed. Local files: AI can use only files in these folders: view names and contents, extract, compress and mount ISOs. What it does is listed in the task bar and can be canceled. Deleting, renaming and moving can only be proposed (off by default); nothing happens until you press OK."
     }
 
     pub fn ai_remote_note() -> &'static str {
@@ -786,6 +909,14 @@ pub mod dialogs {
 
     pub fn no_requests() -> &'static str {
         "No requests yet."
+    }
+
+    pub fn open_log() -> &'static str {
+        "Open log"
+    }
+
+    pub fn clear_log() -> &'static str {
+        "Clear log"
     }
 
     pub fn recent_requests() -> &'static str {

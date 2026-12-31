@@ -17,6 +17,7 @@ use fm_dl::disk::{Disk, RealDisk};
 use fm_dl::engine::{Engine, Message};
 use fm_dl::job::{Env, Tuning};
 use fm_dl::net::Transport;
+use fm_dl::system::{Quiet, System};
 use fm_dl::winhttp::{Shared, WinHttp};
 
 pub const DATE: &str = "Sat, 26 Dec 2026 12:00:00 GMT";
@@ -438,6 +439,17 @@ impl Harness {
         disk: Arc<dyn Disk>,
         tuning: Tuning,
     ) -> Harness {
+        Harness::on(state, transport, disk, tuning, Box::new(Quiet))
+    }
+
+    /// 換掉時鐘與電源要求。
+    pub fn on(
+        state: PathBuf,
+        transport: Arc<dyn Transport>,
+        disk: Arc<dyn Disk>,
+        tuning: Tuning,
+        system: Box<dyn System>,
+    ) -> Harness {
         let (sender, messages) = mpsc::channel();
         let (out, events) = mpsc::channel();
         let inner = sender.clone();
@@ -453,6 +465,7 @@ impl Harness {
             });
             Engine::new(env, state, inner, output)
                 .unwrap()
+                .with_system(system)
                 .run(&messages);
         });
         Harness {
@@ -515,10 +528,12 @@ impl Drop for Harness {
 
 pub fn new_download(id: &str, url: String, folder: &Folder, n: Connections) -> NewDownload {
     NewDownload {
+        ai: None,
         id: id.into(),
         url,
         folder: folder.out(),
         connections: n,
         sha256: None,
+        options: Default::default(),
     }
 }
