@@ -1,7 +1,10 @@
 //! 檔案操作的畫面規則：對象怎麼固定、各種文字、衝突怎麼選、結果怎麼說。
 //! 不呼叫任何會改檔案的東西。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use crate::ai_job::AiJob;
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 
@@ -495,6 +498,16 @@ pub struct UndoStack {
     items: Vec<(u64, UndoToken)>,
     /// 其中 AI 做的：完成提示上的「復原」還能按，Ctrl+Z 不會選到。
     by_ai: HashSet<u64>,
+    /// AI 做的（含使用者在對照表上按了確定的）：`undo_list` 只列這些。
+    ai: HashMap<u64, AiDone>,
+}
+
+/// AI 做的一件可以復原的事。
+#[derive(Clone)]
+pub struct AiDone {
+    pub job: Arc<AiJob>,
+    /// 動到的位置：列給 AI 看、查它們還在不在允許範圍。
+    pub paths: Vec<PathBuf>,
 }
 
 impl UndoStack {
@@ -510,6 +523,7 @@ impl UndoStack {
         {
             let (_, token) = self.items.remove(oldest);
             self.by_ai.remove(&token.id);
+            self.ai.remove(&token.id);
         }
     }
 
@@ -523,6 +537,25 @@ impl UndoStack {
         self.items
             .iter()
             .rfind(|(_, token)| !self.by_ai.contains(&token.id))
+    }
+
+    /// 記下這一件是 AI 做的。
+    pub fn mark_ai(&mut self, id: u64, done: AiDone) {
+        self.ai.insert(id, done);
+    }
+
+    pub fn ai_done(&self, id: u64) -> Option<&AiDone> {
+        self.ai.get(&id).filter(|_| self.contains(id))
+    }
+
+    /// AI 做的、還可以復原的，新的在前，最多 [`UNDO_LIMIT`] 件。
+    pub fn ai_list(&self) -> Vec<(&UndoToken, &AiDone)> {
+        self.items
+            .iter()
+            .rev()
+            .filter_map(|(_, token)| Some((token, self.ai.get(&token.id)?)))
+            .take(UNDO_LIMIT)
+            .collect()
     }
 
     pub fn contains(&self, id: u64) -> bool {

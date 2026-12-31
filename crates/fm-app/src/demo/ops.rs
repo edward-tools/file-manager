@@ -998,6 +998,7 @@ impl Shared {
             need: draft.need,
             by_ai: false,
             ai_grant: Vec::new(),
+            exact: None,
         })
     }
 

@@ -437,6 +437,7 @@ fn one(
         conflict: None,
         bytes: if copies { bytes } else { 0 },
         origin: None,
+        exact: None,
         source,
     })
 }
@@ -481,6 +482,16 @@ fn conflict(
         cannot_replace: reason,
     });
     Ok(())
+}
+
+/// 整個 `folder` 裡都不能「取代」的原因（網路位置、沒有資源回收筒），跟同名視窗說的一樣。
+/// 還不存在的看最近的上一層。
+pub fn no_replace_in(folder: &Path) -> Option<String> {
+    let folder = folder.ancestors().find(|at| at.exists())?;
+    if check::is_network(folder) {
+        return Some(fm_core::t!(win::ops::no_network_replace).to_string());
+    }
+    check::no_bin_in(folder).err().map(|e| e.message)
 }
 
 /// 不能取代的原因。取代＝舊的先進資源回收筒，進不去就不取代。

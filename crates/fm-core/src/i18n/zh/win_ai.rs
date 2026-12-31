@@ -524,3 +524,87 @@ pub fn propose_bad_name(name: &str) -> String {
 pub fn download_needs_name() -> &'static str {
     "網址裡看不出檔名，不能下載到「啟動」資料夾。"
 }
+
+pub fn bad_task() -> &'static str {
+    "task 要是 1～40 個英數字、- 或 _。"
+}
+
+pub fn log_space(folder: &str) -> String {
+    format!("查空間 {folder}")
+}
+
+pub fn log_overview(folder: &str) -> String {
+    format!("資料夾總覽 {folder}")
+}
+
+pub fn title_space(name: &str) -> String {
+    format!("查空間 {name}")
+}
+
+pub fn title_overview(name: &str) -> String {
+    format!("總覽 {name}")
+}
+
+pub fn bad_limit() -> &'static str {
+    "limit 要是 1～50。"
+}
+
+pub fn log_undo_list() -> &'static str {
+    "列出可以復原的 AI 動作"
+}
+
+pub fn log_undo(id: u64) -> String {
+    format!("復原 AI 動作 {id}")
+}
+
+pub fn title_undo(what: &str, name: &str) -> String {
+    format!("復原{what}（{name}）")
+}
+
+pub fn no_such_undo() -> &'static str {
+    "沒有這個可以復原的 AI 動作。先用 undo_list 看目前有哪些。"
+}
+
+pub fn undo_note() -> &'static str {
+    "只列得出 AI 自己做、還能復原的本機動作；遠端的上傳、下載、改名、刪除，以及回收筒已經清空的，不能復原。"
+}
+
+pub fn log_propose_plan(n: usize) -> String {
+    format!("提議一個 {n} 步的計畫")
+}
+
+pub fn title_propose_plan(n: usize) -> String {
+    format!("照計畫做（{n} 步）")
+}
+
+pub fn plan_step_count(most: usize) -> String {
+    format!("一個計畫要有 1 到 {most} 步。")
+}
+
+pub fn plan_step_bad(n: usize, why: &str) -> String {
+    format!("第 {n} 步：{why}")
+}
+
+pub fn plan_not_folder(path: &str) -> String {
+    format!("「{path}」到這一步是檔案，不是資料夾，不能放東西進去。")
+}
+
+pub fn plan_missing(path: &str) -> String {
+    format!("找不到 {path}，前面的步驟也不會做出它。")
+}
+
+pub fn plan_gone(path: &str) -> String {
+    format!("{path} 在前面的步驟已經移走或丟掉了。")
+}
+
+pub fn plan_name_taken(name: &str) -> String {
+    format!("已經有同名的「{name}」。")
+}
+
+pub fn plan_into_itself(path: &str) -> String {
+    format!("{path} 不能搬進自己裡面。")
+}
+
+pub fn plan_not_listed() -> &'static str {
+    "計畫的表上沒有這一項，沒有做。"
+}

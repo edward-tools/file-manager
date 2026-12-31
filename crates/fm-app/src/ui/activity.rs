@@ -1,5 +1,7 @@
 //! 狀態列上方的部分：進度、做完的那一行、沒成功的逐項原因。
 
+use std::path::{Path, PathBuf};
+
 use fm_core::ai_job::{AiJob, JobStatus};
 use fm_core::fileops::{self, Report};
 use fm_core::ops::Progress;
@@ -242,6 +244,9 @@ impl Main {
             });
         }
         parts.extend(self.edit_bands(colors, cx));
+        for run in &self.ai.plans {
+            parts.push(self.plan_panel(run, colors, cx));
+        }
         if fold.closed(Panel::Reports) && !self.files.reports.is_empty() {
             parts.push(self.panel_line(Panel::Reports, colors, cx));
         } else {
@@ -251,7 +256,9 @@ impl Main {
                 .map(|room| (room / self.files.reports.len().max(1) as f32 - 36.).max(40.));
             for (index, report) in self.files.reports.iter().enumerate() {
                 let height = each.unwrap_or(108.).min(108.);
-                parts.push(report_panel(index, report, height, colors, cx));
+                let ask = report.lines.iter().map(|l| self.busy_file(&l.path));
+                let ask: Vec<Option<PathBuf>> = ask.collect();
+                parts.push(report_panel(index, report, &ask, height, colors, cx));
             }
         }
         for (index, notice) in self.net.ai_notices.iter().enumerate() {
@@ -460,6 +467,8 @@ impl Main {
 fn report_panel(
     index: usize,
     report: &Report,
+    // 每一行要不要放「看是誰」，放的話查哪個檔案。
+    ask: &[Option<PathBuf>],
     height: f32,
     colors: Palette,
     cx: &mut Context<Main>,
@@ -470,7 +479,7 @@ fn report_panel(
         .overflow_y_scroll()
         .px(px(30.))
         .pb(px(4.));
-    for item in &report.lines {
+    for (row_index, (item, ask)) in report.lines.iter().zip(ask).enumerate() {
         let name = fileops::file_name(&item.path);
         let text = if name.is_empty() {
             item.text.clone()
@@ -482,7 +491,15 @@ fn report_panel(
                 .flex_shrink_0()
                 .py(px(1.))
                 .when(item.uncertain, |this| this.text_color(colors.warning))
-                .child(text),
+                .map(|this| match ask {
+                    None => this.child(text),
+                    Some(file) => this.child(
+                        row()
+                            .flex_wrap()
+                            .child(div().min_w_0().child(text))
+                            .child(see_who(("report-who", row_index).into(), file, colors, cx)),
+                    ),
+                }),
         );
     }
     band(colors)
@@ -506,4 +523,24 @@ fn report_panel(
         .child(lines)
         .test_support()
         .into_any_element()
+}
+
+/// 「在工作管理員 TM 看是誰」。
+pub(super) fn see_who(
+    id: ElementId,
+    file: &Path,
+    colors: Palette,
+    cx: &mut Context<Main>,
+) -> impl IntoElement + use<> {
+    let file = file.to_path_buf();
+    text_button(
+        id,
+        t!(app_tools::holders::see_in_task_manager),
+        false,
+        colors,
+    )
+    // 改名框旁的那一顆：按了不把焦點帶走。
+    .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
+    .on_click(cx.listener(move |m, _, w, cx| m.ask_who(file.clone(), w, cx)))
+    .test_support()
 }

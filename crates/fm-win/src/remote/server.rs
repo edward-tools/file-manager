@@ -49,6 +49,8 @@ const CONNECTIONS: u32 = 4;
 const IDLE: Duration = Duration::from_secs(60);
 /// 卡在沒回應的磁碟上的工作最多累積幾個。
 const HANDLERS: usize = 8;
+/// 同時最多幾個要求在等工作做完（連線只有 [`CONNECTIONS`] 個）。
+const WAITERS: usize = 2;
 /// 紀錄一行最多幾個字。
 const LOG_LENGTH: usize = 200;
 
@@ -64,6 +66,7 @@ pub(super) struct Shared {
     stopping: AtomicBool,
     clients: AtomicUsize,
     handlers: AtomicUsize,
+    waiting: AtomicUsize,
     /// 共用設定檔所在的資料夾（見 `WindowsRemote::follow`）。
     pub(super) follow: OnceLock<PathBuf>,
     /// 設定檔最後一次讀到的（總開關、資料夾、四個開關）；讀不到時用它。
@@ -93,6 +96,7 @@ impl Shared {
             stopping: AtomicBool::new(false),
             clients: AtomicUsize::new(0),
             handlers: AtomicUsize::new(0),
+            waiting: AtomicUsize::new(0),
             follow: OnceLock::new(),
             seen: Mutex::default(),
             jobs: Jobs::default(),
@@ -165,6 +169,14 @@ impl Shared {
     }
 
     /// 這一版設定還有效。
+    /// 現在套用的開關。
+    pub(super) fn switches(&self) -> AiSwitches {
+        self.folders
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .2
+    }
+
     pub(super) fn current(&self, generation: u64) -> bool {
         !self.stopping.load(Ordering::SeqCst)
             && self.generation.load(Ordering::SeqCst) == generation
@@ -435,15 +447,23 @@ fn applied(shared: &Shared) -> (u64, Option<(Folders, AiSwitches)>) {
 fn respond(shared: &Arc<Shared>, line: &[u8]) -> Option<Answer> {
     let (generation, current) = applied(shared);
     let (folders, allow) = current?;
-    let (what, answer) = match serde_json::from_slice::<Ask>(line) {
-        Ok(ask) => {
+    let mut again = false;
+    let (what, answer) = match request(line) {
+        Ok((ask, task)) => {
+            again = matches!(ask, Ask::Job { again: true, .. });
             let what = answer::describe(&ask);
             let created = Cell::new(None);
             let tool = ask.tool();
-            let record = Record::of(shared, &ask);
+            let record = Record::of(shared, &ask, task.as_deref());
             let answer = match allow.refusal(tool) {
                 Some(why) => Answer::error(Refusal::NotAllowed, why),
-                None => handle(shared, ask, generation, (folders.clone(), allow), &created),
+                None => handle(
+                    shared,
+                    (ask, task),
+                    generation,
+                    (folders.clone(), allow),
+                    &created,
+                ),
             };
             // 回覆前再核對一次：做的途中（這個或別的視窗）撤掉了就不給。
             let revoked = match applied(shared).1 {
@@ -471,22 +491,37 @@ fn respond(shared: &Arc<Shared>, line: &[u8]) -> Option<Answer> {
             }
             (what, revoked.unwrap_or(answer))
         }
-        Err(_) => (
-            t!(win_ai::log_unknown).to_string(),
-            bad(t!(win_ai::unknown_request)),
-        ),
+        Err(why) => (t!(win_ai::log_unknown).to_string(), bad(why)),
     };
     if shared.stopping() {
         return None;
     }
-    shared.log(what, &answer);
+    if !again {
+        shared.log(what, &answer);
+    }
     Some(answer)
+}
+
+/// 一行要求：`Ask`，外加每個工具都可以帶的 `task`。
+fn request(line: &[u8]) -> Result<(Ask, Option<String>), &'static str> {
+    if let Ok(ask) = serde_json::from_slice::<Ask>(line) {
+        return Ok((ask, None));
+    }
+    let unknown = || t!(win_ai::unknown_request);
+    let mut value: serde_json::Value = serde_json::from_slice(line).map_err(|_| unknown())?;
+    let task = match value.as_object_mut().and_then(|map| map.remove("task")) {
+        Some(serde_json::Value::String(task)) if fm_core::ai_log::valid_task(&task) => task,
+        Some(_) => return Err(t!(win_ai::bad_task)),
+        None => return Err(unknown()),
+    };
+    let ask = serde_json::from_value(value).map_err(|_| unknown())?;
+    Ok((ask, Some(task)))
 }
 
 /// 在另一條執行緒做：磁碟沒回應時，連線照樣在期限內得到答覆。
 fn handle(
     shared: &Arc<Shared>,
-    ask: Ask,
+    (ask, task): (Ask, Option<String>),
     generation: u64,
     (mut folders, allow): (Folders, AiSwitches),
     created: &Cell<Option<u64>>,
@@ -495,13 +530,26 @@ fn handle(
         code: Refusal::Busy,
         message: message.into(),
     };
-    if shared.handlers.fetch_add(1, Ordering::SeqCst) >= HANDLERS {
-        shared.handlers.fetch_sub(1, Ordering::SeqCst);
+    // 只是在等工作做完的不算進「卡在磁碟上」的額度，另外限量，不占掉別人的連線。
+    let waiting = ask.waits();
+    let counter = match waiting {
+        Some(_) => &shared.waiting,
+        None => &shared.handlers,
+    };
+    let taken = counter.fetch_add(1, Ordering::SeqCst);
+    if waiting.is_none() && taken >= HANDLERS {
+        counter.fetch_sub(1, Ordering::SeqCst);
         return busy(t!(win_ai::disk_waiting));
     }
     // 要做事的等久一點：做得完就直接回結果，做不完由那一邊回工作編號。
     let long = ask.takes_long();
-    let wait = if long { wire::JOB_WAIT } else { wire::TIMEOUT };
+    let wait = match waiting {
+        // 等的人太多：這一個馬上回目前進度。
+        Some(_) if taken >= WAITERS => Duration::ZERO,
+        Some(seconds) => Duration::from_secs(u64::from(seconds)),
+        None if long => wire::JOB_WAIT,
+        None => wire::TIMEOUT,
+    };
     let deadline = Instant::now() + wait;
     let limit = deadline + if long { wire::TIMEOUT } else { Duration::ZERO };
     let (done, result) = mpsc::channel();
@@ -517,13 +565,18 @@ fn handle(
             allow,
             deadline,
             created: &cell,
+            task: task.as_deref(),
         };
         let answer = request.answer(&ask);
-        worker.handlers.fetch_sub(1, Ordering::SeqCst);
+        match waiting {
+            Some(_) => &worker.waiting,
+            None => &worker.handlers,
+        }
+        .fetch_sub(1, Ordering::SeqCst);
         let _ = done.send((answer, cell.get()));
     });
     if spawned.is_err() {
-        shared.handlers.fetch_sub(1, Ordering::SeqCst);
+        counter.fetch_sub(1, Ordering::SeqCst);
         return busy(t!(win_ai::no_thread));
     }
     loop {

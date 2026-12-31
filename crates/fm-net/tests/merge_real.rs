@@ -174,6 +174,7 @@ impl Server {
             work,
             by_ai: false,
             grant: Vec::new(),
+            exact: Vec::new(),
         });
         loop {
             match self.client.next() {

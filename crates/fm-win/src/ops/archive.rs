@@ -12,9 +12,9 @@ use std::fs;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -25,7 +25,7 @@ use fm_archive::protocol::{
 use fm_archive::{compress, format, names, staging, zone};
 use fm_core::api::{ErrorKind, FmError};
 use fm_core::archive::{ArchiveEntry, ArchiveStamp, Compress, Extract, PackFormat};
-use fm_core::ops::{Blocked, Choice, Conflict, ItemOutcome, ItemResult, Outcome, Side};
+use fm_core::ops::{Blocked, Choice, Conflict, Exact, ItemOutcome, ItemResult, Outcome, Side};
 use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, SetFileAttributesW};
 use windows::core::PCWSTR;
 
@@ -71,6 +71,30 @@ pub(crate) struct Extraction {
     clashes: Vec<(usize, u32)>,
     /// 目的地已經有同名的最上層名稱：（折疊後的名稱 → 衝突編號、當時那一個）。
     existing: HashMap<String, (usize, Known)>,
+    /// 照表上寫的放，不另外取名。
+    exact: Option<Arc<Exact>>,
+}
+
+impl Extraction {
+    /// 最上層的 `name` 照表放到哪裡；表上沒有的是 `None`。
+    fn exactly<'e>(&self, exact: &'e Exact, name: &str) -> Option<&'e Path> {
+        exact.place(Path::new(match self.folder {
+            Some(_) => "",
+            None => name,
+        }))
+    }
+
+    /// `parts` 這一項會放到哪裡。
+    fn target(&self, parts: &[String]) -> PathBuf {
+        let exact = self.exact.as_deref();
+        let placed = exact.and_then(|exact| self.exactly(exact, &parts[0]));
+        let mut target = match placed {
+            Some(top) => top.to_path_buf(),
+            None => self.into.path.join(&parts[0]),
+        };
+        target.extend(&parts[1..]);
+        target
+    }
 }
 
 #[derive(Debug)]
@@ -81,6 +105,8 @@ pub(crate) struct Packing {
     spec: Compress,
     rar: Option<PathBuf>,
     bytes: u64,
+    /// 照表上寫的放，不另外取名。
+    exact: Option<Arc<Exact>>,
 }
 
 impl Packing {
@@ -90,6 +116,14 @@ impl Packing {
 }
 
 impl Task {
+    pub(crate) fn follow(&mut self, exact: Arc<Exact>) {
+        match self {
+            Task::Extract(x) => x.exact = Some(exact),
+            Task::Compress(c) => c.exact = Some(exact),
+            Task::Waiting => {}
+        }
+    }
+
     /// 寫進哪一顆磁碟。
     pub(crate) fn disk(&self) -> u64 {
         match self {
@@ -326,6 +360,7 @@ fn arrange(
         items,
         clashes,
         existing,
+        exact: None,
         archive,
         stamp,
         into,
@@ -459,6 +494,7 @@ pub(crate) fn prepare_compress(
             },
             rar,
             bytes,
+            exact: None,
         }))));
     }
     Ok(draft)
@@ -554,7 +590,7 @@ fn chosen_items(task: &Extraction, choices: &[Choice]) -> (Vec<Planned>, Vec<Str
     let keep_both: HashSet<u32> = task
         .clashes
         .iter()
-        .filter(|(conflict, _)| choice(*conflict) == Choice::KeepBoth)
+        .filter(|(conflict, _)| task.exact.is_some() || choice(*conflict) == Choice::KeepBoth)
         .map(|(_, entry)| *entry)
         .collect();
     let (mut items, _) = plan::resolve(&task.items, &keep_both);
@@ -567,7 +603,7 @@ fn chosen_items(task: &Extraction, choices: &[Choice]) -> (Vec<Planned>, Vec<Str
     items.retain(|item| {
         let top = &item.parts[0];
         match task.existing.get(&names::fold(top)) {
-            Some((conflict, _)) if choice(*conflict) == Choice::Skip => {
+            Some((conflict, _)) if task.exact.is_none() && choice(*conflict) == Choice::Skip => {
                 skipped.insert(names::fold(top), top.clone());
                 false
             }
@@ -640,9 +676,7 @@ fn extract(
     if draft.by_ai {
         let keep = KeepOut::new().allowing(&draft.ai_grant);
         items.retain(|item| {
-            let mut target = task.into.path.clone();
-            target.extend(&item.parts);
-            let blocked = keep.blocks(&target);
+            let blocked = keep.blocks(&task.target(&item.parts));
             if blocked {
                 skipped.push(ItemOutcome {
                     source: inside(archive, &item.parts.join("/")),
@@ -811,9 +845,45 @@ fn settle(
             path: staged,
             stamp,
         };
+        // 照表做：那個位置沒有東西就放，有的話要是表上寫明的。
+        let exact = task.exact.as_deref();
+        let place = exact.map(|exact| {
+            let target = task.exactly(exact, name).unwrap_or(&task.into.path);
+            let leaf = super::names::exact(target, &task.into.path)?;
+            let old = match identity::exists(target)? {
+                false => None,
+                true => match conflict {
+                    Some((_, old))
+                        if whole
+                            && super::names::same(old.path.as_os_str(), target.as_os_str())
+                            && (exact.replaces(target) && !old.stamp.folder
+                                || exact.merges(target) && old.stamp.folder && !old.stamp.link) =>
+                    {
+                        Some(old)
+                    }
+                    _ => return Err(prepare::exists_error(leaf)),
+                },
+            };
+            Ok((leaf.to_string_lossy().into_owned(), old))
+        });
+        let place = match place.transpose() {
+            Ok(place) => place,
+            Err(failure) => {
+                items.push(ItemOutcome {
+                    source: inside(archive, name),
+                    result: ItemResult::Failed(failure),
+                });
+                continue;
+            }
+        };
+        let (name, replace) = match &place {
+            Some((leaf, old)) => (leaf, old.map(|old| (0, old))),
+            None => (name, replace.map(|(index, old)| (*index, old))),
+        };
         let did = match replace {
             Some((_, old)) if whole && old.stamp.folder => {
                 let mut merge = Merge {
+                    exact,
                     archive: &task.archive,
                     network,
                     context: &context,
@@ -828,7 +898,7 @@ fn settle(
             }
             _ => {
                 not_replaced |= replace.is_some();
-                move_in(&source, &task.into, name)
+                move_in(&source, &task.into, name, exact.is_some())
             }
         };
         undos.extend(did.undo);
@@ -940,12 +1010,15 @@ fn rename_patiently(source: &Known, to: &Path) -> Result<Option<identity::Stamp>
     }
 }
 
-/// 改名到 `into\name`；被占用了就另取名稱。復原＝丟回收筒。
-fn move_in(source: &Known, into: &Known, name: &str) -> Did {
+/// 改名到 `into\name`；被占用了就另取名稱（`exact` 時不做）。復原＝丟回收筒。
+fn move_in(source: &Known, into: &Known, name: &str, exact: bool) -> Did {
     let folder = source.stamp.folder;
     let target = identity::expect_folder(&into.path, &into.stamp).and_then(|()| {
         if !identity::exists(&into.path.join(name))? {
             return Ok(into.path.join(name));
+        }
+        if exact {
+            return Err(prepare::exists_error(OsStr::new(name)));
         }
         let free = act::free_name(&into.path, |n| names::numbered(name, folder, n).into(), 2)?;
         Ok(into.path.join(free))
@@ -977,6 +1050,8 @@ fn copied(path: PathBuf, stamp: identity::Stamp) -> Undo {
 
 /// 舊資料夾留著，把解好的併進去。
 struct Merge<'a, 'b> {
+    /// 只能動這裡寫的。
+    exact: Option<&'a Exact>,
     archive: &'a Known,
     network: bool,
     context: &'a Context<'b>,
@@ -1038,7 +1113,7 @@ impl Merge<'_, '_> {
                 .map_or(OsStr::new(name), |n| n),
         );
         if !identity::exists(&old)? {
-            let did = move_in(&source, target, name);
+            let did = move_in(&source, target, name, self.exact.is_some());
             self.take(did, shown);
             return Ok(());
         }
@@ -1052,9 +1127,14 @@ impl Merge<'_, '_> {
             Some(t!(archive::target_link).to_string())
         } else if old.stamp.folder {
             return self.folder(&source.path, &old, shown);
+        } else if self.exact.is_some_and(|exact| !exact.replaces(&old.path)) {
+            return Err(prepare::exists_error(OsStr::new(name)));
         } else {
             prepare::cannot_replace(self.archive, &old, self.network, &|| false)
         };
+        if let Some(why) = why.as_ref().filter(|_| self.exact.is_some()) {
+            return Err(refused(why.clone()));
+        }
         match why {
             None => {
                 let did = self
@@ -1064,7 +1144,7 @@ impl Merge<'_, '_> {
             }
             // 不能取代：兩個都留。
             Some(why) => {
-                let mut did = move_in(&source, target, name);
+                let mut did = move_in(&source, target, name, false);
                 if let ItemResult::Done { now: Some(now) } = &did.result {
                     let other = now.file_name().unwrap_or_default().to_string_lossy();
                     did.result = ItemResult::Failed(refused(t!(archive::not_replaced_saved_as(
@@ -1129,7 +1209,7 @@ fn place_after_recycle(source: &Known, into: &Known, old: &Known, bin: Known) ->
                 .and_then(|aside| rename_patiently(&bin, &into.path.join(&aside)).map(|_| aside));
             match aside {
                 Ok(aside) => {
-                    let placed = move_in(source, into, &name);
+                    let placed = move_in(source, into, &name, false);
                     let new = match &placed.result {
                         ItemResult::Done { now: Some(now) } => t!(archive::new_saved_as(
                             &now.file_name().unwrap_or_default().to_string_lossy()
@@ -1257,11 +1337,12 @@ fn replace_output(
     Ok(Some(replace_with(&source, &task.into, &old, &context)))
 }
 
-/// 把驗過的暫存檔改成正式名（不取代）。
+/// 把驗過的暫存檔改成正式名（不取代）；被占用了就另取名稱（`exact` 時不做）。
 fn name_output(
     temp: &Path,
     into: &Known,
     name: &OsStr,
+    exact: bool,
 ) -> Result<(PathBuf, Option<Undo>), FmError> {
     identity::expect_folder(&into.path, &into.stamp)?;
     let source = Known {
@@ -1270,6 +1351,9 @@ fn name_output(
     };
     let name = name.to_string_lossy();
     for n in 1..10_000 {
+        if exact && n > 1 {
+            return Err(prepare::exists_error(OsStr::new(&*name)));
+        }
         let candidate = if n == 1 {
             name.to_string()
         } else {
@@ -1393,7 +1477,7 @@ fn pack(shared: &Shared, task: &Packing, draft: &Draft, live: &Rc<Live>) -> Outc
         && named.is_none()
         && (kept.is_none() || identity::exists(&temp).unwrap_or(false))
     {
-        match name_output(&temp, &task.into, &task.name) {
+        match name_output(&temp, &task.into, &task.name, task.exact.is_some()) {
             Ok(done) => named = Some(done),
             Err(failure) => report.stopped = Some(Stop::Failed(failure.message)),
         }

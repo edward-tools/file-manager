@@ -71,8 +71,23 @@ pub fn init(cx: &mut App) {
     keys::bind(cx);
 }
 
+/// `--select`：開好之後選哪個檔案、接不接別的 `fm.exe` 轉來的。
+#[derive(Default)]
+pub struct Handover {
+    pub select: Option<PathBuf>,
+    /// `fm_win::identity`；`None`（示範模式）不接。
+    pub id: Option<String>,
+    /// 截圖用（只有示範模式）：開好後擺出計畫的某個樣子。
+    pub demo_plan: Option<String>,
+}
+
 /// `beside`：另開視窗時，原本那個視窗的左上角。
-pub fn run(options: Options, language: LanguageContext, beside: Option<(f32, f32)>) {
+pub fn run(
+    options: Options,
+    language: LanguageContext,
+    beside: Option<(f32, f32)>,
+    handover: Handover,
+) {
     let backend = options.backend.clone();
     gpui_kit::application()
         // 完整圖示集：預設那一包缺很多檔案類型的圖示，缺了只會畫空白。
@@ -111,6 +126,19 @@ pub fn run(options: Options, language: LanguageContext, beside: Option<(f32, f32
                 };
                 // 視窗開好、根元件在了，才塗得到底色。
                 let _ = handle.update(cx, |_, window, cx| theme::backdrop(window, cx));
+                let _ = handle.update(cx, |_, window, cx| {
+                    main.update(cx, |main, cx| {
+                        if let Some(id) = &handover.id {
+                            main.listen_for_selects(id, window, cx);
+                        }
+                        if let Some(item) = handover.select {
+                            main.open_and_select(item, window, cx);
+                        }
+                        if let Some(stage) = &handover.demo_plan {
+                            main.demo_plan(stage, window, cx);
+                        }
+                    });
+                });
                 if let Some(watcher) = watcher {
                     let main = main.clone();
                     cx.spawn(async move |cx| {

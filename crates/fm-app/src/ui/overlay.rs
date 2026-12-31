@@ -827,6 +827,7 @@ impl Main {
             Dialog::JobAsk(ask) => self.job_ask_card(ask, colors, cx),
             Dialog::AiConfirm(card) => self.ai_confirm_card(card, colors, cx),
             Dialog::AiAsk(ask) => self.ai_ask_card(ask, colors, cx),
+            Dialog::AiPlan(ask) => self.plan_card(ask, colors, cx),
             Dialog::Where(form) => self.where_card(form, colors, cx),
             Dialog::Pack(form) => self.pack_card(form, colors, cx),
             Dialog::Browse(form) => self.browse_card(form, window, colors, cx),

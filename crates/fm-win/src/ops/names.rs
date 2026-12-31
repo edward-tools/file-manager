@@ -2,6 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::Path;
 
 use fm_core::api::{ErrorKind, FmError};
 use fm_core::rename_many::name_problem;
@@ -24,6 +25,17 @@ pub(crate) fn same(a: &OsStr, b: &OsStr) -> bool {
     let b: Vec<u16> = b.encode_wide().collect();
     // SAFETY: 兩個切片在呼叫期間有效，長度由切片帶入。
     unsafe { CompareStringOrdinal(&a, &b, true) == CSTR_EQUAL }
+}
+
+/// 計畫寫的 `target` 在 `into` 裡的名稱；沒有寫（給的就是 `into`）或不在裡面的不做。
+pub(crate) fn exact<'p>(target: &'p Path, into: &Path) -> Result<&'p OsStr, FmError> {
+    let inside = target
+        .parent()
+        .is_some_and(|folder| same(folder.as_os_str(), into.as_os_str()));
+    target
+        .file_name()
+        .filter(|_| inside)
+        .ok_or_else(|| error::new(ErrorKind::Other, fm_core::t!(win_ai::plan_not_listed)))
 }
 
 /// 主檔名與副檔名（含點）。資料夾與開頭是點的名稱不拆。

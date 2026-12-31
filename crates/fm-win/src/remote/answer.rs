@@ -43,6 +43,8 @@ pub(super) struct Request<'a> {
     pub deadline: Instant,
     /// 這次要求開的工作：回覆前設定撤掉了就停掉它。
     pub created: &'a Cell<Option<u64>>,
+    /// AI 給的共用編號。
+    pub task: Option<&'a str>,
 }
 
 pub(super) fn refuse(code: Refusal, message: impl Into<String>) -> Answer {
@@ -140,8 +142,17 @@ pub(super) fn describe(ask: &Ask) -> String {
         Ask::Compress { output, .. } => t!(win_ai::log_compress(output)),
         Ask::Mount { iso } => t!(win_ai::log_mount(iso)),
         Ask::Unmount { iso } => t!(win_ai::log_unmount(iso)),
-        Ask::Job { id, cancel: false } => t!(win_ai::log_job(*id)),
-        Ask::Job { id, cancel: true } => t!(win_ai::log_cancel_job(*id)),
+        Ask::Space { folder, .. } => t!(win_ai::log_space(folder)),
+        Ask::Overview { folder } => t!(win_ai::log_overview(folder)),
+        Ask::UndoList => t!(win_ai::log_undo_list).to_string(),
+        Ask::ProposePlan { steps } => t!(win_ai::log_propose_plan(steps.len())),
+        Ask::Undo { id } => t!(win_ai::log_undo(*id)),
+        Ask::Job {
+            id, cancel: false, ..
+        } => t!(win_ai::log_job(*id)),
+        Ask::Job {
+            id, cancel: true, ..
+        } => t!(win_ai::log_cancel_job(*id)),
         Ask::RemoteSites => t!(win_ai::log_remote_sites).to_string(),
         Ask::RemoteAdd {
             name,
@@ -254,7 +265,12 @@ impl Request<'_> {
             } => self.compress(&allowed, output, sources, *replace),
             Ask::Mount { iso } => self.disc(&allowed, iso, false),
             Ask::Unmount { iso } => self.disc(&allowed, iso, true),
-            Ask::Job { id, cancel } => self.job(&allowed, *id, *cancel),
+            Ask::Space { folder, limit } => self.space(&allowed, folder, *limit),
+            Ask::Overview { folder } => self.overview(&allowed, folder),
+            Ask::UndoList => self.undo_list(&allowed),
+            Ask::Undo { id } => self.undo(&allowed, *id),
+            Ask::ProposePlan { steps } => self.propose_plan(&allowed, steps),
+            Ask::Job { id, cancel, .. } => self.job(&allowed, *id, *cancel, ask.waits().is_some()),
             Ask::RemoteSites => self.remote_sites(),
             Ask::RemoteAdd {
                 name,

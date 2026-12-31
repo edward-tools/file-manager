@@ -78,7 +78,12 @@ impl Client {
     }
 
     pub fn ask(&mut self, ask: &Ask) -> Answer {
-        let Ok(request) = serde_json::to_vec(ask) else {
+        self.ask_task(ask, None)
+    }
+
+    /// 同 [`Client::ask`]，多帶一個共用編號。
+    pub fn ask_task(&mut self, ask: &Ask, task: Option<&str>) -> Answer {
+        let Ok(request) = encode(ask, task) else {
             return failed(t!(ai::cannot_encode));
         };
         if request.len() >= wire::REQUEST_LIMIT {
@@ -99,10 +104,10 @@ impl Client {
     }
 
     fn send(&mut self, request: &[u8], ask: &Ask) -> Answer {
-        let wait = if ask.takes_long() {
-            JOB_ANSWER_WAIT
-        } else {
-            ANSWER_WAIT
+        let wait = match ask.waits() {
+            Some(seconds) => Duration::from_secs(u64::from(seconds)) + ANSWER_WAIT,
+            None if ask.takes_long() => JOB_ANSWER_WAIT,
+            None => ANSWER_WAIT,
         };
         let repeatable = ask.harmless_to_repeat();
         // 會改東西的不能重送，所以不沿用舊連線（它可能已經被伺服器收掉）。
@@ -130,6 +135,18 @@ impl Client {
             Err(_) => failed(t!(ai::disconnected)),
         }
     }
+}
+
+/// 要求那一行：`Ask`，有共用編號就多一個 `task`。
+fn encode(ask: &Ask, task: Option<&str>) -> serde_json::Result<Vec<u8>> {
+    let Some(task) = task else {
+        return serde_json::to_vec(ask);
+    };
+    let mut value = serde_json::to_value(ask)?;
+    if let Some(map) = value.as_object_mut() {
+        map.insert("task".into(), task.into());
+    }
+    serde_json::to_vec(&value)
 }
 
 /// 連檔案總管之前就失敗（例如管道名稱不對）也用同一種格式回答。

@@ -1,19 +1,14 @@
 //! 本機那一側：暫存檔、不覆蓋的改名、取代前把舊檔丟進資源回收筒。
 
-use std::ffi::OsStr;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fm_core::ops::{FileOps, ItemResult, OpEvent, Plan, Request, Target};
-use fm_core::rename_many::name_problem;
 use fm_win::WindowsFileOps;
 use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
 use windows::core::PCWSTR;
-
-/// Windows 一個名稱最長這麼多 UTF-16 單位。
-const LONGEST: usize = 255;
 
 /// 本機舊檔的去處。測試用假的。
 pub trait Recycler: Send + Sync {
@@ -130,47 +125,7 @@ pub fn explain(error: &io::Error) -> String {
     }
 }
 
-/// 把遠端的名稱改成 Windows 放得下的：不能用的字換成 `_`、結尾的空格與句點去掉、
-/// 保留名稱前面加 `_`、太長就截短（留副檔名）。結果一定只是一層名稱。
-pub fn windows_name(name: &str) -> String {
-    let mut out: String = name
-        .chars()
-        .map(|c| {
-            if c.is_control() || r#"\/:*?"<>|"#.contains(c) {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    out.truncate(out.trim_end_matches([' ', '.']).len());
-    if out.trim().is_empty() {
-        out = "_".into();
-    }
-    if out.encode_utf16().count() > LONGEST {
-        let at = out
-            .rfind('.')
-            .filter(|&at| out[at..].encode_utf16().count() < 32)
-            .unwrap_or(out.len());
-        let (stem, extension) = out.split_at(at);
-        let mut left = LONGEST - extension.encode_utf16().count();
-        let kept: String = stem
-            .chars()
-            .take_while(|c| {
-                let fits = c.len_utf16() <= left;
-                left = left.saturating_sub(c.len_utf16());
-                fits
-            })
-            .collect();
-        out = format!("{kept}{extension}");
-        out.truncate(out.trim_end_matches([' ', '.']).len());
-    }
-    // 剩下的問題只可能是保留名稱。
-    if name_problem(OsStr::new(&out)).is_some() {
-        out.insert(0, '_');
-    }
-    out
-}
+pub use fm_core::net::windows_name;
 
 /// 暫存檔名 `名稱.<短雜湊>.fmpart`；名稱太長就截掉一些。本機與遠端共用。
 pub fn part_name(name: &str, tag: &str) -> String {
@@ -184,6 +139,8 @@ pub fn part_name(name: &str, tag: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fm_core::rename_many::name_problem;
+    use std::ffi::OsStr;
 
     #[test]
     fn remote_names_become_single_windows_names() {

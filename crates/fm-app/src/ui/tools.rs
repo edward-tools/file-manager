@@ -3,10 +3,11 @@
 use fm_core::fileops::file_name;
 use fm_core::format::size_text;
 use gpui_kit::component::input::Input;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::line;
 use super::overlay::{button, buttons, card};
+use super::{line, text_button};
 use crate::main_view::Main;
 use crate::main_view::tools::{Compared, HashForm, HashState, HolderState, HoldersForm};
 use crate::theme::{Palette, SMALL};
@@ -137,14 +138,35 @@ impl Main {
             HolderState::Found(found) if found.is_empty() => {
                 result.child(fm_core::t!(app_tools::holders::none))
             }
-            HolderState::Found(found) => result.children(found.iter().map(|holder| {
-                div()
-                    .flex_shrink_0()
-                    .child(fm_core::t!(app_tools::holders::holder(
-                        &holder.name,
-                        &holder.pid
-                    )))
-            })),
+            HolderState::Found(found) => {
+                let ask = self.has_task_manager();
+                result.children(found.iter().enumerate().map(|(index, holder)| {
+                    let name = fm_core::t!(app_tools::holders::holder(&holder.name, &holder.pid));
+                    let (pid, created) = (holder.pid, holder.created);
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .child(name)
+                        .when(ask, |row| {
+                            row.child(
+                                text_button(
+                                    ("holder-task-manager", index),
+                                    fm_core::t!(app_tools::holders::see_in_task_manager),
+                                    false,
+                                    colors,
+                                )
+                                .on_click(cx.listener(move |m, _, _, cx| {
+                                    m.show_in_task_manager(pid, created, cx)
+                                }))
+                                .test_support(),
+                            )
+                        })
+                }))
+            }
             HolderState::Failed(why) => result.child(
                 div()
                     .text_color(colors.warning)

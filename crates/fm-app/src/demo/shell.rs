@@ -22,6 +22,7 @@ pub enum ShellCall {
     Wallpaper(PathBuf),
     Hash(PathBuf),
     Holders(PathBuf),
+    TaskManager(PathBuf, u32, u64),
 }
 
 /// 示範用的 SHA-256（不是任何檔案真正的值）。
@@ -42,6 +43,8 @@ pub struct DemoShell {
     pub targets: Mutex<Vec<TargetsSender>>,
     /// 下一個動作要回的錯誤。
     pub fail: Mutex<Option<FmError>>,
+    /// 假裝找到的工作管理員；預設沒有。
+    pub task_manager: Mutex<Option<PathBuf>>,
 }
 
 impl Default for DemoShell {
@@ -52,12 +55,14 @@ impl Default for DemoShell {
             hashes: Mutex::default(),
             holders: Mutex::new(Ok(vec![Holder {
                 pid: 4321,
+                created: 133_800_000_000_000_000,
                 name: d("示範記事本", "Demo Notepad").into(),
             }])),
             holder_reply: Mutex::default(),
             hold_targets: AtomicBool::new(false),
             targets: Mutex::default(),
             fail: Mutex::default(),
+            task_manager: Mutex::default(),
         }
     }
 }
@@ -155,6 +160,14 @@ impl Shell for DemoShell {
             let _ = sender.try_send(HashEvent::Done(DEMO_DIGEST.into()));
         }
         receiver
+    }
+
+    fn task_manager(&self) -> Reply<Option<PathBuf>> {
+        ready(Ok(lock(&self.task_manager).clone()))
+    }
+
+    fn show_in_task_manager(&self, tm: &Path, pid: u32, created: u64) -> Reply<()> {
+        self.done(ShellCall::TaskManager(tm.into(), pid, created), ())
     }
 
     fn holders(&self, file: &Path) -> Reply<Vec<Holder>> {

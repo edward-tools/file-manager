@@ -6,6 +6,7 @@
 //! 白名單的檢查全部在管道伺服器那一側做完，畫面只收到已經允許的要求。
 //! 密碼不在任何一個型別裡：要密碼時由檔案總管視窗問使用者。
 
+use crate::ai_plan::{AskStep, Plan, PlanReport};
 use crate::t;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -118,10 +119,36 @@ pub enum Ask {
     Unmount {
         iso: String,
     },
+    /// 查空間：最大的子資料夾與最大的檔案。
+    Space {
+        folder: String,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    /// 資料夾總覽。
+    Overview {
+        folder: String,
+    },
+    /// AI 最近做的、還可以復原的動作。
+    UndoList,
+    /// 復原其中一件（`undo_list` 的 `id`）。
+    Undo {
+        id: u64,
+    },
+    /// 整個計畫一次同意（最多 [`MOST_STEPS`](crate::ai_plan::MOST_STEPS) 步）。
+    ProposePlan {
+        steps: Vec<AskStep>,
+    },
     Job {
         id: u64,
         #[serde(default)]
         cancel: bool,
+        /// 最多等幾秒（到 [`MOST_WAIT_SECONDS`]）：做完、失敗、要使用者回答就立刻回。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wait_seconds: Option<u32>,
+        /// 同一次長等分成好幾段問，這是後面的段：紀錄不再加一行。
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        again: bool,
     },
     RemoteSites,
     /// 沒有密碼欄位：密碼只在檔案總管視窗裡輸入。
@@ -212,6 +239,115 @@ pub struct RenameItem {
 }
 
 /// 一次最多提議幾項。
+/// `space` 一次最多列幾個子資料夾、幾個檔案。
+pub const MOST_LARGEST: u32 = 50;
+/// `overview` 最大與最近改過的各列幾個、類型列幾種。
+pub const OVERVIEW_FILES: usize = 10;
+pub const OVERVIEW_TYPES: usize = 20;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SizedFile {
+    pub path: String,
+    pub size: u64,
+    /// 1970 年起的秒數（UTC）。
+    pub modified: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SizedFolder {
+    pub path: String,
+    pub files: u64,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SpaceInfo {
+    pub folder: String,
+    pub files: u64,
+    pub size: u64,
+    /// 直接子資料夾（含它裡面全部），大的在前。
+    pub folders: Vec<SizedFolder>,
+    pub folders_total: u64,
+    pub largest: Vec<SizedFile>,
+    /// 讀不到的。
+    pub unreadable: u64,
+    /// 只在雲端、沒算的。
+    pub cloud_only: u64,
+    /// 捷徑式連結、沒算的。
+    pub links: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TypeTotal {
+    /// 副檔名（小寫、不含點）；空字串是沒有副檔名。
+    pub extension: String,
+    pub files: u64,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Overview {
+    pub folder: String,
+    pub files: u64,
+    pub size: u64,
+    pub types: Vec<TypeTotal>,
+    /// 沒列出的類型合計。
+    pub other_files: u64,
+    pub other_size: u64,
+    pub largest: Vec<SizedFile>,
+    pub recent: Vec<SizedFile>,
+    /// 名稱與大小都一樣的組數；要確定用 `duplicates`。
+    pub same_name_size_groups: u64,
+    pub unreadable: u64,
+    pub cloud_only: u64,
+    pub links: u64,
+    /// `false`：還沒算完，這是目前算到的；用 `job` 拿完整結果。
+    pub complete: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<u64>,
+}
+
+/// AI 做的一件可以復原的事。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct UndoItem {
+    pub id: u64,
+    /// 例如「搬移 3 個項目」。
+    pub what: String,
+    /// 哪個工具做的。
+    pub tool: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    /// 紀錄上的時間（Unix 毫秒）；紀錄關掉時沒有。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
+    /// 動到的位置，最多 10 個。
+    pub paths: Vec<String>,
+    pub paths_total: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Undos {
+    /// 新的在前。
+    pub items: Vec<UndoItem>,
+    pub note: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Undone {
+    pub what: String,
+    /// `from` 原本在哪、`to` 復原到哪（丟掉新增的東西時沒有）。
+    pub done: Vec<Changed>,
+    pub done_total: u64,
+    pub failed: Vec<Problem>,
+    pub failed_total: u64,
+    pub complete: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
+/// `job` 的 `wait_seconds` 上限。
+pub const MOST_WAIT_SECONDS: u32 = 50;
+
 pub const MOST_PROPOSED: usize = 500;
 
 impl Ask {
@@ -236,6 +372,11 @@ impl Ask {
             Ask::Compress { .. } => "compress",
             Ask::Mount { .. } => "mount",
             Ask::Unmount { .. } => "unmount",
+            Ask::Space { .. } => "space",
+            Ask::Overview { .. } => "overview",
+            Ask::UndoList => "undo_list",
+            Ask::Undo { .. } => "undo",
+            Ask::ProposePlan { .. } => "propose_plan",
             Ask::Job { .. } => "job",
             Ask::RemoteSites => "remote_sites",
             Ask::RemoteAdd { .. } => "remote_add",
@@ -262,7 +403,20 @@ impl Ask {
                 | Ask::Open { .. }
                 | Ask::RemoteSites
                 | Ask::RemoteAdd { .. }
+                | Ask::UndoList
         )
+    }
+
+    /// `job` 要等的秒數；不等的是 `None`。
+    pub fn waits(&self) -> Option<u32> {
+        match self {
+            Ask::Job {
+                cancel: false,
+                wait_seconds: Some(seconds),
+                ..
+            } if *seconds > 0 => Some((*seconds).min(MOST_WAIT_SECONDS)),
+            _ => None,
+        }
     }
 
     /// 重送一次不會多做任何事：連線斷了可以直接重送。
@@ -286,6 +440,8 @@ impl Ask {
                 | Ask::ProposeMove { .. }
                 | Ask::ProposeTrash { .. }
                 | Ask::DownloadUrl { .. }
+                | Ask::Undo { .. }
+                | Ask::ProposePlan { .. }
         )
     }
 }
@@ -311,6 +467,11 @@ pub enum Answer {
     Mounted(Disc),
     Unmounted(Disc),
     Job(JobInfo),
+    Space(SpaceInfo),
+    Undos(Undos),
+    Undone(Undone),
+    Plan(PlanReport),
+    Overview(Overview),
     Sites(SiteList),
     Added(SiteAdded),
     Remote(RemotePage),
@@ -702,6 +863,16 @@ pub struct State {
     pub active_tab: usize,
     /// 允許的資料夾（含 AI 掛載、還沒退出的光碟）。
     pub allowed: Vec<String>,
+    /// 各磁碟的容量與剩餘空間（側欄上看得到的那些）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drives: Vec<StateDrive>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StateDrive {
+    pub drive: String,
+    pub free: u64,
+    pub total: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -864,7 +1035,9 @@ impl AiSwitch {
     pub fn of(tool: &str) -> &'static [AiSwitch] {
         match tool {
             "state" | "list" | "search" | "open" | "archive_list" | "hash" | "compare"
-            | "duplicates" | "git_status" | "who_locks" => &[Self::Look],
+            | "duplicates" | "git_status" | "who_locks" | "space" | "overview" | "undo_list" => {
+                &[Self::Look]
+            }
             "extract" | "compress" | "image" | "encode" | "split" | "join" | "mount"
             | "unmount" => &[Self::Create],
             "remote_list" | "remote_download" => &[Self::Download],
@@ -872,7 +1045,9 @@ impl AiSwitch {
                 &[Self::Upload]
             }
             "remote_sites" => &[Self::Download, Self::Upload],
-            "propose_rename" | "propose_move" | "propose_trash" => &[Self::Propose],
+            "propose_rename" | "propose_move" | "propose_trash" | "propose_plan" | "undo" => {
+                &[Self::Propose]
+            }
             "download_url" => &[Self::Fetch],
             _ => &[],
         }
@@ -929,9 +1104,28 @@ impl AiSwitches {
     }
 }
 
+/// 計畫的一步裡已經檢查、轉好型別的部分。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlanExtra {
+    /// 壓縮的格式。
+    pub format: Option<PackFormat>,
+
+    /// 這一步會寫進「啟動」資料夾的地方；勾選表上寫明，按確定才算允許。
+    pub startup: Vec<crate::ai_job::StartupPlace>,
+}
+
 /// AI 要檔案總管動手做的事。路徑都已經檢查過、是真正的位置。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AiWork {
+    /// 整個計畫：畫面先列給使用者勾，按確定後依序做。`extra` 一步一個。
+    Plan {
+        plan: Box<Plan>,
+        extra: Vec<PlanExtra>,
+    },
+    /// 復原 AI 做的一件事；畫面先問使用者。
+    Undo {
+        id: u64,
+    },
     Extract {
         archive: PathBuf,
         into: PathBuf,
@@ -1007,7 +1201,15 @@ pub enum Propose {
 }
 
 /// 管道伺服器問畫面的事。
+/// 畫面回給伺服器的一件（位置還沒過濾）。
+#[derive(Clone, Debug)]
+pub struct UndoEntry {
+    pub item: UndoItem,
+    pub paths: Vec<PathBuf>,
+}
+
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum AppCall {
     /// 原始狀態；過濾由伺服器做。畫面填 `folder`、`selected`，`allowed` 留空。
     State(Sender<State>),
@@ -1025,6 +1227,8 @@ pub enum AppCall {
     Run(AiTicket, AiWork),
     /// 伺服器自己在做的工作（雜湊、比對、看內容）：畫面顯示在工作列、可以取消。
     Watch(Arc<AiJob>),
+    /// 列出 AI 做的、還可以復原的動作（位置由管道伺服器過濾）。
+    UndoList(async_channel::Sender<Vec<UndoEntry>>),
     /// 看內容要密碼：問使用者。取消就把 `reply` 丟掉。
     Password {
         job: Arc<AiJob>,

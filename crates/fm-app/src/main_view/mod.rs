@@ -7,6 +7,7 @@ pub mod ai_net;
 pub mod ai_propose;
 pub mod archive;
 pub mod batch;
+mod companion;
 mod disks;
 pub mod download_url;
 pub mod downloads;
@@ -29,6 +30,11 @@ pub mod net_forms;
 pub mod net_work;
 mod netdrive;
 pub mod others;
+pub mod plan;
+mod plan_check;
+mod plan_known;
+pub(crate) mod plan_run;
+pub mod plan_words;
 pub(crate) mod popup;
 mod preview;
 pub mod quick;
@@ -198,6 +204,8 @@ pub struct Main {
     renames: mass_rename::Renames,
     pub places: Vec<Place>,
     pub(crate) disks: disks::Disks,
+    /// 跟工作管理員互通、接 `--select`。
+    companion: companion::Companion,
     /// 上一格畫面上的資料夾；換掉了就清它的逐檔圖示。
     pub(crate) shown: Vec<std::path::PathBuf>,
     /// 常用位置的查詢還沒回來。
@@ -398,6 +406,8 @@ impl Main {
                 this.refresh_disks(cx);
                 this.reload_shelf(window, cx);
                 this.check_shelf(window, cx);
+                this.mark_used();
+                this.look_for_task_manager(cx);
             } else {
                 // 別的程式正拖著東西過來時，這個視窗本來就不是使用中的。
                 if !this.drag_from_system() {
@@ -500,6 +510,7 @@ impl Main {
             renames: Default::default(),
             places: Vec::new(),
             disks: Default::default(),
+            companion: Default::default(),
             shown: Vec::new(),
             places_busy: false,
             places_next: None,
@@ -558,6 +569,7 @@ impl Main {
             _subscriptions: subscriptions,
         };
         main.load_places(cx);
+        main.look_for_task_manager(cx);
         main.load_recent(cx);
         main.watch_drives(cx);
         main.show_tab(window, cx);

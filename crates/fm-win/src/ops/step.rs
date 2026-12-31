@@ -3,8 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use fm_core::ops::{Blocked, Conflict, UndoToken};
+use fm_core::ops::{Blocked, Conflict, Exact, UndoToken};
 
 use super::identity::Stamp;
 use super::journal::{Code, Said};
@@ -44,6 +45,8 @@ pub(crate) struct Transfer {
     pub bytes: u64,
     /// `source` 是另存的一份時，原檔的紀錄：放好、確認完整後刪原檔。
     pub origin: Option<std::sync::Arc<super::origin::Origin>>,
+    /// 照表上寫的放，不另外取名。
+    pub exact: Option<Arc<Exact>>,
 }
 
 #[derive(Clone, Debug)]
@@ -170,6 +173,18 @@ impl Draft {
     pub(crate) fn name(&mut self, code: Code) {
         self.label = code.text();
         self.code = Some(code);
+    }
+
+    /// 照 `exact` 寫的做，不另外取名。
+    pub(crate) fn follow(&mut self, exact: Arc<Exact>) {
+        for step in &mut self.steps {
+            if let Step::Transfer(t) = step {
+                t.exact = Some(exact.clone());
+            }
+        }
+        if let Some(task) = &mut self.archive {
+            task.follow(exact);
+        }
     }
 
     pub(crate) fn named(code: Code) -> Self {

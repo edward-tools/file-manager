@@ -92,7 +92,9 @@ fn every_tool_and_parameter_is_written_everywhere() {
         let properties = (tool.properties)();
         for parameter in properties.as_object().unwrap().keys() {
             // 命令列上是旗標或位置參數；旗標要寫在說明裡。
-            const FLAGS: [&str; 24] = [
+            const FLAGS: [&str; 26] = [
+                "limit",
+                "wait_seconds",
                 "replace",
                 "into",
                 "cancel",

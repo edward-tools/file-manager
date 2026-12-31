@@ -10,11 +10,11 @@ The tool list always shows every tool, but in the "AI access" window the user ca
 
 | Switch in the window | Tools |
 |---|---|
-| View local files | `state`, `list`, `search`, `open`, `archive_list`, `hash`, `compare`, `duplicates`, `git_status`, `who_locks` |
+| View local files | `state`, `list`, `search`, `open`, `archive_list`, `hash`, `compare`, `duplicates`, `git_status`, `who_locks`, `space`, `overview`, `undo_list` |
 | Create local files | `extract`, `compress`, `image`, `encode`, `split`, `join`, `mount`, `unmount` |
 | Download from remote | `remote_list`, `remote_download`, `remote_sites` |
 | Upload and change remote | `remote_upload`, `remote_rename`, `remote_delete`, `remote_move`, `remote_add`, `remote_sites` |
-| Propose renames, moves, deletions (off by default) | `propose_rename`, `propose_move`, `propose_trash` |
+| Propose renames, moves, deletions (off by default) | `propose_rename`, `propose_move`, `propose_trash`, `undo`, `propose_plan` |
 | Ask to download from URLs (off by default) | `download_url` |
 
 `remote_sites` works when either remote switch is on. `job` follows the tool that started the job; when that group is turned off, unfinished jobs stop and give no result.
@@ -29,7 +29,7 @@ You can:
 
 | Command | MCP tool | Purpose | Changes things |
 |---|---|---|---|
-| `fm-ai state` | `state` | Current tabs, folders, selected items, allowed folders | No |
+| `fm-ai state` | `state` | Current tabs, folders, selected items, allowed folders, free space per drive | No |
 | `fm-ai list <folder>` | `list` | List a folder | No |
 | `fm-ai search <text> [--under <folder>]` | `search` | Search file names in the allowed folders | No |
 | `fm-ai open <path>` | `open` | Make File Manager show that location | Changes the screen |
@@ -39,6 +39,11 @@ You can:
 | `fm-ai duplicates <folder> [--offset <number>]` | `duplicates` | Find duplicate files (list only) | No |
 | `fm-ai git-status <folder> [--offset <number>]` | `git_status` | Git branch and changes | No |
 | `fm-ai who-locks <file>` | `who_locks` | Which programs have the file open | No |
+| `fm-ai space <folder> [--limit <number>]` | `space` | What takes up space: largest subfolders and files | No |
+| `fm-ai overview <folder>` | `overview` | Folder summary | No |
+| `fm-ai undo-list` | `undo_list` | AI actions that can still be undone | No |
+| `fm-ai undo <id>` | `undo` | Undo one of them | After the user confirms |
+| `fm-ai propose-plan <steps-json>` | `propose_plan` | One approval for a whole plan | After the user confirms |
 | `fm-ai extract <archive> [--into <folder>] [--replace]` | `extract` | Extract | Adds files |
 | `fm-ai compress <output> <source>... [--replace]` | `compress` | Compress | Adds files |
 | `fm-ai image <image>... [--to <format>] [--percent <number>] [--width <number>] [--height <number>] [--rotate <degrees>] [--flip <direction>] [--quality <number>]` | `image` | Convert, resize, rotate, flip images | Adds files |
@@ -47,7 +52,7 @@ You can:
 | `fm-ai join <part>` | `join` | Join split parts | Adds files |
 | `fm-ai mount <ISO>` | `mount` | Mount an ISO (read-only disc drive) | One more drive |
 | `fm-ai unmount <ISO>` | `unmount` | Eject an ISO | One drive fewer |
-| `fm-ai job <number> [--cancel]` | `job` | Check or cancel an unfinished job | Cancel stops the work |
+| `fm-ai job <number> [--cancel] [--wait-seconds <seconds>]` | `job` | Check or cancel an unfinished job | Cancel stops the work |
 | `fm-ai remote-sites` | `remote_sites` | See saved remote connections | No |
 | `fm-ai remote-add <name> --host <host> --user <account> [--port <number>] [--protocol <type>] [--key <key file>] [--agent] [--start <folder>] [--direct]` | `remote_add` | Add a remote connection (no password parameter) | One more connection |
 | `fm-ai remote-list <connection> [<folder>] [--offset <number>]` | `remote_list` | List a remote folder | No |
@@ -303,6 +308,45 @@ fm-ai who-locks 'D:\work\a.txt'
 
 It only checks and never closes programs. An empty `processes` means no holder was found.
 
+## space and overview
+
+Use `space` when the user asks what takes up space, `overview` to get the picture of a folder in one call. Both are read-only. Links and cloud-only files are not counted; the reply says how many were skipped (`links`, `cloud_only`) and how many could not be read (`unreadable`).
+
+```text
+fm-ai space 'D:\work' --limit 20
+fm-ai overview 'D:\work'
+```
+
+- `space.folders` are the direct subfolders (size and file count include everything inside), `space.largest` the largest files. Large folders return `job.id`.
+- `overview.complete` false means it is not finished and the numbers are what has been counted so far; call `job` with `overview.job` for the full result.
+- `overview.same_name_size_groups` compares name and size only; confirm with `duplicates`.
+
+## undo_list and undo
+
+Use when the user wants what the AI just did put back. Only the AI's own local actions are listed and can be undone (20 at most); the user's own actions, remote actions and items from an emptied Recycle Bin cannot. `undo` is under the same switch as `propose_…`, and File Manager FM asks the user first.
+
+```text
+fm-ai undo-list
+fm-ai undo 12
+```
+
+Items that cannot be undone are listed in `undone.failed` (changed since, same name at the original place, and so on); don't force them some other way.
+
+## Ready-made questions
+
+Clients that support MCP prompts show `disk_full` and `cannot_delete` in their menu; otherwise the user just asks, and you do the following. Use one task id throughout.
+
+- Disk full: free space per drive → `space` → `duplicates` → list suggestions and ask which to handle; change nothing before the user agrees.
+- A file cannot be deleted: `who_locks` → explain what the program is and whether it can be closed → act after the user agrees → delete again (`propose_trash`). With only File Manager connected, do what you can and say what connecting Task Manager TM would add.
+
+## propose_plan
+
+Use when a task takes several steps (new folder, move in, rename, compress, upload) so the user approves once. Up to 20 steps, run in order; later steps may use paths earlier steps create. It stops at the first failure; what was done stays; local steps can be undone one by one with `undo`, uploads and downloads can't. If a file changes or the same name appears at the destination after OK, or an upload finds the name already on the remote, File Manager FM stops and asks the user (the question says what Go ahead does; for a remote name it uploads under a new name, never replacing). Steps that write into a Startup folder are accepted: the same table warns that files there run at sign-in and shows the full paths, and OK allows only the files listed there (to extract into it, the archive must already exist when the table opens so its names can be listed). Remote delete and overwrite are not accepted; do those one at a time.
+
+```text
+fm-ai propose-plan '[{"action":"new_folder","path":"D:\\work\\2026"},{"action":"move","paths":["D:\\work\\a.pdf"],"into":"D:\\work\\2026"}]'
+```
+
 ## extract
 
 ```text
@@ -437,7 +481,7 @@ Rules:
 - Download destinations and upload sources must be in allowed folders; if any one isn't, the whole request isn't done (`not_allowed`).
 - Remote paths are full paths starting with `/`, from `remote_list` or `state`. On the command line in Git Bash, arguments starting with `/` are turned into Windows paths, so put `MSYS_NO_PATHCONV=1` before the command.
 - Give the connection name or `id`; two with the same name return `bad_request`, use the `id`; if you can't find it run `remote_sites` first.
-- If done within 20 seconds the result is returned, otherwise you get `job.id`; use `job` for progress (items, bytes) and result; `job` `cancel` stops it. Turning off "AI access", or removing the local folder from the allowed list, stops running jobs.
+- If done within 20 seconds the result is returned, otherwise you get `job.id`; use `job` for progress (items, bytes) and result (with `wait_seconds`, `--wait-seconds` on the command line, up to 50: returns as soon as it finishes, fails or needs the user's answer). Every tool also takes `task` (`--task`, 1-40 letters, digits, `-` or `_`): give actions of one request the same id so the log shows them together; `job` `cancel` stops it. Turning off "AI access", or removing the local folder from the allowed list, stops running jobs.
 
 ### remote_sites
 

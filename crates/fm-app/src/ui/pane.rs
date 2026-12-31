@@ -22,6 +22,7 @@ use gpui_kit::*;
 
 mod grouped;
 
+use super::activity::see_who;
 use super::marks::{NameMarks, shown_name};
 use super::{icon, line, text_button};
 use crate::art::{self, Art};
@@ -1670,6 +1671,10 @@ impl Main {
             )),
             (None, false) => None,
         };
+        let ask = rename
+            .error
+            .as_ref()
+            .and_then(|_| self.busy_file(&rename.target.path));
         let bounds = self.files.rename_box.clone();
         let width = f32::from(window.viewport_size().width).min(320.);
         let editor = div()
@@ -1700,7 +1705,11 @@ impl Main {
                     .bg(look.colors.chrome)
                     .text_size(px(SMALL))
                     .text_color(color)
-                    .child(text);
+                    .child(text)
+                    .when_some(ask, |this, file| {
+                        let row = div().flex().pt(px(3.)).text_color(look.colors.text);
+                        this.child(row.child(see_who("rename-who".into(), &file, look.colors, cx)))
+                    });
                 this.child(div().absolute().top_0().left_0().child(deferred(
                     anchored().snap_to_window().child(box_.test_support()),
                 )))

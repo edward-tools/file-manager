@@ -125,6 +125,8 @@ pub(crate) fn who(file: &Path, cancelled: impl Fn() -> bool) -> Result<Vec<Holde
             .iter()
             .map(|info| Holder {
                 pid: info.Process.dwProcessId,
+                created: (u64::from(info.Process.ProcessStartTime.dwHighDateTime) << 32)
+                    | u64::from(info.Process.ProcessStartTime.dwLowDateTime),
                 name: path::from_wide(&info.strAppName)
                     .to_string_lossy()
                     .into_owned(),

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use fm_app::demo::DemoDownloads;
 use fm_app::main_view::Dialog;
+use fm_app::main_view::plan_words::notes as notes_of;
 use fm_core::ai_job::JobStatus;
 use fm_core::download::{Command, Downloads};
 use fm_core::remote::{AiSwitch, Answer, Ask, Refusal, RenameItem};
@@ -409,4 +410,143 @@ fn a_taken_download_name_is_listed_already_numbered(cx: &mut TestAppContext) {
         })
         .collect();
     assert_eq!(names, ["tool (1).exe"]);
+}
+
+#[gpui_kit::test]
+fn a_plan_that_writes_into_startup_says_so_and_one_ok_allows_the_listed_ones(
+    cx: &mut TestAppContext,
+) {
+    use fm_core::ai_plan::AskStep;
+
+    let sandbox = Sandbox::new("startup-plan");
+    for name in ["a", "m", "left"] {
+        sandbox.file(&format!("work/{name}.txt"), name);
+    }
+    sandbox.zip(
+        "work/pack.zip",
+        None,
+        &[("run.bat", "r"), ("tool/t.txt", "t")],
+    );
+    let mut app = open(cx, sandbox, None);
+    let text = |app: &App, p: &str| app.sandbox.text(p);
+    let ask = Ask::ProposePlan {
+        steps: vec![
+            AskStep::NewFolder {
+                path: text(&app, &format!("{OUT}/sub")),
+            },
+            AskStep::Move {
+                paths: vec![text(&app, "work/m.txt"), text(&app, "work/left.txt")],
+                into: text(&app, &format!("{OUT}/sub")),
+                replace: false,
+            },
+            AskStep::Compress {
+                output: text(&app, &format!("{OUT}/c.zip")),
+                sources: vec![text(&app, "work/a.txt")],
+                replace: false,
+            },
+            AskStep::Extract {
+                archive: text(&app, "work/pack.zip"),
+                into: Some(text(&app, OUT)),
+                replace: false,
+            },
+        ],
+    };
+    let planned = |app: &mut App| {
+        let answer = app.ask(ask.clone());
+        let job = job_of(&answer);
+        let id = job.id;
+        app.until("計畫的表", |m| {
+            matches!(m.files.dialog, Some(Dialog::AiPlan(_))) && !m.ai_window_held()
+        });
+        for step in 0_usize..4 {
+            assert!(
+                app.cx
+                    .update(|window, _| window.try_find(("plan-startup", step)).is_some()),
+                "第 {step} 步沒有提醒"
+            );
+        }
+        id
+    };
+
+    let id = planned(&mut app);
+    app.arm();
+    app.cx
+        .update(|window, cx| window.click("dialog-cancel", cx));
+    app.step();
+    assert_eq!(app.finished(id).status, JobStatus::Cancelled);
+    assert!(listing(&app, OUT).is_empty());
+
+    let id = planned(&mut app);
+    // 第二步的第二個不勾：它不搬，也不在允許的名單裡。
+    app.main
+        .update(&mut app.cx, |m, cx| m.toggle_plan_item(1, 1, cx));
+    app.arm();
+    app.cx.update(|window, cx| window.click("plan-ok", cx));
+    app.step();
+    let info = app.finished(id);
+    let report = match info.result.as_deref() {
+        Some(Answer::Plan(report)) => report.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(report.steps_done, 4, "{report:?}");
+    assert_eq!(listing(&app, OUT), ["c.zip", "run.bat", "sub", "tool"]);
+    assert_eq!(listing(&app, &format!("{OUT}/sub")), ["m.txt"]);
+    assert!(app.sandbox.path("work/left.txt").is_file());
+    app.close();
+}
+
+/// 「啟動」裡已經有同名的：表上寫明會取代哪個、另外取什麼名字，做出來的就是那些。
+#[gpui_kit::test]
+fn a_plan_into_a_taken_startup_folder_writes_only_what_the_table_says(cx: &mut TestAppContext) {
+    use fm_core::ai_plan::AskStep;
+
+    let sandbox = Sandbox::new("startup-plan-taken");
+    sandbox.file("work/a.txt", "a");
+    sandbox.zip("work/pack.zip", None, &[("run.bat", "new"), ("t.txt", "t")]);
+    let mut app = open(cx, sandbox, None);
+    app.sandbox.file(&format!("{OUT}/run.bat"), "old");
+    app.sandbox.file(&format!("{OUT}/c.zip"), "old zip");
+    let text = |p: &str| app.sandbox.text(p);
+    let ask = Ask::ProposePlan {
+        steps: vec![
+            AskStep::Compress {
+                output: text(&format!("{OUT}/c.zip")),
+                sources: vec![text("work/a.txt")],
+                replace: false,
+            },
+            AskStep::Extract {
+                archive: text("work/pack.zip"),
+                into: Some(text(OUT)),
+                replace: true,
+            },
+        ],
+    };
+    let id = job_of(&app.ask(ask)).id;
+    app.until("計畫的表", |m| {
+        matches!(m.files.dialog, Some(Dialog::AiPlan(_))) && !m.ai_window_held()
+    });
+    let notes: Vec<String> = app.main.read_with(&app.cx, |m, _| match &m.files.dialog {
+        Some(Dialog::AiPlan(form)) => (0..2)
+            .map(|at| notes_of(&form.sheet, at, 0).note.unwrap_or_default())
+            .collect(),
+        _ => Vec::new(),
+    });
+    assert!(notes[0].contains("c (2).zip"), "{notes:?}");
+    assert!(notes[1].contains("run.bat"), "{notes:?}");
+    app.arm();
+    app.cx.update(|window, cx| window.click("plan-ok", cx));
+    app.step();
+    let info = app.finished(id);
+    let report = match info.result.as_deref() {
+        Some(Answer::Plan(report)) => report.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert!(report.complete, "{report:?}");
+    assert_eq!(
+        listing(&app, OUT),
+        ["c (2).zip", "c.zip", "run.bat", "t.txt"]
+    );
+    assert_eq!(app.sandbox.read(&format!("{OUT}/c.zip")), "old zip");
+    assert_eq!(app.sandbox.read(&format!("{OUT}/run.bat")), "new");
+    app.close();
 }

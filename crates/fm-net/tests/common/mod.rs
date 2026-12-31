@@ -865,6 +865,7 @@ impl Rig {
             work,
             by_ai: false,
             grant: Vec::new(),
+            exact: Vec::new(),
         });
         let event = self
             .until(|e| {

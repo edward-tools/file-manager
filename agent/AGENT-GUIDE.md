@@ -10,11 +10,11 @@
 
 | 視窗上的開關 | 工具 |
 |---|---|
-| 看本機檔案 | `state`、`list`、`search`、`open`、`archive_list`、`hash`、`compare`、`duplicates`、`git_status`、`who_locks` |
+| 看本機檔案 | `state`、`list`、`search`、`open`、`archive_list`、`hash`、`compare`、`duplicates`、`git_status`、`who_locks`、`space`、`overview`、`undo_list` |
 | 在本機新增檔案 | `extract`、`compress`、`image`、`encode`、`split`、`join`、`mount`、`unmount` |
 | 從遠端下載 | `remote_list`、`remote_download`、`remote_sites` |
 | 上傳與修改遠端 | `remote_upload`、`remote_rename`、`remote_delete`、`remote_move`、`remote_add`、`remote_sites` |
-| 提出改名、搬移、刪除（預設關） | `propose_rename`、`propose_move`、`propose_trash` |
+| 提出改名、搬移、刪除（預設關） | `propose_rename`、`propose_move`、`propose_trash`、`undo`、`propose_plan` |
 | 要求下載網址（預設關） | `download_url` |
 
 `remote_sites` 兩個遠端開關有一個開著就能用。`job` 看它查的那件工作是哪個工具開的；那一類關掉後，還沒做完的工作會停下來，也不給結果。
@@ -29,7 +29,7 @@
 
 | 指令 | MCP 工具 | 用途 | 改東西 |
 |---|---|---|---|
-| `fm-ai state` | `state` | 目前分頁、資料夾、選取項目、允許的資料夾 | 否 |
+| `fm-ai state` | `state` | 目前分頁、資料夾、選取項目、允許的資料夾、各磁碟剩餘空間 | 否 |
 | `fm-ai list <資料夾>` | `list` | 列出一個資料夾 | 否 |
 | `fm-ai search <文字> [--under <資料夾>]` | `search` | 在允許的資料夾用檔名搜尋 | 否 |
 | `fm-ai open <路徑>` | `open` | 讓檔案總管切到那個位置 | 切換畫面 |
@@ -39,6 +39,11 @@
 | `fm-ai duplicates <資料夾> [--offset <數字>]` | `duplicates` | 找重複檔案（只列出） | 否 |
 | `fm-ai git-status <資料夾> [--offset <數字>]` | `git_status` | Git 分支與改動 | 否 |
 | `fm-ai who-locks <檔案>` | `who_locks` | 哪些程式開著這個檔案 | 否 |
+| `fm-ai space <資料夾> [--limit <數字>]` | `space` | 查空間：最大的子資料夾與檔案 | 否 |
+| `fm-ai overview <資料夾>` | `overview` | 資料夾總覽 | 否 |
+| `fm-ai undo-list` | `undo_list` | AI 做的、還能復原的動作 | 否 |
+| `fm-ai undo <編號>` | `undo` | 復原其中一件 | 使用者確認後才復原 |
+| `fm-ai propose-plan <步驟JSON>` | `propose_plan` | 整個計畫一次同意 | 使用者確認後才做 |
 | `fm-ai extract <壓縮檔> [--into <資料夾>] [--replace]` | `extract` | 解壓縮 | 新增檔案 |
 | `fm-ai compress <輸出檔> <來源>… [--replace]` | `compress` | 壓縮 | 新增檔案 |
 | `fm-ai image <圖片>… [--to <格式>] [--percent <數字>] [--width <數字>] [--height <數字>] [--rotate <度>] [--flip <方向>] [--quality <數字>]` | `image` | 圖片轉檔、縮放、旋轉、翻轉 | 新增檔案 |
@@ -47,7 +52,7 @@
 | `fm-ai join <分割片>` | `join` | 合併分割檔 | 新增檔案 |
 | `fm-ai mount <ISO>` | `mount` | 掛載 ISO（唯讀光碟機） | 多一個磁碟機 |
 | `fm-ai unmount <ISO>` | `unmount` | 退出 ISO | 少一個磁碟機 |
-| `fm-ai job <編號> [--cancel]` | `job` | 查或取消沒做完的工作 | 取消時停止工作 |
+| `fm-ai job <編號> [--cancel] [--wait-seconds <秒>]` | `job` | 查或取消沒做完的工作 | 取消時停止工作 |
 | `fm-ai remote-sites` | `remote_sites` | 看存著的遠端連線 | 否 |
 | `fm-ai remote-add <名稱> --host <主機> --user <帳號> [--port <數字>] [--protocol <類型>] [--key <金鑰檔>] [--agent] [--start <資料夾>] [--direct]` | `remote_add` | 新增遠端連線（沒有密碼參數） | 多一筆連線 |
 | `fm-ai remote-list <連線> [<資料夾>] [--offset <數字>]` | `remote_list` | 列出遠端資料夾 | 否 |
@@ -303,6 +308,45 @@ fm-ai who-locks 'D:\work\a.txt'
 
 只查詢，不會關閉任何程式。`processes` 是空的表示沒有查到占用。
 
+## space 與 overview
+
+使用者問「什麼佔掉空間」用 `space`；想一次掌握一個資料夾用 `overview`。兩個都只看。連結與只在雲端的檔案不算，回覆裡寫略過幾個（`links`、`cloud_only`），讀不到的是 `unreadable`。
+
+```text
+fm-ai space 'D:\work' --limit 20
+fm-ai overview 'D:\work'
+```
+
+- `space.folders` 是直接子資料夾（大小與檔案數含裡面全部），`space.largest` 是最大的檔案。大資料夾回 `job.id`。
+- `overview.complete` 是 `false` 表示還沒算完，數字是目前算到的；用 `overview.job` 查 `job` 拿完整結果。
+- `overview.same_name_size_groups` 只比名稱與大小，要確定是不是重複用 `duplicates`。
+
+## undo_list 與 undo
+
+使用者要把 AI 剛做的事還原時用。只列得出、也只能復原 AI 自己做的本機動作（最多 20 件）；使用者自己做的、遠端動作、回收筒已清空的不行。`undo` 跟 `propose_…` 同一個開關，檔案總管會先問使用者。
+
+```text
+fm-ai undo-list
+fm-ai undo 12
+```
+
+做不到的逐項寫在 `undone.failed`（後來又被改過、原位置已有同名等），不要自己用別的方法硬做。
+
+## 現成問法
+
+支援 MCP 提示（prompts）的工具會在選單出現 `disk_full`、`cannot_delete`；不支援的，使用者直接用講的，照下面做。整段用同一個 task 編號。
+
+- 硬碟滿了：各磁碟剩多少 → `space` → `duplicates` → 列出建議，問使用者要處理哪些；同意前不動任何東西。
+- 檔案刪不掉：`who_locks` 查誰占用 → 說明那個程式是什麼、能不能關 → 使用者同意後處理 → 再刪一次（`propose_trash`）。只接了檔案總管時做能做的，並說明接上工作管理員 TM 能多做什麼。
+
+## propose_plan
+
+一件事要分好幾步做（建資料夾、搬進去、改名、壓縮、上傳）時用，使用者只要同意一次。步驟最多 20 個，依序做；後面的步驟可以用前面步驟做出來的路徑。某一步失敗就停，做好的留著；本機步驟可以用 `undo` 逐步復原，上傳、下載不行。按確定之後檔案又被改過、目的地突然多了同名的、或上傳時遠端已經有同名的，檔案總管會停下來問使用者（問句寫明照做會怎樣；遠端同名照做是另外取名上傳，不取代）。寫進「啟動」資料夾的步驟可以收：同一張表上會寫明登入時自動執行與完整位置，使用者按「確定」就只允許表上列的那些檔案（解壓縮到那裡時，壓縮檔要在開表前就存在，裡面的名稱才列得出來）。遠端刪除、覆蓋不收，要單獨做。
+
+```text
+fm-ai propose-plan '[{"action":"new_folder","path":"D:\\work\\2026"},{"action":"move","paths":["D:\\work\\a.pdf"],"into":"D:\\work\\2026"}]'
+```
+
 ## extract
 
 ```text
@@ -437,7 +481,7 @@ fm-ai job 4321001 --cancel
 - 下載的目的地、上傳的來源要在允許的資料夾裡；有一個不在就整件不做（`not_allowed`）。
 - 遠端路徑用 `/` 開頭的完整路徑，來自 `remote_list` 或 `state`。在 Git Bash 用命令列時，`/` 開頭的參數會被改成 Windows 路徑，指令前面要加 `MSYS_NO_PATHCONV=1`。
 - 連線給名稱或 `id`；兩筆同名回 `bad_request`，改用 `id`；找不到先用 `remote_sites`。
-- 20 秒內做完直接回結果，否則回 `job.id`，用 `job` 查進度（件數、位元組）與結果；`job` 的 `cancel` 可以停止。「AI 連線」關掉、或本機資料夾從允許清單拿掉，進行中的工作會停。
+- 20 秒內做完直接回結果，否則回 `job.id`，用 `job` 查進度（件數、位元組）與結果（帶 `wait_seconds`、命令列 `--wait-seconds`，最多 50：做完、失敗或要使用者回答就立刻回，不用一直查）；每個工具都可以帶 `task`（`--task`，1～40 個英數字、`-`、`_`），同一件事給同一個編號，紀錄裡看得出是一組；`job` 的 `cancel` 可以停止。「AI 連線」關掉、或本機資料夾從允許清單拿掉，進行中的工作會停。
 
 ### remote_sites
 
@@ -581,7 +625,7 @@ fm-ai download-url 'https://example.com/files/a.zip' --into 'D:\下載'
 
 ## 工作與等待
 
-- `archive_list`、`hash`、`compare`、`duplicates`、`git_status`、`who_locks`、`extract`、`compress`、`image`、`encode`、`split`、`join`、`mount`、`unmount`、`remote_list`、`remote_download`、`remote_upload`、`remote_rename`、`remote_delete`、`remote_move` 在 20 秒內做完就直接回結果；否則回 `{"job":…}`，隔幾秒用 `job` 查。
+- `archive_list`、`hash`、`compare`、`duplicates`、`git_status`、`who_locks`、`extract`、`compress`、`image`、`encode`、`split`、`join`、`mount`、`unmount`、`remote_list`、`remote_download`、`remote_upload`、`remote_rename`、`remote_delete`、`remote_move` 在 20 秒內做完就直接回結果；否則回 `{"job":…}`，用 `job` 帶 `wait_seconds` 等。
 - 這些工作在檔案總管的工作列標著「AI 要求」，使用者可以取消（你會看到 `cancelled`）。
 - `waiting_user`：要密碼、確認主機指紋、憑證或沒加密的 FTP、確認遠端改名／刪除／搬移／覆蓋、解開後太大或項目太多、或回收筒快滿，檔案總管視窗在問使用者。告訴使用者去回答，回答之前不要一直查。
 - 檔案總管關掉或換了一個視窗服務之後，舊的工作編號查不到；看目的地確認做了沒有。

@@ -34,6 +34,8 @@ pub enum HashEvent {
 pub struct Holder {
     pub pid: u32,
     pub name: String,
+    /// 建立時間（FILETIME）。編號被別的程式重用時分得出來。
+    pub created: u64,
 }
 
 pub trait Shell: Send + Sync + 'static {
@@ -57,6 +59,15 @@ pub trait Shell: Send + Sync + 'static {
     fn hash(&self, file: &Path) -> Receiver<HashEvent>;
     /// 空清單代表「沒有程式占用」；查不到是錯誤。只查，不結束任何程式。
     fn holders(&self, file: &Path) -> Reply<Vec<Holder>>;
+    /// 正在執行或裝著的工作管理員 TM（1.3.0 以上）；沒有就是 `None`。
+    /// 不支援的實作不回話。
+    fn task_manager(&self) -> Reply<Option<PathBuf>> {
+        async_channel::bounded(1).1
+    }
+    /// 打開 `tm` 找到的那個 TM，選好這個程式。
+    fn show_in_task_manager(&self, _tm: &Path, _pid: u32, _created: u64) -> Reply<()> {
+        async_channel::bounded(1).1
+    }
 }
 
 /// 貼上的比對值裡挑出 SHA-256：可以帶大小寫、空白、`sha256:`、檔名。

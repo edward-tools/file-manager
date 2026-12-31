@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -134,6 +135,25 @@ static PRETEND: Mutex<Vec<(PathBuf, u64, u64)>> = Mutex::new(Vec::new());
 pub fn pretend_recycle_bin(folder: &Path, capacity: u64, used: u64) {
     let mut pretend = PRETEND.lock().unwrap_or_else(PoisonError::into_inner);
     pretend.push((folder.to_path_buf(), capacity, used));
+}
+
+/// 測試用的假回收筒：（資料夾，丟到哪裡）。
+static STAND_IN: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
+
+/// 測試用：`under` 底下的東西丟掉時搬進 `bin`（同一顆磁碟），不碰使用者的回收筒。
+pub fn stand_in_bin(under: &Path, bin: &Path) {
+    let mut all = STAND_IN.lock().unwrap_or_else(PoisonError::into_inner);
+    all.push((under.to_path_buf(), bin.to_path_buf()));
+}
+
+/// `path` 用假回收筒的話，要搬到的位置。
+pub(crate) fn stand_in(path: &Path) -> Option<PathBuf> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let all = STAND_IN.lock().unwrap_or_else(PoisonError::into_inner);
+    let (_, bin) = all
+        .iter()
+        .find(|(under, _)| fm_core::fileops::is_under(path, under))?;
+    Some(bin.join(format!("$R{}", NEXT.fetch_add(1, Ordering::Relaxed))))
 }
 
 /// Windows 算回收筒用量要把裡面整個看一遍，項目越多越慢；每丟一個都問一次，

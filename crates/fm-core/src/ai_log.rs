@@ -28,6 +28,28 @@ pub struct Entry {
     /// 要寫進「啟動」資料夾、問過使用者（`confirmed` 是允許或沒有）。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub startup: bool,
+    /// 寫這一行的時間（Unix 毫秒）。1.6 起有。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
+    /// AI 給的共用編號（[`valid_task`]）：同一次要求的動作同一個。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    /// 這一筆是復原：復原掉的那一筆的 `at_ms`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undone: Option<u64>,
+    /// 復原的是整個計畫的一步：計畫那一行的 `at_ms` 與第幾步。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undone_plan: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undone_step: Option<u32>,
+}
+
+/// 共用編號的格式：1～40 個英數字、`-`、`_`。
+pub fn valid_task(task: &str) -> bool {
+    (1..=40).contains(&task.len())
+        && task
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// 別的檔案總管也在寫、裁切、清除時排隊（旁邊的 `.lock` 檔，放掉控制代碼就解開）。
@@ -130,6 +152,31 @@ mod tests {
         assert!(text.lines().last().unwrap().starts_with("1199 "));
         assert!(!text.starts_with("0 "), "最舊的丟掉");
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_task_is_short_and_plain() {
+        for good in ["a", "slow-0101-2130", "A_b-9", &"x".repeat(40)] {
+            assert!(valid_task(good), "{good}");
+        }
+        for bad in ["", "a b", "a.b", "編號", "a/b", &"x".repeat(41)] {
+            assert!(!valid_task(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn old_lines_still_read_and_new_fields_are_only_written_when_there() {
+        let old = r#"{"time":"2026-12-31 13:45:00","tool":"compress","target":"D:\\a.zip","result":"done","confirmed":false}"#;
+        let entry: Entry = serde_json::from_str(old).unwrap();
+        assert!(entry.at_ms.is_none() && entry.task.is_none() && entry.undone.is_none());
+        assert_eq!(serde_json::to_string(&entry).unwrap(), old);
+        let new = Entry {
+            at_ms: Some(5),
+            task: Some("t-1".into()),
+            ..entry
+        };
+        let line = serde_json::to_string(&new).unwrap();
+        assert!(line.contains(r#""at_ms":5,"task":"t-1""#), "{line}");
     }
 
     #[test]

@@ -123,6 +123,7 @@ fn recycled() {
     sandbox.file("d/in.txt", "in");
     let folder = sandbox.dir.join("d");
     let done = sandbox.recycle(&[&file, &folder]);
+    assert!(sandbox.ops.still_undoable(done.undo.as_ref().unwrap()));
     all_done(&sandbox.undo(&done).1);
     assert_eq!(read(&file), "a");
     assert_eq!(read(&folder.join("in.txt")), "in");
@@ -143,6 +144,10 @@ fn recycled() {
     assert_eq!(mine.len(), 1);
     fs::remove_file(&mine[0].1).unwrap();
     fs::remove_file(&mine[0].0).unwrap();
+    assert!(
+        !sandbox.ops.still_undoable(done.undo.as_ref().unwrap()),
+        "清掉了就不可以再列成可以復原"
+    );
     refused(&sandbox, &done, ErrorKind::NotFound);
 }
 
@@ -208,6 +213,12 @@ fn replaced() {
     write(&to.join("a.txt"), "edited since");
     refused(&sandbox, &done, ErrorKind::Changed);
     assert_eq!(in_bin(&[&sandbox.dir]).len(), 1, "舊的還在回收筒");
+    assert!(sandbox.ops.still_undoable(done.undo.as_ref().unwrap()));
+    // 只清掉自己剛剛丟的那一個：舊檔沒了，不可以再列成可以復原。
+    let mine = in_bin(&[&sandbox.dir]);
+    fs::remove_file(&mine[0].1).unwrap();
+    fs::remove_file(&mine[0].0).unwrap();
+    assert!(!sandbox.ops.still_undoable(done.undo.as_ref().unwrap()));
 }
 
 #[test]

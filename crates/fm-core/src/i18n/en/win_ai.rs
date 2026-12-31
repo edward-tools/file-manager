@@ -534,3 +534,87 @@ pub fn propose_bad_name(name: &str) -> String {
 pub fn download_needs_name() -> &'static str {
     "The address has no usable file name, so it cannot be downloaded into a Startup folder."
 }
+
+pub fn bad_task() -> &'static str {
+    "task must be 1-40 letters, digits, - or _."
+}
+
+pub fn log_space(folder: &str) -> String {
+    format!("space used in {folder}")
+}
+
+pub fn log_overview(folder: &str) -> String {
+    format!("overview of {folder}")
+}
+
+pub fn title_space(name: &str) -> String {
+    format!("Checking space in {name}")
+}
+
+pub fn title_overview(name: &str) -> String {
+    format!("Summarizing {name}")
+}
+
+pub fn bad_limit() -> &'static str {
+    "limit must be 1-50."
+}
+
+pub fn log_undo_list() -> &'static str {
+    "list AI actions that can be undone"
+}
+
+pub fn log_undo(id: u64) -> String {
+    format!("undo AI action {id}")
+}
+
+pub fn title_undo(what: &str, name: &str) -> String {
+    format!("Undo {what} ({name})")
+}
+
+pub fn no_such_undo() -> &'static str {
+    "No such AI action to undo. Use undo_list to see what is available."
+}
+
+pub fn undo_note() -> &'static str {
+    "Only local actions the AI did itself that can still be undone are listed. Remote uploads, downloads, renames and deletes, and items removed from an emptied Recycle Bin, cannot be undone."
+}
+
+pub fn log_propose_plan(n: usize) -> String {
+    format!("propose a plan of {n} steps")
+}
+
+pub fn title_propose_plan(n: usize) -> String {
+    format!("Carry out a plan ({n} steps)")
+}
+
+pub fn plan_step_count(most: usize) -> String {
+    format!("A plan needs 1 to {most} steps.")
+}
+
+pub fn plan_step_bad(n: usize, why: &str) -> String {
+    format!("Step {n}: {why}")
+}
+
+pub fn plan_not_folder(path: &str) -> String {
+    format!("\"{path}\" is a file by this step, not a folder, so nothing can go into it.")
+}
+
+pub fn plan_missing(path: &str) -> String {
+    format!("{path} does not exist and no earlier step creates it.")
+}
+
+pub fn plan_gone(path: &str) -> String {
+    format!("{path} is moved or removed by an earlier step.")
+}
+
+pub fn plan_name_taken(name: &str) -> String {
+    format!("“{name}” already exists.")
+}
+
+pub fn plan_into_itself(path: &str) -> String {
+    format!("{path} cannot be moved into itself.")
+}
+
+pub fn plan_not_listed() -> &'static str {
+    "This item is not on the plan's list, so it was not done."
+}

@@ -1320,6 +1320,7 @@ impl Uploader {
                 work,
                 by_ai: false,
                 grant: Vec::new(),
+                exact: Vec::new(),
             })
             .unwrap();
         let (mut noted, mut told) = (Vec::new(), 0);

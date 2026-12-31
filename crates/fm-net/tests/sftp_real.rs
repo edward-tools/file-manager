@@ -667,6 +667,7 @@ fn names_links_permissions_and_changes() {
         },
         by_ai: false,
         grant: Vec::new(),
+        exact: Vec::new(),
     });
     loop {
         match client.next() {
@@ -985,6 +986,7 @@ fn upload_noting(
         },
         by_ai: false,
         grant: Vec::new(),
+        exact: Vec::new(),
     });
     let (warnings, clashes) = loop {
         match client.next() {

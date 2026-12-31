@@ -7,7 +7,7 @@ description: View and work with files through "File Manager FM" on the user's co
 
 View and work with files in the folders the user allows, through the File Manager they're using, and over their remote connections (SFTP, FTPS, FTP) list, download and upload, and, after the user confirms, rename, delete, move and overwrite.
 
-The look-only tools (`state`, `list`, `search`, `archive_list`, `hash`, `compare`, `duplicates`, `git_status`, `who_locks`) can be used right away. Use `extract`, `compress`, `image`, `encode`, `split`, `join`, `mount` and `unmount` when what the user asked for needs them. `remote_sites` can be queried right away (it lists all the connections the user saved and isn't limited by the allowed folders); `remote_list` connects and may bring up a password or fingerprint window, so use it only when the user mentions or asks to see the remote side; use `remote_add`, `remote_download`, `remote_upload`, `remote_rename`, `remote_delete` and `remote_move` when the user asks. `open` changes the user's screen and isn't a query: use it only when the user asks to see a location. Stop and tell the user when something is out of range, can't be reached or is waiting for them. Before doing anything hard to undo with your own tools (deleting, overwriting, moving many files), ask the user first.
+The look-only tools (`state`, `list`, `search`, `archive_list`, `hash`, `compare`, `duplicates`, `git_status`, `who_locks`, `space`, `overview`, `undo_list`) can be used right away. Use `extract`, `compress`, `image`, `encode`, `split`, `join`, `mount` and `unmount` when what the user asked for needs them. `remote_sites` can be queried right away (it lists the connections the user allows AI to use and isn't limited by the allowed folders); `remote_list` connects and may bring up a password or fingerprint window, so use it only when the user mentions or asks to see the remote side; use `remote_add`, `remote_download`, `remote_upload`, `remote_rename`, `remote_delete` and `remote_move` when the user asks. `open` changes the user's screen and isn't a query: use it only when the user asks to see a location. Stop and tell the user when something is out of range, can't be reached or is waiting for them. Before doing anything hard to undo with your own tools (deleting, overwriting, moving many files), ask the user first.
 
 | What to do | MCP tool | Command line |
 |---|---|---|
@@ -18,6 +18,11 @@ The look-only tools (`state`, `list`, `search`, `archive_list`, `hash`, `compare
 | See what's in an archive | `archive_list` | `fm-ai archive-list <archive> [--offset <number>]` |
 | SHA-256 | `hash` | `fm-ai hash <file>` |
 | Whether two files are the same, text differences; how two folders differ | `compare` | `fm-ai compare <first> <second> [--by-content] [--offset <number>]` |
+| What takes up space | `space` | `fm-ai space <folder> [--limit <number>]` |
+| Folder summary | `overview` | `fm-ai overview <folder>` |
+| One approval for a whole plan (user confirms) | `propose_plan` | `fm-ai propose-plan <steps-json>` |
+| AI actions that can be undone | `undo_list` | `fm-ai undo-list` |
+| Undo one (user confirms) | `undo` | `fm-ai undo <id>` |
 | Find duplicate files (list only) | `duplicates` | `fm-ai duplicates <folder> [--offset <number>]` |
 | Git branch and changes | `git_status` | `fm-ai git-status <folder> [--offset <number>]` |
 | Which programs have a file open | `who_locks` | `fm-ai who-locks <file>` |
@@ -29,7 +34,7 @@ The look-only tools (`state`, `list`, `search`, `archive_list`, `hash`, `compare
 | Join split parts | `join` | `fm-ai join <part>` |
 | Mount an ISO | `mount` | `fm-ai mount <ISO>` |
 | Eject an ISO | `unmount` | `fm-ai unmount <ISO>` |
-| Check or cancel an unfinished job | `job` | `fm-ai job <number> [--cancel]` |
+| Check or cancel an unfinished job | `job` | `fm-ai job <number> [--cancel] [--wait-seconds <seconds>]` |
 | See saved remote connections | `remote_sites` | `fm-ai remote-sites` |
 | Add a remote connection | `remote_add` | `fm-ai remote-add <name> --host <host> --user <account> [--port <number>] [--protocol <type>] [--key <key file>] [--agent] [--start <folder>] [--direct]` |
 | List a remote folder | `remote_list` | `fm-ai remote-list <connection> [<folder>] [--offset <number>]` |
@@ -47,11 +52,11 @@ In the "AI access" window the user can turn off these groups separately (the fir
 
 | Switch in the window | Tools |
 |---|---|
-| View local files | `state`, `list`, `search`, `open`, `archive_list`, `hash`, `compare`, `duplicates`, `git_status`, `who_locks` |
+| View local files | `state`, `list`, `search`, `open`, `archive_list`, `hash`, `compare`, `duplicates`, `git_status`, `who_locks`, `space`, `overview`, `undo_list` |
 | Create local files | `extract`, `compress`, `image`, `encode`, `split`, `join`, `mount`, `unmount` |
 | Download from remote | `remote_list`, `remote_download`, `remote_sites` |
 | Upload and change remote | `remote_upload`, `remote_rename`, `remote_delete`, `remote_move`, `remote_add`, `remote_sites` |
-| Propose renames, moves, deletions (off by default) | `propose_rename`, `propose_move`, `propose_trash` |
+| Propose renames, moves, deletions (off by default) | `propose_rename`, `propose_move`, `propose_trash`, `undo`, `propose_plan` |
 | Ask to download from URLs (off by default) | `download_url` |
 
 `remote_sites` works when either remote switch is on. `job` follows the tool that started the job; when that group is turned off, unfinished jobs stop and give no result. Each remote connection can also be closed to AI, or limited to one folder. On `not_allowed`, tell the user what `message` says; don't retry and don't work around it.
@@ -65,7 +70,7 @@ Put paths and search text in single quotes (`list 'D:\work'`) so `$` and backtic
 
 ## Tools that do work
 
-- If done within 20 seconds the result is returned; otherwise you get `job.id`, check with `job` every few seconds.
+- If done within 20 seconds the result is returned; otherwise you get `job.id`; wait with `job` and `wait_seconds` (`--wait-seconds`, up to 50). Every tool also takes `task` (`--task`, 1-40 letters, digits, `-` or `_`): use one id for one request.
 - `status` `waiting_user`: the File Manager window is asking the user (a password, or whether to continue). Ask the user to answer there. Never ask the user for a password, and there's no parameter for one.
 - Name clashes are handled differently locally and remotely. Local (extract, compress, convert, download and so on): another name is used; go by the actual paths in the reply (`outputs`, `output`). Remote (upload, move): skipped by default and listed in `skipped`; only uploading a folder with the same name merges it, and same-named files inside are skipped.
 - When the user wants to overwrite, pass `replace` (`--replace`); otherwise don't. For remote, File Manager shows a window for the user to confirm, so don't ask again in chat (old local files go to the Recycle Bin without a window; it asks when the Recycle Bin is nearly full).

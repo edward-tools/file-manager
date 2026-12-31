@@ -7,7 +7,7 @@ use crate::t;
 use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -83,6 +83,7 @@ struct Inner {
     startup: Vec<StartupPlace>,
     startup_allowed: bool,
     note: Option<String>,
+    partial: Option<Answer>,
     on_end: Option<OnEnd>,
 }
 
@@ -94,8 +95,20 @@ pub struct AiJob {
     pub title: String,
     /// 牽涉到的真正位置：回答前再核對一次它們還在允許範圍。
     pub paths: Vec<PathBuf>,
+    /// AI 給的共用編號。
+    pub task: OnceLock<String>,
+    /// 紀錄檔寫了這件工作的那一行的 `at_ms`（復原時記是復原哪一筆）。
+    pub logged: Arc<OnceLock<u64>>,
+    /// 這件工作是復原：復原掉那一筆的 `at_ms`。
+    pub undoes: Arc<OnceLock<u64>>,
+    /// 整個計畫的一步：第幾步，從 1 起算。
+    pub step: Option<u32>,
+    /// 這件工作是復原整個計畫的一步：（計畫那一筆的 `at_ms`、第幾步）。
+    pub undoes_step: Arc<OnceLock<(u64, u32)>>,
     cancel: AtomicBool,
     inner: Mutex<Inner>,
+    /// 引擎回報的每一項「來源 → 實際位置」。整個計畫的步驟照它接，不回給 AI。
+    placed: Mutex<Vec<(String, String)>>,
 }
 
 impl std::fmt::Debug for Inner {
@@ -111,9 +124,27 @@ impl AiJob {
             tool,
             title,
             paths,
+            task: OnceLock::new(),
+            logged: Arc::default(),
+            undoes: Arc::default(),
+            step: None,
+            undoes_step: Arc::default(),
             cancel: AtomicBool::new(false),
             inner: Mutex::default(),
+            placed: Mutex::default(),
         })
+    }
+
+    /// 要在結束（`finish`）之前記。
+    pub fn set_placed(&self, placed: Vec<(String, String)>) {
+        *self.placed.lock().unwrap_or_else(PoisonError::into_inner) = placed;
+    }
+
+    pub fn placed(&self) -> Vec<(String, String)> {
+        self.placed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn inner(&self) -> MutexGuard<'_, Inner> {
@@ -217,6 +248,15 @@ impl AiJob {
         self.inner().note = note;
     }
 
+    /// 還沒做完時已經算好的部分；`job` 查得到。
+    pub fn set_partial(&self, answer: Answer) {
+        self.inner().partial = Some(answer);
+    }
+
+    pub fn partial(&self) -> Option<Answer> {
+        self.inner().partial.clone()
+    }
+
     /// 使用者在確認視窗按了確定。
     pub fn confirm(&self) {
         self.inner().confirmed = true;
@@ -259,7 +299,11 @@ impl AiJob {
             status: inner.status,
             progress: inner.progress.filter(|_| !inner.status.finished()),
             message,
-            result: inner.result.clone().map(Box::new),
+            result: inner
+                .result
+                .clone()
+                .or_else(|| inner.partial.clone().filter(|_| !inner.status.finished()))
+                .map(Box::new),
         }
     }
 }

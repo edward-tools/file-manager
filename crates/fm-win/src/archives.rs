@@ -84,6 +84,16 @@ fn accept(entries: &mut Vec<ArchiveEntry>, batch: Vec<ArchiveEntry>, most: usize
     true
 }
 
+/// 解開之後會有什麼（計畫的勾選表用）：不能解的不算；只差大小寫的同名照解壓時的方式另取名稱。
+pub fn unpacked(entries: &[ArchiveEntry]) -> fm_core::plan_sheet::Contents {
+    use fm_archive::plan;
+    let layout = plan::layout(entries, fm_core::archive::ExtractMode::Here, None, "", "");
+    let (_, clashes) = plan::resolve(&layout.items, &Default::default());
+    let both = clashes.iter().map(|clash| clash.index).collect();
+    let (items, _) = plan::resolve(&layout.items, &both);
+    fm_core::plan_sheet::Contents::new(items.iter().map(|i| (i.parts.join("\\"), i.folder)))
+}
+
 /// 列清單。`cancelled` 回 `true` 就停。
 pub(crate) fn list(
     worker: Option<PathBuf>,

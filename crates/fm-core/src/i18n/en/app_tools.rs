@@ -343,6 +343,14 @@ pub mod hash {
 }
 
 pub mod holders {
+    pub fn see_in_task_manager() -> &'static str {
+        "See who in Task Manager TM"
+    }
+
+    pub fn no_task_manager() -> &'static str {
+        "Couldn't open Task Manager TM"
+    }
+
     pub fn no_answer() -> &'static str {
         "No response to the query."
     }

@@ -384,6 +384,9 @@ impl Main {
         };
         // 丟掉工作就丟掉 Receiver，後端停止檢查。
         let cancelled = self.files.preparing.remove(at);
+        if let Some(job) = &cancelled.ai {
+            job.finish_cancelled(None);
+        }
         if let Some((order, token)) = cancelled.undo {
             self.files.undo.push(order, token);
         }
@@ -611,6 +614,7 @@ impl Main {
             .as_ref()
             .map(|ai| ai.ticket.grant())
             .unwrap_or_default();
+        plan.exact = op.ai.as_ref().and_then(|ai| ai.exact.clone());
         // 動手之前就讓別的視窗知道。
         self.share_with(self.folders_of(&op.request));
         let job = ops.start(plan, choices);
@@ -815,6 +819,7 @@ impl Main {
                 .filter_map(|p| p.parent().map(Path::to_path_buf)),
         );
         self.own_changed(touched, cx);
+        self.note_busy(&op.request, &outcome);
         self.finish_rename(&op, &summary, window, cx);
         self.follow(&op.request, &outcome, cx);
         self.shelf_moved(key, &outcome, cx);
@@ -829,6 +834,9 @@ impl Main {
             &outcome,
             held,
         );
+        if let (Some(id), Some(ai)) = (undo, &by_ai) {
+            self.ai_remember_undo(id, ai.ticket.0.clone(), &op.request, &outcome);
+        }
         let from = if by_ai.is_some() { prefix() } else { "" };
         match summary {
             Summary::Done(text) => self.show_toast(format!("{from}{text}"), undo, cx),

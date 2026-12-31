@@ -116,6 +116,8 @@ pub enum Dialog {
     AiConfirm(Box<AiConfirm>),
     /// AI 提議改名、搬移、丟回收筒，或要求下載。
     AiAsk(Box<AiAsk>),
+    /// AI 的整個計畫，等使用者勾選。
+    AiPlan(Box<super::plan::PlanAsk>),
     /// 解到哪個資料夾。
     Where(Box<WhereForm>),
     /// 「壓縮…」。
@@ -439,7 +441,9 @@ impl Main {
         let coming =
             !self.files.stopping && (!self.files.preparing.is_empty() || self.files.pasting > 0);
         let receiving = self.files.receiving.iter().any(|r| !r.cancelled);
-        !self.files.running.is_empty() || receiving || coming || asking
+        // 整個計畫在步驟之間、停下來問的時候也算還在做事。
+        let planning = !self.ai.executing.is_empty();
+        !self.files.running.is_empty() || receiving || coming || asking || planning
     }
 
     /// 能不能開始一個檔案動作；不能就說明。
@@ -772,7 +776,7 @@ impl Main {
     }
 
     /// 還有事沒做完時復原，拿掉的可能是更早的那一件。
-    fn must_wait_before_undo(&self, order: u64) -> bool {
+    pub(super) fn must_wait_before_undo(&self, order: u64) -> bool {
         let undoing = |r: &Running| r.op.is_undo();
         self.files.preparing.iter().any(|p| p.ai.is_none())
             || self.files.pasting > 0
@@ -1542,6 +1546,7 @@ impl Main {
             Some(Dialog::JobAsk(_)) => self.answer_job(false, window, cx),
             Some(Dialog::AiConfirm(_)) => self.confirm_ai(false, window, cx),
             Some(Dialog::AiAsk(_)) => self.answer_ai_ask(false, window, cx),
+            Some(Dialog::AiPlan(_)) => self.answer_plan(false, window, cx),
             // 沒挑就照 Windows，之後不再問。
             Some(Dialog::AskLanguage) => {
                 self.choose_language(fm_core::i18n::Language::System, window, cx);
@@ -1651,10 +1656,18 @@ impl Main {
         self.wipe_secrets(window, cx);
         self.files.stopping = true;
         self.cancel_ai_confirms(window, cx);
+        let plans: Vec<u64> = self.ai.executing.iter().map(|e| e.id()).collect();
+        for id in plans {
+            self.stop_plan(id, window, cx);
+        }
         // 丟掉 Receiver，後端停止檢查。還沒動手的復原標記放回去（之後可能又不關了）。
         for check in std::mem::take(&mut self.files.preparing) {
             if let Some((order, token)) = check.undo {
                 self.files.undo.push(order, token);
+            }
+            // AI 的工作要結案，等它的人（整個計畫）才會往下收尾。
+            if let Some(job) = check.ai {
+                job.finish_cancelled(None);
             }
         }
         for dialog in std::mem::take(&mut self.files.waiting) {
@@ -1667,6 +1680,7 @@ impl Main {
                 | Dialog::JobAsk(_)
                 | Dialog::AiConfirm(_)
                 | Dialog::AiAsk(_)
+                | Dialog::AiPlan(_)
                 | Dialog::Where(_)
                 | Dialog::Pack(_)
                 | Dialog::Browse(_)

@@ -36,7 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, IUnknown, PCWSTR, w};
 
 use crate::path::{self, wide};
-use crate::{error, hash, holders, ops, reply};
+use crate::{companion, error, hash, holders, ops, reply};
 
 /// Windows 層的 `Shell`。
 pub struct WindowsShell {
@@ -605,6 +605,15 @@ impl Shell for WindowsShell {
 
     fn hash(&self, file: &Path) -> Receiver<HashEvent> {
         hash::start(file.to_path_buf())
+    }
+
+    fn task_manager(&self) -> Reply<Option<PathBuf>> {
+        reply::on_own_thread(|| Ok(companion::task_manager()))
+    }
+
+    fn show_in_task_manager(&self, tm: &Path, pid: u32, created: u64) -> Reply<()> {
+        let tm = tm.to_path_buf();
+        reply::on_own_thread(move || companion::select_process(&tm, pid, created))
     }
 
     fn holders(&self, file: &Path) -> Reply<Vec<Holder>> {

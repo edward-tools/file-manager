@@ -789,3 +789,102 @@ fn ai_limits_hold_on_real_servers(cx: &mut TestAppContext) {
     }
     app.close();
 }
+
+/// 整個計畫裡的下載接真的 SFTP：同名另外取名，後面寫原本名稱的步驟指原本那一個；上傳也走一次。
+#[gpui_kit::test]
+#[ignore = "需要 up.sh 起的測試容器與編好的 fm-net.exe"]
+fn a_plan_downloads_and_uploads_on_a_real_sftp_server(cx: &mut TestAppContext) {
+    use fm_core::ai_plan::AskStep;
+    let creds = fs::read_to_string(repository().join(r"target\fmit\creds.env")).unwrap();
+    let value = |key: &str| {
+        creds
+            .lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
+            .unwrap()
+            .to_owned()
+    };
+    let (user, password) = (value("FM_USER"), value("FM_PASS"));
+    let sandbox = Sandbox::new("real-plan");
+    sandbox.file("work/seed.txt", "remote");
+    let engine = Path::new(env!("CARGO_BIN_EXE_fm")).with_file_name("fm-net.exe");
+    let servers = Arc::new(fm_win::WindowsServers::with_program(
+        engine,
+        sandbox.root.join(".config"),
+    ));
+    let mut app = App::open_with(cx, sandbox, Some(servers));
+    app.allow();
+    let root = format!("/home/{user}/fmit");
+    allowed(
+        &mut app,
+        Ask::RemoteAdd {
+            name: "甲".into(),
+            host: "127.0.0.1".into(),
+            user: user.clone(),
+            port: Some(43322),
+            protocol: Some("sftp".into()),
+            key: None,
+            agent: false,
+            start: Some(root.clone()),
+            direct: false,
+        },
+    );
+    let seed = Ask::RemoteUpload {
+        connection: "甲".into(),
+        sources: vec![app.sandbox.text("work/seed.txt")],
+        into: root.clone(),
+        replace: false,
+    };
+    settle(&mut app, seed, &password, true);
+    app.sandbox.file("work/seed.txt", "mine");
+    app.main.update(&mut app.cx, |m, cx| {
+        m.toggle_ai_switch(AiSwitch::Propose, cx)
+    });
+    app.step();
+
+    let ask = Ask::ProposePlan {
+        steps: vec![
+            AskStep::Download {
+                connection: "甲".into(),
+                paths: vec![format!("{root}/seed.txt")],
+                into: app.sandbox.text("work"),
+            },
+            AskStep::Rename {
+                items: vec![fm_core::remote::RenameItem {
+                    path: app.sandbox.text("work/seed.txt"),
+                    name: "got.txt".into(),
+                }],
+            },
+            AskStep::Compress {
+                output: app.sandbox.text("work/got.zip"),
+                sources: vec![app.sandbox.text("work/got.txt")],
+                replace: false,
+            },
+            AskStep::Upload {
+                connection: "甲".into(),
+                sources: vec![app.sandbox.text("work/got.zip")],
+                into: format!("{root}/dest"),
+            },
+        ],
+    };
+    let Answer::Job(job) = app.ask(ask) else {
+        panic!("應該是背景工作");
+    };
+    app.surface();
+    app.arm();
+    let main = app.main.clone();
+    app.cx
+        .update(|window, cx| main.update(cx, |m, cx| m.answer_plan(true, window, cx)));
+    let info = app.finished(job.id);
+    let Answer::Plan(report) = result(info) else {
+        panic!("應該是計畫的結果");
+    };
+    assert!(report.complete, "{report:?}");
+    assert_eq!(app.sandbox.read("work/seed (2).txt"), "remote");
+    assert_eq!(app.sandbox.read("work/got.txt"), "mine");
+    let zip = fs::read(app.sandbox.path("work/got.zip")).unwrap();
+    assert_eq!(
+        remote_sha("fmit-sftp", &format!("{root}/dest/got.zip")),
+        Some(sha(&zip))
+    );
+    app.close();
+}

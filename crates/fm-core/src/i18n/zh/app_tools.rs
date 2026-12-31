@@ -329,6 +329,14 @@ pub mod hash {
 }
 
 pub mod holders {
+    pub fn see_in_task_manager() -> &'static str {
+        "在工作管理員 TM 看是誰"
+    }
+
+    pub fn no_task_manager() -> &'static str {
+        "無法打開工作管理員 TM"
+    }
+
     pub fn no_answer() -> &'static str {
         "查詢沒有回應。"
     }

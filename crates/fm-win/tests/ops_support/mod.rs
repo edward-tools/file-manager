@@ -128,6 +128,7 @@ impl Sandbox {
             need: None,
             by_ai: false,
             ai_grant: Vec::new(),
+            exact: None,
         };
         (plan, finish(self.ops.start(copy, Vec::new())))
     }

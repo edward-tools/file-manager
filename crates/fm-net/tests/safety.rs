@@ -1,4 +1,4 @@
-//! 傳輸的把關：半檔是誰的、FTP 怎麼接著傳、大概的時間、關閉時的取代。
+//! 傳輸的安全：半檔是誰的、FTP 怎麼接著傳、大概的時間、關閉時的取代。
 
 mod common;
 
@@ -291,6 +291,7 @@ async fn two_hosts_never_write_the_same_local_file() {
             },
             by_ai: false,
             grant: Vec::new(),
+            exact: Vec::new(),
         });
         rig.until(|e| matches!(e, Event::Prepared { id: i, .. } if i == id).then_some(()))
             .await;

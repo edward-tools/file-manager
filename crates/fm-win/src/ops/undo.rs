@@ -698,6 +698,17 @@ impl Store {
             .ok_or_else(|| refuse(ErrorKind::NotFound, fm_core::t!(win::undo::gone)))
     }
 
+    /// 每一步要還原的東西（丟掉的、被取代的舊檔）都已經不在回收筒才是 `false`。
+    pub(crate) fn still_undoable(&self, token: &UndoToken) -> bool {
+        let gone = |undo: &Undo| matches!(undo, Undo::Recycled { bin, .. } if in_bin(bin).is_err());
+        self.steps(token).is_ok_and(|steps| {
+            !steps.iter().all(|(_, undo)| match undo {
+                Undo::Replaced { old, .. } => gone(old),
+                other => gone(other),
+            })
+        })
+    }
+
     /// 復原做完：拿掉真的做成的步驟。還有剩就回傳標記（可以再復原一次）。
     pub(crate) fn settle(
         &self,

@@ -222,6 +222,7 @@ impl Client {
             work,
             by_ai: false,
             grant: Vec::new(),
+            exact: Vec::new(),
         });
         loop {
             match self.next() {

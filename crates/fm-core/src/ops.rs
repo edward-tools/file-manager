@@ -100,6 +100,43 @@ pub struct Plan {
     pub by_ai: bool,
     /// 使用者允許這一次寫進「啟動」資料夾的地方。呼叫 `start` 前由畫面填。
     pub ai_grant: Vec<crate::ai_job::StartupPlace>,
+    /// 確切要放到哪裡（AI 的計畫）：照著做，遇到沒寫的同名就停，不另外取名。
+    /// `None` 照平常的做法。呼叫 `start` 前由畫面填。
+    pub exact: Option<Exact>,
+}
+
+/// 每一項確切的目的地，以及可以動到的現有東西；全部是完整路徑。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Exact {
+    /// （來源，放到哪裡）。解壓縮的來源是壓縮檔裡最上層的名稱，包一層的只有一個、是空的。
+    /// 沒有列的不做。
+    pub places: Vec<(PathBuf, PathBuf)>,
+    /// 可以併進去的現有資料夾。
+    pub merge: Vec<PathBuf>,
+    /// 可以取代的現有檔案。
+    pub replace: Vec<PathBuf>,
+}
+
+impl Exact {
+    fn same(a: &Path, b: &Path) -> bool {
+        a.as_os_str().to_string_lossy().to_lowercase()
+            == b.as_os_str().to_string_lossy().to_lowercase()
+    }
+
+    pub fn place(&self, source: &Path) -> Option<&Path> {
+        self.places
+            .iter()
+            .find(|(from, _)| Self::same(from, source))
+            .map(|(_, to)| to.as_path())
+    }
+
+    pub fn merges(&self, folder: &Path) -> bool {
+        self.merge.iter().any(|p| Self::same(p, folder))
+    }
+
+    pub fn replaces(&self, file: &Path) -> bool {
+        self.replace.iter().any(|p| Self::same(p, file))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -312,6 +349,11 @@ pub trait FileOps: Send + Sync + 'static {
         let (send, receive) = async_channel::bounded(1);
         let _ = send.try_send(Ok(None));
         receive
+    }
+
+    /// 這個復原標記還做得成任何一步嗎。丟掉的東西已經從資源回收筒清掉就是 `false`。
+    fn still_undoable(&self, _token: &UndoToken) -> bool {
+        true
     }
 
     /// `Incoming::staging` 用完了。

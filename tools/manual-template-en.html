@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>File Manager FM 1.5.2 user guide</title>
+<title>File Manager FM 1.6.0 user guide</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath fill='%230d7580' d='M32 48H122L144 24H224Q240 24 240 40V200H16V64Q16 48 32 48Z'/%3E%3Crect x='8' y='76' width='240' height='156' rx='20' fill='%231fb5a8'/%3E%3Crect x='44' y='112' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='112' width='124' height='32' rx='10' fill='%23fff'/%3E%3Crect x='44' y='170' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='170' width='92' height='32' rx='10' fill='%23fff'/%3E%3C/svg%3E">
 <style>
 :root{color-scheme:light dark;--bg:#fdfeff;--side:#f3f6fa;--card:#f7f9fc;--fg:#1b2430;--dim:#56627a;--line:#dfe4ec;--accent:#1f66d8;--soft:#dbe9ff;--warn:#fdf3dd;--warnline:#b36b00;--mark:#d6336c}
@@ -97,11 +97,11 @@ dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;b
 <div class="layout">
 <nav aria-label="Contents">
 <p class="brand">File Manager FM</p>
-<small>Version 1.5.2 user guide</small>
+<small>Version 1.6.0 user guide</small>
 <input id="q" type="search" placeholder="Search the guide" aria-label="Search the guide" autocomplete="off">
 <div id="hits" aria-live="polite"></div>
 <ol>
-<li><a href="#new">What's new (1.5.2)</a></li>
+<li><a href="#new">What's new (1.6.0)</a></li>
 <li><a href="#install">1&ensp;Install, upgrade, remove</a></li>
 <li class="sub"><a href="#upgrade">Upgrade</a></li>
 <li class="sub"><a href="#portable">Portable version</a></li>
@@ -129,6 +129,7 @@ dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;b
 <li class="sub"><a href="#delete">4.6 Delete and undo</a></li>
 <li class="sub"><a href="#bin">4.7 Recycle Bin</a></li>
 <li class="sub"><a href="#toolbox">4.8 File tools</a></li>
+<li class="sub"><a href="#tm">4.9 Jumping to and from Task Manager TM</a></li>
 <li><a href="#pack">5&ensp;Archives, discs, USB drives</a></li>
 <li class="sub"><a href="#archive">5.1 Compress and extract</a></li>
 <li class="sub"><a href="#iso">5.2 Mount and eject ISO</a></li>
@@ -148,6 +149,8 @@ dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;b
 <li class="sub"><a href="#ai-allow">9.2 Choose what AI can do</a></li>
 <li class="sub"><a href="#ai-remote">9.3 AI and remote connections</a></li>
 <li class="sub"><a href="#ai-propose">AI proposals and downloads</a></li>
+<li class="sub"><a href="#ai-plan">AI plans: one OK</a></li>
+<li class="sub"><a href="#ai-space">Disk space, undo, ready-made requests</a></li>
 <li class="sub"><a href="#ai-log">AI activity log</a></li>
 <li class="sub"><a href="#tools">9.4 Connect your AI tool</a></li>
 <li><a href="#keys">10&ensp;Keyboard shortcuts</a></li>
@@ -159,23 +162,22 @@ dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;b
 </nav>
 <main>
 <h1>File Manager FM user guide</h1>
-<p class="lead">Version 1.5.2. A file manager that can take the place of Windows File Explorer. Click a picture to enlarge it. Files, servers and connections in the pictures are sample data.</p>
-<h2 id="new">What's new (1.5.2)</h2>
+<p class="lead">Version 1.6.0. A file manager that can take the place of Windows File Explorer. Click a picture to enlarge it. Files, servers and connections in the pictures are sample data.</p>
+<h2 id="new">What's new (1.6.0)</h2>
 <ul>
-<li><b>Safety marks next to names:</b> programs and shortcuts posing as documents, and order-reversing characters in names. <a href="#safety-name">Details</a></li>
-<li><b>Press Space on a shortcut to see its target and arguments;</b> suspicious ones get a "Caution" line. <a href="#safety-shortcut">Details</a></li>
-<li><b>Programs and scripts downloaded from a server get the "from the internet" mark.</b> <a href="#safety-download">Details</a></li>
-<li><b>FTP and anonymous connections are marked "Unsecured" and "Anonymous".</b> <a href="#safety-site">Details</a></li>
-<li><b>You are told when AI uploads for the first time or in bulk.</b> <a href="#safety-ai">Details</a></li>
-<li><b>A notice when many files in the open folder are renamed at once.</b> <a href="#safety-rename">Details</a></li>
-<li><b>Security fix:</b> in 1.5.1 and earlier, the portable version could load a fake DLL of the same name placed beside the program. This version fixes it. Keep the portable version in a folder of its own. <a href="#portable">Portable version</a></li>
+<li><b>Jump between File Manager and Task Manager TM:</b> when a file is in use, see in TM who has it; TM can open File Manager with a file selected. <a href="#tm">Details</a></li>
+<li><b>AI plans:</b> a job with several steps is shown as one table; you press OK once. <a href="#ai-plan">Details</a></li>
+<li><b>AI checks disk space and summarizes folders:</b> just ask what is filling your drive. <a href="#ai-space">Details</a></li>
+<li><b>You can ask AI to undo what it did.</b> <a href="#ai-undo">Details</a></li>
+<li><b>Two ready-made requests:</b> drive full, and a file that won't delete. <a href="#ai-prompts">Details</a></li>
+<li><b>The AI log has new fields:</b> actions of one job are grouped, and the timeline of Task Manager TM 1.3 shows them too. <a href="#ai-log">Details</a></li>
 </ul>
 
 <h2 id="install">1&ensp;Install, upgrade, remove</h2>
 <ol start="0">
 <li><b>Check the file first.</b> Open PowerShell in the folder that holds the installer and type:
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.5.2-x64.msi | Format-List</pre></div>
-The <code>Hash</code> shown must be exactly the same as the line for <code>file-manager-fm-1.5.2-x64.msi</code> in <code>SHA256SUMS.txt</code> on the GitHub release page (upper or lower case doesn't matter). If it isn't, don't install.</li>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.6.0-x64.msi | Format-List</pre></div>
+The <code>Hash</code> shown must be exactly the same as the line for <code>file-manager-fm-1.6.0-x64.msi</code> in <code>SHA256SUMS.txt</code> on the GitHub release page (upper or lower case doesn't matter). If it isn't, don't install.</li>
 <li>Double-click the <code>.msi</code> file. The first screen asks for the language.</li>
 <li>When it finishes, "File Manager FM" is in the Start menu and on the desktop.</li>
 </ol>
@@ -195,10 +197,10 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <h4 id="attest">Optional: confirm where the installer was built</h4>
 <p>Since 1.4.2, the installer and portable version on the release page are built by GitHub's machines from the public source code and come with a provenance attestation. To check it you need GitHub CLI, installed and signed in; the command is on the project's GitHub page under "How to verify a download". It only proves where the file came from. It isn't a Windows digital signature, so the warnings above still appear.</p>
 <h3 id="upgrade">Upgrade</h3>
-<p>Just run the 1.5.2 installer over the old version; there's no need to remove it first, and your settings, pins, tabs and remote connections are kept (only a very old copy under <code>C:\Program Files\FileManagerFm\</code> has to be removed first). You can install <b>while File Manager FM is open</b>; it isn't forced to close. <b>Close every window and open it again</b> to get the new version. Installing an older version is blocked.</p>
+<p>Just run the 1.6.0 installer over the old version; there's no need to remove it first, and your settings, pins, tabs and remote connections are kept (only a very old copy under <code>C:\Program Files\FileManagerFm\</code> has to be removed first). You can install <b>while File Manager FM is open</b>; it isn't forced to close. <b>Close every window and open it again</b> to get the new version. Installing an older version is blocked.</p>
 <p>If an old window later shows a line asking you to reopen File Manager, close it and open it again. To check the version, select the help button on the toolbar, then <b class="ui">About</b>. Upgrading from 1.4.2 or earlier, you're asked for the language once.</p>
 <h3 id="portable">Portable version</h3>
-<p>Extract the whole <code>file-manager-fm-1.5.2-x64-portable.zip</code> and run <code>fm.exe</code>. Nothing is installed. The first time it starts, it asks which language to use.</p>
+<p>Extract the whole <code>file-manager-fm-1.6.0-x64-portable.zip</code> and run <code>fm.exe</code>. Nothing is installed. The first time it starts, it asks which language to use.</p>
 <div class="box warn"><b>Keep it in a folder of its own,</b> for example <code>Downloads\FM</code>. AI isn't allowed to write into the folder the program is in (see <a href="#ai-keepout">places AI can't write to</a>), so if you put the files straight into <b class="ui">Downloads</b>, AI can't save anything anywhere under Downloads. A folder of its own also keeps other downloaded files away from the program.</div>
 <!--shot:lang-first|A small window titled Language with choices for Same as Windows, Traditional Chinese and English|The question the portable version asks on first start.-->
 <h3 id="language">Language</h3>
@@ -723,8 +725,9 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 </ul>
 <!--shot:toast|Notice that 1 item was moved to the Recycle Bin, with an Undo button|Undo right after deleting.-->
 <p>Anything that didn't get done stays at the bottom with the reason; if it isn't clear whether something finished, you're told so, and should check both places.</p>
+<p>If the reason is that another program is using the file, you can <a href="#tm">see which one</a>.</p>
 <!--shot:report|Two notices: one file in use was not changed, one may not have finished|When something didn't work or is uncertain.-->
-<p><b>What <kbd>Ctrl</kbd>+<kbd>Z</kbd> can undo</b> (only the last 20 actions since the program started; AI actions are counted separately):</p>
+<p><b>What <kbd>Ctrl</kbd>+<kbd>Z</kbd> can undo</b> (only the last 20 actions since the program started; actions AI did without asking you are counted separately):</p>
 <table>
 <tr><th>Action</th><th>Undo does</th></tr>
 <tr><td>New folder</td><td>Removes it (not if something is inside)</td></tr>
@@ -736,7 +739,7 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <tr><td>Replace</td><td>Brings back the old one</td></tr>
 <tr><td>New files from extract, compress, convert and the like</td><td>Moves the new files to the Recycle Bin</td></tr>
 </table>
-<p>AI actions aren't included in <kbd>Ctrl</kbd>+<kbd>Z</kbd>; use <b class="ui">Undo</b> on the completion notice.</p>
+<p>Renames, moves, recycling and new folders that AI proposed and you approved with OK (including those steps in a plan) can be undone with <kbd>Ctrl</kbd>+<kbd>Z</kbd>. What AI does without asking you (extracting, compressing, converting and so on), and extract and compress steps in a plan, are not in <kbd>Ctrl</kbd>+<kbd>Z</kbd>: use <b class="ui">Undo</b> on the completion notice, or <a href="#ai-undo">ask AI to undo</a>.</p>
 <p><b>Can't be undone:</b> permanent deletion and emptying in the Recycle Bin; remote deletion; anything before the program was closed; anything before the last 20; downloads; copies that were changed afterwards; copies to a NAS; items whose original place is now occupied or that can't be recognized. The program refuses rather than forcing it.</p>
 <h3 id="bin">4.7 Recycle Bin</h3>
 <div class="how">
@@ -808,6 +811,24 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <li><b class="ui">What's using this file</b>: when you can't delete or rename something. It only lists programs and closes none; system or other users' programs may not show.</li>
 <li><b class="ui">Set as wallpaper</b>, <b class="ui">Create shortcut</b>, <b class="ui">Calculate size</b>.</li>
 </ul>
+<h3 id="tm">4.9 Jumping to and from Task Manager TM</h3>
+<p>With <b>Task Manager TM 1.3.0 or later</b> on this PC, File Manager adds a <b class="ui">See who in Task Manager TM</b> button where it says another program is using a file. It opens TM with that program selected. Without TM (or with an older version) the button doesn't appear and everything else is the same.</p>
+<p>The button is in three places:</p>
+<ol>
+<li>Next to the reason at the bottom when deleting, renaming, moving and so on didn't work.</li>
+<li>Under the message below the name box when you rename in place.</li>
+<li>On each program's row in the <b class="ui">What's using this file</b> window (right-click the file, Tools, "What's using this file").</li>
+</ol>
+<ul>
+<li>If only one program holds the file, you go straight to TM; if there are several, or it can't tell who, the "What's using this file" window opens first so you can pick.</li>
+<li>Whether to close that program is up to you; afterwards, do the action again as before (File Manager doesn't retry by itself). If the program has already ended, TM says so.</li>
+<li>Only files have this button; who is using a folder can't be looked up.</li>
+</ul>
+<!--shot:tm-report|A notice saying In use.docx: another program is using it, with a See who in Task Manager TM button|The button when deleting didn't work.-->
+<!--shot:tm-holders|The What's using this file window listing Demo Notepad with a See who in Task Manager TM button|Each row of "What's using this file" has it too.-->
+<p><b>The other way round:</b> in TM, right-click a program or a startup item and choose <b class="ui">Open folder in File Manager FM</b> (needs File Manager 1.6.0 or later). File Manager opens that folder with the file <b>selected</b>. If it is already open, the window you used last is used: an existing tab of that folder, otherwise a new tab. It only selects; nothing is opened or run.</p>
+<div class="box"><b>Portable versions are found only while running.</b> Installed versions don't need to be open first. With a portable version, start the other program first so the two can find each other.</div>
+
 <h2 id="pack">5&ensp;Archives, discs, USB drives</h2>
 <h3 id="archive">5.1 Compress and extract</h3>
 <div class="how">
@@ -1121,7 +1142,7 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 </ol>
 <table>
 <tr><th>Local files: AI can</th><th>Local files: AI can't</th></tr>
-<tr><td>Know your current folder and selection<br>List and search names in allowed folders<br>Switch File Manager to a location<br>View archives, extract, compress<br>Mount and eject ISOs<br>SHA-256, compare, find duplicates (list only)<br>Convert images and encodings, split and join (new files)<br>See Git status and what's using a file<br>Propose renaming, moving or recycling (done only after you press OK; off by default)<br>Ask to download an address (done only after you press OK; off by default)</td><td>Delete, rename, move or copy by itself<br>Run programs<br>Type or set archive passwords<br>Read whole file contents (a comparison shows only differing text)<br>Look outside the allowed folders</td></tr>
+<tr><td>Know your current folder and selection<br>List and search names in allowed folders<br>Switch File Manager to a location<br>View archives, extract, compress<br>Mount and eject ISOs<br>SHA-256, compare, find duplicates (list only)<br>Check disk space and summarize a folder<br>Undo what it did itself (only after you press OK; off by default)<br>Lay out several steps as one plan (only after you press OK; off by default)<br>Convert images and encodings, split and join (new files)<br>See Git status and what's using a file<br>Propose renaming, moving or recycling (done only after you press OK; off by default)<br>Ask to download an address (done only after you press OK; off by default)</td><td>Delete, rename, move or copy by itself<br>Run programs<br>Type or set archive passwords<br>Read whole file contents (a comparison shows only differing text)<br>Look outside the allowed folders</td></tr>
 </table>
 <div class="box warn">File names (and differing text when comparing), plus remote connection settings (name, type, host, port, user name, sign-in method, start folder, whether connected; no passwords or keys), are given to your AI tool, which usually sends them on to its model service. Only share folders you're willing to show it.</div>
 <ul>
@@ -1141,6 +1162,7 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <h4 id="ai-startup">Startup folders: you're asked first</h4>
 <p>Files in a Windows Startup folder run automatically the next time you sign in. When AI wants to put files there (extracting, compressing, converting, splitting and joining, downloading, proposing renames or moves, asking to download an address), a window says it's an AI request and lists the files and the full location; they're written only if you choose <b class="ui">Allow once</b>. The default is <b class="ui">Cancel</b>.</p>
 <ul>
+<li>For steps in an <a href="#ai-plan">AI plan</a> that put files into a Startup folder, the plan table says so, and pressing OK agrees to the files listed.</li>
 <li>You're asked every time; there's no "don't ask again". For the all users' folder the window says it runs for anyone who signs in; without administrator rights the write fails.</li>
 <li>You don't need to add the Startup folder to the allowed folders; the source files must still be inside allowed folders, and with AI's write boxes off it's refused as before.</li>
 <li>Cancel, or no answer for 10 minutes, means no.</li>
@@ -1152,11 +1174,11 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <p>With AI access on, six boxes control what AI may do:</p>
 <table>
 <tr><th>Box</th><th>What AI can do</th></tr>
-<tr><td><b class="ui">View local files</b></td><td>List and find names in allowed folders, compare, find duplicates, SHA-256, view archives, see Git status and what's using a file; know your current location and selection; switch File Manager to a location</td></tr>
+<tr><td><b class="ui">View local files</b></td><td>List and find names in allowed folders, compare, find duplicates, SHA-256, view archives, see Git status and what's using a file; check disk space and summarize folders; list its own actions that can still be undone; know your current location and selection; switch File Manager to a location; see free space per drive</td></tr>
 <tr><td><b class="ui">Create local files</b></td><td>Extract, compress, convert images and encodings, split and join, mount and eject ISOs</td></tr>
 <tr><td><b class="ui">Download from remote</b></td><td>List remote folders, download</td></tr>
 <tr><td><b class="ui">Upload and change remote</b></td><td>Upload, rename, delete, move on servers, add connections</td></tr>
-<tr><td><b class="ui">Propose renames, moves, deletions</b> (off by default)</td><td><a href="#ai-propose">Propose renaming, moving and recycling local files</a>; you press OK</td></tr>
+<tr><td><b class="ui">Propose renames, moves, deletions</b> (off by default)</td><td><a href="#ai-propose">Propose renaming, moving and recycling local files</a>, <a href="#ai-plan">lay out a plan</a> and <a href="#ai-undo">undo its own actions</a>; you press OK</td></tr>
 <tr><td><b class="ui">Ask to download from URLs</b> (off by default)</td><td><a href="#ai-propose">Ask to download an address</a>; you press OK</td></tr>
 </table>
 <p>Each remote connection has two more settings in its <b class="ui">Edit</b> window:</p>
@@ -1199,11 +1221,64 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 </ul>
 <!--shot:ai-propose|A window where AI proposes renames, with a checkbox and old and new name for each item|AI proposes renames; tick and press OK.-->
 <!--shot:ai-download|A window where AI asks to download, showing the address, host, file name and destination|AI asks to download.-->
+<h3 id="ai-plan">AI plans: press OK once</h3>
+<p>When a job takes several steps (make a folder, move files into it, rename, compress, upload), AI can put all of them in <b>one table</b>. You press <b class="ui">OK</b> once and they run in order, without asking at every step. Tick <a href="#ai-allow">Propose renames, moves, deletions</a> first (off by default); anything else the table uses (compressing, uploading, downloading) must be allowed by its own box as before.</p>
+<p>You can say: "Put the photos in my Downloads folder into a new folder, zip it and upload it to my NAS. Show me the plan first."</p>
+<!--shot:ai-plan|The AI plan window listing new folder, move, compress and upload steps, each with a checkbox, and 18 of 20 steps will run|The plan table. Red text names a file that will be replaced.-->
+<ul>
+<li>The table shows what each step does, from where to where. <b>Change a tick and the whole table is worked out again</b>.</li>
+<li>Where the name is taken at the destination and nothing is to be replaced, it says <b>what name the file will be saved as</b>; where AI asked to replace, a line in <b>red</b> names the file (the old one goes to the Recycle Bin). Merging into an existing folder, and files an extraction would replace inside it, are written in the table too.</li>
+<li>When extracting, compressing or moving to a network location (a NAS) or a drive without a Recycle Bin, nothing is replaced <b>even if AI asked to</b>; the item is saved under another name and the table says why (the same as when you do it yourself). Items in one step that swap names can't be done; the table says so, and they have to be renamed in separate steps.</li>
+<li>Later steps use <b>what the earlier step actually made</b>, even if it got a different name.</li>
+<li><b>Untick</b> steps or files you don't want. Steps that can't be done without them are <b>cancelled too</b>, and the table says which step caused it; steps that can still run do, and a changed name is shown. With nothing ticked, OK is disabled.</li>
+<li>An archive that is only downloaded or compressed by the same plan can't be looked into yet: the table names the new folder it will be extracted to and says its contents are known only at that step. If AI asked to replace and something really would be replaced, it stops there first and shows you what.</li>
+<li>A download that meets a file or folder of the same name is always saved under another name, never merged.</li>
+<li>For a step that puts something into a <a href="#ai-startup">Startup folder</a>, the table says the files run at sign-in and shows each full path; OK allows only the files listed (to extract into it, the archive must already exist when the table opens, so its names can be listed).</li>
+<li>A plan has at most 20 steps. Cancel, <kbd>Esc</kbd> or no answer for 10 minutes means nothing is done.</li>
+</ul>
+<p>After OK, a progress list appears at the bottom; each step shows Waiting, Working, Needs your answer, Done, Failed, Unticked or Not run:</p>
+<!--shot:ai-plan-run|Progress list saying AI plan: 2 of 18 steps done, with a Stop button|You can press Stop while it runs.-->
+<ul>
+<li><b class="ui">Stop</b>: the step in progress is cancelled and the rest don't run.</li>
+<li><b>It stops to ask:</b> if things changed after you pressed OK (a file was edited, the destination has a same name the table didn't mention, the server already has the name you are uploading, or an earlier step saved something under a different name than the table showed and later steps need it), it doesn't overwrite or rename on its own; you're asked <b class="ui">Go ahead</b> or <b class="ui">Stop here</b>. The question says what it found and what going ahead will do, for example save under another name, use the file's current contents, or replace the listed files when extracting; for a rename, or a new folder whose name is taken by a file, move that item away before pressing Go ahead. No answer for 10 minutes stops there.</li>
+<li><b>A failed step stops the plan:</b> the list says which step failed and why, and the rest don't run.</li>
+<li><b>Finished steps stay.</b> Local steps can be undone one by one (<b class="ui">Undo</b> on the completion notice, or <a href="#ai-undo">ask AI to undo</a>); uploads and downloads can't.</li>
+</ul>
+<!--shot:ai-plan-ask|Progress list waiting at step 5 Rename, saying the destination already has Receipt 01.pdf, with Go ahead and Stop here buttons|When it stops to ask, the sentence says what going ahead does.-->
+<!--shot:ai-plan-stopped|Progress list saying AI plan stopped, step 5 Rename failed because another program is using the file|A failure stops the plan; earlier steps stay.-->
+<p><b>Not included in plans:</b> deleting and overwriting on a server (still asked one at a time). An upload in a plan never overwrites a same-named remote file. Single actions work as before.</p>
+
+<h3 id="ai-space">AI checks disk space and summarizes folders</h3>
+<p>Needs <b class="ui">View local files</b>. Look only; only allowed folders.</p>
+<ul>
+<li><b>Disk space:</b> "What takes up the most in this folder?" AI lists the largest subfolders and largest files (up to 50 each), total size and file count. Large folders are counted in the background and can be cancelled.</li>
+<li><b>Folder summary:</b> "What's in my Downloads folder?" AI gets the file count, total size, size by type, the 10 largest and 10 most recently changed files, and the number of possible duplicate groups (by name and size only; ask it to find duplicates to be sure). For a very large folder it first returns a partial result marked as not finished.</li>
+<li>Online-only files that aren't downloaded, and shortcut-like links, aren't counted; AI says how many were skipped.</li>
+<li>When AI checks the current state it also sees how much space is left on each drive.</li>
+</ul>
+<h4 id="ai-undo">Undoing what AI did</h4>
+<p>"Put back what you just tidied." AI lists its own local actions that can still be undone (since the program started, up to 20); after you pick one, File Manager asks you, and only OK undoes it. Needs <b class="ui">Propose renames, moves, deletions</b>.</p>
+<ul>
+<li>What you did yourself and actions on servers (upload, download, remote rename and delete) can't be undone; anything already emptied from the Recycle Bin isn't listed.</li>
+<li>When only one step of a plan is undone, the AI log says which step.</li>
+<li>If something was changed since, or the original place now has the same name, that item gives its reason and nothing is forced.</li>
+</ul>
+<h4 id="ai-wait">Waiting until it's done</h4>
+<p>For longer jobs AI can wait and answer when the job finishes, fails or needs you (up to 50 seconds at a time, then again), so you don't have to keep asking "is it done yet". In a test, compressing 4.8 GB (about 90 seconds) took AI 2 status checks instead of 74.</p>
+<h4 id="ai-prompts">Two ready-made requests</h4>
+<p>After setting up <a href="#tools">MCP</a>, tools that support "prompts" list two ready-made requests. The prompt tells AI to check first, show you the results and wait for your OK before changing anything (an instruction to AI, not a guarantee); renaming, moving and recycling always need OK in File Manager:</p>
+<table>
+<tr><th>Request</th><th>What it does</th><th>Type in Claude Code</th></tr>
+<tr><td><b>Drive full</b></td><td>Free space per drive, what takes the most, duplicates, then suggestions; asks which to act on</td><td><code>/mcp__fm__disk_full</code></td></tr>
+<tr><td><b>File won't delete</b></td><td>Who has it open, what that program is and whether it can be closed, act after you agree, delete again</td><td><code>/mcp__fm__cannot_delete</code></td></tr>
+</table>
+<p>In Claude Code, type <code>/</code> to find them (<code>fm</code> is the name you gave the MCP server); in Claude Desktop they are under "+" in the message box. With other tools just say it: "My drive is almost full, find out what's taking the space", or "I can't delete this file, find out who's using it". With Task Manager TM connected too, TM can end the program for you once you agree.</p>
+
 <h3 id="ai-log">What AI did: the activity log</h3>
-<p>What AI did (creating or changing files, remote transfers, downloads, including refused ones; just looking isn't recorded) is recorded on this PC: time, action, file or server, result and whether you confirmed it. It's a text file; the result is written as <code>done</code>, <code>partial</code> (partly done), <code>failed</code>, <code>cancelled</code> or <code>refused</code>. In the AI access window choose <b class="ui">Open log</b> to read it or <b class="ui">Clear log</b> to remove it. Passwords, key file locations and file contents are not recorded; for downloads only the host, file name and destination are kept, not what follows the address (the query). Past 1 MB the oldest entries are dropped.</p>
+<p>What AI did (creating or changing files, remote transfers, downloads, including refused ones; just looking isn't recorded) is recorded on this PC: time, action, file or server, result and whether you confirmed it. From 1.6 more fields are recorded: <code>at_ms</code> (time in milliseconds), <code>task</code> (recorded when AI supplies it: an id shared by the actions of one job) and <code>undone</code> (on an undo entry, the time of the entry that was undone), and <code>undone_plan</code> with <code>undone_step</code> (when only one step of a plan is undone: which plan and which step). Older entries still read fine. It's a text file; the result is written as <code>done</code>, <code>partial</code> (partly done), <code>failed</code>, <code>cancelled</code> or <code>refused</code>. In the AI access window choose <b class="ui">Open log</b> to read it or <b class="ui">Clear log</b> to remove it. Passwords, key file locations and file contents are not recorded; for downloads only the host, file name and destination are kept, not what follows the address (the query). Past 1 MB the oldest entries are dropped. With Task Manager TM 1.3 or later installed, its timeline reads this file <b>read-only</b> and lists the AI actions too. TM never changes or clears this file; its incident evidence also copies the entries within 2 minutes either side of the incident. After you choose "Clear log" in File Manager they no longer appear on TM's timeline; entries already saved as evidence have to be cleared with TM's own evidence clearing.</p>
 <h3 id="tools">9.4 Connect your AI tool</h3>
 <p>First turn it on as in <a href="#ai">9.1</a>, and keep File Manager open while using the AI tool. Run these in PowerShell. For the portable version, use the path of <code>fm-ai.exe</code> in your folder (and copy the skill file from that folder).</p>
-<p>There are two ways, and you can use both: <b>MCP</b> (recommended; AI sees the 31 tools directly) and the <b>skill file</b> <code>SKILL.md</code> (tells AI when to use them).</p>
+<p>There are two ways, and you can use both: <b>MCP</b> (recommended; AI sees the 36 tools directly) and the <b>skill file</b> <code>SKILL.md</code> (tells AI when to use them).</p>
 <h4>Claude Code</h4>
 <div class="cmd"><pre>claude mcp add --scope user fm -- "$env:LOCALAPPDATA\Programs\FileManagerFm\fm-ai.exe" mcp</pre></div>
 <p>Skill file (English version):</p>
@@ -1307,9 +1382,12 @@ omit_skill_descriptions = false</pre></div>
 <li><b>Search this PC</b> covers file names on local drives only, up to 1,000 results.</li>
 <li><b>File contents search</b>: words must be on the same line; PDF isn't searched; the Word preview doesn't jump to the paragraph found; text files over 64 MB, Office files over 256 MB and online-only cloud files aren't searched.</li>
 <li><b>Preview:</b> no video or folders; Word and PowerPoint show content, not the exact layout; spreadsheets up to 2,000 rows by 30 columns; presentations older than PowerPoint 95 can't be shown; web pages run no scripts and use no network.</li>
-<li><b>Undo</b> covers the last 20 actions of this session (AI's 20 are separate and undone from the notice).</li>
+<li><b>Undo</b> covers the last 20 actions of this session (what AI does without asking you has its own 20; undo them from the notice or ask AI).</li>
 <li><b>Downloads</b> (web addresses and remote servers alike) to FAT32 or exFAT aren't marked as from the internet; FAT32 files are limited to 4 GB.</li>
 <li><b>Downloads</b> need a direct http or https link: no video sites or BitTorrent. Files behind a sign-in need a cookie you paste. Scheduled downloads need File Manager open. "Several URLs" downloads send no cookie. Without range support there's one connection and no resume; password proxies aren't supported.</li>
+<li><b>TM button:</b> needs Task Manager TM 1.3.0 or later; a portable version is found only while running; folders don't have it.</li>
+<li><b>AI plans</b> have at most 20 steps and no remote delete or overwrite. <b>AI undo</b> covers only its own local actions (this session, up to 20).</li>
+<li><b>Disk space and folder summary</b> skip online-only files and shortcut-like links; "possible duplicates" compares name and size only.</li>
 <li><b>No digital signature</b>, so installing shows warnings.</li>
 <li><b>No automatic updates.</b></li>
 <li><b>Remote folders have no</b> preview, thumbnails, PC search, size totals, <kbd>Ctrl</kbd>+<kbd>Z</kbd> or Windows clipboard; double-clicking a file doesn't open it (download it, or use <a href="#remote-editfile">Edit</a>).</li>
@@ -1396,6 +1474,11 @@ omit_skill_descriptions = false</pre></div>
 <li>Web page shown only as source: this PC lacks WebView2 or it couldn't draw the page.</li>
 <li>Cloud-marked files aren't downloaded; large network files need <b class="ui">Load preview</b>; over 256 MB none.</li>
 </ol></details>
+<details open><summary>No "See who in Task Manager TM" button</summary>
+<ol>
+<li>Check that Task Manager TM is 1.3.0 or later; a portable version must be running. After installing or starting it, switch back to the File Manager window (it looks again at most every 30 seconds).</li>
+<li>Only files that "another program is using" have the button; folders don't.</li>
+</ol></details>
 <details open><summary>Asked to reopen File Manager after upgrading</summary>
 <ol>
 <li>An old window is still open. Close all File Manager windows and open it again.</li>
@@ -1420,11 +1503,11 @@ omit_skill_descriptions = false</pre></div>
 <tr><td><code>downloads.json</code></td><td>Download list (without cookies or headers)</td></tr>
 <tr><td><code>shelf.dat</code></td><td>Shelf (encrypted, locations only)</td></tr>
 <tr><td><code>edit\</code></td><td>Copies downloaded by Edit on remote files, including changes not uploaded</td></tr>
-<tr><td><code>ai-log.jsonl</code></td><td>AI activity log</td></tr>
+<tr><td><code>ai-log.jsonl</code></td><td>AI activity log (read read-only by Task Manager TM 1.3 or later)</td></tr>
 </table>
 <h2 id="version">13&ensp;Version and license</h2>
 <ul>
-<li><b>Current version: 1.5.2</b>. Help button, then <b class="ui">About</b>, shows it and can copy version info for whoever helps you.</li>
+<li><b>Current version: 1.6.0</b>. Help button, then <b class="ui">About</b>, shows it and can copy version info for whoever helps you.</li>
 <li><b>License: MIT.</b> The other packages used and their licenses are listed from the <b class="ui">About</b> window and in the <code>docs</code> folder of the installation.</li>
 <li>There are no automatic updates; install new versions yourself. The installer isn't digitally signed yet.</li>
 </ul>
@@ -1432,6 +1515,7 @@ omit_skill_descriptions = false</pre></div>
 <!--shot:help|The help button menu with User guide, What's new, About and Language|The help button.-->
 <table>
 <tr><th style="white-space:nowrap">Version</th><th>Highlights</th></tr>
+<tr><td style="white-space:nowrap">1.6.0</td><td>Jump to and from Task Manager TM; AI plans with one OK, disk space and folder summaries, undoing AI actions, two ready-made requests, shared ids in the log.</td></tr>
 <tr><td style="white-space:nowrap">1.5.2</td><td>Safety notices: marks next to names, shortcut target and arguments, a mark on programs downloaded from servers, "Unsecured" and "Anonymous", AI upload notice, mass rename notice; fixes the portable version possibly loading a fake DLL placed beside it.</td></tr>
 <tr><td style="white-space:nowrap">1.5.1</td><td>Faster extracting, moving and recycling; date sorting mixes folders and files; clearer paused and waiting jobs and a better short-window layout; icons on other computers are no longer fetched.</td></tr>
 <tr><td style="white-space:nowrap">1.5.0</td><td>Search inside files; largest files, shelf, dates in batch rename; pause and queue; edit remote files; scheduled, extracting and speed-limited downloads; AI can propose renaming, moving, deleting and downloading.</td></tr>

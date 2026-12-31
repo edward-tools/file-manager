@@ -113,7 +113,8 @@ fn protocol(out: &mut Lines) {
     mcp::serve(
         Cursor::new(input.into_bytes()),
         output.clone(),
-        |_: &Ask| Answer::Opened { folder: "x".into() },
+        |_: &Ask, _: Option<&str>| Answer::Opened { folder: "x".into() },
+        |_: &Ask, _: Option<&str>| Answer::Opened { folder: "x".into() },
     )
     .unwrap();
     let bytes = output.0.lock().unwrap().clone();

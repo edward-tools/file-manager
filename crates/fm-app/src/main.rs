@@ -1,5 +1,5 @@
 //! `fm.exe [路徑] [--demo] [--config-dir 資料夾] [--dark|--light] [--lang zh|en] [--bench]
-//! [--new-window]`
+//! [--new-window] [--select 完整路徑]`
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -30,6 +30,8 @@ struct Args {
     theme: ThemeChoice,
     config_dir: Option<PathBuf>,
     path: Option<String>,
+    /// 開它所在的資料夾並選好它；已經開著就交給那個視窗。
+    select: Option<PathBuf>,
     new_window: bool,
     lang: Option<Lang>,
     /// 開出這個視窗的那個視窗的左上角。
@@ -43,6 +45,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Args {
         theme: ThemeChoice::System,
         config_dir: None,
         path: None,
+        select: None,
         new_window: false,
         lang: None,
         beside: None,
@@ -52,6 +55,12 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Args {
             "--demo" => parsed.demo = true,
             "--bench" => parsed.bench = true,
             "--new-window" => parsed.new_window = true,
+            "--select" => {
+                parsed.select = args
+                    .next()
+                    .map(|p| std::path::absolute(&p).unwrap_or_else(|_| p.into()))
+                    .and_then(|p| fm_win::select_target(&p));
+            }
             "--beside" => {
                 parsed.beside = args.next().and_then(|at| {
                     let (x, y) = at.split_once(',')?;
@@ -162,7 +171,14 @@ fn use_demo(options: &mut Options) {
         edits.leave_unsent();
     }
     options.servers = Some(Arc::new(servers) as Arc<dyn Servers>);
-    options.shell = Some(Arc::new(DemoShell::default()));
+    let shell = DemoShell::default();
+    // 截圖用：假裝裝了工作管理員。
+    if std::env::var_os("FM_DEMO_TM").is_some()
+        && let Ok(mut tm) = shell.task_manager.lock()
+    {
+        *tm = Some("tm.exe".into());
+    }
+    options.shell = Some(Arc::new(shell));
     options.shell_menu = Some(Arc::new(DemoShellMenu::default()));
     options.tools = Some(Arc::new(backend.tools()) as Arc<dyn Tools>);
     options.archives = Some(Arc::new(backend.archives()) as Arc<dyn Archives>);
@@ -271,7 +287,24 @@ fn main() {
             .map(|a| a.to_string_lossy().into_owned()),
     );
     let beside = args.beside;
+    let id = config_dir(&args).map(|dir| fm_win::identity(&dir));
+    let quiet = std::env::var_os("FM_QUIET_WINDOW").is_some();
+    // 已經開著就交給它，自己結束；要在開任何視窗之前。
+    if let (Some(item), Some(id)) = (&args.select, &id)
+        && !args.new_window
+        && !args.bench
+        && fm_win::forward(id, item, quiet)
+    {
+        return;
+    }
+    let handover = fm_app::Handover {
+        select: args.select.clone(),
+        id: if args.bench { None } else { id },
+        demo_plan: std::env::var("FM_DEMO_PLAN")
+            .ok()
+            .filter(|stage| args.demo && !stage.is_empty()),
+    };
     // 畫面的任何字組出來之前就要定好。
     let language = language(&args);
-    fm_app::run(make_options(args), language, beside);
+    fm_app::run(make_options(args), language, beside, handover);
 }

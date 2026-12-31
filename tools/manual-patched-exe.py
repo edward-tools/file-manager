@@ -137,16 +137,16 @@ def main():
     services.write_text(text.replace(old, HOOK) + ASK, encoding="utf-8", newline="\n")
 
     # 示範的本機路徑在磁碟上不存在，上傳前「位置沒被換掉」的核對會擋下，截圖時跳過。
-    ai_net = SRC / "crates" / "fm-app" / "src" / "main_view" / "ai_net.rs"
+    ai_net = SRC / "crates" / "fm-app" / "src" / "main_view" / "ai_net" / "mod.rs"
     text = ai_net.read_text(encoding="utf-8").replace("\r\n", "\n")
     old = "fn local_in_place(work: &Work) -> bool {\n"
-    assert text.count(old) == 1, "main_view/ai_net.rs changed"
+    assert text.count(old) == 1, "main_view/ai_net/mod.rs changed"
     skip = '    if std::env::var_os("FM_SHOT_AI").is_some() {\n        return true;\n    }\n'
     ai_net.write_text(text.replace(old, old + skip), encoding="utf-8", newline="\n")
 
     ask = SRC / "crates" / "fm-app" / "src" / "main_view" / "ai_propose.rs"
     text = ask.read_text(encoding="utf-8").replace("\r\n", "\n")
-    old = "fn stamp(path: &Path) -> Stamp {\n"
+    old = "pub(super) fn stamp(path: &Path) -> Stamp {\n"
     assert text.count(old) == 1, "main_view/ai_propose.rs changed"
     fake = """    if std::env::var_os("FM_SHOT_AI").is_some() {
         let all = path.to_string_lossy();

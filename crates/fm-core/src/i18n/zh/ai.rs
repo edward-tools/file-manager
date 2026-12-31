@@ -7,7 +7,7 @@ pub fn replace() -> &'static str {
 }
 
 pub fn state_desc() -> &'static str {
-    "查檔案總管目前的分頁、資料夾、選取項目與允許的資料夾。使用者提到「我現在開的資料夾」「我選的檔案」時先用它。回傳 state.tabs、state.active_tab、state.allowed；目前畫面：t = state.tabs[state.active_tab]，目前欄是 t.panes[t.active_pane]。folder 是 null 表示在範圍外，或不是資料夾（例如「本機」），或是遠端分頁：遠端分頁有 remote（id、name、path），selected 是遠端路徑，接著用 remote_list、remote_download。範圍外的選取只給數量 selected_outside。selected_partial 是 true 時不是全部選取；依它做刪除、搬移前先告訴使用者。失敗時依 message 告訴使用者怎麼處理。"
+    "查檔案總管目前的分頁、資料夾、選取項目與允許的資料夾。使用者提到「我現在開的資料夾」「我選的檔案」時先用它。回傳 state.tabs、state.active_tab、state.allowed，以及 state.drives（各磁碟的 free 可用與 total 總容量，位元組）；目前畫面：t = state.tabs[state.active_tab]，目前欄是 t.panes[t.active_pane]。folder 是 null 表示在範圍外，或不是資料夾（例如「本機」），或是遠端分頁：遠端分頁有 remote（id、name、path），selected 是遠端路徑，接著用 remote_list、remote_download。範圍外的選取只給數量 selected_outside。selected_partial 是 true 時不是全部選取；依它做刪除、搬移前先告訴使用者。失敗時依 message 告訴使用者怎麼處理。"
 }
 
 pub fn list_desc() -> &'static str {
@@ -371,7 +371,7 @@ pub fn remote_move_paths() -> &'static str {
 }
 
 pub fn job_desc() -> &'static str {
-    "查或取消別的工具回的工作編號。回傳 job.status（queued、running、waiting_user、paused、done、failed、cancelled）、job.progress、job.message、做完後的 job.result（status 是 failed 時原因在 job.result.error.message）。paused 表示使用者在檔案總管按了暫停，不要一直查。waiting_user 表示檔案總管視窗正在等使用者回答，告訴使用者去回答，不要自己一直查。running 時隔幾秒再查。cancel 給 true 就停止這個工作，已經做好的部分會留著；只有使用者要求、或那是你自己開錯的工作時才取消。"
+    "查或取消別的工具回的工作編號。回傳 job.status（queued、running、waiting_user、paused、done、failed、cancelled）、job.progress、job.message、做完後的 job.result（status 是 failed 時原因在 job.result.error.message）。paused 表示使用者在檔案總管按了暫停，不要一直查。waiting_user 表示檔案總管視窗正在等使用者回答，告訴使用者去回答，不要自己一直查。running 時帶 wait_seconds 再查：做完、失敗或要使用者回答就立刻回，時間到回目前進度。cancel 給 true 就停止這個工作，已經做好的部分會留著；只有使用者要求、或那是你自己開錯的工作時才取消。"
 }
 
 pub fn job_id() -> &'static str {
@@ -380,6 +380,14 @@ pub fn job_id() -> &'static str {
 
 pub fn job_cancel() -> &'static str {
     "選填。true 表示取消。"
+}
+
+pub fn job_wait() -> &'static str {
+    "選填。最多等幾秒（0～50）：做完、失敗或要使用者回答就立刻回；沒給就馬上回。"
+}
+
+pub fn task_desc() -> &'static str {
+    "選填。同一件事的動作給同一個編號（1～40 個英數字、- 或 _，例如 clean-0101-2130），紀錄裡看得出是一組；不影響權限。"
 }
 
 // MCP
@@ -399,7 +407,7 @@ pub fn may_be_off() -> &'static str {
 // 命令列說明（docs）
 
 pub fn usage() -> &'static str {
-    "用法：fm-ai state | list <資料夾> | search <文字> [--under <資料夾>] | open <路徑> | archive-list <壓縮檔> [--offset <數字>] | hash <檔案> | compare <第一個> <第二個> [--by-content] [--offset <數字>] | duplicates <資料夾> [--offset <數字>] | git-status <資料夾> [--offset <數字>] | who-locks <檔案> | extract <壓縮檔> [--into <資料夾>] [--replace] | compress <輸出檔> <來源>… [--replace] | image <圖片>… [--to <格式>] [--percent <數字>] [--width <數字>] [--height <數字>] [--rotate <度>] [--flip <方向>] [--quality <數字>] | encode <檔案> --to <編碼> [--from <編碼>] [--newline <換行>] | split <檔案> --mb <數字> | join <分割片> | mount <ISO> | unmount <ISO> | job <編號> [--cancel] | remote-sites | remote-add <名稱> --host <主機> --user <帳號> [--port <數字>] [--protocol <類型>] [--key <金鑰檔>] [--agent] [--start <資料夾>] [--direct] | remote-list <連線> [<資料夾>] [--offset <數字>] | remote-download <連線> <遠端路徑>… --into <本機資料夾> | remote-upload <連線> <本機路徑>… --into <遠端資料夾> [--replace] | remote-rename <連線> <遠端路徑> <新名稱> | remote-delete <連線> <遠端路徑>… | remote-move <連線> <遠端路徑>… --into <遠端資料夾> [--replace] | propose-rename <路徑> <新名稱>… | propose-move <路徑>… --into <資料夾> [--replace] | propose-trash <路徑>… | download-url <網址> --into <資料夾> | mcp | guide | skill | help | version\n詳細說明：fm-ai help"
+    "用法：fm-ai state | list <資料夾> | search <文字> [--under <資料夾>] | open <路徑> | archive-list <壓縮檔> [--offset <數字>] | hash <檔案> | compare <第一個> <第二個> [--by-content] [--offset <數字>] | duplicates <資料夾> [--offset <數字>] | git-status <資料夾> [--offset <數字>] | who-locks <檔案> | space <資料夾> [--limit <數字>] | overview <資料夾> | undo-list | undo <編號> | propose-plan <步驟JSON> | extract <壓縮檔> [--into <資料夾>] [--replace] | compress <輸出檔> <來源>… [--replace] | image <圖片>… [--to <格式>] [--percent <數字>] [--width <數字>] [--height <數字>] [--rotate <度>] [--flip <方向>] [--quality <數字>] | encode <檔案> --to <編碼> [--from <編碼>] [--newline <換行>] | split <檔案> --mb <數字> | join <分割片> | mount <ISO> | unmount <ISO> | job <編號> [--cancel] [--wait-seconds <秒>] | remote-sites | remote-add <名稱> --host <主機> --user <帳號> [--port <數字>] [--protocol <類型>] [--key <金鑰檔>] [--agent] [--start <資料夾>] [--direct] | remote-list <連線> [<資料夾>] [--offset <數字>] | remote-download <連線> <遠端路徑>… --into <本機資料夾> | remote-upload <連線> <本機路徑>… --into <遠端資料夾> [--replace] | remote-rename <連線> <遠端路徑> <新名稱> | remote-delete <連線> <遠端路徑>… | remote-move <連線> <遠端路徑>… --into <遠端資料夾> [--replace] | propose-rename <路徑> <新名稱>… | propose-move <路徑>… --into <資料夾> [--replace] | propose-trash <路徑>… | download-url <網址> --into <資料夾> | mcp | guide | skill | help | version（每個指令都可以加 --task <編號>）\n詳細說明：fm-ai help"
 }
 
 pub fn help() -> &'static str {
@@ -471,6 +479,28 @@ pub fn help() -> &'static str {
       哪些程式正開著這個檔案。只查詢。
       輸出：holders.processes[].pid、name
 
+  fm-ai space <資料夾> [--limit <數字>]
+      查空間：最大的直接子資料夾與最大的檔案（各最多 50）。只看。
+      範例：fm-ai space 'D:\work'
+      輸出：space.files、size、folders[].path、files、size、largest[].path、size、unreadable、cloud_only、links
+
+  fm-ai overview <資料夾>
+      資料夾總覽：數量、大小、類型、最大與最近改過的檔案、可能重複的組數。只看。
+      輸出：overview.files、size、types[]、largest[]、recent[]、same_name_size_groups、complete、job
+
+  fm-ai undo-list
+      AI 自己做、還能復原的本機動作（最多 20 件）。只看。
+      輸出：undos.items[].id、what、tool、task、at_ms、paths；undos.note
+
+  fm-ai undo <編號>
+      復原其中一件；檔案總管先問使用者。編號是 undo-list 的 id。
+      輸出：undone.done[].from、to、failed[].name、reason、complete
+
+  fm-ai propose-plan <步驟JSON>
+      整個計畫一次同意（最多 20 步）；使用者按確定才依序做，失敗就停。
+      每步 {"action": "new_folder|rename|move|trash|compress|extract|upload|download", …}
+      輸出：plan.steps[].state、done、failed、unchecked、reason；steps_done、complete
+
   fm-ai extract <壓縮檔> [--into <資料夾>] [--replace]
       解壓縮。預設解到壓縮檔所在的資料夾；最上層不只一項就包一層同名資料夾。
       參數：--into 要是已經存在的資料夾；--replace 同名的舊檔丟回收筒再取代（資料夾是合併）。
@@ -513,7 +543,9 @@ pub fn help() -> &'static str {
       退出。
       輸出：unmounted.iso、drive
 
-  fm-ai job <編號> [--cancel]
+  fm-ai job <編號> [--cancel] [--wait-seconds <秒>]
+      --wait-seconds：最多等幾秒（0～50），做完、失敗、要使用者回答就立刻回。
+      每個指令都可以加 --task <編號>（1～40 個英數字、- 或 _）：同一件事的動作在紀錄裡是一組。
       查或取消沒做完的工作。
       輸出：job.id、tool、status、progress、message、result
       status：queued、running、waiting_user、paused、done、failed、cancelled
@@ -806,4 +838,60 @@ pub fn download_url_url() -> &'static str {
 
 pub fn download_url_into() -> &'static str {
     "存到哪個本機資料夾（完整路徑，要在允許的資料夾裡、已經存在）。"
+}
+
+pub fn space_desc() -> &'static str {
+    "使用者問磁碟或資料夾「被什麼吃掉」時用。只看不改。回傳 space.files、size、folders（最大的直接子資料夾，含裡面全部的大小與檔案數）、largest（最大的檔案）、unreadable、cloud_only、links（後兩個沒算進去）。大資料夾回 job.id，用 job 帶 wait_seconds 等。要往下看就對子資料夾再呼叫一次；要清重複的接著用 duplicates。"
+}
+
+pub fn space_folder() -> &'static str {
+    "允許範圍內資料夾的完整路徑。"
+}
+
+pub fn space_limit() -> &'static str {
+    "選填。子資料夾與檔案各列幾個（1～50，預設 50）。"
+}
+
+pub fn overview_desc() -> &'static str {
+    "想一次掌握一個資料夾時用。只看不改。回傳 overview.files、size、types（依副檔名）、largest、recent（最大與最近改過的各 10 個）、same_name_size_groups（只比名稱與大小，要確定用 duplicates）、unreadable、cloud_only、links。complete 是 false 表示還沒算完，是目前算到的；用 overview.job 呼叫 job（帶 wait_seconds）拿完整結果。"
+}
+
+pub fn undo_list_desc() -> &'static str {
+    "使用者說「剛剛那些還原」時先用它。列出 AI 自己做、還能復原的本機動作（新的在前，最多 20 件）：undos.items[].id、what、tool、task、at_ms、paths、paths_total。使用者自己做的、遠端動作不在裡面。下一步用 undo 帶 id。"
+}
+
+pub fn undo_desc() -> &'static str {
+    "復原 undo_list 裡的一件。檔案總管會先問使用者，按確定才做。回傳 undone.done（復原了什麼）、failed（做不到的逐項原因，例如後來又被改過、原位置已有同名、回收筒已清空）、complete。status 是 waiting_user 時請使用者到檔案總管回答，用 job 帶 wait_seconds 等。"
+}
+
+pub fn undo_id() -> &'static str {
+    "要復原哪一件，來自 undo_list 的 id。"
+}
+
+pub fn propose_plan_desc() -> &'static str {
+    "要連續做好幾件事（建資料夾、改名、搬移、丟回收筒、壓縮、解壓、上傳、下載）時，一次列出來讓使用者同意一次，不用每步問。最多 20 步，依序做，某一步失敗就停。使用者可以取消某些步驟。遠端刪除、覆蓋不收。回傳 plan.steps[]（state、done、failed、unchecked、reason）、steps_done、complete。status 是 waiting_user 時用 job 帶 wait_seconds 等。"
+}
+
+pub fn propose_plan_steps() -> &'static str {
+    "依序的步驟，每步一個物件，action 與欄位：new_folder{path}、rename{items:[{path,name}]}（同一資料夾）、move{paths,into,replace?}、trash{paths}、compress{output,sources,replace?}、extract{archive,into?,replace?}、upload{connection,sources,into}、download{connection,paths,into}。路徑寫完整路徑；後面的步驟可以用前面步驟做出來的路徑。"
+}
+
+pub fn prompt_disk_full_desc() -> &'static str {
+    "硬碟滿了：查是什麼占掉空間，列出建議"
+}
+
+pub fn prompt_disk_full() -> &'static str {
+    "我的硬碟快滿了。請照這個順序查，全程用同一個 task 編號（自己取一個，例如 disk-1）：1. 用 state、list 看有哪些磁碟、各剩多少可用空間與可以看的資料夾。2. 用 space 查占最多的資料夾與檔案（大資料夾用 job 帶 wait_seconds 等）。3. 在大的資料夾用 duplicates 找重複檔案。4. 把可以清的項目列成建議（大小、位置、為什麼可以清、清了有什麼影響），問我要處理哪些。我同意之前不要刪除、搬移或改動任何東西；同意後用 propose_trash 或 propose_plan 讓我在檔案總管確認。"
+}
+
+pub fn prompt_cannot_delete_desc() -> &'static str {
+    "檔案刪不掉：查誰占用，同意後再處理"
+}
+
+pub fn prompt_cannot_delete() -> &'static str {
+    "有個檔案刪不掉。請照這個順序做，全程用同一個 task 編號（自己取一個，例如 delete-1）：1. 還不知道是哪個檔案就先問我。2. 用 who_locks 查是哪個程式占用。3. 說明那個程式是什麼、能不能關、關掉會失去什麼。有接工作管理員 TM 的工具就用它查這個程式；沒接就照 who_locks 的結果說明，並告訴我接上 TM 之後可以多查到什麼、幫我關掉。4. 我同意之後才處理（自己能關的請我關，或用 TM 的工具）。5. 再刪一次：用 propose_trash，讓我在檔案總管確認。"
+}
+
+pub fn no_such_prompt() -> &'static str {
+    "沒有這個現成問法。"
 }

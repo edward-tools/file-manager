@@ -172,6 +172,8 @@ struct Look<'a> {
     direct: HashSet<RemotePath>,
     /// 正在排的這個頂層項目，「兩個都留」的紀錄開頭。
     copies: String,
+    /// 確切要叫什麼；空的照平常的做法。
+    exact: Vec<(String, String)>,
 }
 
 /// 資料夾裡的一項：路徑、種類、大小、修改時間。
@@ -317,6 +319,28 @@ impl Look<'_> {
             cannot_replace: cannot.map(str::to_owned),
         });
         self.clashes.len() - 1
+    }
+
+    /// 照表上的名稱放時，目的地已經有的：列成衝突，不併、不取代。
+    fn occupied(&mut self, node: &mut Node, existing: Facts) {
+        let incoming = facts(
+            node.from.shown(),
+            node.folder,
+            Some(node.size),
+            node.modified,
+        );
+        let why = fm_core::t!(net::name_taken);
+        node.clash = Some(self.clash(incoming, existing, Some(why)));
+    }
+
+    /// 這一項表上寫的名稱；沒有寫的不做。照平常的做法時是 `None`。
+    fn exact_name(&self, source: &str) -> Option<std::result::Result<String, &'static str>> {
+        (!self.exact.is_empty()).then(|| {
+            let found = self.exact.iter().find(|(from, _)| from == source);
+            found
+                .map(|(_, name)| name.clone())
+                .ok_or(fm_core::t!(win_ai::plan_not_listed))
+        })
     }
 
     fn resumed(&self, direction: &str, source: &str, into: &str) -> Option<String> {
@@ -643,11 +667,24 @@ impl Look<'_> {
             };
             // 確認前後本機內容（含資料夾裡的）有沒有變，看這一筆。
             self.inside.push(local_inside(source.clone(), &node));
+            let exact = match self.exact_name(&source) {
+                None => false,
+                Some(Ok(name)) => {
+                    node.name = name;
+                    true
+                }
+                Some(Err(why)) => {
+                    tops.push(self.refuse(source, why));
+                    continue;
+                }
+            };
             if !taken.insert(node.name.clone()) {
                 tops.push(self.refuse(source, fm_core::t!(net::dup_first_only)));
                 continue;
             }
-            let resumed = self.resumed("up", &source, into.as_str());
+            let resumed = self
+                .resumed("up", &source, into.as_str())
+                .filter(|_| !exact);
             if let Some(name) = &resumed {
                 node.name.clone_from(name);
             }
@@ -657,8 +694,16 @@ impl Look<'_> {
             };
             let existing = self.existing(&dest).await?;
             self.copies = copies_of(&self.site, "up", into.as_str(), &source);
-            self.against_remote(&mut node, &dest, existing, resumed.is_some())
-                .await?;
+            if exact {
+                if let (Some(there), _) = existing {
+                    let folder = there.kind == RemoteKind::Folder;
+                    let there = facts(dest.to_string(), folder, there.size, there.modified);
+                    self.occupied(&mut node, there);
+                }
+            } else {
+                self.against_remote(&mut node, &dest, existing, resumed.is_some())
+                    .await?;
+            }
             tops.push(Top::Ready(node));
         }
         self.warn_direct(&tops, &into).await?;
@@ -810,6 +855,32 @@ impl Look<'_> {
             if folder {
                 self.scan_remote(&mut node, &item.path, 0).await?;
             }
+            if let Some(name) = self.exact_name(&source) {
+                match name {
+                    Ok(name) if local::windows_name(&name) == name => node.name = name,
+                    Ok(_) => {
+                        tops.push(self.refuse(source, fm_core::t!(net::name_not_local)));
+                        continue;
+                    }
+                    Err(why) => {
+                        tops.push(self.refuse(source, why));
+                        continue;
+                    }
+                }
+                let dest = into.join(&node.name);
+                if let Ok(there) = tokio::fs::symlink_metadata(&dest).await {
+                    let modified = there.modified().ok().and_then(local::seconds);
+                    let there = facts(
+                        dest.display().to_string(),
+                        there.is_dir(),
+                        Some(there.len()),
+                        modified,
+                    );
+                    self.occupied(&mut node, there);
+                }
+                tops.push(Top::Ready(node));
+                continue;
+            }
             if let Some(name) = self
                 .resumed("down", &source, &into_text)
                 .filter(|n| local::windows_name(n) == *n)
@@ -820,6 +891,9 @@ impl Look<'_> {
                 resumed.insert(tops.len());
             }
             tops.push(Top::Ready(node));
+        }
+        if !self.exact.is_empty() {
+            return Ok(tops);
         }
         // 先讓本來就能用的名稱占位，改名的再繞開。
         let mut fresh: Vec<&mut Node> = tops
@@ -1150,7 +1224,12 @@ fn scan_local(
     Ok(node)
 }
 
-pub async fn prepare(shared: &Arc<Shared>, host: &Arc<Host>, work: Work) -> Result<Plan> {
+pub async fn prepare(
+    shared: &Arc<Shared>,
+    host: &Arc<Host>,
+    work: Work,
+    exact: Vec<(String, String)>,
+) -> Result<Plan> {
     let mut browse = host.browse.lock().await;
     let mut look = Look {
         shared,
@@ -1163,6 +1242,7 @@ pub async fn prepare(shared: &Arc<Shared>, host: &Arc<Host>, work: Work) -> Resu
         inside: Vec::new(),
         direct: HashSet::new(),
         copies: String::new(),
+        exact,
     };
     // 先確定連得上。
     look.lane.session(host, shared).await?;

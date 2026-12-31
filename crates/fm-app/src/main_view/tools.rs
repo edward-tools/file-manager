@@ -292,12 +292,7 @@ impl Main {
         }
     }
 
-    pub(crate) fn show_holders(
-        &mut self,
-        file: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn show_holders(&mut self, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let query = Rc::new(());
         let Some(task) = self.look_for_holders(&file, &query, cx) else {
             return;

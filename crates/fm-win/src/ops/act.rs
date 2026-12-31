@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use fm_core::api::{ErrorKind, FmError};
-use fm_core::ops::{Choice, ItemResult, NewTemplate};
+use fm_core::ops::{Choice, Exact, ItemResult, NewTemplate};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Storage::FileSystem::{
     FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle,
@@ -234,6 +234,11 @@ pub(crate) fn rename(source: &Known, name: &OsStr) -> Did {
 pub(crate) fn recycle(item: &Known, context: &Context) -> Result<Known, ItemResult> {
     let failed = ItemResult::Failed;
     identity::expect(&item.path, &item.stamp).map_err(failed)?;
+    if let Some(path) = bin::stand_in(&item.path) {
+        rename_no_replace(item, &path).map_err(failed)?;
+        let stamp = identity::stamp(&path).map_err(failed)?;
+        return Ok(Known { path, stamp });
+    }
     let cancelled = || context.cancelled();
     let (size, purges) =
         check::recyclable_after(item, &context.binned.borrow(), &cancelled).map_err(failed)?;
@@ -301,7 +306,9 @@ pub(crate) fn recycle_many(
         if cancelled() {
             return results;
         }
-        if identity::expect(&item.path, &item.stamp).is_err() {
+        // 測試的假回收筒逐項做。
+        let stand_in = bin::stand_in(&item.path).is_some();
+        if stand_in || identity::expect(&item.path, &item.stamp).is_err() {
             continue;
         }
         let checked = check::recyclable_behind(item, &binned.borrow(), &pending, &cancelled);
@@ -437,7 +444,7 @@ pub(crate) fn free_name(
 }
 
 pub(crate) fn transfer(item: &Transfer, choice: Choice, context: &Context) -> Did {
-    if item.conflict.is_some() && choice == Choice::Skip {
+    if item.conflict.is_some() && choice == Choice::Skip && item.exact.is_none() {
         return Did::of(ItemResult::Skipped);
     }
     try_transfer(item, choice, context).unwrap_or_else(Did::failed)
@@ -447,6 +454,9 @@ fn try_transfer(item: &Transfer, choice: Choice, context: &Context) -> Result<Di
     identity::expect(&item.source.path, &item.source.stamp)?;
     identity::expect_folder(&item.into.path, &item.into.stamp)?;
     let (into, folder) = (&item.into.path, item.source.stamp.folder);
+    if let Some(exact) = &item.exact {
+        return transfer_exactly(item, exact, context);
+    }
     if item.duplicate {
         let name = free_name(into, |n| names::duplicate(&item.name, folder, n), 1)?;
         return place(item, &name, context);
@@ -461,10 +471,27 @@ fn try_transfer(item: &Transfer, choice: Choice, context: &Context) -> Result<Di
         let old = existing
             .as_ref()
             .ok_or_else(|| other(fm_core::t!(win::ops::cannot_replace_each_other)))?;
-        return replace(item, old, context);
+        return replace(item, old, &item.name, context);
     }
     let name = free_name(into, |n| names::numbered(&item.name, folder, n), 2)?;
     place(item, &name, context)
+}
+
+/// 放到表上寫的那個位置；有沒寫在表上的同名就不做。
+fn transfer_exactly(item: &Transfer, exact: &Exact, context: &Context) -> Result<Did, FmError> {
+    let target = exact.place(&item.source.path).unwrap_or(&item.into.path);
+    let name = names::exact(target, &item.into.path)?;
+    if !identity::exists(target)? {
+        return place(item, name, context);
+    }
+    match &item.conflict {
+        Some((_, Some(old)))
+            if exact.replaces(target) && names::same(name, &item.name) && !old.stamp.folder =>
+        {
+            replace(item, old, name, context)
+        }
+        _ => Err(prepare::exists_error(name)),
+    }
 }
 
 /// 複製或搬到 `into\name`。
@@ -973,7 +1000,7 @@ fn partial_move(source: &Known, made: &Path, moved: &[(PathBuf, PathBuf)]) -> Un
 }
 
 /// 舊的先進回收筒，確認進去了才放新的；新的沒放成功就把舊的放回去。
-fn replace(item: &Transfer, old: &Known, context: &Context) -> Result<Did, FmError> {
+fn replace(item: &Transfer, old: &Known, name: &OsStr, context: &Context) -> Result<Did, FmError> {
     let network = check::is_network(&item.into.path);
     let cancelled = || context.cancelled();
     if let Some(reason) = prepare::cannot_replace(&item.source, old, network, &cancelled) {
@@ -992,7 +1019,7 @@ fn replace(item: &Transfer, old: &Known, context: &Context) -> Result<Did, FmErr
         bin: bin.path.display().to_string(),
     };
     let did = match context.note(note) {
-        Ok(()) => place(item, &item.name, context).unwrap_or_else(Did::failed),
+        Ok(()) => place(item, name, context).unwrap_or_else(Did::failed),
         Err(failure) => Did::failed(failure),
     };
     Ok(finish_replace(old, bin, item.into.clone(), did))
@@ -1266,6 +1293,7 @@ mod tests {
             conflict: None,
             bytes: 1,
             origin: None,
+            exact: None,
         };
         let report = Report {
             new: Some(r"\\localhost\fm-no-such-share\x".into()),

@@ -264,6 +264,7 @@ impl Main {
         if applied.finished {
             self.fill_sizes(id);
             self.check_jump(id, cx);
+            self.finish_select(id);
             self.refresh_git(id, cx);
         }
         if active {

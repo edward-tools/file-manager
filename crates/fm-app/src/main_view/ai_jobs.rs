@@ -11,10 +11,12 @@ use std::time::{Duration, Instant};
 use fm_core::ai_job::{AiJob, AiTicket, JobProgress, JobStatus};
 use fm_core::archive::ExtractMode;
 use fm_core::archive::{Compress, Extract, Level, Secret};
+use fm_core::fileops::AiDone;
 use fm_core::format::error_text;
-use fm_core::ops::{Choice, ItemResult, Outcome, Plan, Request, Target};
+use fm_core::ops::{Choice, Exact, ItemResult, Outcome, Plan, Request, Target, UndoToken};
 use fm_core::remote::{
-    AiWork, Answer, Changed, Compressed, Disc, Extracted, Made, Problem, Refusal,
+    AiWork, Answer, Changed, Compressed, Disc, Extracted, Made, Problem, Refusal, UndoEntry,
+    UndoItem, Undone,
 };
 use fm_core::tools::{Make, join_verified};
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -46,6 +48,10 @@ pub(crate) struct AiOp {
     /// 使用者在對照表按了確定的改名、搬移、丟回收筒：算他自己的動作（可以 Ctrl+Z），
     /// 做完照這本帳回給 AI。
     pub report: Option<Box<Report>>,
+    /// 檢查時就知道做不成的（復原：逐項回原因）。
+    pub blocked: Vec<Problem>,
+    /// 整個計畫的一步：確切要放到哪裡。單獨做的是 `None`。
+    pub exact: Option<Exact>,
 }
 
 impl AiOp {
@@ -91,6 +97,7 @@ impl Dialog {
             Dialog::Large(form) => &form.op,
             Dialog::AiPassword(form) => return Some(&form.job),
             Dialog::AiAsk(ask) => return Some(ask.job()),
+            Dialog::AiPlan(ask) => return Some(ask.job()),
             _ => return None,
         };
         op.ai.as_ref().map(|ai| &ai.ticket.0)
@@ -113,11 +120,16 @@ impl Main {
         }
         self.ai_watch_ticks(window, cx);
         // 要寫進「啟動」資料夾：先問。提議與下載本來就有視窗，警告寫在那一個上面。
-        let own_window = matches!(work, AiWork::Propose(_) | AiWork::DownloadUrl { .. });
+        let own_window = matches!(
+            work,
+            AiWork::Propose(_) | AiWork::DownloadUrl { .. } | AiWork::Plan { .. }
+        );
         if !own_window && !ticket.startup().is_empty() && !ticket.startup_allowed() {
             return self.ai_ask_startup(ticket, work, window, cx);
         }
         match work {
+            AiWork::Plan { plan, extra } => self.ai_ask_plan(ticket, *plan, extra, window, cx),
+            AiWork::Undo { id } => self.ai_ask_undo(ticket, id, window, cx),
             AiWork::Extract {
                 archive,
                 into,
@@ -185,10 +197,12 @@ impl Main {
         // 不動使用者的選取與捲動位置。
         op.reveal = false;
         op.ai = Some(AiOp {
+            blocked: Vec::new(),
             ticket,
             replace,
             warnings: Vec::new(),
             report: None,
+            exact: None,
         });
         self.submit(op, window, cx);
     }
@@ -369,6 +383,20 @@ impl Main {
             return AiNext::Ask;
         };
         ai.warnings = plan.warnings.clone();
+        ai.blocked = plan
+            .blocked
+            .iter()
+            .take(MOST)
+            .map(|b| Problem {
+                name: text(&b.path),
+                reason: error_text(&b.error),
+            })
+            .collect();
+        // 復原會永久拿掉東西之類的，照使用者自己按復原一樣再看一次。
+        if matches!(op.request, Request::Undo(_)) && !plan.warnings.is_empty() {
+            ai.ticket.set_status(JobStatus::WaitingUser);
+            return AiNext::Ask;
+        }
         // 排隊、等密碼的期間，核對過的位置被換成連結了。
         if !still_in_place(&op.request) {
             ai.ticket.fail(moved());
@@ -403,10 +431,11 @@ impl Main {
                 .iter()
                 .map(|c| {
                     // 對照表的：只取代表上寫明的那幾個。
-                    let shown = ai
-                        .report
-                        .as_ref()
-                        .is_none_or(|r| r.replaceable.contains(&c.existing.path));
+                    let shown = match (&ai.exact, &ai.report) {
+                        (Some(exact), _) => exact.replaces(&c.existing.path),
+                        (None, Some(r)) => r.replaceable.contains(&c.existing.path),
+                        (None, None) => true,
+                    };
                     if ai.replace && shown && c.cannot_replace.is_none() {
                         Choice::Replace
                     } else {
@@ -429,6 +458,25 @@ impl Main {
                     .ticket
                     .finish(report.answer(Vec::new(), Vec::new(), false));
             }
+            // 復原全部做不成：照樣逐項回原因。
+            if let Request::Undo(token) = &op.request {
+                let blocked = plan
+                    .blocked
+                    .iter()
+                    .take(MOST)
+                    .map(|b| Problem {
+                        name: text(&b.path),
+                        reason: error_text(&b.error),
+                    })
+                    .collect();
+                let nothing = Outcome {
+                    items: Vec::new(),
+                    cancelled: false,
+                    undo: None,
+                    notes: Vec::new(),
+                };
+                return ai.ticket.finish(undone(token, &nothing, &[], blocked));
+            }
             let why: Vec<String> = plan
                 .blocked
                 .iter()
@@ -449,7 +497,7 @@ impl Main {
     }
 
     /// 定時把進度寫回工作、處理取消；沒有 AI 工作了就停。
-    fn ai_watch_ticks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn ai_watch_ticks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.ai.ticking {
             return;
         }
@@ -543,6 +591,57 @@ impl Main {
             cx.notify();
         }
         live
+    }
+
+    /// AI 做的可復原動作記下來，`undo_list` 才列得出來。
+    pub(super) fn ai_remember_undo(
+        &mut self,
+        id: u64,
+        job: Arc<AiJob>,
+        request: &Request,
+        outcome: &Outcome,
+    ) {
+        // 丟掉的記原本的位置；其他的也記做完在哪裡。
+        let recycled = matches!(request, Request::Recycle { .. });
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for item in &outcome.items {
+            if let ItemResult::Done { now } = &item.result {
+                let now = now.as_ref().filter(|_| !recycled);
+                for path in std::iter::once(&item.source).chain(now) {
+                    if !paths.contains(path) {
+                        paths.push(path.clone());
+                    }
+                }
+            }
+        }
+        self.files.undo.mark_ai(id, AiDone { job, paths });
+    }
+
+    /// 給管道伺服器的清單；哪些位置可以給 AI 看由它過濾。
+    pub(super) fn ai_undo_entries(&self) -> Vec<UndoEntry> {
+        self.files
+            .undo
+            .ai_list()
+            .into_iter()
+            // 丟掉的東西已經從回收筒清掉的，不列成可以復原。
+            .filter(|(token, _)| {
+                self.files
+                    .ops
+                    .as_ref()
+                    .is_none_or(|ops| ops.still_undoable(token))
+            })
+            .map(|(token, done)| UndoEntry {
+                item: UndoItem {
+                    id: token.id,
+                    what: token.label.clone(),
+                    tool: done.job.tool.to_owned(),
+                    task: done.job.task.get().cloned(),
+                    at_ms: done.job.logged.get().copied(),
+                    ..UndoItem::default()
+                },
+                paths: done.paths.clone(),
+            })
+            .collect()
     }
 
     /// 視窗上看到光碟已經不在了（使用者自己退的、別的程式退的）就拿掉。
@@ -644,8 +743,18 @@ fn split_outputs(outputs: &[String]) -> Vec<String> {
 pub(crate) fn finished(ai: AiOp, request: &Request, outcome: &Outcome) {
     let answer = match ai.report {
         Some(report) => proposed(*report, request, outcome, &ai.warnings),
-        None => answer(request, outcome, &ai.warnings),
+        None => answer(request, outcome, &ai.warnings, ai.blocked),
     };
+    ai.ticket.set_placed(
+        outcome
+            .items
+            .iter()
+            .filter_map(|item| match &item.result {
+                ItemResult::Done { now: Some(now) } => Some((text(&item.source), text(now))),
+                _ => None,
+            })
+            .collect(),
+    );
     if outcome.cancelled {
         ai.ticket.finish_cancelled(Some(answer));
     } else {
@@ -695,7 +804,60 @@ fn proposed(
     report.answer(done, notes, outcome.cancelled)
 }
 
-fn answer(request: &Request, outcome: &Outcome, warnings: &[String]) -> Answer {
+fn undone(
+    token: &UndoToken,
+    outcome: &Outcome,
+    warnings: &[String],
+    blocked: Vec<Problem>,
+) -> Answer {
+    let mut done = Vec::new();
+    let mut failed = blocked;
+    for item in &outcome.items {
+        let reason = match &item.result {
+            ItemResult::Done { now } => {
+                done.push(Changed {
+                    from: text(&item.source),
+                    to: now.as_deref().map(text),
+                });
+                continue;
+            }
+            ItemResult::Failed(failure) => failure.message.clone(),
+            ItemResult::Skipped => t!(app_ai::not_done).to_owned(),
+            ItemResult::Uncertain(why) => why.clone(),
+        };
+        failed.push(Problem {
+            name: text(&item.source),
+            reason,
+        });
+    }
+    let (done_total, failed_total) = (done.len() as u64, failed.len() as u64);
+    done.truncate(MOST);
+    failed.truncate(MOST);
+    Answer::Undone(Undone {
+        what: token.label.clone(),
+        done,
+        done_total,
+        failed,
+        failed_total,
+        complete: !outcome.cancelled && failed_total == 0,
+        notes: warnings
+            .iter()
+            .chain(&outcome.notes)
+            .take(MOST_NOTES)
+            .cloned()
+            .collect(),
+    })
+}
+
+fn answer(
+    request: &Request,
+    outcome: &Outcome,
+    warnings: &[String],
+    blocked: Vec<Problem>,
+) -> Answer {
+    if let Request::Undo(token) = request {
+        return undone(token, outcome, warnings, blocked);
+    }
     let archive = match request {
         Request::Extract(extract) => Some(extract.archive.as_path()),
         _ => None,

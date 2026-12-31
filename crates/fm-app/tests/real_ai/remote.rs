@@ -41,7 +41,7 @@ fn add(name: &str, host: &str) -> Ask {
     }
 }
 
-fn add_agent(name: &str, host: &str) -> Ask {
+pub(super) fn add_agent(name: &str, host: &str) -> Ask {
     let Ask::RemoteAdd {
         name, host, user, ..
     } = add(name, host)
@@ -77,7 +77,7 @@ fn added(answer: Answer) -> SiteAdded {
 }
 
 /// 加一筆，並當作使用者已經看過（第一次使用的詢問另外測）。
-fn allowed(app: &mut App, ask: Ask) -> SiteAdded {
+pub(super) fn allowed(app: &mut App, ask: Ask) -> SiteAdded {
     let added = added(app.ask(ask));
     let id = added.site.id.clone();
     other_window(app, |sites| {
@@ -499,7 +499,13 @@ fn state_describes_a_remote_tab(cx: &mut TestAppContext) {
             "\n"
         );
         let mut out = Vec::new();
-        mcp::serve(line.as_bytes(), &mut out, |a| client.ask(a)).unwrap();
+        mcp::serve(
+            line.as_bytes(),
+            &mut out,
+            |a, task| client.ask_task(a, task),
+            |_, _| unreachable!(),
+        )
+        .unwrap();
         String::from_utf8(out).unwrap()
     });
     while !spoken.is_finished() {
@@ -1906,7 +1912,12 @@ fn switching_off_while_the_user_is_asked_does_nothing(cx: &mut TestAppContext) {
     app.until("視窗收掉", |m| {
         m.files.dialog.is_none() && m.ai_remote_jobs().is_empty()
     });
-    assert!(switched_off(&app.ask(Ask::Job { id, cancel: false })));
+    assert!(switched_off(&app.ask(Ask::Job {
+        id,
+        cancel: false,
+        wait_seconds: None,
+        again: false,
+    })));
     assert_eq!(starts(&servers), before);
     assert!(servers.has(&site.id, "/home/demo/報告.pdf"));
     set_switch(&mut app, AiSwitch::Upload);
@@ -2115,7 +2126,12 @@ fn confirming_after_another_window_closed_it_does_nothing(cx: &mut TestAppContex
         assert_eq!(card(&mut app), None);
         if switch {
             // 關著的時候連查進度都不給；開回來才看得到這件工作的下場。
-            assert!(switched_off(&app.ask(Ask::Job { id, cancel: false })));
+            assert!(switched_off(&app.ask(Ask::Job {
+                id,
+                cancel: false,
+                wait_seconds: None,
+                again: false,
+            })));
             set_switch(&mut app, AiSwitch::Upload);
         }
         let done = app.finished(id);
@@ -2509,5 +2525,459 @@ fn a_remote_download_into_startup_asks_first(cx: &mut TestAppContext) {
         app.finished(id);
         assert_eq!(prepared(&servers).len(), expected);
     }
+    app.close();
+}
+
+/// 等計畫的表跳出來，按確定。
+fn confirm_plan(app: &mut App) {
+    app.until("計畫的表", |m| {
+        matches!(m.files.dialog, Some(Dialog::AiPlan(_))) && !m.ai_window_held()
+    });
+    app.arm();
+    let main = app.main.clone();
+    app.cx
+        .update(|window, cx| main.update(cx, |m, cx| m.answer_plan(true, window, cx)));
+    app.step();
+}
+
+#[gpui_kit::test]
+fn a_plan_asks_before_uploading_a_name_the_remote_already_has(cx: &mut TestAppContext) {
+    use fm_core::ai_plan::{AskStep, StepState};
+    let (mut app, _servers) = open(cx, "remote-plan", true);
+    allowed(&mut app, add_agent("站", "open.example"));
+    app.main.update(&mut app.cx, |m, cx| {
+        m.toggle_ai_switch(AiSwitch::Propose, cx)
+    });
+    app.step();
+    let text = |app: &App, p: &str| app.sandbox.text(p);
+    let upload = |source: String| AskStep::Upload {
+        connection: "站".into(),
+        sources: vec![source],
+        into: "/home/demo/備份".into(),
+    };
+    let zip = |app: &App| text(app, "work/all.zip");
+    let run = |app: &mut App, ask: Ask, go_on: Option<bool>| {
+        let answer = app.ask(ask);
+        let id = job_of(&answer).id;
+        let main = app.main.clone();
+        confirm_plan(app);
+        let mut question = String::new();
+        if let Some(go_on) = go_on {
+            app.until("停下來問", |m| {
+                m.ai.plans.iter().any(|p| p.question.is_some())
+            });
+            let (run, said) = app.main.read_with(&app.cx, |m, _| {
+                let plan = m.ai.plans.iter().find(|p| p.question.is_some()).unwrap();
+                (plan.id, plan.question.as_ref().unwrap().0.clone())
+            });
+            question = said;
+            app.cx.update(|window, cx| {
+                main.update(cx, |m, cx| m.answer_plan_question(run, go_on, window, cx))
+            });
+        }
+        let info = app.finished(id);
+        let Answer::Plan(report) = result(info) else {
+            panic!("應該是計畫的結果");
+        };
+        (report, question)
+    };
+    let first = Ask::ProposePlan {
+        steps: vec![
+            AskStep::Compress {
+                output: zip(&app),
+                sources: vec![text(&app, "work/dir")],
+                replace: false,
+            },
+            upload(zip(&app)),
+        ],
+    };
+    assert!(run(&mut app, first, None).0.complete);
+
+    // 同一個名字再傳：停下來問。回「停在這裡」：這步沒傳，後面不做。
+    let again = Ask::ProposePlan {
+        steps: vec![
+            upload(zip(&app)),
+            AskStep::Trash {
+                paths: vec![text(&app, "work/b.txt")],
+            },
+        ],
+    };
+    let (report, question) = run(&mut app, again, Some(false));
+    assert!(
+        question.contains("all.zip") && question.contains("另外取名上傳"),
+        "{question}"
+    );
+    let states: Vec<_> = report.steps.iter().map(|s| s.state).collect();
+    assert_eq!(states, [StepState::Failed, StepState::NotRun], "{report:?}");
+    assert!(app.sandbox.path("work/b.txt").is_file());
+
+    // 回「照做」：另外取名傳上去。
+    let again = Ask::ProposePlan {
+        steps: vec![upload(zip(&app))],
+    };
+    let (report, _) = run(&mut app, again, Some(true));
+    assert!(report.complete, "{report:?}");
+    let to = report.steps[0].done[0].to.clone().unwrap();
+    assert_ne!(to, "/home/demo/備份/all.zip", "{report:?}");
+    assert_eq!(to, "/home/demo/備份/all (2).zip");
+
+    // 兩個名稱都有人用：問的時候就寫出最後用的那一個。
+    let again = Ask::ProposePlan {
+        steps: vec![upload(zip(&app))],
+    };
+    let (report, question) = run(&mut app, again, Some(true));
+    assert!(question.contains("all (3).zip"), "{question}");
+    let to = report.steps[0].done[0].to.clone().unwrap();
+    assert_eq!(to, "/home/demo/備份/all (3).zip");
+    app.close();
+}
+
+/// 按確定之後本機才出現同名的：下載先問，照做另外取名。
+#[gpui_kit::test]
+fn a_download_asks_when_its_name_was_taken_after_ok(cx: &mut TestAppContext) {
+    use fm_core::ai_plan::AskStep;
+    let (mut app, _servers) = open(cx, "remote-plan-late", true);
+    let site = allowed(&mut app, add_agent("站", "open.example")).site;
+    app.main.update(&mut app.cx, |m, cx| {
+        m.toggle_ai_switch(AiSwitch::Propose, cx)
+    });
+    app.step();
+    let there = site.id.clone();
+    let ask = Ask::ProposePlan {
+        steps: vec![AskStep::Download {
+            connection: site.id,
+            paths: vec!["/home/demo/報告.pdf".into()],
+            into: app.sandbox.text("work"),
+        }],
+    };
+    let id = job_of(&app.ask(ask)).id;
+    app.until("計畫的表", |m| {
+        matches!(m.files.dialog, Some(Dialog::AiPlan(_))) && !m.ai_window_held()
+    });
+    // 計畫裡記的是連線的 `id`，表上寫名稱。
+    app.main.read_with(&app.cx, |m, _| {
+        let Some(Dialog::AiPlan(ask)) = &m.files.dialog else {
+            panic!("沒有表");
+        };
+        let step = &ask.sheet.plan().steps[0];
+        assert_eq!(step.connection.as_ref(), Some(&there));
+        assert_eq!(m.plan_site(step).as_deref(), Some("站"));
+    });
+    app.sandbox.file("work/報告.pdf", "mine");
+    confirm_plan(&mut app);
+    app.until("停下來問", |m| {
+        m.ai.plans.iter().any(|p| p.question.is_some())
+    });
+    let main = app.main.clone();
+    let (run, said) = main.read_with(&app.cx, |m, _| {
+        let plan = &m.ai.plans[0];
+        (plan.id, plan.question.as_ref().unwrap().0.clone())
+    });
+    assert!(said.contains("報告 (2).pdf"), "{said}");
+    app.cx.update(|window, cx| {
+        main.update(cx, |m, cx| m.answer_plan_question(run, true, window, cx))
+    });
+    let Answer::Plan(report) = result(app.finished(id)) else {
+        panic!("應該是計畫的結果");
+    };
+    let to = report.steps[0].done[0].to.clone().unwrap();
+    assert!(to.ends_with("報告 (2).pdf"), "{report:?}");
+    app.close();
+}
+
+/// 下載的檔實際落在別的名稱（表上寫 x，放成 x (3)）的示範伺服器。
+struct Strays {
+    demo: DemoServers,
+    into: std::sync::Mutex<Option<std::path::PathBuf>>,
+}
+
+fn stray(name: &str) -> String {
+    name.replace(".pdf", " (3).pdf")
+}
+
+impl fm_core::net::Servers for Strays {
+    fn send(&self, command: Net) {
+        let mut into = self.into.lock().unwrap();
+        match &command {
+            Net::Prepare {
+                work: fm_core::net::Work::Download { into: folder, .. },
+                exact,
+                ..
+            } => *into = Some(folder.join(stray(&exact[0].1))),
+            Net::Start { .. } => std::fs::write(into.as_ref().unwrap(), "new").unwrap(),
+            _ => {}
+        }
+        drop(into);
+        self.demo.send(command);
+    }
+    fn events(&self) -> async_channel::Receiver<fm_core::net::Event> {
+        use fm_core::net::{Event, ItemState};
+        let (from, (send, out)) = (self.demo.events(), async_channel::unbounded());
+        std::thread::spawn(move || {
+            while let Ok(mut event) = from.recv_blocking() {
+                if let Event::Finished { items, .. } = &mut event {
+                    for item in items {
+                        if let ItemState::Done { now: Some(now) } = &mut item.state {
+                            *now = stray(now);
+                        }
+                    }
+                }
+                if send.send_blocking(event).is_err() {
+                    break;
+                }
+            }
+        });
+        out
+    }
+    fn active(&self) -> usize {
+        self.demo.active()
+    }
+    fn shut_down(&self) -> async_channel::Receiver<()> {
+        self.demo.shut_down()
+    }
+}
+
+/// 實際位置跟表上不一樣：停下來問。照做就用實際的位置接著做，不要就停；後面沒有步驟了
+/// 也不算照表做完。
+#[gpui_kit::test]
+fn a_file_saved_somewhere_else_stops_the_plan_to_ask(cx: &mut TestAppContext) {
+    use fm_core::ai_plan::{AskStep, StepState};
+    let sandbox = Sandbox::new("remote-plan-stray");
+    sandbox.file("work/a.txt", "a");
+    let servers = Arc::new(Strays {
+        demo: DemoServers::new(true),
+        into: std::sync::Mutex::default(),
+    });
+    let mut app = App::open_with(cx, sandbox, Some(servers));
+    app.allow();
+    allowed(&mut app, add_agent("站", "open.example"));
+    app.main.update(&mut app.cx, |m, cx| {
+        m.toggle_ai_switch(AiSwitch::Propose, cx)
+    });
+    app.step();
+    let download = AskStep::Download {
+        connection: "站".into(),
+        paths: vec!["/home/demo/報告.pdf".into()],
+        into: app.sandbox.text("work"),
+    };
+    let rename = AskStep::Rename {
+        items: vec![fm_core::remote::RenameItem {
+            path: app.sandbox.text("work/報告.pdf"),
+            name: "got.pdf".into(),
+        }],
+    };
+    for answer in [Some(true), Some(false), None] {
+        let mut steps = vec![download.clone()];
+        steps.extend(answer.map(|_| rename.clone()));
+        let id = job_of(&app.ask(Ask::ProposePlan { steps })).id;
+        confirm_plan(&mut app);
+        if let Some(yes) = answer {
+            app.until("停下來問", |m| {
+                m.ai.plans
+                    .iter()
+                    .any(|p| p.id == id && p.question.is_some())
+            });
+            let main = app.main.clone();
+            let said = main.read_with(&app.cx, |m, _| {
+                let plan = m.ai.plans.iter().find(|p| p.id == id).unwrap();
+                plan.question.as_ref().unwrap().0.clone()
+            });
+            assert!(
+                said.contains("「報告.pdf」實際放到「報告 (3).pdf」"),
+                "{said}"
+            );
+            assert!(!app.sandbox.path("work/got.pdf").exists());
+            app.cx.update(|window, cx| {
+                main.update(cx, |m, cx| m.answer_plan_question(id, yes, window, cx))
+            });
+        }
+        let Answer::Plan(report) = result(app.finished(id)) else {
+            panic!("應該是計畫的結果");
+        };
+        assert_eq!(report.complete, answer == Some(true), "{report:?}");
+        let to = report.steps[0].done[0].to.as_deref().unwrap();
+        assert!(to.ends_with("報告 (3).pdf"), "{report:?}");
+        let got = app.sandbox.path("work/got.pdf");
+        assert_eq!(got.exists(), answer == Some(true));
+        let _ = std::fs::remove_file(got);
+        let _ = std::fs::remove_file(app.sandbox.path("work/報告 (3).pdf"));
+        if answer.is_none() {
+            assert_eq!(report.steps[0].state, StepState::Failed);
+        }
+    }
+    app.close();
+}
+
+/// 按了確定之後，別的站改成同一個名稱、原本的換了名稱：還是傳到表上那一台。
+#[gpui_kit::test]
+fn renaming_connections_after_ok_does_not_change_where_it_goes(cx: &mut TestAppContext) {
+    use fm_core::ai_plan::AskStep;
+    let (mut app, servers) = open(cx, "remote-plan-renamed", true);
+    let mine = allowed(&mut app, add_agent("站", "open.example")).site.id;
+    let other = allowed(&mut app, add_agent("別站", "other.example"))
+        .site
+        .id;
+    app.main.update(&mut app.cx, |m, cx| {
+        m.toggle_ai_switch(AiSwitch::Propose, cx)
+    });
+    app.step();
+    let zip = app.sandbox.text("work/a.zip");
+    let ask = Ask::ProposePlan {
+        steps: vec![
+            AskStep::Compress {
+                output: zip.clone(),
+                sources: vec![app.sandbox.text("work/dir")],
+                replace: false,
+            },
+            AskStep::Upload {
+                connection: "站".into(),
+                sources: vec![zip],
+                into: "/home/demo/備份".into(),
+            },
+        ],
+    };
+    let id = job_of(&app.ask(ask)).id;
+    app.until("計畫的表", |m| {
+        matches!(m.files.dialog, Some(Dialog::AiPlan(_))) && !m.ai_window_held()
+    });
+    other_window(&app, |sites| {
+        for site in sites.iter_mut() {
+            site.name = match site.id == mine {
+                true => "舊站".into(),
+                false => "站".into(),
+            };
+        }
+    });
+    confirm_plan(&mut app);
+    let Answer::Plan(report) = result(app.finished(id)) else {
+        panic!("應該是計畫的結果");
+    };
+    assert!(report.complete, "{report:?}");
+    assert!(servers.has(&mine, "/home/demo/備份/a.zip"));
+    assert!(!servers.has(&other, "/home/demo/備份/a.zip"));
+    app.close();
+}
+
+/// 取消「丟掉舊的 zip」：壓成另一個名稱，上傳的是剛壓的那個，舊的沒人碰。
+#[gpui_kit::test]
+fn leaving_out_the_old_zips_removal_uploads_the_new_one(cx: &mut TestAppContext) {
+    use fm_core::ai_plan::AskStep;
+    let (mut app, _servers) = open(cx, "remote-plan-freed", true);
+    allowed(&mut app, add_agent("站", "open.example"));
+    app.main.update(&mut app.cx, |m, cx| {
+        m.toggle_ai_switch(AiSwitch::Propose, cx)
+    });
+    app.step();
+    app.sandbox.file("work/a.zip", "old");
+    let zip = app.sandbox.text("work/a.zip");
+    let ask = Ask::ProposePlan {
+        steps: vec![
+            AskStep::Trash {
+                paths: vec![zip.clone()],
+            },
+            AskStep::Compress {
+                output: zip.clone(),
+                sources: vec![app.sandbox.text("work/dir")],
+                replace: false,
+            },
+            AskStep::Upload {
+                connection: "站".into(),
+                sources: vec![zip],
+                into: "/home/demo/備份".into(),
+            },
+        ],
+    };
+    let id = job_of(&app.ask(ask)).id;
+    app.until("計畫的表", |m| {
+        matches!(m.files.dialog, Some(Dialog::AiPlan(_))) && !m.ai_window_held()
+    });
+    let main = app.main.clone();
+    main.update(&mut app.cx, |m, cx| m.toggle_plan_item(0, 0, cx));
+    let shown = main.read_with(&app.cx, |m, _| match &m.files.dialog {
+        Some(Dialog::AiPlan(form)) => form.sheet.row(2, 0).unwrap().from.clone(),
+        _ => None,
+    });
+    assert!(shown.unwrap().ends_with(r"a (2).zip"));
+    confirm_plan(&mut app);
+    let Answer::Plan(report) = result(app.finished(id)) else {
+        panic!("應該是計畫的結果");
+    };
+    let sent = &report.steps[2].done[0];
+    assert!(sent.from.ends_with(r"a (2).zip"), "{report:?}");
+    assert_eq!(sent.to.as_deref(), Some("/home/demo/備份/a (2).zip"));
+    assert_eq!(app.sandbox.read("work/a.zip"), "old");
+    app.close();
+}
+
+/// 跨資料夾下載：引擎分資料夾做、順序跟表上不同，結果仍照「來源 → 實際位置」對。
+#[gpui_kit::test]
+fn a_download_from_several_folders_keeps_each_source_with_its_own_file(cx: &mut TestAppContext) {
+    use fm_core::ai_plan::AskStep;
+    let (mut app, _servers) = open(cx, "remote-plan-pair", true);
+    allowed(&mut app, add_agent("站", "open.example"));
+    app.main.update(&mut app.cx, |m, cx| {
+        m.toggle_ai_switch(AiSwitch::Propose, cx)
+    });
+    app.step();
+    let ask = Ask::ProposePlan {
+        steps: vec![AskStep::Download {
+            connection: "站".into(),
+            paths: vec![
+                "/home/demo/文件/清單.csv".into(),
+                "/home/demo/照片/海邊.jpg".into(),
+                "/home/demo/文件/合約.docx".into(),
+            ],
+            into: app.sandbox.text("work"),
+        }],
+    };
+    let id = job_of(&app.ask(ask)).id;
+    confirm_plan(&mut app);
+    let Answer::Plan(report) = result(app.finished(id)) else {
+        panic!("應該是計畫的結果");
+    };
+    assert_eq!(report.steps[0].done.len(), 3, "{report:?}");
+    for change in &report.steps[0].done {
+        let name = change.from.rsplit(['/', '\\']).next().unwrap();
+        assert!(change.to.as_ref().unwrap().ends_with(name), "{report:?}");
+    }
+    app.close();
+}
+
+/// 下載遇同名另外取了名字：後面的步驟寫原本的名稱，指原本就在的那一個（表上寫明）。
+#[gpui_kit::test]
+fn after_a_download_saved_under_another_name_the_old_name_means_the_old_file(
+    cx: &mut TestAppContext,
+) {
+    use fm_core::ai_plan::AskStep;
+    let (mut app, _servers) = open(cx, "remote-plan-down", true);
+    allowed(&mut app, add_agent("站", "open.example"));
+    app.main.update(&mut app.cx, |m, cx| {
+        m.toggle_ai_switch(AiSwitch::Propose, cx)
+    });
+    app.step();
+    app.sandbox.file("work/報告.pdf", "mine");
+    let ask = Ask::ProposePlan {
+        steps: vec![
+            AskStep::Download {
+                connection: "站".into(),
+                paths: vec!["/home/demo/報告.pdf".into()],
+                into: app.sandbox.text("work"),
+            },
+            AskStep::Rename {
+                items: vec![fm_core::remote::RenameItem {
+                    path: app.sandbox.text("work/報告.pdf"),
+                    name: "got.pdf".into(),
+                }],
+            },
+        ],
+    };
+    let id = job_of(&app.ask(ask)).id;
+    confirm_plan(&mut app);
+    let Answer::Plan(report) = result(app.finished(id)) else {
+        panic!("應該是計畫的結果");
+    };
+    assert_eq!(app.sandbox.read("work/got.pdf"), "mine", "{report:?}");
+    let to = report.steps[0].done[0].to.clone().unwrap();
+    assert!(to.ends_with("報告 (2).pdf"), "{report:?}");
     app.close();
 }

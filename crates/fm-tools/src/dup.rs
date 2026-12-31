@@ -14,13 +14,22 @@ const EDGE: u64 = 16 * 1024;
 
 type Hash = [u8; 32];
 
+/// 為什麼沒算進去。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Skip {
+    Link,
+    Cloud,
+    Unreadable,
+}
+
 /// `roots` 可以是資料夾或檔案。
 pub fn find(roots: &[PathBuf], tick: &mut Tick) -> Result<DupReport, ToolError> {
     let mut meter = Meter::new(tick);
     let mut report = DupReport::default();
     let files = {
         let mut files = Vec::new();
-        collect(roots, &mut report.skipped, &mut meter, &mut |f| {
+        let skipped = &mut report.skipped;
+        collect(roots, &mut |_, s| skipped.push(s), &mut meter, &mut |f| {
             files.push(f)
         })?;
         files
@@ -105,9 +114,9 @@ pub fn find(roots: &[PathBuf], tick: &mut Tick) -> Result<DupReport, ToolError> 
 }
 
 /// 走過 `roots` 底下的每個檔案交給 `found`；看不到的記在 `skipped`。
-fn collect(
+pub(crate) fn collect(
     roots: &[PathBuf],
-    skipped: &mut Vec<Skipped>,
+    skipped: &mut dyn FnMut(Skip, Skipped),
     meter: &mut Meter,
     found: &mut dyn FnMut(DupFile),
 ) -> Result<(), ToolError> {
@@ -118,10 +127,13 @@ fn collect(
     for root in roots {
         match util::metadata(root) {
             Ok(meta) => stack.push((root.clone(), meta)),
-            Err(e) => skipped.push(Skipped {
-                path: root.clone(),
-                why: util::why(&e),
-            }),
+            Err(e) => skipped(
+                Skip::Unreadable,
+                Skipped {
+                    path: root.clone(),
+                    why: util::why(&e),
+                },
+            ),
         }
     }
     while let Some((path, meta)) = stack.pop() {
@@ -135,7 +147,7 @@ fn collect(
             why: why.into(),
         };
         if util::is_link(&meta) {
-            skipped.push(skip(fm_core::t!(tools::link_skipped)));
+            skipped(Skip::Link, skip(fm_core::t!(tools::link_skipped)));
         } else if meta.is_dir() {
             match util::entries(&path) {
                 Ok(entries) => {
@@ -143,17 +155,20 @@ fn collect(
                         let child = path.join(name);
                         match meta {
                             Ok(meta) => stack.push((child, meta)),
-                            Err(e) => skipped.push(Skipped {
-                                path: child,
-                                why: util::why(&e),
-                            }),
+                            Err(e) => skipped(
+                                Skip::Unreadable,
+                                Skipped {
+                                    path: child,
+                                    why: util::why(&e),
+                                },
+                            ),
                         }
                     }
                 }
-                Err(e) => skipped.push(skip(&util::why(&e))),
+                Err(e) => skipped(Skip::Unreadable, skip(&util::why(&e))),
             }
         } else if util::cloud_only(&meta) {
-            skipped.push(skip(fm_core::t!(tools::cloud_only)));
+            skipped(Skip::Cloud, skip(fm_core::t!(tools::cloud_only)));
         } else {
             meter.progress.done += 1;
             found(DupFile {
@@ -177,15 +192,21 @@ pub fn largest(
     let mut files: Vec<DupFile> = Vec::new();
     let order = |a: &DupFile, b: &DupFile| (b.size, &a.path).cmp(&(a.size, &b.path));
     let mut scanned = 0;
-    collect(roots, &mut report.skipped, &mut meter, &mut |file| {
-        scanned += 1;
-        files.push(file);
-        // 整顆磁碟有幾百萬個檔案：只留有機會上榜的。
-        if files.len() >= limit.saturating_mul(2).max(1) {
-            files.sort_unstable_by(order);
-            files.truncate(limit);
-        }
-    })?;
+    let skipped = &mut report.skipped;
+    collect(
+        roots,
+        &mut |_, s| skipped.push(s),
+        &mut meter,
+        &mut |file| {
+            scanned += 1;
+            files.push(file);
+            // 整顆磁碟有幾百萬個檔案：只留有機會上榜的。
+            if files.len() >= limit.saturating_mul(2).max(1) {
+                files.sort_unstable_by(order);
+                files.truncate(limit);
+            }
+        },
+    )?;
     files.sort_unstable_by(order);
     files.truncate(limit);
     report.files = files;

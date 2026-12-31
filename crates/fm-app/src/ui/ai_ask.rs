@@ -18,17 +18,31 @@ fn text(content: impl Into<SharedString>) -> Div {
     div().child(content.into())
 }
 
-fn short(value: &str) -> String {
+pub(super) fn short(value: &str) -> String {
     fit_middle(&fm_core::format::visible(value), NAME_WIDTH)
 }
 
 /// `shown` 是省略過的字；滑過去看得到全部。
-fn hover(id: impl Into<ElementId>, shown: String, full: &str) -> Stateful<Div> {
+pub(super) fn hover(id: impl Into<ElementId>, shown: String, full: &str) -> Stateful<Div> {
     let full = SharedString::from(fm_core::format::visible(full));
     div()
         .id(id)
         .child(shown)
         .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+}
+
+/// 標題下面那一句。`startup`：會寫進「啟動」資料夾。
+fn by_ai(what: &What, startup: bool) -> &'static str {
+    match what {
+        What::Startup { .. } => t!(app_ai::startup_by_ai),
+        // 復原、下載網址沒有勾選框。
+        What::Undo { .. } if !startup => t!(app_ai::ask_undo_by_ai),
+        What::Download { .. } if !startup => t!(app_ai::ask_fetch_by_ai),
+        _ if !startup => t!(app_ai::ask_by_ai),
+        // 按鈕改叫「允許這一次」，說明跟著改。
+        What::Download { .. } | What::Undo { .. } => t!(app_ai::startup_by_ai),
+        _ => t!(app_ai::startup_by_ai_rows),
+    }
 }
 
 impl Main {
@@ -40,16 +54,11 @@ impl Main {
             What::Move { .. } => t!(app_ai::ask_move_title(count)),
             What::Trash => t!(app_ai::ask_trash_title(count)),
             What::Download { .. } => t!(app_ai::ask_fetch_title).to_owned(),
+            What::Undo { label, .. } => t!(app_ai::ask_undo_title(label)),
             What::Startup { .. } => t!(app_ai::startup_title).to_owned(),
         };
         let places = ask.startup();
-        let by_ai = match ask.what {
-            What::Startup { .. } => t!(app_ai::startup_by_ai),
-            _ if places.is_empty() => t!(app_ai::ask_by_ai),
-            // 按鈕改叫「允許這一次」，說明跟著改。
-            What::Download { .. } => t!(app_ai::startup_by_ai),
-            _ => t!(app_ai::startup_by_ai_rows),
-        };
+        let by_ai = by_ai(&ask.what, !places.is_empty());
         let mut body = card(title, colors).w(px(640.)).child(note(by_ai, colors));
         if !places.is_empty() {
             let warning = match places.iter().any(|p| p.all_users) {
@@ -132,6 +141,35 @@ impl Main {
                         .children(lines.map(|l| div().flex_shrink_0().child(l)))
                         .test_support(),
                 );
+            }
+            What::Undo { .. } => {
+                let lines: Vec<AnyElement> = ask
+                    .rows
+                    .iter()
+                    .take(LISTED)
+                    .enumerate()
+                    .map(|(at, row)| {
+                        let full = row.from.to_string_lossy();
+                        hover(("ai-ask-undo", at), short(&full), &full)
+                            .flex_shrink_0()
+                            .into_any_element()
+                    })
+                    .collect();
+                body = body.child(
+                    div()
+                        .id("ai-ask-list")
+                        .min_h_0()
+                        .max_h(px(300.))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .children(lines)
+                        .test_support(),
+                );
+                if count > LISTED {
+                    body = body.child(text(t!(app_ai::ask_more(count - LISTED))).flex_shrink_0());
+                }
             }
             what => {
                 if let What::Move { into, .. } = what {
@@ -242,4 +280,28 @@ fn ask_row(
         )
         .test_support()
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 沒有勾選框的視窗不提「沒勾的」。
+    #[::core::prelude::v1::test]
+    fn only_windows_with_ticks_mention_them() {
+        let download = What::Download {
+            url: String::new(),
+            into: r"D:\x".into(),
+        };
+        let undo = What::Undo {
+            id: 1,
+            label: String::new(),
+        };
+        for what in [download, undo] {
+            for startup in [false, true] {
+                assert!(!by_ai(&what, startup).contains("沒勾"));
+            }
+        }
+        assert!(by_ai(&What::Rename, false).contains("沒勾"));
+    }
 }

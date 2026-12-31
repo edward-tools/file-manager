@@ -48,6 +48,7 @@ CROPPED = {
     "preview-xlsx", "preview-xls", "preview-pptx", "preview-ppt", "preview-md",
     "preview-csv-real", "preview-txt", "preview-html", "preview-html-src", "preview-fake",
     "installer-language", "lang-first",
+    "tm-holders", "tm-report", "ai-plan", "ai-plan-run", "ai-plan-ask", "ai-plan-stopped",
 }
 
 
@@ -112,7 +113,8 @@ def build(lang, pool):
 
     def shot(match):
         name, alt, caption = match.group(1).split("|")
-        small = ' style="max-width:360px"' if name in ("installer-language", "lang-first") else ""
+        narrow = {"installer-language": 360, "lang-first": 360, "tm-holders": 420, "ai-plan": 520}
+        small = f' style="max-width:{narrow[name]}px"' if name in narrow else ""
         return (
             f'<figure class="shot"{small}>{picture(name, alt, images, zoom)}'
             f"<figcaption>{caption}</figcaption></figure>"

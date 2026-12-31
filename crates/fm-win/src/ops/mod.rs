@@ -49,8 +49,9 @@ mod step;
 mod tree;
 mod undo;
 
-pub use bin::pretend_recycle_bin;
+pub use bin::{pretend_recycle_bin, stand_in_bin};
 pub(crate) use jump::jump_page;
+pub use prepare::no_replace_in;
 pub(crate) use send::send_to;
 pub(crate) use shortcut::create_shortcuts;
 
@@ -63,7 +64,7 @@ use std::time::Duration;
 
 use fm_core::api::Reply;
 use fm_core::external::{Arrival, Exchange};
-use fm_core::ops::{Choice, Clip, FileOps, Job, Plan, Request, Target, Unfinished};
+use fm_core::ops::{Choice, Clip, FileOps, Job, Plan, Request, Target, UndoToken, Unfinished};
 
 use crate::{error, reply};
 
@@ -116,6 +117,7 @@ impl Shared {
             need: draft.need.clone(),
             by_ai: false,
             ai_grant: Vec::new(),
+            exact: None,
         };
         let mut plans = self.plans.lock().unwrap_or_else(PoisonError::into_inner);
         plans.insert(id, draft);
@@ -211,6 +213,10 @@ impl WindowsFileOps {
 }
 
 impl FileOps for WindowsFileOps {
+    fn still_undoable(&self, token: &UndoToken) -> bool {
+        self.shared.undo.still_undoable(token)
+    }
+
     fn prepare(&self, mut request: Request) -> Reply<Plan> {
         let (once, receiver) = reply::channel();
         let (shared, worker) = (self.shared.clone(), once.clone());
@@ -261,6 +267,9 @@ impl FileOps for WindowsFileOps {
         };
         draft.by_ai = plan.by_ai;
         draft.ai_grant = plan.ai_grant;
+        if let Some(exact) = plan.exact {
+            draft.follow(Arc::new(exact));
+        }
         match (draft.archive.as_deref_mut(), plan.request) {
             (Some(archive::Task::Extract(task)), Request::Extract(extract)) => {
                 task.password = extract.passwords.into_iter().next();

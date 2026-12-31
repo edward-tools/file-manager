@@ -39,14 +39,26 @@ mod cli {
 
     #[derive(Debug)]
     enum Command {
-        Ask(Ask),
+        Ask(Ask, Option<String>),
         Mcp,
         /// 直接印出的文字，不用連檔案總管。
         Text(&'static str),
     }
 
     fn parse(args: &[String]) -> Option<Command> {
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
+        // 每個工具都可以帶。
+        let mut task = None;
+        if let Some(at) = args.iter().position(|a| *a == "--task") {
+            let value = args
+                .get(at + 1)
+                .filter(|v| fm_core::ai_log::valid_task(v))?;
+            task = Some((*value).to_owned());
+            args.drain(at..=at + 1);
+            if args.contains(&"--task") {
+                return None;
+            }
+        }
         let ask = match args.as_slice() {
             ["mcp"] => return Some(Command::Mcp),
             ["help" | "--help" | "-h"] => return Some(Command::Text(docs::help())),
@@ -107,6 +119,26 @@ mod cli {
                     Ask::GitStatus { folder, offset }
                 }
             }
+            ["space", rest @ ..] => {
+                let (names, mut given) = split_flags(rest, &["--limit"], &[])?;
+                let [folder] = names.as_slice() else {
+                    return None;
+                };
+                Ask::Space {
+                    folder: (*folder).into(),
+                    limit: whole(&mut given, "--limit")?,
+                }
+            }
+            ["overview", folder] => Ask::Overview {
+                folder: (*folder).into(),
+            },
+            ["undo-list"] => Ask::UndoList,
+            ["propose-plan", steps] => Ask::ProposePlan {
+                steps: serde_json::from_str(steps).ok()?,
+            },
+            ["undo", id] => Ask::Undo {
+                id: id.parse().ok()?,
+            },
             ["who-locks", file] => Ask::WhoLocks {
                 file: (*file).into(),
             },
@@ -316,17 +348,25 @@ mod cli {
                     into: given.remove("--into")?,
                 }
             }
-            ["job", id] => Ask::Job {
-                id: id.parse().ok()?,
-                cancel: false,
-            },
-            ["job", id, "--cancel"] | ["job", "--cancel", id] => Ask::Job {
-                id: id.parse().ok()?,
-                cancel: true,
-            },
+            ["job", rest @ ..] => {
+                let (names, mut given) = split_flags(rest, &["--wait-seconds"], &["--cancel"])?;
+                let [id] = names.as_slice() else {
+                    return None;
+                };
+                let wait_seconds: Option<u32> = whole(&mut given, "--wait-seconds")?;
+                if wait_seconds.is_some_and(|s| s > fm_core::remote::MOST_WAIT_SECONDS) {
+                    return None;
+                }
+                Ask::Job {
+                    id: id.parse().ok()?,
+                    cancel: given.remove("--cancel").is_some(),
+                    wait_seconds,
+                    again: false,
+                }
+            }
             _ => return None,
         };
-        Some(Command::Ask(ask))
+        Some(Command::Ask(ask, task))
     }
 
     /// 位置參數、`--replace` 有沒有給、`valued` 那個選項的值。不認得的 `--` 選項不收。
@@ -410,7 +450,7 @@ mod cli {
             Ok(client) => client,
             Err(message) => {
                 // 查詢照樣在標準輸出回 JSON；`mcp` 的標準輸出只能有協定訊息。
-                if matches!(command, Command::Ask(_)) {
+                if matches!(command, Command::Ask(..)) {
                     return print(&client::unavailable(message));
                 }
                 eprintln!("{message}");
@@ -419,14 +459,30 @@ mod cli {
         };
         match command {
             Command::Text(text) => write(text),
-            Command::Ask(ask) => print(&client.ask(&ask)),
+            Command::Ask(ask, task) => print(&client.ask_task(&ask, task.as_deref())),
             Command::Mcp => {
                 let input = BufReader::new(io::stdin().lock());
-                let served = fm_ai::mcp::serve(input, io::stdout().lock(), |a| {
-                    // 使用者切換語言後，下一次呼叫就換。
+                // 要等一陣子的另外開一條連線問，不擋住別的。
+                let waiter_pipe = std::env::var(PIPE_VARIABLE)
+                    .ok()
+                    .filter(|_| cfg!(debug_assertions));
+                let waiter = move |a: &Ask, task: Option<&str>| {
                     i18n::set(language::resolve(forced));
-                    client.ask(a)
-                });
+                    match Client::new(waiter_pipe.clone()) {
+                        Ok(mut client) => client.ask_task(a, task),
+                        Err(message) => client::unavailable(message),
+                    }
+                };
+                let served = fm_ai::mcp::serve(
+                    input,
+                    io::stdout(),
+                    |a, task| {
+                        // 使用者切換語言後，下一次呼叫就換。
+                        i18n::set(language::resolve(forced));
+                        client.ask_task(a, task)
+                    },
+                    waiter,
+                );
                 match served {
                     Ok(()) => ExitCode::SUCCESS,
                     Err(error) => {
@@ -467,14 +523,14 @@ mod cli {
             for command in docs::COMMANDS {
                 let line: &[&str] = match command {
                     "list" | "search" | "open" | "archive-list" | "hash" | "extract" | "mount"
-                    | "unmount" | "duplicates" | "git-status" | "who-locks" | "join" => {
-                        &[command, "x"]
-                    }
+                    | "unmount" | "duplicates" | "git-status" | "who-locks" | "join" | "space"
+                    | "overview" => &[command, "x"],
                     "compare" | "compress" => &[command, "x", "y"],
                     "image" => &[command, "x", "--to", "png"],
                     "encode" => &[command, "x", "--to", "big5"],
                     "split" => &[command, "x", "--mb", "5"],
-                    "job" => &[command, "7"],
+                    "job" | "undo" => &[command, "7"],
+                    "propose-plan" => &[command, r#"[{"action":"trash","paths":["p"]}]"#],
                     "remote-add" => &[command, "x", "--host", "h", "--user", "u"],
                     "remote-list" => &[command, "x"],
                     "remote-download" => &[command, "x", "/p", "--into", "d"],
@@ -506,7 +562,7 @@ mod cli {
         #[test]
         fn flags_of_the_tool_commands() {
             let ask = |line: &[&str]| match parsed(line) {
-                Some(Command::Ask(ask)) => ask,
+                Some(Command::Ask(ask, _)) => ask,
                 other => panic!("{line:?} {other:?}"),
             };
             assert_eq!(
@@ -558,7 +614,7 @@ mod cli {
         fn remote_add_takes_direct() {
             for (flag, expected) in [(&["--direct"][..], true), (&[][..], false)] {
                 let line = [&["remote-add", "x", "--host", "h", "--user", "u"][..], flag].concat();
-                let Some(Command::Ask(Ask::RemoteAdd { direct, .. })) = parsed(&line) else {
+                let Some(Command::Ask(Ask::RemoteAdd { direct, .. }, _)) = parsed(&line) else {
                     panic!("{line:?}");
                 };
                 assert_eq!(direct, expected);
@@ -568,7 +624,7 @@ mod cli {
         #[test]
         fn flags_of_the_new_commands() {
             let ask = |line: &[&str]| match parsed(line) {
-                Some(Command::Ask(ask)) => ask,
+                Some(Command::Ask(ask, _)) => ask,
                 other => panic!("{line:?} {other:?}"),
             };
             assert_eq!(
@@ -603,9 +659,26 @@ mod cli {
                 ask(&["job", "7", "--cancel"]),
                 Ask::Job {
                     id: 7,
-                    cancel: true
+                    cancel: true,
+                    wait_seconds: None,
+                    again: false,
                 }
             );
+            assert_eq!(
+                ask(&["job", "7", "--wait-seconds", "50"]),
+                Ask::Job {
+                    id: 7,
+                    cancel: false,
+                    wait_seconds: Some(50),
+                    again: false,
+                }
+            );
+            assert!(parsed(&["job", "7", "--wait-seconds", "51"]).is_none());
+            assert!(matches!(
+                parsed(&["--task", "a-1", "state"]),
+                Some(Command::Ask(Ask::State, Some(task))) if task == "a-1"
+            ));
+            assert!(parsed(&["state", "--task", "a b"]).is_none());
             for bad in [
                 &["extract"][..],
                 &["extract", "a", "b"],
@@ -620,10 +693,13 @@ mod cli {
 
         #[test]
         fn only_the_listed_commands_exist() {
-            assert!(matches!(parsed(&["state"]), Some(Command::Ask(Ask::State))));
+            assert!(matches!(
+                parsed(&["state"]),
+                Some(Command::Ask(Ask::State, None))
+            ));
             assert!(matches!(
                 parsed(&["search", "a b", "--under", r"D:\x"]),
-                Some(Command::Ask(Ask::Search { under: Some(_), .. }))
+                Some(Command::Ask(Ask::Search { under: Some(_), .. }, _))
             ));
             for bad in [
                 &["delete", "x"][..],

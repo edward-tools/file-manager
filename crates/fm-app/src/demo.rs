@@ -6,6 +6,7 @@
 mod archive;
 mod edits;
 mod ops;
+mod plan;
 mod search;
 mod servers;
 mod services;

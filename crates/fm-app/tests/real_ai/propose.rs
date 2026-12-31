@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use fm_app::demo::DemoDownloads;
 use fm_app::main_view::Dialog;
+use fm_app::main_view::plan_words::notes as notes_of;
 use fm_core::ai_job::JobStatus;
 use fm_core::download::{Command, Downloads, ItemState};
 use fm_core::remote::{AiSwitch, Answer, Ask, Proposed, Refusal, RenameItem};
@@ -614,7 +615,12 @@ fn a_paused_or_unfinished_download_is_said_as_it_is(cx: &mut TestAppContext) {
     let asking = std::thread::spawn(move || {
         let mut client = super::Client::new(Some(pipe)).unwrap();
         client.assume_running(|| false);
-        client.ask(&Ask::Job { id, cancel: false })
+        client.ask(&Ask::Job {
+            id,
+            cancel: false,
+            wait_seconds: None,
+            again: false,
+        })
     });
     while !asking.is_finished() {
         app.cx.run_until_parked();
@@ -656,5 +662,1110 @@ fn a_move_into_a_folder_swapped_after_ok_does_nothing(cx: &mut TestAppContext) {
     assert!(app.sandbox.path("work/a.txt").is_file());
     assert!(!app.sandbox.path("outside/a.txt").exists());
     std::fs::remove_dir(app.sandbox.path("work/to")).unwrap();
+    app.close();
+}
+
+fn listed(app: &mut App) -> Vec<fm_core::remote::UndoItem> {
+    match app.ask(Ask::UndoList) {
+        Answer::Undos(list) => list.items,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn undone(app: &mut App, id: u64) -> fm_core::remote::Undone {
+    let info = app.finished(id);
+    match info.result.as_deref() {
+        Some(Answer::Undone(done)) => done.clone(),
+        other => panic!("{:?} {other:?}", info.status),
+    }
+}
+
+#[gpui_kit::test]
+fn the_ai_puts_back_what_it_did_after_the_user_says_ok(cx: &mut TestAppContext) {
+    let mut app = start(
+        cx,
+        "ai-undo",
+        &[("work/a.txt", "a"), ("work/b.txt", "b"), ("work/to/x", "x")],
+    );
+    let ask = renames(&app, &[("work/a.txt", "A2.txt")]);
+    let renamed = asked(&mut app, ask);
+    press(&mut app, "ai-ask-ok");
+    proposed(&mut app, renamed);
+    settle(&mut app);
+    let ask = trash(&app, &["work/b.txt"]);
+    let trashed = asked(&mut app, ask);
+    press(&mut app, "ai-ask-ok");
+    proposed(&mut app, trashed);
+    settle(&mut app);
+
+    let items = listed(&mut app);
+    assert_eq!(items.len(), 2, "{items:?}");
+    assert_eq!(items[0].tool, "propose_trash", "新的在前");
+    assert!(items.iter().all(|i| i.at_ms.is_some()));
+
+    // 不按確定就不動。
+    let ask = Ask::Undo { id: items[0].id };
+    let id = asked(&mut app, ask);
+    press(&mut app, "dialog-cancel");
+    assert!(!undone(&mut app, id).complete);
+    assert!(!app.sandbox.path("work/b.txt").exists());
+
+    let ask = Ask::Undo { id: items[0].id };
+    let id = asked(&mut app, ask);
+    press(&mut app, "ai-ask-ok");
+    let done = undone(&mut app, id);
+    assert!(done.complete && done.done_total == 1, "{done:?}");
+    assert_eq!(app.sandbox.read("work/b.txt"), "b");
+    settle(&mut app);
+
+    // 原位置後來又有了同名的：不取代，寫原因。
+    app.sandbox.file("work/a.txt", "new one");
+    let left = listed(&mut app);
+    assert_eq!(left.len(), 1, "復原過的不再列");
+    let ask = Ask::Undo { id: left[0].id };
+    let id = asked(&mut app, ask);
+    press(&mut app, "ai-ask-ok");
+    let done = undone(&mut app, id);
+    assert!(!done.complete && done.done_total == 0, "{done:?}");
+    assert_eq!(done.failed_total, 1, "{done:?}");
+    assert!(!done.failed[0].reason.is_empty(), "{done:?}");
+    assert_eq!(app.sandbox.read("work/a.txt"), "new one");
+    assert_eq!(app.sandbox.read("work/A2.txt"), "a");
+
+    let log = app.sandbox.read(".config/ai-log.jsonl");
+    assert!(
+        log.contains(r#""tool":"undo""#) && log.contains(r#""undone":"#),
+        "{log}"
+    );
+    app.close();
+}
+
+fn plan_of(app: &mut App, id: u64) -> fm_core::ai_plan::PlanReport {
+    let info = app.finished(id);
+    match info.result.as_deref() {
+        Some(Answer::Plan(report)) => report.clone(),
+        other => panic!("{:?} {other:?}", info.status),
+    }
+}
+
+/// 建資料夾、搬兩個進去、其中一個改名、壓縮。
+fn tidy(app: &App) -> Ask {
+    use fm_core::ai_plan::AskStep;
+    let text = |p: &str| app.sandbox.text(p);
+    Ask::ProposePlan {
+        steps: vec![
+            AskStep::NewFolder {
+                path: text("work/new"),
+            },
+            AskStep::Move {
+                paths: vec![text("work/a.txt"), text("work/b.txt")],
+                into: text("work/new"),
+                replace: false,
+            },
+            AskStep::Rename {
+                items: vec![RenameItem {
+                    path: text("work/new/a.txt"),
+                    name: "c.txt".into(),
+                }],
+            },
+            AskStep::Compress {
+                output: text("work/new.zip"),
+                sources: vec![text("work/new")],
+                replace: false,
+            },
+        ],
+    }
+}
+
+fn planned(app: &mut App, ask: Ask) -> u64 {
+    let answer = app.ask(ask);
+    let id = job_of(&answer).id;
+    // 先在背景看壓縮檔裡面有什麼，表才跳出來。
+    app.until("計畫的表", |m| {
+        matches!(m.files.dialog, Some(Dialog::AiPlan(_))) && !m.ai_window_held()
+    });
+    assert_eq!(app.job(id, false).status, JobStatus::WaitingUser);
+    id
+}
+
+fn confirm_plan(app: &mut App) {
+    app.arm();
+    let main = app.main.clone();
+    app.cx
+        .update(|window, cx| main.update(cx, |m, cx| m.answer_plan(true, window, cx)));
+    app.step();
+}
+
+#[gpui_kit::test]
+fn one_ok_runs_the_whole_plan_and_each_step_can_be_undone(cx: &mut TestAppContext) {
+    let mut app = start(cx, "plan-ok", &[("work/a.txt", "a"), ("work/b.txt", "b")]);
+    let ask = tidy(&app);
+    let id = planned(&mut app, ask);
+    assert!(!app.sandbox.path("work/new").exists(), "按確定之前不動");
+    confirm_plan(&mut app);
+    let report = plan_of(&mut app, id);
+    assert!(report.complete, "{report:?}");
+    assert_eq!(report.steps_done, 4);
+    assert_eq!(app.sandbox.read("work/new/c.txt"), "a");
+    assert_eq!(app.sandbox.read("work/new/b.txt"), "b");
+    assert!(app.sandbox.path("work/new.zip").is_file());
+    settle(&mut app);
+
+    let items = listed(&mut app);
+    assert_eq!(items.len(), 4, "{items:?}");
+    let ask = Ask::Undo { id: items[1].id };
+    let undo_id = asked(&mut app, ask);
+    press(&mut app, "ai-ask-ok");
+    assert!(undone(&mut app, undo_id).complete);
+    assert_eq!(app.sandbox.read("work/new/a.txt"), "a", "改名復原了");
+    app.close();
+}
+
+#[gpui_kit::test]
+fn a_change_after_ok_stops_the_plan_and_says_what_was_not_done(cx: &mut TestAppContext) {
+    let mut app = start(cx, "plan-stop", &[("work/a.txt", "a"), ("work/b.txt", "b")]);
+    let ask = tidy(&app);
+    let id = planned(&mut app, ask);
+    // 視窗開著時別人改了要搬的檔。
+    app.sandbox.file("work/b.txt", "somebody else");
+    confirm_plan(&mut app);
+    let main = app.main.clone();
+    app.until("停下來問", |m| {
+        m.ai.plans.iter().any(|p| p.question.is_some())
+    });
+    let run = app.main.read_with(&app.cx, |m, _| m.ai.plans[0].id);
+    app.cx.update(|window, cx| {
+        main.update(cx, |m, cx| m.answer_plan_question(run, false, window, cx))
+    });
+    let report = plan_of(&mut app, id);
+    assert!(!report.complete);
+    assert_eq!(
+        (report.steps_done, report.steps_total),
+        (1, 4),
+        "{report:?}"
+    );
+    assert!(report.steps[1].reason.is_some());
+    assert_eq!(app.sandbox.read("work/b.txt"), "somebody else");
+    assert!(!app.sandbox.path("work/new.zip").exists());
+    app.close();
+}
+
+#[gpui_kit::test]
+fn the_stop_button_leaves_the_rest_undone(cx: &mut TestAppContext) {
+    let mut app = start(cx, "plan-halt", &[("work/a.txt", "a"), ("work/b.txt", "b")]);
+    let ask = tidy(&app);
+    let id = planned(&mut app, ask);
+    app.sandbox.file("work/b.txt", "somebody else");
+    confirm_plan(&mut app);
+    app.until("停下來問", |m| {
+        m.ai.plans.iter().any(|p| p.question.is_some())
+    });
+    let main = app.main.clone();
+    let run = app.main.read_with(&app.cx, |m, _| m.ai.plans[0].id);
+    app.cx
+        .update(|window, cx| main.update(cx, |m, cx| m.stop_plan(run, window, cx)));
+    let info = app.finished(id);
+    assert_eq!(info.status, JobStatus::Cancelled, "{info:?}");
+    let Some(Answer::Plan(report)) = info.result.as_deref() else {
+        panic!("{info:?}");
+    };
+    assert_eq!(report.steps_done, 1);
+    assert!(app.sandbox.path("work/b.txt").is_file());
+    assert!(!app.sandbox.path("work/new.zip").exists());
+    app.close();
+}
+
+/// 復原的視窗開著時又排進別的詢問：按確定照樣要做到，紀錄不可以不見。
+#[gpui_kit::test]
+fn an_undo_is_done_even_with_another_question_queued(cx: &mut TestAppContext) {
+    super::DEMO_SHELL.set(true);
+    let mut app = start(
+        cx,
+        "ai-undo-queued",
+        &[("work/a.txt", "a"), ("work/b.txt", "b")],
+    );
+    let ask = renames(&app, &[("work/a.txt", "A2.txt")]);
+    let renamed = asked(&mut app, ask);
+    press(&mut app, "ai-ask-ok");
+    proposed(&mut app, renamed);
+    settle(&mut app);
+    let items = listed(&mut app);
+
+    let id = asked(&mut app, Ask::Undo { id: items[0].id });
+    // 使用者這邊的視窗（不是 AI 的，關掉前一個就馬上接著跳）。
+    let file = app.sandbox.path("work/b.txt");
+    let main = app.main.clone();
+    app.arm();
+    app.cx
+        .update(|window, cx| main.update(cx, |m, cx| m.show_holders(file, window, cx)));
+    press(&mut app, "ai-ask-ok");
+    assert!(undone(&mut app, id).complete);
+    assert!(app.sandbox.path("work/a.txt").is_file());
+    app.close();
+}
+
+fn steps(steps: Vec<fm_core::ai_plan::AskStep>) -> Ask {
+    Ask::ProposePlan { steps }
+}
+
+fn extract(app: &App, archive: &str, into: &str, replace: bool) -> fm_core::ai_plan::AskStep {
+    fm_core::ai_plan::AskStep::Extract {
+        archive: app.sandbox.text(archive),
+        into: Some(app.sandbox.text(into)),
+        replace,
+    }
+}
+
+fn notes(app: &App, step: usize) -> Option<String> {
+    app.main.read_with(&app.cx, |m, _| {
+        m.files.dialog.as_ref().and_then(|d| match d {
+            Dialog::AiPlan(form) => notes_of(&form.sheet, step, 0).note,
+            _ => None,
+        })
+    })
+}
+
+fn answer(app: &mut App, yes: bool) {
+    app.until("停下來問", |m| {
+        m.ai.plans.iter().any(|p| p.question.is_some())
+    });
+    let main = app.main.clone();
+    let run = app.main.read_with(&app.cx, |m, _| m.ai.plans[0].id);
+    app.cx
+        .update(|window, cx| main.update(cx, |m, cx| m.answer_plan_question(run, yes, window, cx)));
+}
+
+/// 解壓縮勾了取代：表上列得出會取代哪些，列了的才取代。
+#[gpui_kit::test]
+fn extracting_with_replace_names_what_it_replaces(cx: &mut TestAppContext) {
+    let mut app = start(cx, "plan-x-replace", &[("work/out/pack/a.txt", "old")]);
+    app.sandbox.zip(
+        "work/pack.zip",
+        None,
+        &[("a.txt", "new a"), ("b.txt", "new b")],
+    );
+    let ask = steps(vec![extract(&app, "work/pack.zip", "work/out", true)]);
+    let id = planned(&mut app, ask);
+    let note = notes(&app, 0).unwrap();
+    assert!(note.contains("a.txt") && !note.contains("b.txt"), "{note}");
+    confirm_plan(&mut app);
+    assert!(plan_of(&mut app, id).complete);
+    assert_eq!(app.sandbox.read("work/out/pack/a.txt"), "new a");
+    app.close();
+}
+
+/// 表開著時目的地多了同名檔：停下來問，照做是另外取名，一個都不取代。
+#[gpui_kit::test]
+fn extracting_never_replaces_a_file_the_table_did_not_name(cx: &mut TestAppContext) {
+    let mut app = start(cx, "plan-x-extra", &[("work/out/pack/a.txt", "old")]);
+    app.sandbox.zip(
+        "work/pack.zip",
+        None,
+        &[("a.txt", "new a"), ("b.txt", "new b")],
+    );
+    let ask = steps(vec![extract(&app, "work/pack.zip", "work/out", true)]);
+    let id = planned(&mut app, ask);
+    app.sandbox.file("work/out/pack/b.txt", "mine");
+    confirm_plan(&mut app);
+    app.until("停下來問", |m| {
+        m.ai.plans.iter().any(|p| p.question.is_some())
+    });
+    let question = app
+        .main
+        .read_with(&app.cx, |m, _| {
+            m.ai.plans[0].question.as_ref().map(|q| q.0.clone())
+        })
+        .unwrap();
+    assert!(question.contains("整步一個檔都不取代"), "{question}");
+    assert!(question.contains("pack (2)"), "{question}");
+    answer(&mut app, true);
+    assert!(plan_of(&mut app, id).complete);
+    assert_eq!(app.sandbox.read("work/out/pack/b.txt"), "mine");
+    assert_eq!(app.sandbox.read("work/out/pack/a.txt"), "old");
+    assert_eq!(app.sandbox.read("work/out/pack (2)/a.txt"), "new a");
+    app.close();
+}
+
+fn question(app: &mut App) -> String {
+    app.until("停下來問", |m| {
+        m.ai.plans.iter().any(|p| p.question.is_some())
+    });
+    let asked = app.main.read_with(&app.cx, |m, _| {
+        m.ai.plans[0].question.as_ref().map(|q| q.0.clone())
+    });
+    asked.unwrap()
+}
+
+/// 按確定之後壓縮檔被換掉：停下來問，寫明不取代；照做解的是現在的內容。
+#[gpui_kit::test]
+fn an_archive_swapped_after_ok_replaces_nothing(cx: &mut TestAppContext) {
+    let mut app = start(cx, "plan-x-swapped", &[("work/out/pack/a.txt", "old")]);
+    let first = [("a.txt", "new a"), ("b.txt", "new b")];
+    app.sandbox.zip("work/pack.zip", None, &first);
+    let ask = steps(vec![extract(&app, "work/pack.zip", "work/out", true)]);
+    let id = planned(&mut app, ask);
+    let other = [("a.txt", "swapped a"), ("c.txt", "swapped c")];
+    app.sandbox.zip("work/pack.zip", None, &other);
+    confirm_plan(&mut app);
+    let said = question(&mut app);
+    assert!(
+        said.contains("被改過") && said.contains("pack (2)"),
+        "{said}"
+    );
+    assert!(said.contains("整步一個檔都不取代"), "{said}");
+    answer(&mut app, true);
+    assert!(plan_of(&mut app, id).complete);
+    assert_eq!(app.sandbox.read("work/out/pack/a.txt"), "old");
+    assert_eq!(app.sandbox.read("work/out/pack (2)/a.txt"), "swapped a");
+    assert_eq!(app.sandbox.read("work/out/pack (2)/c.txt"), "swapped c");
+    app.close();
+}
+
+/// 按確定之後名稱才被占走：問句寫新名稱，也寫後面哪一步跟著改；照做後面用的是新的那個。
+#[gpui_kit::test]
+fn a_name_taken_after_ok_is_asked_with_what_follows(cx: &mut TestAppContext) {
+    use fm_core::ai_plan::AskStep;
+    let mut app = start(cx, "plan-taken-late", &[("work/a.txt", "a")]);
+    let ask = steps(vec![
+        AskStep::Compress {
+            output: app.sandbox.text("work/z.zip"),
+            sources: vec![app.sandbox.text("work/a.txt")],
+            replace: false,
+        },
+        rename(&app, "work/z.zip", "q.zip"),
+    ]);
+    let id = planned(&mut app, ask);
+    app.sandbox.file("work/z.zip", "somebody else");
+    confirm_plan(&mut app);
+    let said = question(&mut app);
+    assert!(said.contains("已經有「z.zip」"), "{said}");
+    assert!(said.contains("存成「z (2).zip」"), "{said}");
+    assert!(
+        said.contains("第 2 步") && said.matches("z (2).zip").count() == 2,
+        "{said}"
+    );
+    answer(&mut app, true);
+    assert!(plan_of(&mut app, id).complete);
+    assert_eq!(app.sandbox.read("work/z.zip"), "somebody else");
+    assert!(app.sandbox.path("work/q.zip").is_file());
+    app.close();
+}
+
+/// 要丟的資料夾裡面有檔案後來被改過：先問；停在這裡就沒丟。
+#[gpui_kit::test]
+fn a_change_inside_a_folder_is_noticed(cx: &mut TestAppContext) {
+    let mut app = start(cx, "plan-inside", &[("work/dir/in/a.txt", "a")]);
+    let id = {
+        let ask = steps(vec![bin(&app, "work/dir")]);
+        planned(&mut app, ask)
+    };
+    app.sandbox.file("work/dir/in/a.txt", "edited meanwhile");
+    confirm_plan(&mut app);
+    let said = question(&mut app);
+    assert!(said.contains("dir") && said.contains("改"), "{said}");
+    answer(&mut app, false);
+    assert_eq!(plan_of(&mut app, id).steps_done, 0);
+    assert_eq!(app.sandbox.read("work/dir/in/a.txt"), "edited meanwhile");
+    app.close();
+}
+
+/// 計畫自己壓的又要解開取代：開表時寫不取代，做到那一步先列出會取代的再問。
+#[gpui_kit::test]
+fn an_archive_made_by_the_plan_asks_before_it_replaces(cx: &mut TestAppContext) {
+    use fm_core::ai_plan::AskStep;
+    let mut app = start(
+        cx,
+        "plan-x-made",
+        &[
+            ("work/a.txt", "new a"),
+            ("work/b.txt", "new b"),
+            ("work/out/pack/a.txt", "old"),
+        ],
+    );
+    let ask = steps(vec![
+        AskStep::Compress {
+            output: app.sandbox.text("work/pack.zip"),
+            sources: vec![
+                app.sandbox.text("work/a.txt"),
+                app.sandbox.text("work/b.txt"),
+            ],
+            replace: false,
+        },
+        extract(&app, "work/pack.zip", "work/out", true),
+    ]);
+    let id = planned(&mut app, ask);
+    let note = notes(&app, 1).unwrap();
+    assert!(note.contains("pack (2)") && note.contains("那時"), "{note}");
+    confirm_plan(&mut app);
+    let said = question(&mut app);
+    assert!(
+        said.contains(r"pack\a.txt") && !said.contains("b.txt"),
+        "{said}"
+    );
+    assert_eq!(app.sandbox.read("work/out/pack/a.txt"), "old");
+    answer(&mut app, true);
+    assert!(plan_of(&mut app, id).complete);
+    assert_eq!(app.sandbox.read("work/out/pack/a.txt"), "new a");
+    assert_eq!(app.sandbox.read("work/out/pack/b.txt"), "new b");
+    assert!(!app.sandbox.path("work/out/pack (2)").exists());
+    app.close();
+}
+
+/// 要壓的就是允許資料夾本身：它的上層不在允許名單裡也做得成。
+#[gpui_kit::test]
+fn an_allowed_folder_itself_can_be_packed(cx: &mut TestAppContext) {
+    use fm_core::ai_plan::AskStep;
+    let files = [("work/a.txt", "a"), ("other/b.txt", "b")];
+    let mut app = start(cx, "plan-allowed-itself", &files);
+    let other = app.sandbox.path("other");
+    app.main.update(&mut app.cx, |m, cx| {
+        m.settings.remote.folders.push(other);
+        cx.notify();
+    });
+    switch(&mut app, AiSwitch::Look);
+    switch(&mut app, AiSwitch::Look);
+    let ask = steps(vec![AskStep::Compress {
+        output: app.sandbox.text("work/all.zip"),
+        sources: vec![app.sandbox.text("other")],
+        replace: false,
+    }]);
+    let id = planned(&mut app, ask);
+    confirm_plan(&mut app);
+    let report = plan_of(&mut app, id);
+    assert!(report.complete, "{report:?}");
+    assert!(app.sandbox.path("work/all.zip").is_file());
+    app.close();
+}
+
+/// 前一步剛做出來的壓縮檔，後一步同名壓縮不取代。
+#[gpui_kit::test]
+fn a_zip_made_by_an_earlier_step_is_not_replaced(cx: &mut TestAppContext) {
+    use fm_core::ai_plan::AskStep;
+    let mut app = start(
+        cx,
+        "plan-zip-twice",
+        &[("work/a.txt", "a"), ("work/b.txt", "b")],
+    );
+    let zip = |app: &App, from: &str| AskStep::Compress {
+        output: app.sandbox.text("work/z.zip"),
+        sources: vec![app.sandbox.text(from)],
+        replace: true,
+    };
+    let ask = steps(vec![zip(&app, "work/a.txt"), zip(&app, "work/b.txt")]);
+    let id = planned(&mut app, ask);
+    confirm_plan(&mut app);
+    assert!(plan_of(&mut app, id).complete);
+    assert!(app.sandbox.path("work/z.zip").is_file());
+    assert!(app.sandbox.path("work/z (2).zip").is_file());
+    app.close();
+}
+
+fn rename(app: &App, path: &str, name: &str) -> fm_core::ai_plan::AskStep {
+    fm_core::ai_plan::AskStep::Rename {
+        items: vec![RenameItem {
+            path: app.sandbox.text(path),
+            name: name.into(),
+        }],
+    }
+}
+
+fn bin(app: &App, path: &str) -> fm_core::ai_plan::AskStep {
+    fm_core::ai_plan::AskStep::Trash {
+        paths: vec![app.sandbox.text(path)],
+    }
+}
+
+/// 第 `step` 步第一項現在會不會做。
+fn on(app: &App, step: usize) -> bool {
+    app.main.read_with(&app.cx, |m, _| match &m.files.dialog {
+        Some(Dialog::AiPlan(form)) => form.sheet.on(step, 0),
+        _ => panic!("沒有計畫的表"),
+    })
+}
+
+fn untick_step(app: &mut App, step: usize) {
+    app.main
+        .update(&mut app.cx, |m, cx| m.toggle_plan_item(step, 0, cx));
+}
+
+/// 解壓縮不取代（另外取名）：後面寫原本名稱的指原本的檔案，取消解壓也不影響。
+#[gpui_kit::test]
+fn after_extracting_under_another_name_the_old_name_means_the_old_file(cx: &mut TestAppContext) {
+    let mut app = start(cx, "plan-x-name", &[("work/out/x.txt", "mine")]);
+    app.sandbox
+        .zip("work/x.zip", None, &[("x.txt", "from zip")]);
+    let ask = steps(vec![
+        extract(&app, "work/x.zip", "work/out", false),
+        rename(&app, "work/out/x.txt", "y.txt"),
+    ]);
+    let id = planned(&mut app, ask);
+    let note = notes(&app, 0).unwrap();
+    assert!(note.contains("x (2).txt"), "{note}");
+    assert!(notes(&app, 1).unwrap().contains("原本就在"));
+    untick_step(&mut app, 0);
+    assert!(on(&app, 1));
+    untick_step(&mut app, 0);
+    confirm_plan(&mut app);
+    assert!(plan_of(&mut app, id).complete);
+    assert_eq!(app.sandbox.read("work/out/y.txt"), "mine");
+    assert_eq!(app.sandbox.read("work/out/x (2).txt"), "from zip");
+    app.close();
+}
+
+/// 本來就叫「x (2).txt」的不是「x.txt」的另名。
+#[gpui_kit::test]
+fn a_file_really_called_x_2_is_not_taken_for_x(cx: &mut TestAppContext) {
+    let mut app = start(cx, "plan-x-two", &[("work/out/x.txt", "mine")]);
+    app.sandbox
+        .zip("work/x.zip", None, &[("x (2).txt", "other")]);
+    let ask = steps(vec![
+        extract(&app, "work/x.zip", "work/out", false),
+        rename(&app, "work/out/x.txt", "y.txt"),
+    ]);
+    let id = planned(&mut app, ask);
+    confirm_plan(&mut app);
+    assert!(plan_of(&mut app, id).complete);
+    assert_eq!(app.sandbox.read("work/out/y.txt"), "mine");
+    assert_eq!(app.sandbox.read("work/out/x (2).txt"), "other");
+    app.close();
+}
+
+/// 解壓縮會取代那個檔：後面指解壓出來的，取消解壓就連帶取消。
+#[gpui_kit::test]
+fn a_step_on_a_file_the_extraction_replaces_goes_with_the_extraction(cx: &mut TestAppContext) {
+    let mut app = start(cx, "plan-x-over", &[("work/out/x.txt", "mine")]);
+    app.sandbox
+        .zip("work/x.zip", None, &[("x.txt", "from zip")]);
+    let ask = steps(vec![
+        extract(&app, "work/x.zip", "work/out", true),
+        bin(&app, "work/out/x.txt"),
+    ]);
+    let id = planned(&mut app, ask);
+    assert!(notes(&app, 1).unwrap().contains("第 1 步"));
+    untick_step(&mut app, 0);
+    assert!(!on(&app, 1), "原有的檔不可以被丟掉");
+    untick_step(&mut app, 0);
+    confirm_plan(&mut app);
+    assert!(plan_of(&mut app, id).complete);
+    assert!(!app.sandbox.path("work/out/x.txt").exists());
+    app.close();
+}
+
+/// 開表時不存在、解壓才做出來：指解壓出來的（包了一層且另外取名的也是）。
+#[gpui_kit::test]
+fn a_path_only_the_archive_makes_follows_the_folder_it_is_extracted_to(cx: &mut TestAppContext) {
+    let mut app = start(cx, "plan-x-new", &[("work/out/pack/keep.txt", "mine")]);
+    app.sandbox.zip(
+        "work/pack.zip",
+        None,
+        &[("a.txt", "new a"), ("b.txt", "new b")],
+    );
+    let ask = steps(vec![
+        extract(&app, "work/pack.zip", "work/out", false),
+        rename(&app, "work/out/pack/b.txt", "c.txt"),
+    ]);
+    let id = planned(&mut app, ask);
+    assert!(notes(&app, 1).unwrap().contains("第 1 步"));
+    untick_step(&mut app, 0);
+    assert!(!on(&app, 1));
+    untick_step(&mut app, 0);
+    confirm_plan(&mut app);
+    assert!(plan_of(&mut app, id).complete);
+    assert_eq!(app.sandbox.read("work/out/pack (2)/c.txt"), "new b");
+    assert_eq!(app.sandbox.read("work/out/pack/keep.txt"), "mine");
+    app.close();
+}
+
+/// 會被取代的超過五個：表上全部看得到。
+#[gpui_kit::test]
+fn every_file_that_will_be_replaced_is_named(cx: &mut TestAppContext) {
+    let names: Vec<String> = (1..=8).map(|n| format!("f{n}.txt")).collect();
+    let mut app = start(cx, "plan-x-many", &[]);
+    for name in &names {
+        app.sandbox.file(&format!("work/out/pack/{name}"), "old");
+    }
+    let entries: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "new")).collect();
+    app.sandbox.zip("work/pack.zip", None, &entries);
+    let ask = steps(vec![extract(&app, "work/pack.zip", "work/out", true)]);
+    planned(&mut app, ask);
+    let note = notes(&app, 0).unwrap();
+    assert!(names.iter().all(|n| note.contains(n.as_str())), "{note}");
+    app.close();
+}
+
+/// 取消「丟掉舊 zip」：壓縮照樣能做，另外取的名字寫在表上。
+#[gpui_kit::test]
+fn leaving_out_the_old_zips_removal_lets_the_new_one_take_another_name(cx: &mut TestAppContext) {
+    use fm_core::ai_plan::AskStep;
+    let mut app = start(
+        cx,
+        "plan-zip-freed",
+        &[("work/a.txt", "a"), ("work/z.zip", "old")],
+    );
+    let ask = steps(vec![
+        bin(&app, "work/z.zip"),
+        AskStep::Compress {
+            output: app.sandbox.text("work/z.zip"),
+            sources: vec![app.sandbox.text("work/a.txt")],
+            replace: false,
+        },
+    ]);
+    let id = planned(&mut app, ask);
+    assert_eq!(notes(&app, 1), None);
+    untick_step(&mut app, 0);
+    assert!(on(&app, 1));
+    let note = notes(&app, 1).unwrap();
+    assert!(note.contains("z (2).zip"), "{note}");
+    confirm_plan(&mut app);
+    let report = plan_of(&mut app, id);
+    assert_eq!(report.steps_done, 1, "{report:?}");
+    assert_eq!(app.sandbox.read("work/z.zip"), "old");
+    assert!(app.sandbox.path("work/z (2).zip").is_file());
+    app.close();
+}
+
+/// 計畫自己改了子檔名，下一步改父資料夾名：不停下來問。
+#[gpui_kit::test]
+fn renaming_a_folder_after_renaming_inside_it_does_not_ask(cx: &mut TestAppContext) {
+    let mut app = start(cx, "plan-parent", &[("work/dir/a.txt", "a")]);
+    let ask = steps(vec![
+        rename(&app, "work/dir/a.txt", "b.txt"),
+        rename(&app, "work/dir", "dir2"),
+    ]);
+    let id = planned(&mut app, ask);
+    confirm_plan(&mut app);
+    assert!(plan_of(&mut app, id).complete);
+    assert_eq!(app.sandbox.read("work/dir2/b.txt"), "a");
+    app.close();
+}
+
+/// 搬走照片、丟掉空的資料夾、壓縮目的地：丟掉的那個之後不用在。
+#[gpui_kit::test]
+fn a_folder_the_plan_itself_removed_does_not_stop_later_steps(cx: &mut TestAppContext) {
+    use fm_core::ai_plan::AskStep;
+    let mut app = start(
+        cx,
+        "plan-gone",
+        &[("work/batch/p.jpg", "p"), ("work/photos/q.jpg", "q")],
+    );
+    let text = |p: &str| app.sandbox.text(p);
+    let ask = steps(vec![
+        AskStep::Move {
+            paths: vec![text("work/batch/p.jpg")],
+            into: text("work/photos"),
+            replace: false,
+        },
+        AskStep::Trash {
+            paths: vec![text("work/batch")],
+        },
+        AskStep::Compress {
+            output: text("work/photos.zip"),
+            sources: vec![text("work/photos")],
+            replace: false,
+        },
+    ]);
+    let id = planned(&mut app, ask);
+    confirm_plan(&mut app);
+    let report = plan_of(&mut app, id);
+    assert!(report.complete, "{report:?}");
+    assert!(app.sandbox.path("work/photos.zip").is_file());
+    app.close();
+}
+
+/// 計畫停下來問的時候關視窗：照「還在做事」詢問；選停止後關閉，計畫停下並記到做到哪。
+#[gpui_kit::test]
+fn closing_while_a_plan_is_asking_asks_first_and_then_stops_it(cx: &mut TestAppContext) {
+    let mut app = start(
+        cx,
+        "plan-close",
+        &[("work/a.txt", "a"), ("work/b.txt", "b")],
+    );
+    let ask = tidy(&app);
+    let id = planned(&mut app, ask);
+    app.sandbox.file("work/b.txt", "somebody else");
+    confirm_plan(&mut app);
+    app.until("停下來問", |m| {
+        m.ai.plans.iter().any(|p| p.question.is_some())
+    });
+    let closed = app
+        .main
+        .update_in(&mut app.cx, |m, window, cx| m.request_close(window, cx));
+    assert!(!closed);
+    app.step();
+    assert!(app.dialog(|d| matches!(d, Dialog::Closing)));
+    let main = app.main.clone();
+    app.cx
+        .update(|window, cx| main.update(cx, |m, cx| m.close_when_done(true, window, cx)));
+    let _ = id;
+    // 視窗關掉之後只能推時間，不能再畫。
+    let start = std::time::Instant::now();
+    while !app.cx.cx.windows().is_empty() {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(60),
+            "視窗沒關"
+        );
+        app.cx
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        app.cx.run_until_parked();
+    }
+    assert!(!app.sandbox.path("work/new.zip").exists());
+    assert_eq!(app.sandbox.read("work/b.txt"), "somebody else");
+    let log = app.sandbox.read(".config/ai-log.jsonl");
+    let last = log.lines().last().unwrap();
+    assert!(
+        last.contains(r#""tool":"propose_plan""#) && last.contains(r#""result":"partial""#),
+        "{last}"
+    );
+}
+
+/// 整個計畫只復原一步：紀錄裡那一行還不算已復原；全部復原完才標。
+#[gpui_kit::test]
+fn undoing_one_step_of_a_plan_does_not_mark_the_whole_plan_undone(cx: &mut TestAppContext) {
+    let mut app = start(
+        cx,
+        "plan-undo-one",
+        &[("work/a.txt", "a"), ("work/b.txt", "b")],
+    );
+    let ask = steps(vec![
+        rename(&app, "work/a.txt", "c.txt"),
+        rename(&app, "work/b.txt", "d.txt"),
+    ]);
+    let id = planned(&mut app, ask);
+    confirm_plan(&mut app);
+    assert!(plan_of(&mut app, id).complete);
+    let marked = |app: &App| {
+        app.sandbox
+            .read(".config/ai-log.jsonl")
+            .lines()
+            .filter(|l| l.contains("\"undone\":"))
+            .count()
+    };
+    // 每一步各記各的：先復原的是最後做的第 2 步。
+    for (left, count, step) in [(1, 0, 2), (0, 1, 1)] {
+        let entry = listed(&mut app)[0].id;
+        let job = asked(&mut app, Ask::Undo { id: entry });
+        press(&mut app, "ai-ask-ok");
+        undone(&mut app, job);
+        settle(&mut app);
+        assert_eq!(listed(&mut app).len(), left);
+        assert_eq!(marked(&app), count);
+        let log = app.sandbox.read(".config/ai-log.jsonl");
+        let last = log.lines().last().unwrap();
+        let said = format!(r#""undone_step":{step}"#);
+        assert!(
+            last.contains(&said) && last.contains("undone_plan"),
+            "{last}"
+        );
+    }
+    app.close();
+}
+
+/// 某一步還在檢查時選「停止後關閉」：計畫結案、視窗關得掉。
+#[gpui_kit::test]
+fn closing_while_a_step_is_being_checked_ends_the_plan(cx: &mut TestAppContext) {
+    let mut app = start(cx, "plan-close-check", &[("work/src/a.txt", "a")]);
+    // 檔案多一點，引擎檢查要花一陣子。
+    for n in 0..4000 {
+        app.sandbox.file(&format!("work/src/{n}.txt"), "x");
+    }
+    let ask = steps(vec![fm_core::ai_plan::AskStep::Compress {
+        output: app.sandbox.text("work/z.zip"),
+        sources: vec![app.sandbox.text("work/src")],
+        replace: false,
+    }]);
+    planned(&mut app, ask);
+    app.arm();
+    let main = app.main.clone();
+    app.cx
+        .update(|window, cx| main.update(cx, |m, cx| m.answer_plan(true, window, cx)));
+    let mut checking = false;
+    for _ in 0..50 {
+        app.cx
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        checking = app.cx.update(|window, cx| {
+            main.update(cx, |m, cx| {
+                let found = !m.files.preparing.is_empty();
+                if found {
+                    m.close_when_done(true, window, cx);
+                }
+                found
+            })
+        });
+        if checking {
+            break;
+        }
+    }
+    assert!(checking, "沒有停在檢查中");
+    let start = std::time::Instant::now();
+    while !app.cx.cx.windows().is_empty() {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(20),
+            "視窗沒關"
+        );
+        app.cx
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        app.cx.run_until_parked();
+    }
+    let log = app.sandbox.read(".config/ai-log.jsonl");
+    assert!(
+        log.lines()
+            .any(|l| l.contains(r#""tool":"propose_plan""#) && l.contains("cancelled")),
+        "{log}"
+    );
+}
+
+/// 中間一步做不成：後面不做，前面做完的可以復原。
+#[gpui_kit::test]
+fn a_failed_step_stops_the_rest_and_the_done_ones_can_be_undone(cx: &mut TestAppContext) {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut app = start(cx, "plan-fail", &[("work/a.txt", "a"), ("work/b.txt", "b")]);
+    let ask = tidy(&app);
+    let id = planned(&mut app, ask);
+    // 別的程式開著要搬的檔、不讓人動（內容沒變）。
+    let held: Vec<_> = ["work/a.txt", "work/b.txt"]
+        .map(|p| {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(app.sandbox.path(p))
+                .unwrap()
+        })
+        .into();
+    confirm_plan(&mut app);
+    let report = plan_of(&mut app, id);
+    drop(held);
+    assert!(!report.complete && report.steps_done == 1, "{report:?}");
+    assert!(!app.sandbox.path("work/new.zip").exists());
+    settle(&mut app);
+    let items = listed(&mut app);
+    assert_eq!(items.len(), 1, "{items:?}");
+    let undo_id = asked(&mut app, Ask::Undo { id: items[0].id });
+    press(&mut app, "ai-ask-ok");
+    assert!(undone(&mut app, undo_id).complete);
+    assert!(!app.sandbox.path("work/new").exists());
+    app.close();
+}
+
+/// 10 分鐘沒人回答就算了（推時間，不真的等）：勾選表與停下來問都一樣。
+#[gpui_kit::test]
+fn a_plan_nobody_answers_gives_up_after_ten_minutes(cx: &mut TestAppContext) {
+    let mut app = start(
+        cx,
+        "plan-timeout",
+        &[("work/a.txt", "a"), ("work/b.txt", "b")],
+    );
+    let ask = tidy(&app);
+    let id = planned(&mut app, ask);
+    app.cx.executor().advance_clock(Duration::from_secs(601));
+    app.step();
+    let info = app.finished(id);
+    assert_eq!(info.status, JobStatus::Cancelled, "{info:?}");
+    assert!(!app.sandbox.path("work/new").exists());
+
+    app.surface();
+    let ask = tidy(&app);
+    let id = planned(&mut app, ask);
+    app.sandbox.file("work/b.txt", "somebody else");
+    confirm_plan(&mut app);
+    app.until("停下來問", |m| {
+        m.ai.plans.iter().any(|p| p.question.is_some())
+    });
+    app.cx.executor().advance_clock(Duration::from_secs(601));
+    let report = plan_of(&mut app, id);
+    assert!(!report.complete && report.steps_done == 1, "{report:?}");
+    assert!(report.steps[1].reason.is_some(), "{report:?}");
+    assert!(!app.sandbox.path("work/new.zip").exists());
+    app.close();
+}
+
+/// 「硬碟快滿了」第一步要的各磁碟剩多少，`state` 查得到。
+#[gpui_kit::test]
+fn state_tells_how_much_space_each_drive_has_left(cx: &mut TestAppContext) {
+    let mut app = start(cx, "state-drives", &[("work/a.txt", "a")]);
+    let started = std::time::Instant::now();
+    loop {
+        let Answer::State(state) = app.ask(Ask::State) else {
+            panic!("應該回狀態");
+        };
+        if state
+            .drives
+            .iter()
+            .any(|d| d.total > 0 && d.free <= d.total)
+        {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(30), "{state:?}");
+        app.step();
+    }
+    app.close();
+}
+
+fn renamed(app: &App, items: &[(&str, &str)]) -> fm_core::ai_plan::AskStep {
+    fm_core::ai_plan::AskStep::Rename {
+        items: items
+            .iter()
+            .map(|(path, name)| RenameItem {
+                path: app.sandbox.text(path),
+                name: (*name).into(),
+            })
+            .collect(),
+    }
+}
+
+/// 按確定時做不成的那一項，之後名稱空出來也不會自己做。
+#[gpui_kit::test]
+fn a_rename_that_was_off_when_ok_was_pressed_stays_off(cx: &mut TestAppContext) {
+    let files = [
+        ("work/a.txt", "a"),
+        ("work/b.txt", "b"),
+        ("work/d.txt", "d"),
+    ];
+    let mut app = start(cx, "plan-locked", &files);
+    let ask = steps(vec![
+        bin(&app, "work/a.txt"),
+        renamed(&app, &[("work/b.txt", "a.txt"), ("work/d.txt", "e.txt")]),
+    ]);
+    let id = planned(&mut app, ask);
+    untick_step(&mut app, 0);
+    assert!(!on(&app, 1));
+    std::fs::rename(
+        app.sandbox.path("work/a.txt"),
+        app.sandbox.path("elsewhere.txt"),
+    )
+    .unwrap();
+    confirm_plan(&mut app);
+    let report = plan_of(&mut app, id);
+    assert_eq!(report.steps[1].done.len(), 1, "{report:?}");
+    assert_eq!(app.sandbox.read("work/b.txt"), "b");
+    assert_eq!(app.sandbox.read("work/e.txt"), "d");
+    assert!(!app.sandbox.path("work/a.txt").exists());
+    app.close();
+}
+
+/// 互相交換名稱：表上寫做不成，同一步其他的照做。
+#[gpui_kit::test]
+fn swapping_names_is_shown_as_not_done(cx: &mut TestAppContext) {
+    let files = [
+        ("work/a.txt", "a"),
+        ("work/b.txt", "b"),
+        ("work/d.txt", "d"),
+    ];
+    let mut app = start(cx, "plan-swap", &files);
+    let swap = [
+        ("work/a.txt", "b.txt"),
+        ("work/b.txt", "a.txt"),
+        ("work/d.txt", "e.txt"),
+    ];
+    let ask = steps(vec![renamed(&app, &swap)]);
+    let id = planned(&mut app, ask);
+    let blocked = app.main.read_with(&app.cx, |m, _| match &m.files.dialog {
+        Some(Dialog::AiPlan(form)) => notes_of(&form.sheet, 0, 0).blocked,
+        _ => None,
+    });
+    assert!(blocked.unwrap().contains("交換"));
+    confirm_plan(&mut app);
+    let report = plan_of(&mut app, id);
+    assert_eq!(report.steps[0].done.len(), 1, "{report:?}");
+    assert_eq!(app.sandbox.read("work/a.txt"), "a");
+    assert_eq!(app.sandbox.read("work/b.txt"), "b");
+    assert_eq!(app.sandbox.read("work/e.txt"), "d");
+    app.close();
+}
+
+/// 換不成名稱：後面丟掉、壓縮都跟著不做，表上寫明；原本的檔都還在。
+#[gpui_kit::test]
+fn nothing_after_a_swap_touches_the_wrong_file(cx: &mut TestAppContext) {
+    use fm_core::ai_plan::AskStep;
+    let files = [
+        ("work/a.txt", "a"),
+        ("work/b.txt", "b"),
+        ("work/d.txt", "d"),
+    ];
+    let mut app = start(cx, "plan-after-swap", &files);
+    let swap = [("work/a.txt", "b.txt"), ("work/b.txt", "a.txt")];
+    let ask = steps(vec![
+        renamed(&app, &swap),
+        bin(&app, "work/a.txt"),
+        AskStep::Compress {
+            output: app.sandbox.text("work/z.zip"),
+            sources: vec![app.sandbox.text("work/b.txt")],
+            replace: false,
+        },
+        renamed(&app, &[("work/d.txt", "e.txt")]),
+    ]);
+    let id = planned(&mut app, ask);
+    let words = |app: &App, at: usize| {
+        app.main.read_with(&app.cx, |m, _| match &m.files.dialog {
+            Some(Dialog::AiPlan(form)) => notes_of(&form.sheet, at, 0).blocked,
+            _ => None,
+        })
+    };
+    for at in [1, 2] {
+        assert!(!on(&app, at));
+        assert!(words(&app, at).unwrap().contains("第 1 步有做不成"));
+    }
+    confirm_plan(&mut app);
+    let report = plan_of(&mut app, id);
+    let why = report.steps[1].reason.clone().unwrap_or_default();
+    assert!(why.contains("第 1 步"), "{report:?}");
+    assert_eq!(app.sandbox.read("work/a.txt"), "a");
+    assert_eq!(app.sandbox.read("work/b.txt"), "b");
+    assert_eq!(app.sandbox.read("work/e.txt"), "d");
+    assert!(!app.sandbox.path("work/z.zip").exists());
+    app.close();
+}
+
+/// 網路位置不能取代（跟平常一樣）：要求取代的壓縮、解壓縮都另外取名，表上寫明原因。
+#[gpui_kit::test]
+fn replacing_on_a_network_place_saves_under_another_name(cx: &mut TestAppContext) {
+    use fm_core::ai_plan::AskStep;
+    let old = [
+        ("share/k.zip", "old"),
+        ("share/pack/a.txt", "old"),
+        ("work/s.txt", "s"),
+    ];
+    let mut app = start(cx, "plan-network", &old);
+    app.sandbox.zip(
+        "work/pack.zip",
+        None,
+        &[("a.txt", "new a"), ("b.txt", "new b")],
+    );
+    let share = app.sandbox.text("share");
+    let (drive, rest) = share.split_once(":\\").unwrap();
+    let share = format!(r"\\localhost\{drive}$\{rest}");
+    assert!(std::fs::metadata(&share).is_ok(), "這台機器連不到 {share}");
+    app.main.update(&mut app.cx, |m, _| {
+        m.settings.remote.folders.push(share.clone().into())
+    });
+    // 切兩次：設定存好、套用。
+    switch(&mut app, AiSwitch::Propose);
+    switch(&mut app, AiSwitch::Propose);
+    let ask = steps(vec![
+        AskStep::Compress {
+            output: format!(r"{share}\k.zip"),
+            sources: vec![app.sandbox.text("work/s.txt")],
+            replace: true,
+        },
+        AskStep::Extract {
+            archive: app.sandbox.text("work/pack.zip"),
+            into: Some(share),
+            replace: true,
+        },
+    ]);
+    let id = planned(&mut app, ask);
+    for (at, name) in ["k (2).zip", "pack (2)"].into_iter().enumerate() {
+        let note = notes(&app, at).unwrap();
+        assert!(note.contains(name) && note.contains("網路位置"), "{note}");
+    }
+    confirm_plan(&mut app);
+    let report = plan_of(&mut app, id);
+    assert!(report.complete, "{report:?}");
+    assert_eq!(app.sandbox.read("share/k.zip"), "old");
+    assert_eq!(app.sandbox.read("share/pack/a.txt"), "old");
+    assert!(app.sandbox.path("share/k (2).zip").is_file());
+    assert_eq!(app.sandbox.read("share/pack (2)/a.txt"), "new a");
     app.close();
 }

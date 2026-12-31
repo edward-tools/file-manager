@@ -8,7 +8,7 @@ use super::{Catalog, Fault, Item, Kind, RawName, Sink, Source, damaged, pump, un
 
 type Reader = ArchiveReader<BufReader<File>>;
 
-/// 預設用滿所有核心，會吃到 2.8 GB；固定最多 8 個（小實驗第 4 節）。
+/// 預設用滿所有核心，會吃到 2.8 GB；固定最多 8 個。
 fn threads() -> u32 {
     std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 8) as u32)
 }

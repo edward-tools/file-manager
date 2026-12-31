@@ -88,6 +88,12 @@ pub(crate) fn bin_facts(item: &Known, binned: u64) -> Result<BinFacts, FmError> 
     Ok(bin::facts(&real, is_network(folder), binned))
 }
 
+/// 這個資料夾裡的東西一律進不了回收筒的原因。
+pub(crate) fn no_bin_in(folder: &Path) -> Result<(), FmError> {
+    let real = identity::final_path(folder).and_then(|p| identity::plain(&p))?;
+    bin::judge(&bin::facts(&real, false, 0), 0, 0, 0).map(|_| ())
+}
+
 fn inspect(
     item: &Known,
     earlier: u64,

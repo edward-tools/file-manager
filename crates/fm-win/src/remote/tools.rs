@@ -18,7 +18,8 @@ use async_channel::TryRecvError;
 use fm_core::ai_job::{AiJob, AiTicket, JobProgress, JobStatus, StartupPlace};
 use fm_core::archive::{ArchiveFormat, Listing, NameEncoding, Need, PackFormat, Secret};
 use fm_core::remote::{
-    AiWork, Answer, AppCall, ArchiveItem, ArchivePage, Compared, Hashed, Refusal,
+    AiWork, Answer, AppCall, ArchiveItem, ArchivePage, Compared, Hashed, Refusal, UndoEntry,
+    UndoItem, Undos,
 };
 use fm_core::shell::HashEvent;
 
@@ -28,6 +29,8 @@ use super::server::Shared;
 
 /// 清單一頁最多幾項、名稱合計最多幾個字。
 pub(super) const PAGE_ITEMS: usize = 200;
+/// `undo_list` 每一件最多列幾個位置。
+const UNDO_PATHS: usize = 10;
 pub(super) const PAGE_CHARS: usize = 20_000;
 /// 超過這麼大的檔案不做文字差異。
 const DIFF_FILE: u64 = 2 << 20;
@@ -112,6 +115,9 @@ impl Request<'_> {
             job.cancel();
             job.finish_cancelled(None);
             return Err(not_allowed());
+        }
+        if let Some(task) = self.task {
+            let _ = job.task.set(task.to_owned());
         }
         self.created.set(Some(job.id));
         Ok(job)
@@ -437,7 +443,76 @@ impl Request<'_> {
         self.run(job, work)
     }
 
-    pub(super) fn job(&self, allowed: &Allowed, id: u64, cancel: bool) -> Answer {
+    /// 畫面記著的、AI 做的可復原動作；只留位置全部還在允許範圍的。
+    fn undoable(&self, allowed: &Allowed) -> Result<Vec<UndoEntry>, Answer> {
+        let (reply, entries) = async_channel::bounded(1);
+        if self
+            .shared
+            .calls
+            .try_send(AppCall::UndoList(reply))
+            .is_err()
+        {
+            return Err(failed(no_app()));
+        }
+        let Some(mut entries) = self.receive(&entries) else {
+            return Err(failed(no_app()));
+        };
+        entries.retain(|entry| {
+            !entry.paths.is_empty()
+                && entry
+                    .paths
+                    .iter()
+                    .all(|path| allowed.covers(path.parent().unwrap_or(path)))
+        });
+        Ok(entries)
+    }
+
+    pub(super) fn undo_list(&self, allowed: &Allowed) -> Answer {
+        let entries = match self.undoable(allowed) {
+            Ok(entries) => entries,
+            Err(refused) => return refused,
+        };
+        Answer::Undos(Undos {
+            items: entries
+                .into_iter()
+                .map(|entry| UndoItem {
+                    paths: entry
+                        .paths
+                        .iter()
+                        .take(UNDO_PATHS)
+                        .map(|p| shown(p))
+                        .collect(),
+                    paths_total: entry.paths.len() as u64,
+                    ..entry.item
+                })
+                .collect(),
+            note: t!(win_ai::undo_note).to_owned(),
+        })
+    }
+
+    pub(super) fn undo(&self, allowed: &Allowed, id: u64) -> Answer {
+        let entries = match self.undoable(allowed) {
+            Ok(entries) => entries,
+            Err(refused) => return refused,
+        };
+        let Some(entry) = entries.into_iter().find(|e| e.item.id == id) else {
+            return refuse(Refusal::BadRequest, t!(win_ai::no_such_undo));
+        };
+        let mut folders: Vec<PathBuf> = entry
+            .paths
+            .iter()
+            .filter_map(|p| p.parent().map(Path::to_path_buf))
+            .collect();
+        folders.sort();
+        folders.dedup();
+        let title = t!(win_ai::title_undo(&entry.item.what, &name(&entry.paths[0])));
+        match self.create("undo", title, folders) {
+            Ok(job) => self.run(job, AiWork::Undo { id }),
+            Err(refused) => refused,
+        }
+    }
+
+    pub(super) fn job(&self, allowed: &Allowed, id: u64, cancel: bool, wait: bool) -> Answer {
         let Some(job) = self.shared.jobs.get(id) else {
             return refuse(Refusal::BadRequest, t!(win_ai::no_such_job));
         };
@@ -457,6 +532,20 @@ impl Request<'_> {
             let until = Instant::now() + CANCEL_WAIT;
             while !job.finished() && Instant::now() < until && !self.shared.stopping() {
                 thread::sleep(POLL);
+            }
+        }
+        if wait {
+            // 做完、失敗、要使用者回答就立刻回；時間到回目前進度。
+            while !job.finished()
+                && job.status() != JobStatus::WaitingUser
+                && Instant::now() < self.deadline
+                && !self.shared.stopping()
+            {
+                thread::sleep(POLL);
+            }
+            // 等的途中把這一類關掉了。
+            if let Some(why) = self.shared.switches().refusal(job.tool) {
+                return refuse(Refusal::NotAllowed, why);
             }
         }
         Answer::Job(job.info())

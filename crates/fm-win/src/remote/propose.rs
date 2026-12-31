@@ -17,7 +17,7 @@ use crate::keep_out::{KeepOut, Place};
 /// 網址最長幾個字。
 const LONGEST_URL: usize = 4096;
 
-fn bad(message: impl Into<String>) -> Answer {
+pub(super) fn bad(message: impl Into<String>) -> Answer {
     refuse(Refusal::BadRequest, message)
 }
 

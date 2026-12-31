@@ -425,6 +425,57 @@ pub const TOOLS: &[Tool] = &[
         required: &["url", "into"],
     },
     Tool {
+        name: "space",
+        command: "space",
+        effect: Effect::Look,
+        description: || t!(ai::space_desc),
+        properties: || {
+            json!({
+                "folder": text(t!(ai::space_folder)),
+                "limit": number(t!(ai::space_limit)),
+            })
+        },
+        required: &["folder"],
+    },
+    Tool {
+        name: "overview",
+        command: "overview",
+        effect: Effect::Look,
+        description: || t!(ai::overview_desc),
+        properties: || json!({"folder": text(t!(ai::space_folder))}),
+        required: &["folder"],
+    },
+    Tool {
+        name: "undo_list",
+        command: "undo-list",
+        effect: Effect::Look,
+        description: || t!(ai::undo_list_desc),
+        properties: || json!({}),
+        required: &[],
+    },
+    Tool {
+        name: "undo",
+        command: "undo",
+        effect: Effect::Change,
+        description: || t!(ai::undo_desc),
+        properties: || json!({"id": number(t!(ai::undo_id))}),
+        required: &["id"],
+    },
+    Tool {
+        name: "propose_plan",
+        command: "propose-plan",
+        effect: Effect::Destroy,
+        description: || t!(ai::propose_plan_desc),
+        properties: || {
+            json!({"steps": {
+                "type": "array",
+                "items": {"type": "object"},
+                "description": t!(ai::propose_plan_steps),
+            }})
+        },
+        required: &["steps"],
+    },
+    Tool {
         name: "job",
         command: "job",
         effect: Effect::Change,
@@ -433,6 +484,7 @@ pub const TOOLS: &[Tool] = &[
             json!({
                 "id": number(t!(ai::job_id)),
                 "cancel": flag(t!(ai::job_cancel)),
+                "wait_seconds": number(t!(ai::job_wait)),
             })
         },
         required: &["id"],

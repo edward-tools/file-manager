@@ -12,6 +12,7 @@ pub fn is_stale(message: &str) -> bool {
 
 pub mod ai_job;
 pub mod ai_log;
+pub mod ai_plan;
 pub mod ai_upload;
 pub mod api;
 pub mod archive;
@@ -32,6 +33,8 @@ pub mod net;
 pub mod ops;
 pub mod pane;
 pub mod path;
+pub mod plan_disk;
+pub mod plan_sheet;
 pub mod preview;
 pub mod recent;
 pub mod remote;

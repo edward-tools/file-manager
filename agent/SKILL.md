@@ -7,7 +7,7 @@ description: 用使用者電腦上的「檔案總管 FM」查看與處理檔案�
 
 經由使用者正在用的檔案總管查看與處理他允許的資料夾裡的檔案，以及經他的遠端連線（SFTP、FTPS、FTP）列出、下載、上傳，與經使用者確認後改名、刪除、搬移、覆蓋。
 
-只看的（`state`、`list`、`search`、`archive_list`、`hash`、`compare`、`duplicates`、`git_status`、`who_locks`）可以直接做。`extract`、`compress`、`image`、`encode`、`split`、`join`、`mount`、`unmount` 在使用者要求的事需要時做。`remote_sites` 可直接查（列出使用者存的全部連線，不受「允許的資料夾」限制）；`remote_list` 會連線、可能跳出密碼或指紋視窗，使用者提到或要求看遠端時才用；`remote_add`、`remote_download`、`remote_upload`、`remote_rename`、`remote_delete`、`remote_move` 在使用者要求時做。`open` 會切走使用者的畫面，不是查詢：使用者要求看某個位置時才用。範圍外、連不上或在等使用者時停下來告訴使用者。用你自己的工具做刪除、覆寫、大量搬移等難復原的動作前，先問使用者。
+只看的（`state`、`list`、`search`、`archive_list`、`hash`、`compare`、`duplicates`、`git_status`、`who_locks`、`space`、`overview`、`undo_list`）可以直接做。`extract`、`compress`、`image`、`encode`、`split`、`join`、`mount`、`unmount` 在使用者要求的事需要時做。`remote_sites` 可直接查（列出使用者開放給 AI 的連線，不受「允許的資料夾」限制）；`remote_list` 會連線、可能跳出密碼或指紋視窗，使用者提到或要求看遠端時才用；`remote_add`、`remote_download`、`remote_upload`、`remote_rename`、`remote_delete`、`remote_move` 在使用者要求時做。`open` 會切走使用者的畫面，不是查詢：使用者要求看某個位置時才用。範圍外、連不上或在等使用者時停下來告訴使用者。用你自己的工具做刪除、覆寫、大量搬移等難復原的動作前，先問使用者。
 
 | 要做的事 | MCP 工具 | 命令列 |
 |---|---|---|
@@ -18,6 +18,11 @@ description: 用使用者電腦上的「檔案總管 FM」查看與處理檔案�
 | 看壓縮檔裡有什麼 | `archive_list` | `fm-ai archive-list <壓縮檔> [--offset <數字>]` |
 | SHA-256 | `hash` | `fm-ai hash <檔案>` |
 | 兩個檔案是否相同、文字差異；兩個資料夾差在哪 | `compare` | `fm-ai compare <第一個> <第二個> [--by-content] [--offset <數字>]` |
+| 查空間：什麼佔掉空間 | `space` | `fm-ai space <資料夾> [--limit <數字>]` |
+| 資料夾總覽 | `overview` | `fm-ai overview <資料夾>` |
+| 整個計畫一次同意（使用者確認後） | `propose_plan` | `fm-ai propose-plan <步驟JSON>` |
+| AI 做的、還能復原的動作 | `undo_list` | `fm-ai undo-list` |
+| 復原其中一件（使用者確認後） | `undo` | `fm-ai undo <編號>` |
 | 找重複檔案（只列出） | `duplicates` | `fm-ai duplicates <資料夾> [--offset <數字>]` |
 | Git 分支與改動 | `git_status` | `fm-ai git-status <資料夾> [--offset <數字>]` |
 | 哪些程式開著這個檔案 | `who_locks` | `fm-ai who-locks <檔案>` |
@@ -29,7 +34,7 @@ description: 用使用者電腦上的「檔案總管 FM」查看與處理檔案�
 | 合併分割檔 | `join` | `fm-ai join <分割片>` |
 | 掛載 ISO | `mount` | `fm-ai mount <ISO>` |
 | 退出 ISO | `unmount` | `fm-ai unmount <ISO>` |
-| 查或取消沒做完的工作 | `job` | `fm-ai job <編號> [--cancel]` |
+| 查或取消沒做完的工作 | `job` | `fm-ai job <編號> [--cancel] [--wait-seconds <秒>]` |
 | 看存著的遠端連線 | `remote_sites` | `fm-ai remote-sites` |
 | 新增遠端連線 | `remote_add` | `fm-ai remote-add <名稱> --host <主機> --user <帳號> [--port <數字>] [--protocol <類型>] [--key <金鑰檔>] [--agent] [--start <資料夾>] [--direct]` |
 | 列出遠端資料夾 | `remote_list` | `fm-ai remote-list <連線> [<資料夾>] [--offset <數字>]` |
@@ -47,11 +52,11 @@ description: 用使用者電腦上的「檔案總管 FM」查看與處理檔案�
 
 | 視窗上的開關 | 工具 |
 |---|---|
-| 看本機檔案 | `state`、`list`、`search`、`open`、`archive_list`、`hash`、`compare`、`duplicates`、`git_status`、`who_locks` |
+| 看本機檔案 | `state`、`list`、`search`、`open`、`archive_list`、`hash`、`compare`、`duplicates`、`git_status`、`who_locks`、`space`、`overview`、`undo_list` |
 | 在本機新增檔案 | `extract`、`compress`、`image`、`encode`、`split`、`join`、`mount`、`unmount` |
 | 從遠端下載 | `remote_list`、`remote_download`、`remote_sites` |
 | 上傳與修改遠端 | `remote_upload`、`remote_rename`、`remote_delete`、`remote_move`、`remote_add`、`remote_sites` |
-| 提出改名、搬移、刪除（預設關） | `propose_rename`、`propose_move`、`propose_trash` |
+| 提出改名、搬移、刪除（預設關） | `propose_rename`、`propose_move`、`propose_trash`、`undo`、`propose_plan` |
 | 要求下載網址（預設關） | `download_url` |
 
 `remote_sites` 兩個遠端開關有一個開著就能用。`job` 看它查的那件工作是哪個工具開的；那一類關掉後，還沒做完的工作會停下來，也不給結果。每個遠端連線也可以不開放給 AI，或限定只能用某個資料夾底下。回 `not_allowed` 時照 `message` 告訴使用者，不要重試，也不要繞過。
@@ -65,7 +70,7 @@ description: 用使用者電腦上的「檔案總管 FM」查看與處理檔案�
 
 ## 做事的工具
 
-- 20 秒內做完直接回結果；否則回 `job.id`，隔幾秒用 `job` 查。
+- 20 秒內做完直接回結果；否則回 `job.id`，用 `job` 帶 `wait_seconds`（`--wait-seconds`，最多 50）等。每個工具都可以帶 `task`（`--task`，1～40 個英數字、`-`、`_`）：同一件事給同一個編號。
 - `status` 是 `waiting_user`：檔案總管視窗在問使用者（密碼，或要不要繼續）。請使用者到那裡回答。不要向使用者要密碼，也沒有參數可以帶密碼。
 - 同名怎麼處理，本機與遠端不一樣。本機（解壓縮、壓縮、轉檔、下載等）：另外取名，以回覆裡的實際路徑（`outputs`、`output`）為準。遠端（上傳、搬移）：預設略過，列在 `skipped`；只有上傳同名的資料夾是合併，裡面同名的檔略過。
 - 使用者要的是蓋掉就直接帶 `replace`（`--replace`），沒要蓋掉就不帶。遠端的檔案總管會跳視窗讓使用者確認，不必先在對話裡再問一次（本機的舊檔丟資源回收筒，不跳視窗；回收筒快滿時會問）。

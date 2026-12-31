@@ -528,6 +528,14 @@ pub fn ask_by_ai() -> &'static str {
     "這是 AI 提出的。按「確定」才會做；沒勾的不做。"
 }
 
+pub fn ask_fetch_by_ai() -> &'static str {
+    "這是 AI 提出的。按「確定」才會下載。"
+}
+
+pub fn ask_undo_by_ai() -> &'static str {
+    "這是 AI 提出的。按「確定」才會復原。"
+}
+
 pub fn ask_move_to(into: &str) -> String {
     format!("搬到：{into}")
 }
@@ -618,4 +626,290 @@ pub fn ask_file_exact(name: &str) -> String {
 
 pub fn ask_more(count: usize) -> String {
     format!("還有 {count} 項")
+}
+
+pub fn ask_undo_title(what: &str) -> String {
+    format!("AI 要求復原：{what}")
+}
+
+pub fn no_longer_undoable() -> &'static str {
+    "這件動作已經不能復原了。"
+}
+
+pub fn plan_title(count: usize) -> String {
+    format!("AI 想照這個計畫做（{count} 步）")
+}
+
+pub fn plan_count(chosen: usize, total: usize) -> String {
+    format!("會做 {chosen} 步，共 {total} 步")
+}
+
+pub fn plan_step(number: usize, what: &str, items: usize) -> String {
+    format!("{number}. {what}（{items} 項）")
+}
+
+pub fn plan_new_folder() -> &'static str {
+    "建立資料夾"
+}
+
+pub fn plan_rename() -> &'static str {
+    "改名"
+}
+
+pub fn plan_move() -> &'static str {
+    "搬移"
+}
+
+pub fn plan_trash() -> &'static str {
+    "丟資源回收筒"
+}
+
+pub fn plan_compress() -> &'static str {
+    "壓縮"
+}
+
+pub fn plan_extract() -> &'static str {
+    "解壓縮"
+}
+
+pub fn plan_upload() -> &'static str {
+    "上傳"
+}
+
+pub fn plan_download() -> &'static str {
+    "下載"
+}
+
+pub fn plan_extract_to(into: &str) -> String {
+    format!("解到：{into}")
+}
+
+pub fn plan_replaces_inside(count: usize, names: &str) -> String {
+    format!("會取代裡面的 {count} 個檔：{names}")
+}
+
+pub fn plan_unknown(name: &str) -> String {
+    format!("裡面有什麼要做到這一步才知道：解到新資料夾「{name}」，不取代任何檔。")
+}
+
+pub fn plan_unknown_replace(name: &str) -> String {
+    format!(
+        "裡面有什麼要做到這一步才知道：解到新資料夾「{name}」；那時有要取代的，會先停下來列給你看再問。"
+    )
+}
+
+pub fn plan_unlisted(name: &str) -> String {
+    format!("看不到裡面有什麼：解到新資料夾「{name}」，不取代任何檔。")
+}
+
+pub fn plan_merged(names: &str) -> String {
+    format!("併進已經有的「{names}」資料夾。")
+}
+
+pub fn plan_existing() -> &'static str {
+    "這個資料夾已經有了，直接用它。"
+}
+
+pub fn plan_swap() -> &'static str {
+    "這幾項互相交換名稱，做不成；要先改成別的名稱，再分步改"
+}
+
+pub fn plan_impossible() -> &'static str {
+    "照現在的勾選，這一項不用做或做不成"
+}
+
+pub fn plan_name_used(name: &str) -> String {
+    format!("「{name}」這個名稱已經有人用。")
+}
+
+pub fn plan_saved_as(names: &str) -> String {
+    format!("同名，另外取名存成「{names}」。")
+}
+
+pub fn plan_means_unpacked(step: usize) -> String {
+    format!("指第 {step} 步解壓出來的。")
+}
+
+pub fn plan_means_original() -> &'static str {
+    "指原本就在的那一個。"
+}
+
+pub fn plan_ask_saved(names: &str) -> String {
+    format!("照做會存成「{names}」。")
+}
+
+pub fn plan_ask_no_replace() -> &'static str {
+    "照做的話，這一步整步一個檔都不取代，同名的（含資料夾）另外取名。"
+}
+
+pub fn plan_folder_removed_after(done: usize) -> String {
+    format!("資料夾已經不在「AI 連線」允許的清單裡，停在這一步；前面做完的 {done} 步留著。")
+}
+
+pub fn plan_moved_after(done: usize) -> String {
+    format!("這一步要用的位置被換掉了，停在這一步；前面做完的 {done} 步留著。")
+}
+
+pub fn plan_compress_to(path: &str) -> String {
+    format!("壓成 {path}")
+}
+
+pub fn plan_upload_to(connection: &str, path: &str) -> String {
+    format!("上傳到「{connection}」的 {path}")
+}
+
+pub fn plan_download_to(connection: &str, path: &str) -> String {
+    format!("從「{connection}」下載到 {path}")
+}
+
+pub fn plan_replaces(name: &str) -> String {
+    format!("會取代：{name}")
+}
+
+pub fn plan_blocked(steps: &str) -> String {
+    format!("第 {steps} 步取消了，這一項也跟著取消")
+}
+
+pub fn plan_blocked_impossible(steps: &str) -> String {
+    format!("第 {steps} 步有做不成的項目，這一項要用它的結果，跟著不做")
+}
+
+pub fn plan_strayed(wanted: &str, real: &str) -> String {
+    format!("表上寫的「{wanted}」實際放到「{real}」。")
+}
+
+pub fn plan_ask_strayed() -> &'static str {
+    "照做會從實際的位置接著做後面的步驟。"
+}
+
+pub fn plan_running(done: usize, total: usize) -> String {
+    format!("AI 的計畫：做完 {done}／{total} 步")
+}
+
+pub fn plan_done(done: usize) -> String {
+    format!("AI 的計畫：{done} 步都做完了")
+}
+
+pub fn plan_stopped(done: usize, total: usize) -> String {
+    format!("AI 的計畫停下了：做完 {done}／{total} 步")
+}
+
+pub fn plan_waiting() -> &'static str {
+    "等待中"
+}
+
+pub fn plan_doing() -> &'static str {
+    "進行中"
+}
+
+pub fn plan_asking() -> &'static str {
+    "等你回答"
+}
+
+pub fn plan_step_done() -> &'static str {
+    "做完"
+}
+
+pub fn plan_failed() -> &'static str {
+    "沒做成"
+}
+
+pub fn plan_skipped() -> &'static str {
+    "沒勾"
+}
+
+pub fn plan_not_run() -> &'static str {
+    "沒做"
+}
+
+pub fn plan_go_on() -> &'static str {
+    "照做"
+}
+
+pub fn plan_stop() -> &'static str {
+    "停在這裡"
+}
+
+pub fn plan_halt() -> &'static str {
+    "停下"
+}
+
+pub fn plan_stopping() -> &'static str {
+    "正在停下…"
+}
+
+pub fn plan_ask_changed(names: &str) -> String {
+    format!("「{names}」在你按確定之後被改過。照做會用它現在的內容做這一步。")
+}
+
+pub fn plan_ask_replaced(names: &str) -> String {
+    format!("要被取代的「{names}」在你按確定之後被改過。照做會另外取名，不會取代它。")
+}
+
+pub fn plan_ask_appeared(names: &str) -> String {
+    format!("目的地已經有「{names}」。照做會另外取名，不會取代。")
+}
+
+pub fn plan_ask_archive(name: &str) -> String {
+    format!("壓縮檔「{name}」在你按確定之後被改過，照做會解它現在的內容。")
+}
+
+pub fn plan_ask_late(count: usize, names: &str) -> String {
+    format!(
+        "現在看得到壓縮檔裡有什麼了，解開會取代 {count} 個檔：{names}。照做就取代它們（舊的丟資源回收筒）。"
+    )
+}
+
+pub fn plan_ask_from(names: &str) -> String {
+    format!("這一步要用的東西現在是「{names}」。照做就用它。")
+}
+
+pub fn plan_ask_later(step: usize, names: &str) -> String {
+    format!("後面第 {step} 步也會跟著改用「{names}」。")
+}
+
+pub fn plan_ask_later_off(step: usize) -> String {
+    format!("後面第 {step} 步會因此做不成。")
+}
+
+pub fn plan_ask_folder(names: &str) -> String {
+    format!("「{names}」資料夾已經有了。照做會直接用現有的資料夾。")
+}
+
+pub fn plan_ask_taken(names: &str) -> String {
+    format!(
+        "目的地已經有「{names}」。改名和建資料夾不會取代、也不會另外取名：要先把它移開再按照做，不然這一步做不成。"
+    )
+}
+
+pub fn plan_ask_remote(names: &str) -> String {
+    format!("遠端已經有「{names}」。照做會另外取名上傳，不會取代。")
+}
+
+pub fn plan_ask_join() -> &'static str {
+    ""
+}
+
+pub fn plan_source_gone(name: &str) -> String {
+    format!("{name} 已經不在了。")
+}
+
+pub fn plan_exists() -> &'static str {
+    "目的地已經有同名的，沒有傳。"
+}
+
+pub fn plan_cancelled() -> &'static str {
+    "取消了。"
+}
+
+pub fn plan_no_answer() -> &'static str {
+    "等太久沒有回答，停在這裡。"
+}
+
+pub fn plan_said_stop() -> &'static str {
+    "使用者選擇停在這裡。"
+}
+
+pub fn plan_why(line: &str, why: &str) -> String {
+    format!("{line}：{why}")
 }

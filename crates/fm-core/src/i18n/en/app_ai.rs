@@ -555,6 +555,14 @@ pub fn ask_by_ai() -> &'static str {
     "This was proposed by AI. Nothing happens until you press OK; unticked items are left alone."
 }
 
+pub fn ask_fetch_by_ai() -> &'static str {
+    "This was proposed by AI. Nothing is downloaded until you press OK."
+}
+
+pub fn ask_undo_by_ai() -> &'static str {
+    "This was proposed by AI. Nothing is undone until you press OK."
+}
+
 pub fn ask_move_to(into: &str) -> String {
     format!("Move to: {into}")
 }
@@ -645,4 +653,302 @@ pub fn ask_file_exact(name: &str) -> String {
 
 pub fn ask_more(count: usize) -> String {
     format!("{count} more")
+}
+
+pub fn ask_undo_title(what: &str) -> String {
+    format!("AI wants to undo: {what}")
+}
+
+pub fn no_longer_undoable() -> &'static str {
+    "That action can no longer be undone."
+}
+
+pub fn plan_title(count: usize) -> String {
+    format!("AI wants to carry out this plan ({count} steps)")
+}
+
+pub fn plan_count(chosen: usize, total: usize) -> String {
+    format!("{chosen} of {total} steps will run")
+}
+
+pub fn plan_step(number: usize, what: &str, items: usize) -> String {
+    format!("{number}. {what} ({items})")
+}
+
+pub fn plan_new_folder() -> &'static str {
+    "New folder"
+}
+
+pub fn plan_rename() -> &'static str {
+    "Rename"
+}
+
+pub fn plan_move() -> &'static str {
+    "Move"
+}
+
+pub fn plan_trash() -> &'static str {
+    "Move to Recycle Bin"
+}
+
+pub fn plan_compress() -> &'static str {
+    "Compress"
+}
+
+pub fn plan_extract() -> &'static str {
+    "Extract"
+}
+
+pub fn plan_upload() -> &'static str {
+    "Upload"
+}
+
+pub fn plan_download() -> &'static str {
+    "Download"
+}
+
+pub fn plan_extract_to(into: &str) -> String {
+    format!("Extract to: {into}")
+}
+
+pub fn plan_replaces_inside(count: usize, names: &str) -> String {
+    format!("Replaces {count} file(s) inside: {names}")
+}
+
+pub fn plan_unknown(name: &str) -> String {
+    format!(
+        "What's inside is only known at this step: extracted to a new folder \"{name}\", nothing is replaced."
+    )
+}
+
+pub fn plan_unknown_replace(name: &str) -> String {
+    format!(
+        "What's inside is only known at this step: extracted to a new folder \"{name}\". If it would replace files then, it stops, lists them and asks first."
+    )
+}
+
+pub fn plan_unlisted(name: &str) -> String {
+    format!(
+        "Its contents can't be seen: extracted to a new folder \"{name}\", nothing is replaced."
+    )
+}
+
+pub fn plan_merged(names: &str) -> String {
+    format!("Merged into the existing folder \"{names}\".")
+}
+
+pub fn plan_existing() -> &'static str {
+    "This folder already exists and is used as is."
+}
+
+pub fn plan_swap() -> &'static str {
+    "These items swap names, which can't be done; rename to another name first, in separate steps"
+}
+
+pub fn plan_impossible() -> &'static str {
+    "With the current ticks this isn't needed or can't be done"
+}
+
+pub fn plan_name_used(name: &str) -> String {
+    format!("The name \"{name}\" is already in use.")
+}
+
+pub fn plan_saved_as(names: &str) -> String {
+    format!("Name taken, will be saved as \"{names}\".")
+}
+
+pub fn plan_means_unpacked(step: usize) -> String {
+    format!("Means the one step {step} extracts.")
+}
+
+pub fn plan_means_original() -> &'static str {
+    "Means the one that is already there."
+}
+
+pub fn plan_ask_saved(names: &str) -> String {
+    format!("Going on saves it as \"{names}\".")
+}
+
+pub fn plan_ask_no_replace() -> &'static str {
+    "Going on, this whole step replaces nothing: everything with a taken name (folders too) gets a new name."
+}
+
+pub fn plan_folder_removed_after(done: usize) -> String {
+    format!(
+        "The folder is no longer in the allowed list for AI. Stopped at this step; the {done} finished step(s) stay."
+    )
+}
+
+pub fn plan_moved_after(done: usize) -> String {
+    format!(
+        "A location this step needs was replaced. Stopped at this step; the {done} finished step(s) stay."
+    )
+}
+
+pub fn plan_compress_to(path: &str) -> String {
+    format!("Into {path}")
+}
+
+pub fn plan_upload_to(connection: &str, path: &str) -> String {
+    format!("Upload to {path} on {connection}")
+}
+
+pub fn plan_download_to(connection: &str, path: &str) -> String {
+    format!("Download from {connection} to {path}")
+}
+
+pub fn plan_replaces(name: &str) -> String {
+    format!("Replaces: {name}")
+}
+
+pub fn plan_blocked(steps: &str) -> String {
+    format!("Cancelled because step {steps} is unticked")
+}
+
+pub fn plan_blocked_impossible(steps: &str) -> String {
+    format!("Not done because it needs the result of step {steps}, part of which can't be done")
+}
+
+pub fn plan_strayed(wanted: &str, real: &str) -> String {
+    format!("{wanted} in the list was actually saved as {real}.")
+}
+
+pub fn plan_ask_strayed() -> &'static str {
+    "Go ahead continues with the remaining steps from where it actually is."
+}
+
+pub fn plan_running(done: usize, total: usize) -> String {
+    format!("AI plan: {done} of {total} steps done")
+}
+
+pub fn plan_done(done: usize) -> String {
+    format!("AI plan: all {done} steps done")
+}
+
+pub fn plan_stopped(done: usize, total: usize) -> String {
+    format!("AI plan stopped: {done} of {total} steps done")
+}
+
+pub fn plan_waiting() -> &'static str {
+    "Waiting"
+}
+
+pub fn plan_doing() -> &'static str {
+    "Working"
+}
+
+pub fn plan_asking() -> &'static str {
+    "Needs your answer"
+}
+
+pub fn plan_step_done() -> &'static str {
+    "Done"
+}
+
+pub fn plan_failed() -> &'static str {
+    "Failed"
+}
+
+pub fn plan_skipped() -> &'static str {
+    "Unticked"
+}
+
+pub fn plan_not_run() -> &'static str {
+    "Not run"
+}
+
+pub fn plan_go_on() -> &'static str {
+    "Go ahead"
+}
+
+pub fn plan_stop() -> &'static str {
+    "Stop here"
+}
+
+pub fn plan_halt() -> &'static str {
+    "Stop"
+}
+
+pub fn plan_stopping() -> &'static str {
+    "Stopping…"
+}
+
+pub fn plan_ask_changed(names: &str) -> String {
+    format!("{names} changed after you pressed OK. Go ahead uses it as it is now.")
+}
+
+pub fn plan_ask_replaced(names: &str) -> String {
+    format!(
+        "{names}, which was to be replaced, changed after you pressed OK. Go ahead keeps it and uses a new name."
+    )
+}
+
+pub fn plan_ask_appeared(names: &str) -> String {
+    format!("The destination already has {names}. Go ahead uses a new name; nothing is replaced.")
+}
+
+pub fn plan_ask_archive(name: &str) -> String {
+    format!("The archive {name} changed after you pressed OK. Go ahead extracts what is in it now.")
+}
+
+pub fn plan_ask_late(count: usize, names: &str) -> String {
+    format!(
+        "The archive's contents can be seen now. Extracting replaces {count} file(s): {names}. Go ahead replaces them (the old ones go to the Recycle Bin)."
+    )
+}
+
+pub fn plan_ask_from(names: &str) -> String {
+    format!("What this step needs is now {names}. Go ahead uses it.")
+}
+
+pub fn plan_ask_later(step: usize, names: &str) -> String {
+    format!("Step {step} will then use \"{names}\" too.")
+}
+
+pub fn plan_ask_later_off(step: usize) -> String {
+    format!("Step {step} will then fail.")
+}
+
+pub fn plan_ask_folder(names: &str) -> String {
+    format!("The folder {names} already exists. Go ahead uses the existing folder.")
+}
+
+pub fn plan_ask_taken(names: &str) -> String {
+    format!(
+        "The destination already has {names}. Rename and new folder never replace or renumber: move it away before you press Go ahead, or this step fails."
+    )
+}
+
+pub fn plan_ask_remote(names: &str) -> String {
+    format!(
+        "The remote folder already has {names}. Go ahead uploads under a new name; nothing is replaced."
+    )
+}
+
+pub fn plan_ask_join() -> &'static str {
+    " "
+}
+
+pub fn plan_source_gone(name: &str) -> String {
+    format!("{name} is no longer there.")
+}
+
+pub fn plan_exists() -> &'static str {
+    "The destination already has this name; not transferred."
+}
+
+pub fn plan_cancelled() -> &'static str {
+    "Cancelled."
+}
+
+pub fn plan_no_answer() -> &'static str {
+    "No answer for too long; stopped here."
+}
+
+pub fn plan_said_stop() -> &'static str {
+    "The user chose to stop here."
+}
+
+pub fn plan_why(line: &str, why: &str) -> String {
+    format!("{line}: {why}")
 }

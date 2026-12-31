@@ -18,7 +18,7 @@ fn bad(message: impl Into<String>) -> Answer {
     refuse(Refusal::BadRequest, message)
 }
 
-fn remote_path(text: &str) -> Result<RemotePath, Answer> {
+pub(super) fn remote_path(text: &str) -> Result<RemotePath, Answer> {
     RemotePath::parse(text).ok_or_else(|| bad(t!(win_ai::bad_remote_path)))
 }
 
@@ -33,7 +33,7 @@ fn protocol(text: Option<&str>) -> Result<Protocol, Answer> {
     }
 }
 
-fn connection(text: &str) -> Result<String, Answer> {
+pub(super) fn connection(text: &str) -> Result<String, Answer> {
     let text = text.trim();
     if text.is_empty() {
         return Err(bad(t!(win_ai::need_connection)));

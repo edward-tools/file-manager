@@ -12,6 +12,7 @@ pub mod image;
 pub mod local;
 pub mod make;
 pub mod split;
+pub mod survey;
 pub mod text;
 mod util;
 

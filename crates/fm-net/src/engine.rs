@@ -324,12 +324,13 @@ impl Engine {
                 work,
                 by_ai,
                 grant,
+                exact,
             } => {
                 let name = site.clone();
                 self.spawn(id, &name, |shared, cancel, _| async move {
                     let checking = async {
                         let host = shared.host(&site)?;
-                        plan::prepare(&shared, &host, work).await
+                        plan::prepare(&shared, &host, work, exact).await
                     };
                     let result = tokio::select! {
                         result = checking => result,

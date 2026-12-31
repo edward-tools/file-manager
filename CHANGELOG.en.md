@@ -2,6 +2,25 @@
 
 [繁體中文](CHANGELOG.md)
 
+## 1.6.0 (2027-01-01)
+
+**Works with Task Manager TM** (needs TM 1.3.0 or later; without it nothing looks different)
+
+- When a file is in use there is a "See who in Task Manager TM" button: next to the message when deleting, renaming and so on didn't work, under the in-place rename hint, and on each row of "What's using this file".
+- TM can "Open folder in File Manager FM" with the file selected. It only selects; nothing is opened or run.
+- Installed versions don't need to be open first; portable versions are found only while running.
+
+**For AI**
+
+- One OK for a whole plan: several steps are shown in one table and run in order after you press OK. You can untick steps (the table is worked out again and says what each file will be called), stop halfway, and a failed step stops the plan. If things later differ from the table it stops to ask instead of overwriting or renaming on its own. Remote delete and overwrite are not put in plans.
+- Disk space and folder summaries: just ask what is filling your drive.
+- Undo what AI did itself (only after you press OK).
+- For longer jobs AI can wait and answer when the job is done (in a test, compressing 4.8 GB took 2 status checks instead of 74).
+- Two ready-made requests: drive full and a file that won't delete (in Claude Code type `/mcp__fm__disk_full` or `/mcp__fm__cannot_delete`).
+- The activity log records time and a shared id (when AI supplies one, the actions of one job form a group); TM 1.3 reads it read-only and shows them on its timeline.
+
+Plans and undo use the "Propose renames, moves, deletions" box (off by default).
+
 ## 1.5.2 (2027-01-01)
 
 This release is about safety notices. The notices **only inform you: nothing is blocked, locked or deleted, there is no switch, and they don't replace antivirus**. Windows itself may still warn about or block a file marked as coming from the internet when you open it.

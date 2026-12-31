@@ -29,6 +29,8 @@ use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 
 const PASSWORD: &str = "S3cret-Pw-4821";
 
+#[path = "real_ai/compare.rs"]
+mod compare;
 #[path = "real_ai/propose.rs"]
 mod propose;
 #[path = "real_ai/remote.rs"]
@@ -81,6 +83,11 @@ fn purge_bin(root: &Path) -> Vec<String> {
     purged
 }
 
+thread_local! {
+    /// 這個測試要一個假的系統殼（「誰占用」的視窗要有它才開得出來）。
+    static DEMO_SHELL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// 轉給真的引擎；收尾時拿掉，操作紀錄才放得開、測試資料夾才刪得掉。
 struct Engine(
     RwLock<Option<WindowsFileOps>>,
@@ -95,6 +102,10 @@ impl Engine {
 }
 
 impl FileOps for Engine {
+    fn still_undoable(&self, token: &fm_core::ops::UndoToken) -> bool {
+        let ops = self.0.read().unwrap();
+        ops.as_ref().is_none_or(|ops| ops.still_undoable(token))
+    }
     fn prepare(&self, request: Request) -> Reply<Plan> {
         self.real(|r| r.prepare(request))
     }
@@ -244,7 +255,9 @@ impl App {
             start: Some(Location::Folder(sandbox.path("work"))),
             theme: ThemeChoice::Light,
             bench: false,
-            shell: None,
+            shell: DEMO_SHELL.get().then(|| {
+                Arc::new(fm_app::demo::DemoShell::default()) as Arc<dyn fm_core::shell::Shell>
+            }),
             shell_menu: None,
             secondary: false,
             search: None,
@@ -312,6 +325,13 @@ impl App {
         thread::sleep(Duration::from_millis(10));
     }
 
+    /// 同 `step`，不畫畫面、少等一點：一次做幾百個計畫用。
+    fn quick(&mut self) {
+        self.cx.run_until_parked();
+        self.cx.executor().advance_clock(Duration::from_millis(100));
+        thread::sleep(Duration::from_millis(2));
+    }
+
     /// 剛關掉一個 AI 視窗的話，下一個要等一下才跳出來。
     fn surface(&mut self) {
         let start = Instant::now();
@@ -374,7 +394,12 @@ impl App {
     }
 
     fn job(&mut self, id: u64, cancel: bool) -> JobInfo {
-        match self.ask(Ask::Job { id, cancel }) {
+        match self.ask(Ask::Job {
+            id,
+            cancel,
+            wait_seconds: None,
+            again: false,
+        }) {
             Answer::Job(info) => info,
             other => panic!("{other:?}"),
         }
@@ -1068,6 +1093,8 @@ fn a_long_job_is_queried_and_cancelled(cx: &mut TestAppContext) {
     let unknown = app.ask(Ask::Job {
         id: id + 999,
         cancel: false,
+        wait_seconds: None,
+        again: false,
     });
     assert_eq!(refused(&unknown), Refusal::BadRequest);
     app.close();

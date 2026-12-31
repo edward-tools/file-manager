@@ -14,13 +14,15 @@ use async_channel::{Receiver, TryRecvError};
 use fm_core::ai_job::{AiJob, AiTicket, JobProgress, StartupPlace};
 use fm_core::remote::{
     AiWork, Answer, AppCall, DuplicateFile, DuplicateGroup, Duplicates, FolderCompared, FolderRow,
-    GitEntry, GitInfo, Holder, Holders, Problem, Refusal,
+    GitEntry, GitInfo, Holder, Holders, MOST_LARGEST, OVERVIEW_FILES, OVERVIEW_TYPES, Overview,
+    Problem, Refusal, SizedFile, SizedFolder, SpaceInfo, TypeTotal,
 };
 use fm_core::tools::{
-    CompareKind, CompareReport, DupReport, GitMark, GitStatus, ImageEdit, ImageKind, Make, Newline,
-    Resize, Skipped, TextEncoding, ToolEvent, Tools, Turn, parse_part,
+    CompareKind, CompareReport, DupFile, DupReport, GitMark, GitStatus, ImageEdit, ImageKind, Make,
+    Newline, Resize, Skipped, TextEncoding, ToolEvent, ToolProgress, Tools, Turn, parse_part,
 };
 use fm_tools::LocalTools;
+use fm_tools::survey::{Survey, survey};
 
 use super::answer::{Request, no_app, not_allowed, refuse, writable};
 use super::guard::Allowed;
@@ -76,6 +78,107 @@ fn wait<T>(job: &AiJob, events: Receiver<ToolEvent<T>>) -> Option<Result<T, Stri
             Err(TryRecvError::Empty) => thread::sleep(POLL),
             Err(TryRecvError::Closed) => return Some(Err(t!(win_ai::interrupted).to_owned())),
         }
+    }
+}
+
+/// 走一遍資料夾。`None`：取消了。
+fn walk(
+    job: &AiJob,
+    folder: &Path,
+    limit: usize,
+    mut snapshot: impl FnMut(Survey),
+) -> Option<Result<Survey, Answer>> {
+    let _pin = match pinned(folder) {
+        Ok(pin) => pin,
+        Err(answer) => return Some(Err(answer)),
+    };
+    let mut tick = |p: &ToolProgress| {
+        job.progress(JobProgress {
+            items_done: p.done,
+            items_total: 0,
+            bytes_done: 0,
+            bytes_total: 0,
+        });
+        !job.cancelled()
+    };
+    match survey(folder, limit, &mut tick, &mut snapshot) {
+        Ok(found) => Some(Ok(found)),
+        Err(_) if job.cancelled() => None,
+        Err(error) => Some(Err(failed(error.message()))),
+    }
+}
+
+/// 掃描途中有資料夾被換成連結的話，範圍外的不列出來。
+fn sized(files: &[DupFile], allowed: &Allowed) -> Vec<SizedFile> {
+    files
+        .iter()
+        .filter(|file| {
+            file.path
+                .to_str()
+                .is_some_and(|path| allowed.check(path).is_some())
+        })
+        .map(|file| SizedFile {
+            path: shown(&file.path),
+            size: file.size,
+            modified: file
+                .modified
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .and_then(|d| i64::try_from(d.as_secs()).ok()),
+        })
+        .collect()
+}
+
+fn space_info(folder: &Path, found: &Survey, allowed: &Allowed) -> SpaceInfo {
+    SpaceInfo {
+        folder: shown(folder),
+        files: found.files,
+        size: found.bytes,
+        folders: found
+            .folders
+            .iter()
+            .filter_map(|one| {
+                let path = folder.join(&one.name);
+                allowed.folder(path.to_str()?)?;
+                Some(SizedFolder {
+                    path: shown(&path),
+                    files: one.files,
+                    size: one.bytes,
+                })
+            })
+            .collect(),
+        folders_total: found.folders_total,
+        largest: sized(&found.largest, allowed),
+        unreadable: found.unreadable,
+        cloud_only: found.cloud_only,
+        links: found.links,
+    }
+}
+
+fn overview_of(folder: &Path, found: &Survey, allowed: &Allowed) -> Overview {
+    let listed = found.types.len().min(OVERVIEW_TYPES);
+    let (types, rest) = found.types.split_at(listed);
+    Overview {
+        folder: shown(folder),
+        files: found.files,
+        size: found.bytes,
+        types: types
+            .iter()
+            .map(|one| TypeTotal {
+                extension: one.name.to_string_lossy().into_owned(),
+                files: one.files,
+                size: one.bytes,
+            })
+            .collect(),
+        other_files: rest.iter().map(|one| one.files).sum(),
+        other_size: rest.iter().map(|one| one.bytes).sum(),
+        largest: sized(&found.largest, allowed),
+        recent: sized(&found.recent, allowed),
+        same_name_size_groups: found.same_name_size,
+        unreadable: found.unreadable,
+        cloud_only: found.cloud_only,
+        links: found.links,
+        complete: false,
+        job: None,
     }
 }
 
@@ -509,6 +612,66 @@ impl Request<'_> {
                 }
             },
         )
+    }
+
+    pub(super) fn space(&self, allowed: &Allowed, folder: &str, limit: Option<u32>) -> Answer {
+        let Some(folder) = allowed.folder(folder) else {
+            return not_allowed();
+        };
+        let limit = limit.unwrap_or(MOST_LARGEST);
+        if !(1..=MOST_LARGEST).contains(&limit) {
+            return bad(t!(win_ai::bad_limit));
+        }
+        let title = t!(win_ai::title_space(&name(&folder)));
+        let job = match self.create("space", title, vec![folder.clone()]) {
+            Ok(job) => job,
+            Err(refused) => return refused,
+        };
+        let folders = self.folders.to_vec();
+        self.watch(job, move |job| {
+            let found = match walk(job, &folder, limit as usize, |_| {})? {
+                Ok(found) => found,
+                Err(answer) => return Some(answer),
+            };
+            Some(Answer::Space(space_info(
+                &folder,
+                &found,
+                &Allowed::new(&folders),
+            )))
+        })
+    }
+
+    pub(super) fn overview(&self, allowed: &Allowed, folder: &str) -> Answer {
+        let Some(folder) = allowed.folder(folder) else {
+            return not_allowed();
+        };
+        let title = t!(win_ai::title_overview(&name(&folder)));
+        let job = match self.create("overview", title, vec![folder.clone()]) {
+            Ok(job) => job,
+            Err(refused) => return refused,
+        };
+        let folders = self.folders.to_vec();
+        let partial = job.clone();
+        let answer = self.watch(job, move |job| {
+            let allowed = Allowed::new(&folders);
+            let found = walk(job, &folder, OVERVIEW_FILES, |so_far| {
+                let mut info = overview_of(&folder, &so_far, &allowed);
+                info.job = Some(job.id);
+                job.set_partial(Answer::Overview(info));
+            })?;
+            let found = match found {
+                Ok(found) => found,
+                Err(answer) => return Some(answer),
+            };
+            let mut info = overview_of(&folder, &found, &allowed);
+            info.complete = true;
+            Some(Answer::Overview(info))
+        });
+        // 時間到還沒算完：先回目前算到的。
+        match (answer, partial.partial()) {
+            (Answer::Job(_), Some(so_far)) => so_far,
+            (answer, _) => answer,
+        }
     }
 
     pub(super) fn who_locks(&self, allowed: &Allowed, file: &str) -> Answer {

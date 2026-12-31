@@ -346,6 +346,7 @@ impl Main {
             work,
             by_ai: false,
             grant: Vec::new(),
+            exact: Vec::new(),
         });
         cx.notify();
     }

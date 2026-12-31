@@ -26,6 +26,7 @@ A home-grown file manager for Windows, written in Rust (the interface uses [GPUI
 - **Downloads** with multiple connections, pause and resume, scheduling, extracting when done, speed limit, many addresses at once, and a cookie for files behind a sign-in.
 - **Archives** (extract and compress) and ISO mounting.
 - **Tools**: find duplicates, compare folders and text, convert images and text encodings, split and join, Git status, what's using a file.
+- **Works with Task Manager TM** (1.3.0 or later): when a file is in use, see in TM who has it; TM can open the folder with the file selected.
 - **A local interface for AI tools** (command line and MCP), off by default. See [What AI can do](#what-ai-can-do).
 
 ![Dual pane with a remote connection](docs/images/remote-dual-en.png)
@@ -72,6 +73,9 @@ The program doesn't phone home: no update check, no usage reporting. It only con
 - "What's different between these two folders?", "any duplicate files here?"
 - "Convert these photos to jpg, 1200 wide", "this text file is garbled, convert it to UTF-8"
 - "Connect to the company SFTP and upload this folder", "fetch yesterday's report from FTP"
+- "My drive is almost full, what takes the most space?"
+- "Move the downloaded photos into a new folder, zip it and upload to my NAS; show me the plan first"
+- "Put back what you just tidied"
 
 ### MCP tools
 
@@ -89,7 +93,10 @@ The program doesn't phone home: no update check, no usage reporting. It only con
 | `remote_rename`, `remote_delete`, `remote_move` | Rename, permanently delete, move on servers |
 | `propose_rename`, `propose_move`, `propose_trash` | Propose renaming, moving or recycling local files (happens when you press OK; off by default) |
 | `download_url` | Ask to download an address (happens when you press OK; off by default) |
-| `job` | Check or cancel unfinished work |
+| `space`, `overview` | What takes up space; folder summary |
+| `propose_plan` | Several steps in one table, run after one OK (off by default) |
+| `undo_list`, `undo` | List and undo what AI did itself (undo needs your OK; off by default) |
+| `job` | Check or cancel unfinished work; can wait until it's done |
 
 - Remote rename, delete, move and overwrite **always** show a prompt and run only when you agree. Listing, downloading and uploading new files don't ask (a first connection may still ask for a password or server confirmation).
 - A connection that AI added asks you the first time it's used, before connecting.
@@ -100,7 +107,8 @@ The program doesn't phone home: no update check, no usage reporting. It only con
 - Passwords never pass through AI; File Manager asks you.
 - Six categories can be switched separately (the last two, proposals and downloads, are off by default), and each remote connection can be withheld or limited to one folder. See [agent/en/AGENT-GUIDE.md](agent/en/AGENT-GUIDE.md).
 - AI can't see the Recycle Bin page.
-- What AI did is logged on this PC (not file contents, passwords or address queries); open or clear it in the AI access window.
+- What AI did is logged on this PC (not file contents, passwords or address queries); open or clear it in the AI access window. Task Manager TM 1.3.0 or later, if installed, reads this log read-only for its timeline.
+- MCP also offers two ready-made requests: drive full, and a file that won't delete.
 
 File names, paths (and differing text when comparing), and remote host and account names go to the AI tool you connect, and with a cloud model possibly to its service. Only allow folders you're willing to show it.
 
@@ -120,7 +128,7 @@ For the portable version use the folder you extracted to. For Codex and Antigrav
 2. Check it against the SHA-256 on the release page before installing (see also [How to verify a download](#how-to-verify-a-download)):
 
    ```powershell
-   Get-FileHash -LiteralPath .\file-manager-fm-1.5.2-x64.msi
+   Get-FileHash -LiteralPath .\file-manager-fm-1.6.0-x64.msi
    ```
 
 3. Double-click to install. Windows 10 or 11 (x64), current user only, no administrator rights. The first screen asks for the language; for silent installs use `FMLANG=en` or `FMLANG=zh`.
@@ -133,13 +141,13 @@ See the [user guide](docs/user-guide.html) (download and open in a browser; afte
 
 ## How to verify a download
 
-Starting with 1.4.2, the `.msi` and `-portable.zip` on the Releases page are built from the source in this repository on GitHub's own machines, and come with a build provenance attestation. Install the [GitHub CLI](https://cli.github.com/), sign in with `gh auth login`, then run this in PowerShell from your download folder (replace `1.5.2` with the version you downloaded):
+Starting with 1.4.2, the `.msi` and `-portable.zip` on the Releases page are built from the source in this repository on GitHub's own machines, and come with a build provenance attestation. Install the [GitHub CLI](https://cli.github.com/), sign in with `gh auth login`, then run this in PowerShell from your download folder (replace `1.6.0` with the version you downloaded):
 
 ```powershell
-gh attestation verify .\file-manager-fm-1.5.2-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.5.2 --deny-self-hosted-runners
+gh attestation verify .\file-manager-fm-1.6.0-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.6.0 --deny-self-hosted-runners
 ```
 
-A successful check means this project's release workflow built that exact file from the source at tag `v1.5.2`, and it has not been changed since. If the check fails, do not install it. The four programs inside (`fm.exe`, `fm-ai.exe`, `fm-dl.exe`, `fm-net.exe`) are attested too.
+A successful check means this project's release workflow built that exact file from the source at tag `v1.6.0`, and it has not been changed since. If the check fails, do not install it. The four programs inside (`fm.exe`, `fm-ai.exe`, `fm-dl.exe`, `fm-net.exe`) are attested too.
 
 It proves where the file came from. It does not prove the program is free of problems, and it is not a Windows code signature. Without the GitHub CLI you can compare the SHA-256 with `SHA256SUMS.txt` on the same page (this only shows that the download is not damaged).
 

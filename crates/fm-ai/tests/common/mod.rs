@@ -97,6 +97,8 @@ pub struct App {
     pub titles: Mutex<Vec<String>>,
     /// `hold` 時把工作標成在問使用者。
     pub ask_user: AtomicBool,
+    /// 畫面記著的、AI 做的可復原動作。
+    pub undos: Mutex<Vec<fm_core::remote::UndoEntry>>,
 }
 
 pub struct Fixture {
@@ -235,6 +237,9 @@ fn serve_app(remote: &WindowsRemote, app: Arc<App>) {
     thread::spawn(move || {
         while let Ok(call) = calls.recv_blocking() {
             match call {
+                AppCall::UndoList(reply) => {
+                    let _ = reply.try_send(app.undos.lock().unwrap().clone());
+                }
                 AppCall::State(reply) => {
                     let _ = reply.try_send(app.state.lock().unwrap().clone());
                 }
@@ -288,6 +293,7 @@ pub fn pane(folder: Option<String>, selected: Vec<String>) -> State {
         }],
         active_tab: 0,
         allowed: Vec::new(),
+        drives: Vec::new(),
     }
 }
 

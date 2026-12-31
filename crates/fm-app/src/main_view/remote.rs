@@ -38,6 +38,10 @@ pub struct Ai {
     pub log_viewer: Arc<dyn Fn(&std::path::Path)>,
     /// AI 要求、還沒下載完的：（下載編號、工作）。
     pub(crate) fetches: Vec<(String, AiTicket)>,
+    /// 按了確定的整個計畫（進度面板）。
+    pub plans: Vec<super::plan::PlanRun>,
+    /// 正在照做的計畫。
+    pub(super) executing: Vec<super::plan_run::PlanExec>,
     /// AI 掛載、還沒退出的光碟：（ISO、磁碟根目錄）。
     pub discs: Vec<(PathBuf, PathBuf)>,
     pub(crate) ticking: bool,
@@ -63,6 +67,8 @@ impl Ai {
             ),
             rows: Vec::new(),
             fetches: Vec::new(),
+            plans: Vec::new(),
+            executing: Vec::new(),
             // 用記事本：`.jsonl` 不一定有對應的程式。
             log_viewer: Arc::new(|file| {
                 let _ = std::process::Command::new("notepad.exe").arg(file).spawn();
@@ -245,6 +251,9 @@ impl Main {
             }
             AppCall::Run(ticket, work) => self.ai_work(ticket, work, window, cx),
             AppCall::Watch(job) => self.ai_row(job, window, cx),
+            AppCall::UndoList(reply) => {
+                let _ = reply.try_send(self.ai_undo_entries());
+            }
             AppCall::Password {
                 job,
                 name,
@@ -337,6 +346,7 @@ impl Main {
             tabs,
             active_tab: self.ws.active_index(),
             allowed: Vec::new(),
+            drives: self.ai_drives(),
         }
     }
 

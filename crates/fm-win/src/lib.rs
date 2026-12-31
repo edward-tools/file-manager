@@ -9,6 +9,7 @@ mod archives;
 mod bitmap;
 mod child;
 mod com;
+mod companion;
 mod content;
 mod devices;
 mod disc;
@@ -19,6 +20,7 @@ mod eject_card;
 mod error;
 mod far;
 mod file_icon;
+mod handoff;
 mod hash;
 mod holders;
 mod html_preview;
@@ -69,13 +71,16 @@ use fm_core::api::{
 use fm_core::search::{UnderEvent, UnderQuery};
 
 pub use crate::appearance::{LookWatcher, SystemLook, system_look, watch_look};
-pub use crate::archives::WindowsArchives;
+pub use crate::archives::{WindowsArchives, unpacked};
+#[doc(hidden)]
+pub use crate::companion::{running as running_programs, usable as usable_task_manager};
 pub use crate::disc::WindowsDiscs;
 pub use crate::downloads::WindowsDownloads;
+pub use crate::handoff::{Listener, forward, identity, listen, select_target};
 pub use crate::index::WindowsSearch;
-pub use crate::ops::WindowsFileOps;
+pub use crate::ops::{WindowsFileOps, no_replace_in};
 #[doc(hidden)]
-pub use crate::ops::pretend_recycle_bin;
+pub use crate::ops::{pretend_recycle_bin, stand_in_bin};
 pub use crate::quiet::keep_windows_off_screen;
 pub use crate::remote::WindowsRemote;
 use crate::sched::{Priority, Scheduler};

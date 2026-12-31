@@ -59,6 +59,7 @@ windows = { version = "=0.62.2", features = [
     "Win32_System_Pipes",
     "Win32_System_ProcessStatus",
     "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
     "Win32_System_RestartManager",
     "Win32_System_SystemInformation",
     "Win32_System_SystemServices",
@@ -82,6 +83,11 @@ tar = { version = "0.4.47", default-features = false }
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs", "aes-crypto", "time"] }
 # 測試資料夾用完自己清掉。
 tempfile = "3"
+
+# 測試用的假工作管理員。
+[[example]]
+name = "fake-tm"
+path = "tests/fake-tm/fake_tm.rs"
 
 # 測試用的假 Rar.exe（要寫檔，所以放在 tests 底下）。
 [[example]]

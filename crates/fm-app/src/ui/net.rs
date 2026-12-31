@@ -12,9 +12,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::activity::{band, row};
-use super::chrome::{cut_off, mark, mark_width, side_label};
+use super::chrome::{cut_off, mark, mark_width};
 use super::dialogs::{check, field, note, segments};
 use super::overlay::{ConflictAt, button, buttons, card, conflict_row};
+use super::sidebar::side_label;
 use super::{icon, icon_button, line, progress_bar, side_header, side_row, text_button};
 use crate::main_view::ai_jobs::prefix;
 use crate::main_view::ai_net::{AiConfirm, AiTransfer};

@@ -55,7 +55,7 @@ struct World {
     connected: HashSet<String>,
     asks: HashMap<u64, Waiting>,
     next_ask: u64,
-    prepared: HashMap<u64, (String, Work, Vec<Clash>)>,
+    prepared: HashMap<u64, (String, Work, Names, Vec<Clash>)>,
     running: HashMap<u64, Arc<AtomicBool>>,
     held: Vec<u64>,
     paused: std::collections::HashSet<u64>,
@@ -152,6 +152,13 @@ fn relocate(tree: &mut Tree, from: &RemotePath, to: &RemotePath) {
     }
 }
 
+fn numbered(name: &str) -> String {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => format!("{} (2){}", &name[..dot], &name[dot..]),
+        _ => format!("{name} (2)"),
+    }
+}
+
 fn free_name(tree: &Tree, folder: &RemotePath, name: &str) -> String {
     let (stem, extension) = match name.rfind('.') {
         Some(dot) if dot > 0 => name.split_at(dot),
@@ -167,10 +174,20 @@ fn free_name(tree: &Tree, folder: &RemotePath, name: &str) -> String {
         .expect("總有沒用過的名稱")
 }
 
+/// 指定的名稱（來源、名稱）；空的是照來源的名稱。
+type Names = Vec<(String, String)>;
+
+/// `source` 要放成什麼名稱。
+fn named(exact: &Names, source: &str, own: &str) -> String {
+    let found = exact.iter().find(|(from, _)| from == source);
+    found.map_or(own, |(_, name)| name).to_owned()
+}
+
 /// 一件動作裡的項目：來源的文字、做的事。
 fn apply(
     tree: &mut Tree,
     work: &Work,
+    exact: &Names,
     clashes: &[Clash],
     decisions: &[Decision],
 ) -> Vec<ItemReport> {
@@ -253,7 +270,7 @@ fn apply(
             .iter()
             .filter_map(|item| {
                 let source = item.to_string_lossy().into_owned();
-                let name = item.file_name()?.to_string_lossy().into_owned();
+                let name = named(exact, &source, &item.file_name()?.to_string_lossy());
                 let name = match decide(&source) {
                     Some(Decision::Skip) => return Some(report(source, ItemState::Skipped)),
                     Some(Decision::KeepBoth) => free_name(tree, into, &name),
@@ -271,8 +288,13 @@ fn apply(
                 if decide(&source) == Some(Decision::Skip) {
                     return report(source, ItemState::Skipped);
                 }
-                let now = into.join(item.path.name().unwrap_or_default());
-                let now = Some(now.to_string_lossy().into_owned());
+                let name = named(exact, &source, item.path.name().unwrap_or_default());
+                let name = match decide(&source) {
+                    // 跟引擎一樣：另外取名。
+                    Some(Decision::KeepBoth) => numbered(&name),
+                    _ => name,
+                };
+                let now = Some(into.join(name).to_string_lossy().into_owned());
                 report(source, ItemState::Done { now })
             })
             .collect(),
@@ -341,7 +363,11 @@ fn local_inside(item: &std::path::Path) -> Inside {
     }
 }
 
-fn prepare(tree: &Tree, work: &Work) -> (usize, u64, Vec<Clash>, Vec<Refused>, Vec<String>) {
+fn prepare(
+    tree: &Tree,
+    work: &Work,
+    exact: &Names,
+) -> (usize, u64, Vec<Clash>, Vec<Refused>, Vec<String>) {
     let mut clashes = Vec::new();
     let mut refused = Vec::new();
     let mut warnings = Vec::new();
@@ -401,9 +427,10 @@ fn prepare(tree: &Tree, work: &Work) -> (usize, u64, Vec<Clash>, Vec<Refused>, V
         Work::Upload { items, into } => {
             for item in items {
                 bytes += 2_000_000;
+                let source = item.to_string_lossy();
                 let to = item
                     .file_name()
-                    .and_then(|n| into.join(&n.to_string_lossy()));
+                    .and_then(|n| into.join(&named(exact, &source, &n.to_string_lossy())));
                 if let Some((to, node)) = to.and_then(|p| tree.get_key_value(&p)) {
                     let incoming = Facts {
                         path: item.to_string_lossy().into_owned(),
@@ -421,13 +448,16 @@ fn prepare(tree: &Tree, work: &Work) -> (usize, u64, Vec<Clash>, Vec<Refused>, V
                 bytes += item.size.unwrap_or(1_000_000);
                 let name = item.path.name().unwrap_or_default();
                 // 示範：「下載」裡已經有一份報告。
-                if zh(name) == "報告.pdf"
-                    && let Some(node) = tree.get(&item.path)
-                {
+                let wanted = into.join(named(exact, item.path.as_str(), name));
+                let there = match exact.is_empty() {
+                    true => zh(name) == "報告.pdf",
+                    false => wanted.exists(),
+                };
+                if there && let Some(node) = tree.get(&item.path) {
                     clashes.push(Clash {
                         incoming: facts(&item.path, node),
                         existing: Facts {
-                            path: into.join(name).to_string_lossy().into_owned(),
+                            path: wanted.to_string_lossy().into_owned(),
                             folder: false,
                             size: Some(1_100_000),
                             modified: Some(DAY - 40 * 86_400),
@@ -749,7 +779,7 @@ impl DemoServers {
     }
 
     fn start(&self, world: &mut World, id: u64, decisions: Vec<Decision>) {
-        let Some((at, work, clashes)) = world.prepared.remove(&id) else {
+        let Some((at, work, exact, clashes)) = world.prepared.remove(&id) else {
             return;
         };
         let transfer = matches!(work, Work::Upload { .. } | Work::Download { .. });
@@ -761,7 +791,7 @@ impl DemoServers {
         }
         if self.instant || !transfer {
             let tree = world.trees.entry(at.clone()).or_insert_with(sample_tree);
-            let items = apply(tree, &work, &clashes, &decisions);
+            let items = apply(tree, &work, &exact, &clashes, &decisions);
             if let Work::Download {
                 items: sources,
                 into,
@@ -769,6 +799,7 @@ impl DemoServers {
             {
                 for source in sources {
                     if let (Some(name), Some(size)) = (source.path.name(), source.size) {
+                        let name = named(&exact, source.path.as_str(), name);
                         let modified = source.modified.unwrap_or_default();
                         self.edits.fetched(into.join(name), size, modified);
                     }
@@ -842,7 +873,7 @@ impl DemoServers {
                 Vec::new()
             } else {
                 let tree = world.trees.entry(at).or_insert_with(sample_tree);
-                apply(tree, &work, &clashes, &decisions)
+                apply(tree, &work, &exact, &clashes, &decisions)
             };
             let _ = events.try_send(Event::Finished {
                 left: Vec::new(),
@@ -889,11 +920,18 @@ impl Servers for DemoServers {
                     message: d("連不上這台主機。", "Can't connect to this server.").into(),
                 });
             }
-            Command::Prepare { id, site, work, .. } => {
+            Command::Prepare {
+                id,
+                site,
+                work,
+                exact,
+                ..
+            } => {
                 let tree = world.trees.entry(site.clone()).or_insert_with(sample_tree);
-                let (ready, bytes, clashes, refused, warnings) = prepare(tree, &work);
+                let (ready, bytes, clashes, refused, warnings) = prepare(tree, &work, &exact);
                 let inside = inside(tree, &work);
-                world.prepared.insert(id, (site, work, clashes.clone()));
+                let kept = (site, work, exact, clashes.clone());
+                world.prepared.insert(id, kept);
                 self.emit(Event::Prepared {
                     id,
                     ready,

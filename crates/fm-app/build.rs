@@ -28,6 +28,7 @@ fn main() {
         "rstrtmgr",
         "uiautomationcore",
         "userenv",
+        "version",
         "virtdisk",
         "winmm",
     ] {

@@ -27,9 +27,9 @@ use super::files::Dialog;
 pub const PATIENCE: Duration = Duration::from_secs(600);
 
 /// 開視窗時看到的樣子：按確定時不一樣就不做那一項。
-type Stamp = Option<(u64, Option<SystemTime>)>;
+pub(super) type Stamp = Option<(u64, Option<SystemTime>)>;
 
-fn stamp(path: &Path) -> Stamp {
+pub(super) fn stamp(path: &Path) -> Stamp {
     let meta = std::fs::symlink_metadata(path).ok()?;
     let size = if meta.is_dir() { 0 } else { meta.len() };
     let modified = (!meta.is_dir()).then(|| meta.modified().ok()).flatten();
@@ -50,6 +50,11 @@ pub(crate) enum What {
     Download {
         url: String,
         into: PathBuf,
+    },
+    /// 復原 AI 做的一件事：整件，不能只挑幾個。
+    Undo {
+        id: u64,
+        label: String,
     },
     /// 只問能不能寫進「啟動」資料夾；允許了接著做原來的事。
     Startup {
@@ -148,6 +153,10 @@ impl Report {
 
 /// 照現在的磁碟判斷勾著的每一項：做不成的、會取代的、要另外取名的。
 fn judge(what: &What, rows: &mut [AskRow]) {
+    // 復原做不做得成由引擎判斷。
+    if matches!(what, What::Undo { .. }) {
+        return;
+    }
     // 做不成的那幾項不會讓出名稱：判到不再變為止。
     let mut staying = HashSet::new();
     loop {
@@ -271,13 +280,13 @@ fn judge_once(what: &What, rows: &mut [AskRow], staying: &HashSet<String>) {
                     row.note = Some(t!(app_ai::ask_keep_both).into());
                 }
             }
-            What::Trash | What::Download { .. } | What::Startup { .. } => {}
+            What::Trash | What::Download { .. } | What::Undo { .. } | What::Startup { .. } => {}
         }
     }
 }
 
 /// `path` 是不是在其中一個資料夾裡（兩邊都是解析後的位置）。
-fn inside(path: &Path, roots: &[PathBuf]) -> bool {
+pub(super) fn inside(path: &Path, roots: &[PathBuf]) -> bool {
     let parts = |p: &Path| -> Vec<String> {
         p.components()
             .filter(|c| !matches!(c, Component::CurDir))
@@ -298,7 +307,7 @@ fn inside(path: &Path, roots: &[PathBuf]) -> bool {
 }
 
 /// 直接放進資料夾時最上層會出現的名稱。
-fn top_names(listing: &Listing) -> Vec<String> {
+pub(super) fn top_names(listing: &Listing) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for entry in listing.entries.iter().filter(|e| e.problem.is_none()) {
         let top = entry.path.split('/').next().unwrap_or("");
@@ -390,6 +399,80 @@ impl Main {
         self.show_ai_ask(ticket, what, rows, window, cx);
     }
 
+    /// AI 要復原它做過的一件事：列出動到哪些，按確定才做。
+    pub(crate) fn ai_ask_undo(
+        &mut self,
+        ticket: AiTicket,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let found = self
+            .files
+            .undo
+            .ai_list()
+            .into_iter()
+            .find(|(token, _)| token.id == id)
+            .map(|(token, done)| (token.label.clone(), done.paths.clone()));
+        let Some((label, paths)) = found else {
+            return ticket.fail(t!(app_ai::no_longer_undoable));
+        };
+        let rows = paths
+            .into_iter()
+            .map(|from| AskRow {
+                from,
+                name: None,
+                checked: true,
+                blocked: false,
+                replaces: None,
+                note: None,
+                stamp: None,
+            })
+            .collect();
+        self.show_ai_ask(ticket, What::Undo { id, label }, rows, window, cx);
+    }
+
+    /// 使用者按了確定：走使用者自己按復原的那一套。
+    fn ai_undo(&mut self, ticket: AiTicket, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let original = self.files.undo.ai_done(id).map(|done| done.job.clone());
+        // 先確認做得成才拿紀錄。後面排著的詢問窗不擋（`ready` 開著視窗就回沒有）。
+        let can = self.files.ops.is_some() && !self.closing_started();
+        let (true, Some(original), Some((order, token))) = (
+            can,
+            original.clone(),
+            original.and_then(|_| self.files.undo.take(id)),
+        ) else {
+            return ticket.fail(t!(app_ai::no_longer_undoable));
+        };
+        if self.must_wait_before_undo(order) {
+            self.files.undo.push(order, token);
+            return ticket.fail(fm_core::t!(app_list::files::wait_before_undo));
+        }
+        // 整個計畫的每一步共用紀錄裡的同一行：還有別步沒復原時，那一行不標成已復原。
+        let others = self.files.undo.ai_list();
+        if let Some(at) = original.logged.get()
+            && !others.iter().any(|(_, d)| d.job.logged.get() == Some(at))
+        {
+            let _ = ticket.undoes.set(*at);
+        }
+        if let (Some(at), Some(step)) = (original.logged.get(), original.step) {
+            let _ = ticket.undoes_step.set((*at, step));
+        }
+        let pane = self.active_id();
+        let mut op = self.new_op(pane, Request::Undo(token.clone()));
+        op.reveal = false;
+        op.undo = Some((order, token));
+        op.ai = Some(AiOp {
+            ticket,
+            replace: false,
+            warnings: Vec::new(),
+            report: None,
+            blocked: Vec::new(),
+            exact: None,
+        });
+        self.submit(op, window, cx);
+    }
+
     pub(crate) fn ai_ask_download(
         &mut self,
         ticket: AiTicket,
@@ -459,6 +542,9 @@ impl Main {
         let Some(Dialog::AiAsk(ask)) = &mut self.files.dialog else {
             return;
         };
+        if matches!(ask.what, What::Undo { .. }) {
+            return;
+        }
         if let Some(row) = ask.rows.get_mut(index).filter(|r| !r.blocked) {
             row.checked = !row.checked;
             cx.notify();
@@ -468,6 +554,15 @@ impl Main {
     /// 一個都沒做：回給 AI 全部沒做與原因。
     fn ai_not_done(ask: AiAsk, note: Option<&str>) {
         let startup = !ask.ticket.startup().is_empty();
+        if let What::Undo { label, .. } = &ask.what {
+            return ask
+                .ticket
+                .finish_cancelled(Some(Answer::Undone(fm_core::remote::Undone {
+                    what: label.clone(),
+                    notes: note.map(str::to_owned).into_iter().collect(),
+                    ..Default::default()
+                })));
+        }
         // 只是問能不能寫進「啟動」資料夾、或要下載：沒有逐項的帳可以回。
         if matches!(ask.what, What::Download { .. } | What::Startup { .. }) {
             let answer = note.filter(|_| startup).map(|note| {
@@ -569,6 +664,7 @@ impl Main {
         match ask.what {
             What::Startup { work, .. } => self.ai_work(ask.ticket, *work, window, cx),
             What::Download { url, into } => self.ai_fetch(ask.ticket, url, into, cx),
+            What::Undo { id, .. } => self.ai_undo(ask.ticket, id, window, cx),
             what => self.ai_apply(ask.ticket, what, ask.rows, window, cx),
         }
     }
@@ -620,12 +716,14 @@ impl Main {
             What::Rename => (Request::RenameMany { items, names }, false),
             What::Move { into, replace } => (Request::Move { items, into }, replace),
             What::Trash => (Request::Recycle { items }, false),
-            What::Download { .. } | What::Startup { .. } => return,
+            What::Download { .. } | What::Undo { .. } | What::Startup { .. } => return,
         };
         let pane = self.active_id();
         let mut op = self.new_op(pane, request);
         op.reveal = false;
         op.ai = Some(AiOp {
+            blocked: Vec::new(),
+            exact: None,
             ticket,
             replace,
             warnings: Vec::new(),

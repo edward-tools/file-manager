@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use fm_core::ai_job::{AiJob, JobStatus};
 use fm_core::ai_log::{self, Entry};
+use fm_core::ai_plan::StepState;
 use fm_core::net::{Protocol, Site};
 use fm_core::remote::{Answer, Ask, Refusal};
 use fm_core::settings::Store;
@@ -22,6 +23,7 @@ const LISTED: usize = 10;
 pub(super) struct Record {
     tool: &'static str,
     target: String,
+    task: Option<String>,
 }
 
 fn list(items: &[String]) -> String {
@@ -57,7 +59,7 @@ fn site(shared: &Shared, connection: &str) -> String {
 }
 
 impl Record {
-    pub(super) fn of(shared: &Shared, ask: &Ask) -> Option<Self> {
+    pub(super) fn of(shared: &Shared, ask: &Ask, task: Option<&str>) -> Option<Self> {
         let target = match ask {
             Ask::Image { sources, .. } => list(sources),
             Ask::Encode { file, .. } | Ask::Split { file, .. } | Ask::Join { file } => file.clone(),
@@ -98,6 +100,9 @@ impl Record {
             ),
             Ask::ProposeMove { paths, into, .. } => format!("{} -> {into}", list(paths)),
             Ask::ProposeTrash { paths } => list(paths),
+            // 復原哪一件寫在工作的標題上。
+            Ask::Undo { .. } => String::new(),
+            Ask::ProposePlan { .. } => String::new(),
             // 只記主機與檔名，查詢字串裡常有權杖。
             Ask::DownloadUrl { url, into } => format!("{} -> {into}", ai_log::url_target(url)),
             _ => return None,
@@ -105,6 +110,7 @@ impl Record {
         Some(Self {
             tool: ask.tool(),
             target: target.chars().take(TARGET).collect(),
+            task: task.map(str::to_owned),
         })
     }
 
@@ -113,9 +119,20 @@ impl Record {
         let shared = shared.clone();
         // 掛鉤握著工作會繞一圈放不掉，要用的值在掛上去之前拿。
         let startup = !job.startup().is_empty();
+        let (logged, undoes) = (job.logged.clone(), job.undoes.clone());
+        let part = job.undoes_step.clone();
+        let mut this = self;
+        if this.target.is_empty() {
+            this.target = job.title.chars().take(TARGET).collect();
+        }
         job.on_end(Box::new(move |status, answer, confirmed| {
             let result = outcome(status, answer);
-            self.write(&shared, result, confirmed, startup);
+            let undone = Undone {
+                whole: undone_by(result, undoes.get().copied()),
+                step: undone_by(result, part.get().copied()),
+            };
+            let at = this.write(&shared, result, confirmed, startup, undone);
+            let _ = logged.set(at);
         }));
     }
 
@@ -129,12 +146,23 @@ impl Record {
             Answer::Error { .. } => "refused",
             _ => "done",
         };
-        self.write(shared, result, false, false);
+        self.write(shared, result, false, false, Undone::default());
     }
 
-    fn write(self, shared: &Shared, result: &str, confirmed: bool, startup: bool) {
+    /// 回傳這一行的 `at_ms`。
+    fn write(
+        self,
+        shared: &Shared,
+        result: &str,
+        confirmed: bool,
+        startup: bool,
+        undone: Undone,
+    ) -> u64 {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
         let Some(dir) = shared.follow.get() else {
-            return;
+            return at;
         };
         let entry = Entry {
             time: now(),
@@ -143,11 +171,29 @@ impl Record {
             result: result.to_owned(),
             confirmed,
             startup,
+            at_ms: Some(at),
+            task: self.task,
+            undone: undone.whole,
+            undone_plan: undone.step.map(|(plan, _)| plan),
+            undone_step: undone.step.map(|(_, step)| step),
         };
         if let Ok(line) = serde_json::to_string(&entry) {
             let _ = ai_log::append(&dir.join(ai_log::FILE_NAME), &line);
         }
+        at
     }
+}
+
+/// 這一筆復原掉的是哪一筆；整個計畫的一步另外寫第幾步。
+#[derive(Default)]
+struct Undone {
+    whole: Option<u64>,
+    step: Option<(u64, u32)>,
+}
+
+/// 復原一項都沒成功的，不可以把原本那一行標成已復原。
+fn undone_by<T>(result: &str, undoes: Option<T>) -> Option<T> {
+    undoes.filter(|_| matches!(result, "done" | "partial"))
 }
 
 /// 工作實際做到什麼：全部失敗是 `failed`、一項都沒做是 `cancelled`、只做了一部分
@@ -157,6 +203,25 @@ fn outcome(status: JobStatus, answer: Option<&Answer>) -> &'static str {
     let counts = answer.and_then(|answer| match answer {
         Answer::Proposed(p) => Some((p.done_total, p.failed_total, p.unchecked_total)),
         Answer::Made(m) => Some((m.outputs_total, m.failed_total, 0)),
+        Answer::Undone(u) => Some((u.done_total, u.failed_total, 0)),
+        // 停下的那一步沒有逐項的帳也算失敗；沒做的步驟、取消勾選的算沒做。
+        Answer::Plan(p) => Some((
+            p.steps.iter().map(|s| s.done.len() as u64).sum(),
+            p.steps
+                .iter()
+                .map(|s| match s.state {
+                    StepState::Failed => s.failed.len().max(1) as u64,
+                    _ => s.failed.len() as u64,
+                })
+                .sum(),
+            p.steps
+                .iter()
+                .map(|s| {
+                    s.unchecked.len() as u64
+                        + u64::from(matches!(s.state, StepState::NotRun | StepState::Skipped))
+                })
+                .sum(),
+        )),
         Answer::Extracted(e) => Some((e.outputs_total, e.failed_total, 0)),
         Answer::Compressed(c) => Some((u64::from(!c.output.is_empty()), c.failed_total, 0)),
         Answer::Transferred(t) | Answer::Changed(t) => {
@@ -210,5 +275,45 @@ mod tests {
             assert_eq!(outcome(status, Some(&made(done, failed))), expected);
         }
         assert_eq!(outcome(JobStatus::Failed, None), "failed");
+    }
+
+    #[test]
+    fn a_plan_that_stopped_is_not_logged_as_done() {
+        use fm_core::ai_plan::{PlanReport, StepReport};
+        let step = |state, done: usize| StepReport {
+            state,
+            done: vec![fm_core::remote::Changed::default(); done],
+            ..StepReport::default()
+        };
+        for (steps, expected) in [
+            (vec![step(StepState::Done, 1)], "done"),
+            (
+                vec![step(StepState::Done, 1), step(StepState::Failed, 0)],
+                "partial",
+            ),
+            (
+                vec![step(StepState::Done, 1), step(StepState::NotRun, 0)],
+                "partial",
+            ),
+            (
+                vec![step(StepState::Failed, 0), step(StepState::NotRun, 0)],
+                "failed",
+            ),
+        ] {
+            let answer = Answer::Plan(PlanReport::of(steps, Vec::new()));
+            assert_eq!(
+                outcome(JobStatus::Done, Some(&answer)),
+                expected,
+                "{answer:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_undo_that_did_nothing_does_not_mark_the_original() {
+        assert_eq!(undone_by("failed", Some(1)), None);
+        assert_eq!(undone_by("cancelled", Some(1)), None);
+        assert_eq!(undone_by("partial", Some(1)), Some(1));
+        assert_eq!(undone_by("done", Some(1)), Some(1));
     }
 }

@@ -14,12 +14,14 @@ mod net;
 mod overlay;
 mod pane;
 mod panels;
+mod plan;
 mod popup;
 mod preview;
 mod quick;
 mod search_bar;
 mod settings;
 mod shelf;
+mod sidebar;
 mod toolbox;
 mod tools;
 

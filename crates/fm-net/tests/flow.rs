@@ -802,6 +802,7 @@ async fn cancelling_while_reconnecting_asks_for_a_password_ends_the_job() {
         work: Work::Delete { items },
         by_ai: false,
         grant: Vec::new(),
+        exact: Vec::new(),
     });
     let (ask, _) = rig.ask().await;
     rig.answer(ask, "right", false);
@@ -855,6 +856,7 @@ async fn cancelling_while_making_folders_asks_for_a_password_ends_the_upload() {
         work: upload(&folders, "/home"),
         by_ai: false,
         grant: Vec::new(),
+        exact: Vec::new(),
     });
     let (ask, _) = rig.ask().await;
     rig.answer(ask, "right", false);
@@ -1113,6 +1115,7 @@ async fn an_ai_download_leaves_nothing_in_a_protected_folder() {
         },
         by_ai: true,
         grant: Vec::new(),
+        exact: Vec::new(),
     });
     rig.until(|e| matches!(e, Event::Prepared { id: i, .. } if i == id).then_some(()))
         .await;
@@ -1167,6 +1170,7 @@ async fn an_allowed_startup_download_writes_only_the_names_that_were_shown() {
             names: vec!["run.bat".into()],
             all_users: false,
         }],
+        exact: Vec::new(),
     });
     rig.until(|e| matches!(e, Event::Prepared { id: i, .. } if i == id).then_some(()))
         .await;
@@ -1529,4 +1533,90 @@ async fn a_resumed_download_is_marked_and_the_edit_copy_is_not() {
     let done = rig.work(work, Decision::Skip).await;
     assert!(done.all_done(), "{done:?}");
     assert_eq!(zone(&copy.join("big.exe")), None);
+}
+
+/// 計畫：照給的名稱傳；目的地有同名的（資料夾也是）列成衝突，不併、不另外取名。
+#[tokio::test]
+async fn exact_names_are_used_and_same_names_are_reported() {
+    let mut rig = Rig::new();
+    rig.server.file("/home/a.txt", b"old");
+    rig.server.folder("/home/d");
+    rig.temp.file("a.txt", b"new");
+    rig.temp.file("d/in.txt", b"in");
+    let out = rig.temp.0.join("out");
+    std::fs::create_dir_all(out.join("d")).unwrap();
+    let source = |name: &str| rig.temp.0.join(name);
+    let (file, folder) = (source("a.txt"), source("d"));
+    let named = |path: &std::path::Path, name: &str| (path.display().to_string(), name.to_owned());
+    let mut send = async |work: Work, exact: Vec<(String, String)>| {
+        let id = rig.id();
+        rig.send(Command::Prepare {
+            id,
+            site: "s1".into(),
+            work,
+            by_ai: true,
+            grant: Vec::new(),
+            exact,
+        });
+        let clashes = rig
+            .until(|e| match e {
+                Event::Prepared { id: i, clashes, .. } if i == id => Some(clashes.len()),
+                _ => None,
+            })
+            .await;
+        if clashes == 0 {
+            rig.send(Command::Start {
+                id,
+                decisions: Vec::new(),
+            });
+            rig.finish(id).await;
+        }
+        clashes
+    };
+    let up = upload(&[file.clone(), folder.clone()], "/home");
+    let same = vec![named(&file, "a.txt"), named(&folder, "d")];
+    assert_eq!(send(up.clone(), same).await, 2);
+    let other = vec![named(&file, "a (2).txt"), named(&folder, "d (2)")];
+    assert_eq!(send(up, other).await, 0);
+    let down = Work::Download {
+        items: vec![
+            fm_core::net::RemoteTarget {
+                path: path("/home/a.txt"),
+                kind: fm_core::net::RemoteKind::File,
+                size: None,
+                modified: None,
+            },
+            fm_core::net::RemoteTarget {
+                path: path("/home/d (2)"),
+                kind: fm_core::net::RemoteKind::Folder,
+                size: None,
+                modified: None,
+            },
+        ],
+        into: out.clone(),
+    };
+    let names = |a: &str, d: &str| {
+        vec![
+            ("/home/a.txt".to_owned(), a.to_owned()),
+            ("/home/d (2)".to_owned(), d.to_owned()),
+        ]
+    };
+    assert_eq!(send(down.clone(), names("a.txt", "d")).await, 1);
+    assert_eq!(send(down, names("a (2).txt", "d (3)")).await, 0);
+    assert_eq!(
+        rig.server.data("/home/a.txt").as_deref(),
+        Some(b"old".as_slice())
+    );
+    assert_eq!(
+        rig.server.data("/home/a (2).txt").as_deref(),
+        Some(b"new".as_slice())
+    );
+    assert_eq!(
+        rig.server.data("/home/d (2)/in.txt").as_deref(),
+        Some(b"in".as_slice())
+    );
+    assert!(!rig.server.exists("/home/d/in.txt"));
+    assert_eq!(read(out.join("a (2).txt")), b"old");
+    assert_eq!(read(out.join("d (3)").join("in.txt")), b"in");
+    assert!(!out.join("a.txt").exists() && !out.join("d").join("in.txt").exists());
 }

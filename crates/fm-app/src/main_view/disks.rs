@@ -148,6 +148,22 @@ impl Main {
     }
 
     /// 這個路徑所在磁碟的用量；還不知道就是 `None`。
+    /// 給 AI 的 `state`：各磁碟剩多少。
+    pub(crate) fn ai_drives(&self) -> Vec<fm_core::remote::StateDrive> {
+        let mut drives: Vec<_> = self
+            .disks
+            .known
+            .iter()
+            .map(|(root, space)| fm_core::remote::StateDrive {
+                drive: root.to_string_lossy().into_owned(),
+                free: space.free,
+                total: space.total,
+            })
+            .collect();
+        drives.sort_by(|a, b| a.drive.cmp(&b.drive));
+        drives
+    }
+
     pub(crate) fn disk_of(&self, path: &Path) -> Option<DiskSpace> {
         self.disks.known.get(&drive_root(path)?).copied()
     }

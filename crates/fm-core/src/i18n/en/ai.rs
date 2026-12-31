@@ -7,7 +7,7 @@ pub fn replace() -> &'static str {
 }
 
 pub fn state_desc() -> &'static str {
-    "Shows the user's current tabs, folders, selected items and the allowed folders in File Manager FM. Use it first when the user mentions \"the folder I have open\" or \"the files I selected\". Returns state.tabs, state.active_tab, state.allowed. What's on screen: t = state.tabs[state.active_tab], and the current pane is t.panes[t.active_pane]. folder is null when it's outside the allowed folders, not a folder (such as This PC), or a remote tab: a remote tab has remote (id, name, path) and selected holds remote paths; continue with remote_list and remote_download. Out-of-range selections only give the count selected_outside. When selected_partial is true it isn't the whole selection; tell the user before deleting or moving based on it. On failure, tell the user what to do according to message."
+    "Shows the user's current tabs, folders, selected items and the allowed folders in File Manager FM. Use it first when the user mentions \"the folder I have open\" or \"the files I selected\". Returns state.tabs, state.active_tab, state.allowed, and state.drives (each drive's free and total bytes). What's on screen: t = state.tabs[state.active_tab], and the current pane is t.panes[t.active_pane]. folder is null when it's outside the allowed folders, not a folder (such as This PC), or a remote tab: a remote tab has remote (id, name, path) and selected holds remote paths; continue with remote_list and remote_download. Out-of-range selections only give the count selected_outside. When selected_partial is true it isn't the whole selection; tell the user before deleting or moving based on it. On failure, tell the user what to do according to message."
 }
 
 pub fn list_desc() -> &'static str {
@@ -371,7 +371,7 @@ pub fn remote_move_paths() -> &'static str {
 }
 
 pub fn job_desc() -> &'static str {
-    "Checks or cancels a job number returned by another tool. Returns job.status (queued, running, waiting_user, paused, done, failed, cancelled), job.progress, job.message, and job.result when finished (when status is failed the reason is in job.result.error.message). paused means the user paused it in File Manager FM: do not keep polling. waiting_user means the File Manager FM window is waiting for the user's answer: tell the user to answer it and don't keep polling on your own. While running, check again after a few seconds. cancel true stops the job, keeping what was already done; cancel only when the user asks, or when it's a job you started by mistake."
+    "Checks or cancels a job number returned by another tool. Returns job.status (queued, running, waiting_user, paused, done, failed, cancelled), job.progress, job.message, and job.result when finished (when status is failed the reason is in job.result.error.message). paused means the user paused it in File Manager FM: do not keep polling. waiting_user means the File Manager FM window is waiting for the user's answer: tell the user to answer it and don't keep polling on your own. While running, check again with wait_seconds: it returns as soon as the job finishes, fails or needs the user's answer, or with the current progress when time is up. cancel true stops the job, keeping what was already done; cancel only when the user asks, or when it's a job you started by mistake."
 }
 
 pub fn job_id() -> &'static str {
@@ -380,6 +380,14 @@ pub fn job_id() -> &'static str {
 
 pub fn job_cancel() -> &'static str {
     "Optional. true cancels it."
+}
+
+pub fn job_wait() -> &'static str {
+    "Optional. Wait up to this many seconds (0-50): returns as soon as the job finishes, fails or needs the user's answer; omit to return right away."
+}
+
+pub fn task_desc() -> &'static str {
+    "Optional. Give actions that belong to one request the same id (1-40 letters, digits, - or _, e.g. clean-0101-2130) so the log shows them together; no effect on permissions."
 }
 
 // MCP
@@ -400,7 +408,7 @@ pub fn may_be_off() -> &'static str {
 // 命令列說明（docs）
 
 pub fn usage() -> &'static str {
-    "Usage: fm-ai state | list <folder> | search <text> [--under <folder>] | open <path> | archive-list <archive> [--offset <number>] | hash <file> | compare <first> <second> [--by-content] [--offset <number>] | duplicates <folder> [--offset <number>] | git-status <folder> [--offset <number>] | who-locks <file> | extract <archive> [--into <folder>] [--replace] | compress <output> <source>... [--replace] | image <image>... [--to <format>] [--percent <number>] [--width <number>] [--height <number>] [--rotate <degrees>] [--flip <direction>] [--quality <number>] | encode <file> --to <encoding> [--from <encoding>] [--newline <newline>] | split <file> --mb <number> | join <part> | mount <ISO> | unmount <ISO> | job <number> [--cancel] | remote-sites | remote-add <name> --host <host> --user <account> [--port <number>] [--protocol <type>] [--key <key file>] [--agent] [--start <folder>] [--direct] | remote-list <connection> [<folder>] [--offset <number>] | remote-download <connection> <remote path>... --into <local folder> | remote-upload <connection> <local path>... --into <remote folder> [--replace] | remote-rename <connection> <remote path> <new name> | remote-delete <connection> <remote path>... | remote-move <connection> <remote path>... --into <remote folder> [--replace] | propose-rename <path> <new name>... | propose-move <path>... --into <folder> [--replace] | propose-trash <path>... | download-url <url> --into <folder> | mcp | guide | skill | help | version\nDetails: fm-ai help"
+    "Usage: fm-ai state | list <folder> | search <text> [--under <folder>] | open <path> | archive-list <archive> [--offset <number>] | hash <file> | compare <first> <second> [--by-content] [--offset <number>] | duplicates <folder> [--offset <number>] | git-status <folder> [--offset <number>] | who-locks <file> | space <folder> [--limit <number>] | overview <folder> | undo-list | undo <id> | propose-plan <steps-json> | extract <archive> [--into <folder>] [--replace] | compress <output> <source>... [--replace] | image <image>... [--to <format>] [--percent <number>] [--width <number>] [--height <number>] [--rotate <degrees>] [--flip <direction>] [--quality <number>] | encode <file> --to <encoding> [--from <encoding>] [--newline <newline>] | split <file> --mb <number> | join <part> | mount <ISO> | unmount <ISO> | job <number> [--cancel] [--wait-seconds <seconds>] | remote-sites | remote-add <name> --host <host> --user <account> [--port <number>] [--protocol <type>] [--key <key file>] [--agent] [--start <folder>] [--direct] | remote-list <connection> [<folder>] [--offset <number>] | remote-download <connection> <remote path>... --into <local folder> | remote-upload <connection> <local path>... --into <remote folder> [--replace] | remote-rename <connection> <remote path> <new name> | remote-delete <connection> <remote path>... | remote-move <connection> <remote path>... --into <remote folder> [--replace] | propose-rename <path> <new name>... | propose-move <path>... --into <folder> [--replace] | propose-trash <path>... | download-url <url> --into <folder> | mcp | guide | skill | help | version (every command also takes --task <id>)\nDetails: fm-ai help"
 }
 
 pub fn help() -> &'static str {
@@ -472,6 +480,28 @@ Commands
       Which programs have this file open. Only checks.
       Output: holders.processes[].pid, name
 
+  fm-ai space <folder> [--limit <number>]
+      What takes up space: largest direct subfolders and largest files (50 each at most). Read-only.
+      Example: fm-ai space 'D:\work'
+      Output: space.files, size, folders[].path, files, size, largest[].path, size, unreadable, cloud_only, links
+
+  fm-ai overview <folder>
+      Folder summary: count, size, types, largest and recently changed files, probable duplicate groups. Read-only.
+      Output: overview.files, size, types[], largest[], recent[], same_name_size_groups, complete, job
+
+  fm-ai undo-list
+      Local actions the AI did itself that can still be undone (20 at most). Read-only.
+      Output: undos.items[].id, what, tool, task, at_ms, paths; undos.note
+
+  fm-ai undo <id>
+      Undoes one of them; File Manager FM asks the user first. The id comes from undo-list.
+      Output: undone.done[].from, to, failed[].name, reason, complete
+
+  fm-ai propose-plan <steps-json>
+      One approval for a whole plan (20 steps at most); runs in order after OK, stops at a failure.
+      Each step {"action": "new_folder|rename|move|trash|compress|extract|upload|download", …}
+      Output: plan.steps[].state, done, failed, unchecked, reason; steps_done, complete
+
   fm-ai extract <archive> [--into <folder>] [--replace]
       Extracts. By default into the archive's folder; if the top level has more than one item, into a folder named after the archive.
       Parameters: --into must be an existing folder; --replace moves old files with the same name to the Recycle Bin, then replaces them (folders are merged).
@@ -514,7 +544,9 @@ Commands
       Ejects.
       Output: unmounted.iso, drive
 
-  fm-ai job <number> [--cancel]
+  fm-ai job <number> [--cancel] [--wait-seconds <seconds>]
+      --wait-seconds: wait up to this long (0-50); returns as soon as it finishes, fails or needs the user's answer.
+      Every command also takes --task <id> (1-40 letters, digits, - or _): actions of one request are logged together.
       Checks or cancels an unfinished job.
       Output: job.id, tool, status, progress, message, result
       status: queued, running, waiting_user, paused, done, failed, cancelled
@@ -810,4 +842,60 @@ pub fn download_url_url() -> &'static str {
 
 pub fn download_url_into() -> &'static str {
     "Local folder to save into (full path; it must exist inside an allowed folder)."
+}
+
+pub fn space_desc() -> &'static str {
+    "Use when the user asks what is taking up a drive or folder. Read-only. Returns space.files, size, folders (largest direct subfolders with total size and file count), largest (largest files), unreadable, cloud_only, links (the last two are not counted). Large folders return job.id: wait with job and wait_seconds. Call again on a subfolder to drill down; use duplicates to look for copies."
+}
+
+pub fn space_folder() -> &'static str {
+    "Full path of a folder in the allowed area."
+}
+
+pub fn space_limit() -> &'static str {
+    "Optional. How many subfolders and files to list (1-50, default 50)."
+}
+
+pub fn overview_desc() -> &'static str {
+    "Use to get the picture of a folder in one call. Read-only. Returns overview.files, size, types (by extension), largest, recent (10 each), same_name_size_groups (name and size only; confirm with duplicates), unreadable, cloud_only, links. complete false means not finished, these are the numbers so far: call job with overview.job and wait_seconds for the full result."
+}
+
+pub fn undo_list_desc() -> &'static str {
+    "Use first when the user says to put back what was just done. Lists local actions the AI did itself that can still be undone (newest first, up to 20): undos.items[].id, what, tool, task, at_ms, paths, paths_total. The user's own actions and remote actions are not included. Next: undo with the id."
+}
+
+pub fn undo_desc() -> &'static str {
+    "Undoes one item from undo_list. File Manager FM asks the user first and only acts on OK. Returns undone.done, failed (reason for each item that cannot be undone, e.g. changed since, same name at the original place, Recycle Bin emptied) and complete. When status is waiting_user, ask the user to answer in File Manager FM and wait with job and wait_seconds."
+}
+
+pub fn undo_id() -> &'static str {
+    "Which one to undo: an id from undo_list."
+}
+
+pub fn propose_plan_desc() -> &'static str {
+    "For several actions in a row (new folder, rename, move, recycle, compress, extract, upload, download): list them all so the user agrees once. Up to 20 steps, run in order, stops at the first failure. The user can untick steps. No remote delete or overwrite. Returns plan.steps[] (state, done, failed, unchecked, reason), steps_done, complete. When status is waiting_user, wait with job and wait_seconds."
+}
+
+pub fn propose_plan_steps() -> &'static str {
+    "Steps in order, one object each, action and fields: new_folder{path}, rename{items:[{path,name}]} (one folder), move{paths,into,replace?}, trash{paths}, compress{output,sources,replace?}, extract{archive,into?,replace?}, upload{connection,sources,into}, download{connection,paths,into}. Full paths; a later step may use paths an earlier step creates."
+}
+
+pub fn prompt_disk_full_desc() -> &'static str {
+    "Disk full: find what takes the space and suggest what to clear"
+}
+
+pub fn prompt_disk_full() -> &'static str {
+    "My disk is almost full. Check in this order, using one task id for everything (pick one, e.g. disk-1): 1. Use state and list to see the drives, how much each has free and which folders you may look at. 2. Use space to find the largest folders and files (for large folders wait with job and wait_seconds). 3. Use duplicates in the large folders. 4. List what could be cleared (size, place, why, what is affected) and ask me which to handle. Do not delete, move or change anything before I agree; then use propose_trash or propose_plan so I confirm in File Manager FM."
+}
+
+pub fn prompt_cannot_delete_desc() -> &'static str {
+    "A file cannot be deleted: find who holds it, act after I agree"
+}
+
+pub fn prompt_cannot_delete() -> &'static str {
+    "A file cannot be deleted. Do this in order, using one task id for everything (pick one, e.g. delete-1): 1. If you do not know which file, ask me first. 2. Use who_locks to find the program holding it. 3. Explain what that program is, whether it can be closed and what would be lost. If the Task Manager TM tools are connected, use them to look it up; if not, explain from who_locks and tell me what connecting TM would add and could close for me. 4. Act only after I agree (ask me to close it, or use the TM tools). 5. Delete again with propose_trash so I confirm in File Manager FM."
+}
+
+pub fn no_such_prompt() -> &'static str {
+    "No such prompt."
 }

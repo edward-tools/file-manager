@@ -254,6 +254,51 @@ impl From<RemotePath> for String {
     }
 }
 
+/// Windows 一個名稱最長幾個 UTF-16。
+const LONGEST_NAME: usize = 255;
+
+/// 把遠端的名稱改成 Windows 放得下的：不能用的字換成 `_`、結尾的空格與句點去掉、
+/// 保留名稱前面加 `_`、太長就截短（留副檔名）。結果一定只是一層名稱。
+pub fn windows_name(name: &str) -> String {
+    let mut out: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"\/:*?"<>|"#.contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    out.truncate(out.trim_end_matches([' ', '.']).len());
+    if out.trim().is_empty() {
+        out = "_".into();
+    }
+    if out.encode_utf16().count() > LONGEST_NAME {
+        let at = out
+            .rfind('.')
+            .filter(|&at| out[at..].encode_utf16().count() < 32)
+            .unwrap_or(out.len());
+        let (stem, extension) = out.split_at(at);
+        let mut left = LONGEST_NAME - extension.encode_utf16().count();
+        let kept: String = stem
+            .chars()
+            .take_while(|c| {
+                let fits = c.len_utf16() <= left;
+                left = left.saturating_sub(c.len_utf16());
+                fits
+            })
+            .collect();
+        out = format!("{kept}{extension}");
+        out.truncate(out.trim_end_matches([' ', '.']).len());
+    }
+    // 剩下的問題只可能是保留名稱。
+    if crate::rename_many::name_problem(out.as_ref()).is_some() {
+        out.insert(0, '_');
+    }
+    out
+}
+
 /// 可以當遠端檔名。`\` 在 Linux 合法，但下載到 Windows 會變成路徑，由下載那邊另外擋。
 pub fn valid_name(name: &str) -> bool {
     !matches!(name, "" | "." | "..") && !name.contains('/') && !name.chars().any(char::is_control)
@@ -393,6 +438,10 @@ pub enum Command {
         /// 使用者允許這一次寫進「啟動」資料夾的地方。
         #[serde(default)]
         grant: Vec<crate::ai_job::StartupPlace>,
+        /// 上傳、下載確切要叫什麼（AI 的計畫）：（來源，名稱）。有寫的話照著做，
+        /// 目的地有同名的一律列成衝突，資料夾也不併進去；空的照平常的做法。
+        #[serde(default)]
+        exact: Vec<(String, String)>,
     },
     /// `id` 是 `Prepare` 的那個，只能用一次；`decisions` 與 `clashes` 一一對應，少的當作略過。
     Start { id: u64, decisions: Vec<Decision> },

@@ -32,6 +32,8 @@ mod batch;
 mod bin;
 #[path = "ui/busy.rs"]
 mod busy;
+#[path = "ui/companion.rs"]
+mod companion;
 #[path = "ui/downloads.rs"]
 mod downloads;
 #[path = "ui/downloads_more.rs"]
@@ -60,6 +62,8 @@ mod merged;
 mod narrow;
 #[path = "ui/others.rs"]
 mod others;
+#[path = "ui/plan.rs"]
+mod plan;
 #[path = "ui/polish.rs"]
 mod polish;
 #[path = "ui/preview_docs.rs"]
