@@ -33,13 +33,13 @@ fn lines(output: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// 在另一個行程裡一直看，直到看到預覽的子行程（最多 30 秒）。
+/// 在另一個行程裡一直看，直到看到預覽的子行程（最多 10 秒）。
 /// 預覽做完工作行程就結束，慢的機器上「睡一下再查一次」查到時可能已經沒了。
 /// 回來時它已經開始看。
 fn watch(marker: &Path) -> Child {
     let mut child = listing(
         marker,
-        "Write-Output 'ready'; $end = (Get-Date).AddSeconds(30)
+        "Write-Output 'ready'; $end = (Get-Date).AddSeconds(10)
 do { $found = @(Get-Mine); if ($found.Count) { break }; Start-Sleep -Milliseconds 20 } while ((Get-Date) -lt $end)
 $found",
     )
@@ -219,26 +219,38 @@ fn fifty_mixed_files_then_close_leaves_nothing_running(cx: &mut TestAppContext) 
     });
     println!("最後一個出現：{:?}", last.elapsed());
 
+    // 按了之後要看得到預覽的子行程。它不到一秒就做完，查詢慢的機器可能剛好錯過，
+    // 這時預覽一定已經出來了；重開一次再查。
+    let seen_after = |cx: &mut VisualTestContext, keys: &str, again: &str| {
+        for turn in 0..4 {
+            let watching = watch(&root);
+            cx.simulate_keystrokes(if turn == 0 { keys } else { again });
+            frame(cx);
+            thread::sleep(Duration::from_millis(600));
+            let running = seen(watching, || frame(cx)).len();
+            if running > 0 {
+                return running;
+            }
+            wait(cx, "錯過的那次預覽", &|m| {
+                m.preview
+                    .as_ref()
+                    .is_some_and(|p| matches!(p.body, PreviewBody::Page(_)))
+            });
+        }
+        panic!("四次都沒看到預覽的子行程");
+    };
+
     // 停在網頁上，做到一半就關掉。
-    let watching = watch(&root);
-    cx.simulate_keystrokes("home");
-    frame(&mut cx);
-    thread::sleep(Duration::from_millis(600));
     // 對照：這時候數得到，之後的「沒有」才算數。
-    let running = seen(watching, || frame(&mut cx));
-    println!("預覽中的子行程：{}", running.len());
-    assert!(!running.is_empty());
+    let running = seen_after(&mut cx, "home", "down home");
+    println!("預覽中的子行程：{running}");
     cx.simulate_keystrokes("space");
     frame(&mut cx);
     assert!(main.read_with(&cx, |m, _| !m.preview_open && m.preview.is_none()));
     nothing_left(&root);
 
     // 網頁畫到一半直接關視窗。
-    let watching = watch(&root);
-    cx.simulate_keystrokes("space");
-    frame(&mut cx);
-    thread::sleep(Duration::from_millis(600));
-    assert!(!seen(watching, || frame(&mut cx)).is_empty());
+    seen_after(&mut cx, "space", "space space");
     cx.update(|window, _| window.remove_window());
     drop(main);
     cx.run_until_parked();
