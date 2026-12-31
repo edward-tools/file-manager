@@ -10,7 +10,7 @@ use fm_app::demo::DemoServers;
 use fm_app::main_view::plan_words::notes;
 use fm_core::ai_plan::{AskStep, PlanKind, PlanReport, StepState};
 use fm_core::net::{Command, Event, Servers, Work};
-use fm_core::plan_sheet::{Hint, Sheet, StepTable, Table};
+use fm_core::plan_sheet::{Hint, Sheet, StepTable, Table, Why};
 use fm_core::remote::{AiSwitch, RenameItem};
 
 use super::*;
@@ -524,6 +524,19 @@ fn nothing_uses_swapped(sheet: &Sheet, marks: &[Vec<String>]) -> usize {
             PlanKind::NewFolder => step.items[0].to.as_deref().map(up),
             _ => step.into.as_deref(),
         };
+        // 要換的其中一個因為前面取消而沒有了：另一個只是一般的改名，做得成就不算交換。
+        let rows = &sheet.table().steps[at].items;
+        if step.kind == PlanKind::Rename && rows.len() == 2 && rows.iter().any(|row| row.on) {
+            let other = rows.iter().find(|row| !row.on);
+            let why = other.and_then(|row| Some(&row.blocked.as_ref()?.why));
+            assert_eq!(
+                why,
+                Some(&Why::Cancelled),
+                "互相交換卻做了\n{}",
+                shown(sheet)
+            );
+            return seen;
+        }
         let uses = |path: Option<&str>| path.is_some_and(|p| odd.iter().any(|o| o == p));
         for (index, item) in step.items.iter().enumerate() {
             if uses(into) || uses(item.from.as_deref()) {
