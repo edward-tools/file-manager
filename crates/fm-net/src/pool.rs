@@ -518,6 +518,7 @@ mod tests {
             direct,
             detected: false,
             ai_added: false,
+            ai_uploaded: false,
             ai: Default::default(),
         })
     }

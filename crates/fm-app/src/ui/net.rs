@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use fm_core::ai_job::JobStatus;
 use fm_core::format::size_text;
-use fm_core::net::{Login, NameEncoding, Protocol, Question, TlsVersion, WorkProgress};
+use fm_core::net::{Login, NameEncoding, Protocol, Question, Site, TlsVersion, WorkProgress};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::Input;
@@ -12,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::activity::{band, row};
-use super::chrome::side_label;
+use super::chrome::{cut_off, mark, mark_width, side_label};
 use super::dialogs::{check, field, note, segments};
 use super::overlay::{ConflictAt, button, buttons, card, conflict_row};
 use super::{icon, icon_button, line, progress_bar, side_header, side_row, text_button};
@@ -157,6 +157,51 @@ fn status_text(cancelling: bool, running: bool, p: &WorkProgress) -> String {
     }
 }
 
+/// 「未加密」「匿名」小標與它們占掉的寬度。文字小標會讓名稱被截斷就換成小圖示。
+fn site_marks(
+    site: &Site,
+    room: f32,
+    selected: bool,
+    colors: Palette,
+    window: &Window,
+) -> (Vec<AnyElement>, f32) {
+    let mut wanted = Vec::new();
+    if site.unencrypted() {
+        let text = fm_core::t!(app_downloads::not_encrypted);
+        wanted.push(("site-plain", text, IconName::LockOpen, colors.warning));
+    }
+    if site.anonymous() {
+        let text = fm_core::t!(app_downloads::anonymous);
+        wanted.push(("site-anonymous", text, IconName::User, colors.muted));
+    }
+    // 4px 內距與 1px 框線，各兩邊；再加列裡 10px 的間隔。
+    let full: f32 = wanted
+        .iter()
+        .map(|(_, text, ..)| mark_width(text, window) + 10.)
+        .sum();
+    let words = !cut_off(&site.name, room - full, selected, window);
+    let taken = if words {
+        full
+    } else {
+        wanted.len() as f32 * 22.
+    };
+    let marks = wanted
+        .into_iter()
+        .map(|(id, text, symbol, color)| {
+            let mark = if words {
+                mark(text, color).text_size(px(SMALL))
+            } else {
+                div().flex_shrink_0().child(icon(symbol, 12., color))
+            };
+            mark.id(id)
+                .aria_label(text)
+                .test_support()
+                .into_any_element()
+        })
+        .collect();
+    (marks, taken)
+}
+
 impl Main {
     /// 側欄的「遠端連線」。沒有這個服務時整區不出現。
     pub(super) fn site_rows(
@@ -238,8 +283,9 @@ impl Main {
                 .then(|| zone(&self.drop_zones, self.remote_place(&id, None, None)));
             let (open, tab, menu) = (id.clone(), id.clone(), id);
             let row = side_row(group.clone(), selected, colors);
-            let label = found.name.clone().into();
-            let (row, name) = side_label(row, label, room, selected, group.clone(), window);
+            let label: SharedString = found.name.clone().into();
+            let (marks, taken) = site_marks(found, room, selected, colors, window);
+            let (row, name) = side_label(row, label, room - taken, selected, group.clone(), window);
             rows.push((
                 Some(SideRow::Site(open.clone())),
                 row.on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
@@ -263,6 +309,7 @@ impl Main {
                         if live { colors.accent } else { colors.text },
                     ))
                     .child(name)
+                    .children(marks)
                     .child(tools),
             ));
         }

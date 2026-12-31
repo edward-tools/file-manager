@@ -15,6 +15,7 @@ use fm_core::net::{
     WorkProgress, ai_text, check_server, left_partial, original_gone, starts_uploaded_but,
     uploaded_but, valid_name,
 };
+use fm_core::risky::is_program_or_script;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -305,6 +306,13 @@ pub(crate) async fn cancellable<T>(
     }
 }
 
+/// 只寫區域，不寫主機、帳號與路徑。磁碟存不了資料流（FAT32、exFAT）就照舊存檔。
+fn mark_from_internet(file: &Path) {
+    let mut stream = file.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    let _ = std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
+}
+
 fn local_fail(error: std::io::Error) -> Fail {
     Fail::other(local::explain(&error))
 }
@@ -360,6 +368,17 @@ fn open_part(part: &Path, resume: Option<u64>) -> Result<(std::fs::File, u64)> {
 }
 
 impl Job {
+    /// 要不要加「來自網際網路」：看最後存成的名稱。「編輯」用的暫存副本不加。
+    fn marks(&self, dest: &Path) -> bool {
+        let copy = self
+            .shared
+            .edit_copies
+            .as_ref()
+            .is_some_and(|folder| dest.starts_with(folder));
+        let name = dest.file_name().unwrap_or_default().to_string_lossy();
+        !copy && is_program_or_script(&name)
+    }
+
     fn direction(&self) -> &'static str {
         if self.upload { "up" } else { "down" }
     }
@@ -1103,6 +1122,11 @@ impl Job {
             return Err(Fail::other(fm_core::t!(net::source_changed_redownload)).into());
         }
         let output = output.into_std().await;
+        // 程式與指令檔讓 Windows 打開時會提醒。寫在暫存檔上，改名後跟著走；
+        // 要在設修改時間之前，寫資料流會把時間改掉。
+        if self.marks(dest) {
+            mark_from_internet(&part);
+        }
         if let Some(time) = there.modified.and_then(local::time_of) {
             // 設不成只是時間不同。
             let _ = output.set_modified(time);

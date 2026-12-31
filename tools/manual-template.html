@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>檔案總管 FM 1.5.1 安裝與使用說明</title>
+<title>檔案總管 FM 1.5.2 安裝與使用說明</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath fill='%230d7580' d='M32 48H122L144 24H224Q240 24 240 40V200H16V64Q16 48 32 48Z'/%3E%3Crect x='8' y='76' width='240' height='156' rx='20' fill='%231fb5a8'/%3E%3Crect x='44' y='112' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='112' width='124' height='32' rx='10' fill='%23fff'/%3E%3Crect x='44' y='170' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='170' width='92' height='32' rx='10' fill='%23fff'/%3E%3C/svg%3E">
 <style>
 :root{color-scheme:light dark;--bg:#fdfeff;--side:#f3f6fa;--card:#f7f9fc;--fg:#1b2430;--dim:#56627a;--line:#dfe4ec;--accent:#1f66d8;--soft:#dbe9ff;--warn:#fdf3dd;--warnline:#b36b00;--mark:#d6336c}
@@ -97,11 +97,11 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <div class="layout">
 <nav aria-label="目錄">
 <p class="brand">檔案總管 FM</p>
-<small>版本 1.5.1 安裝與使用說明</small>
+<small>版本 1.5.2 安裝與使用說明</small>
 <input id="q" type="search" placeholder="搜尋說明" aria-label="搜尋說明" autocomplete="off">
 <div id="hits" aria-live="polite"></div>
 <ol>
-<li><a href="#new">這一版更新了什麼（1.5.1）</a></li>
+<li><a href="#new">這一版更新了什麼（1.5.2）</a></li>
 <li><a href="#install">1　安裝、升級、移除</a></li>
 <li class="sub"><a href="#upgrade">升級</a></li>
 <li class="sub"><a href="#portable">免安裝版</a></li>
@@ -118,6 +118,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li class="sub"><a href="#resize">3.6 拉寬側欄與預覽</a></li>
 <li class="sub"><a href="#preview">3.7 預覽</a></li>
 <li class="sub"><a href="#search">3.8 搜尋</a></li>
+<li class="sub"><a href="#safety">3.9 安全提示</a></li>
 <li><a href="#features">4　檔案操作</a></li>
 <li class="sub"><a href="#context">4.1 右鍵選單</a></li>
 <li class="sub"><a href="#select">4.2 選取與框選</a></li>
@@ -158,26 +159,25 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 </nav>
 <main>
 <h1>檔案總管 FM 安裝與使用說明</h1>
-<p class="lead">版本 1.5.1。取代 Windows 檔案總管的檔案管理程式。圖片點一下可以放大。圖裡的檔案、主機與連線都是示範資料。</p>
-<h2 id="new">這一版更新了什麼（1.5.1）</h2>
+<p class="lead">版本 1.5.2。取代 Windows 檔案總管的檔案管理程式。圖片點一下可以放大。圖裡的檔案、主機與連線都是示範資料。</p>
+<h2 id="new">這一版更新了什麼（1.5.2）</h2>
 <ul>
-<li><b>快很多。</b>解壓縮很多小檔、同一顆磁碟裡搬移、丟資源回收筒都變快；批次改名、很長的下載清單順很多。</li>
-<li><b>照修改日期排序</b>時，資料夾和檔案混在一起照時間排。<a href="#view">說明</a></li>
-<li><b>暫停與排隊看得清楚。</b>狀態列寫出「已暫停」和幾個在排隊。<a href="#pause">說明</a></li>
-<li><b>視窗很矮也能用：</b>下方面板收成一行，按「展開」打開。</li>
-<li><b>快速前往</b>找得到「下載」「桌面」這些常用位置。<a href="#quick">快速前往</a></li>
-<li><b>加到暫存籃</b>固定在右鍵選單第一層。<a href="#shelf">暫存籃</a></li>
-<li><b>圖示指到別台電腦時不自動去讀</b>，顯示一般圖示。<a href="#shortcut">說明</a></li>
-<li>找最大的檔案寫出所在的子資料夾；下載失敗那一列寫檔名。</li>
+<li><b>名稱旁的安全小標：</b>假裝成文件的程式和捷徑、名稱裡的左右反轉字元會標出來。<a href="#safety-name">說明</a></li>
+<li><b>捷徑按空白鍵看得到目標和參數，</b>可疑的寫一行「注意」。<a href="#safety-shortcut">說明</a></li>
+<li><b>從遠端下載的程式和指令檔加「來自網際網路」標記。</b><a href="#safety-download">說明</a></li>
+<li><b>FTP 與匿名連線標「未加密」「匿名」。</b><a href="#safety-site">說明</a></li>
+<li><b>AI 第一次或大量上傳時提醒你。</b><a href="#safety-ai">說明</a></li>
+<li><b>開著的資料夾被大量改名時提示。</b><a href="#safety-rename">說明</a></li>
+<li><b>安全修正：</b>1.5.1 以前的免安裝版，如果程式旁邊放了同名的假 DLL，可能被載入；這一版修掉了。免安裝版建議放在自己專用的資料夾。<a href="#portable">免安裝版</a></li>
 </ul>
 
 <h2 id="install">1　安裝、升級、移除</h2>
 <ol start="0">
 <li><b>先核對檔案。</b>在安裝檔所在的資料夾開 PowerShell，打：
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.5.1-x64.msi | Format-List</pre></div>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.5.2-x64.msi | Format-List</pre></div>
 拿到的是中文檔名的安裝檔，改打這一行：
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\檔案總管FM-1.5.1-x64.msi | Format-List</pre></div>
-畫面的 <code>Hash</code> 要跟 GitHub 發佈頁上 <code>SHA256SUMS.txt</code> 裡 <code>file-manager-fm-1.5.1-x64.msi</code> 那一串一模一樣（大小寫不拘）。中文檔名只是名字不同，比對同一串。不一樣就不要裝。</li>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\檔案總管FM-1.5.2-x64.msi | Format-List</pre></div>
+畫面的 <code>Hash</code> 要跟 GitHub 發佈頁上 <code>SHA256SUMS.txt</code> 裡 <code>file-manager-fm-1.5.2-x64.msi</code> 那一串一模一樣（大小寫不拘）。中文檔名只是名字不同，比對同一串。不一樣就不要裝。</li>
 <li>點兩下那個 <code>.msi</code> 安裝檔。第一個畫面會問要用哪種語言。</li>
 <li>裝完後，開始功能表和桌面會有「檔案總管 FM」。</li>
 </ol>
@@ -197,11 +197,11 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <h4 id="attest">想再確認安裝檔是哪裡編出來的（選做）</h4>
 <p>從 1.4.2 起，發佈頁上的安裝檔與免安裝版是 GitHub 的機器從公開的原始碼編譯的，附有「來源證明」。要核對的話，需要另外裝 GitHub CLI 並登入，指令寫在 GitHub 專案首頁的「怎麼驗證安裝檔」。它只證明檔案從哪裡來，不是 Windows 的數位簽章，上面的警告還是會出現。</p>
 <h3 id="upgrade">升級</h3>
-<p>從舊版直接執行 1.5.1 的安裝檔就好，不用先移除，設定、圖釘、分頁、遠端連線都會留著（只有很早以前裝在 <code>C:\Program Files\FileManagerFm\</code> 的那種要先移除）。檔案總管<b>開著也能裝</b>，不會被強制關掉；<b>全部關掉再開</b>，才會用到新版。裝舊版會被擋下。</p>
+<p>從舊版直接執行 1.5.2 的安裝檔就好，不用先移除，設定、圖釘、分頁、遠端連線都會留著（只有很早以前裝在 <code>C:\Program Files\FileManagerFm\</code> 的那種要先移除）。檔案總管<b>開著也能裝</b>，不會被強制關掉；<b>全部關掉再開</b>，才會用到新版。裝舊版會被擋下。</p>
 <p>升級後如果舊的視窗某一列寫「請重新開啟檔案總管」，把視窗關掉再開就好。要確認是不是新版，按工具列的說明 → <b class="ui">關於</b>。從 1.4.2 以前的版本升級，會問一次要用哪種語言。</p>
 <h3 id="portable">免安裝版</h3>
-<p>把 <code>file-manager-fm-1.5.1-x64-portable.zip</code> 整個解壓縮，執行裡面的 <code>fm.exe</code>，不用安裝。第一次打開會問要用哪種語言。</p>
-<div class="box warn"><b>請放在自己的一個資料夾裡</b>，例如 <code>下載\FM</code>。AI 不能寫進程式所在的資料夾（見<a href="#ai-keepout">AI 不能寫進的位置</a>），所以如果直接把檔案放在「下載」裡，AI 就不能存檔到整個「下載」資料夾。</div>
+<p>把 <code>file-manager-fm-1.5.2-x64-portable.zip</code> 整個解壓縮，執行裡面的 <code>fm.exe</code>，不用安裝。第一次打開會問要用哪種語言。</p>
+<div class="box warn"><b>請放在自己的一個資料夾裡</b>，例如 <code>下載\FM</code>。AI 不能寫進程式所在的資料夾（見<a href="#ai-keepout">AI 不能寫進的位置</a>），所以如果直接把檔案放在「下載」裡，AI 就不能存檔到整個「下載」資料夾。自己的資料夾旁邊也不會混進別處下載的檔案。</div>
 <!--shot:lang-first|標題是語言的小視窗，有跟 Windows 一樣、繁體中文、English 三個選項|免安裝版第一次打開時的詢問。-->
 <h3 id="language">語言</h3>
 <p>介面、使用說明和給 AI 工具看的文字，有繁體中文和英文兩種。</p>
@@ -413,6 +413,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <tr><td>Word（docx、doc、dot）</td><td>標題、段落、清單、表格、圖片。版面跟 Word 不會一模一樣。很舊的 Word 6／95 只有文字。</td></tr>
 <tr><td>Excel（xlsx、xlsm、xls、xlsb）</td><td>表格，可以切換工作表；顯示存檔時算好的值（最多 2000 列、30 欄）。</td></tr>
 <tr><td>PowerPoint（pptx、ppt、pps、pot）</td><td>一張一張看，有 <b class="ui">上一張</b>、<b class="ui">下一張</b>。舊格式（ppt、pps、pot）只顯示文字；PowerPoint 95 以前的看不了。</td></tr>
+<tr><td>捷徑（lnk）</td><td>目標和參數，可疑的寫「注意」。<a href="#safety-shortcut">說明</a></td></tr>
 <tr><td>網頁（html、htm）</td><td>預設看網頁的樣子，可以切到 <b class="ui">原始碼</b>。不執行指令碼、不連網路，連結不會跳走。</td></tr>
 </table>
 <ul>
@@ -494,6 +495,64 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 </ul>
 <p>兩種搜尋的結果，右鍵都可以 <b class="ui">開啟</b>、<b class="ui">開啟所在資料夾</b>、<b class="ui">複製</b>、<b class="ui">複製路徑</b>。要改名或刪除，先開啟所在資料夾。<kbd>Esc</kbd> 回到原本的資料夾。</p>
 <!--shot:search|整台電腦搜尋「報」，列出名稱與位置|搜尋結果。上方的提示表示清單還在建立中。-->
+<h3 id="safety">3.9 安全提示</h3>
+<p>1.5.2 起，遇到幾種常見的陷阱和風險，檔案總管會在旁邊標出來，或寫一句話提醒你。</p>
+<div class="box warn"><b>這些都只是提示：檔案總管不擋、不鎖、不刪檔，也沒有開關。</b>它不能代替防毒，沒有標記也不代表檔案安全。加了「來自網際網路」標記的檔案，Windows 自己開啟時仍可能警告或擋下。</div>
+
+<h4 id="safety-name">名稱旁的小標</h4>
+<table>
+<tr><th style="white-space:nowrap">標示</th><th>是什麼意思</th><th>看到時怎麼做</th></tr>
+<tr><td style="white-space:nowrap"><b class="ui">程式</b></td><td>名稱看起來像文件或圖片（例如 <code>發票.pdf.exe</code>、<code>照片.jpg</code> 後面一長串空白再接 <code>.scr</code>），其實是程式或指令檔，打開可能會執行。</td><td>不是你自己放的、也說不出它是什麼，就不要打開。</td></tr>
+<tr><td style="white-space:nowrap"><b class="ui">捷徑</b></td><td>名稱看起來像文件，其實是捷徑（例如 <code>報告.doc.lnk</code>），打開的是它指向的東西。</td><td>先按 <kbd>空白鍵</kbd> 看它指向哪裡。</td></tr>
+<tr><td style="white-space:nowrap"><b class="ui">名稱有隱藏字元</b></td><td>名稱裡藏了讓文字左右反轉的字元，你看到的順序可能是假的。名稱裡用 <code>⟨U+202E⟩</code> 這類寫法標出它的位置。</td><td>看「類型」欄知道它真正是什麼，來路不明就不要打開。</td></tr>
+</table>
+<p>小標出現在四種檢視、搜尋結果、「最近」、遠端清單和壓縮檔裡面；縮圖檢視放在圖的下緣。滑鼠停在小標上有說明。「程式」「捷徑」只標檔案，而且是前一個副檔名看起來像文件、圖片、影音或壓縮檔的那種；一般的 <code>setup.exe</code> 不標。</p>
+<!--shot:safety-list|示範資料夾裡幾個檔名旁邊標著程式、捷徑、名稱有隱藏字元|名稱旁的小標。-->
+
+<h4 id="safety-shortcut">捷徑指到哪裡</h4>
+<p>選一個 <code>.lnk</code> 捷徑按 <kbd>空白鍵</kbd>，預覽列出 <b class="ui">目標</b> 和 <b class="ui">參數</b>；指到別台電腦時另外寫 <b class="ui">在別台電腦</b>。預覽只讀捷徑檔本身，不會連過去。下面三種情況會多一行「注意」：</p>
+<ul>
+<li><b class="ui">注意：這個捷徑會執行指令</b>：目標是 PowerShell、命令提示字元、mshta 這類工具，而且帶了參數。</li>
+<li><b class="ui">注意：參數裡藏了大量空白</b>：常用來把真正的指令推到看不見的地方。</li>
+<li><b class="ui">注意：參數特別長</b>：超過 1,000 個字。</li>
+</ul>
+<p><b>看到時：</b>不是你自己做的捷徑就不要點兩下打開。公司或軟體做的捷徑也可能符合，不確定就問給你的人。</p>
+<!--shot:safety-shortcut|捷徑的預覽列出目標與參數，並寫著注意|按空白鍵看捷徑寫了什麼。-->
+
+<h4 id="safety-download">從遠端抓的程式會加標記</h4>
+<p>用遠端連線（SFTP、FTPS、FTP）下載的<b>程式、指令檔、安裝檔和捷徑</b>（<code>.exe</code>、<code>.msi</code>、<code>.bat</code>、<code>.cmd</code>、<code>.ps1</code>、<code>.vbs</code>、<code>.js</code>、<code>.reg</code>、<code>.lnk</code> 等），存好時加上「來自網際網路」標記，讓 Windows 與防毒知道它是從外面來的。照最後存成的檔名判斷。</p>
+<ul>
+<li><b>不加的：</b>文件、圖片、壓縮檔。從遠端抓的壓縮檔沒有標記，<b>解出來的程式也不會有</b>，打開前自己確認來源。</li>
+<li>遠端檔案「編輯」用的暫存副本不加。</li>
+<li>FAT32、exFAT 的隨身碟或記憶卡存不了標記：照樣下載完成，不會另外提醒。</li>
+</ul>
+
+<h4 id="safety-site">遠端連線的「未加密」「匿名」</h4>
+<table>
+<tr><th style="white-space:nowrap">標示</th><th>是什麼意思</th><th>看到時怎麼做</th></tr>
+<tr><td style="white-space:nowrap"><b class="ui">未加密</b></td><td>用的是 FTP。帳號、密碼和檔案內容在網路上沒有加密。</td><td>主機支援的話改用 SFTP 或 FTPS；不行的話不要傳重要的東西。</td></tr>
+<tr><td style="white-space:nowrap"><b class="ui">匿名</b></td><td>FTP 或 FTPS 沒填帳號（或帳號是 <code>anonymous</code>，大小寫都算），通常不用密碼就能連。</td><td>那裡的東西不一定是可信的人放的，下載的程式先不要執行。</td></tr>
+</table>
+<p>側欄的連線旁和連上後的路徑列右邊都會標；側欄放不下文字時改成小圖示。類型選「自動」的連線，要連上判斷出是 FTP 之後才標。</p>
+<!--shot:safety-marks|側欄的遠端連線和路徑列標著未加密與匿名|FTP 與匿名連線的標示。-->
+
+<h4 id="safety-ai">AI 上傳提醒</h4>
+<p>開了「AI 連線」並讓 AI 操作遠端時，有兩種情況下方會多一列 <b class="ui">AI 在 2026/12/31 21:35 開始上傳 N 個檔案到「連線名稱」</b>（日期和時間是開始上傳的時刻）：AI <b>第一次</b>用某個連線上傳，或 <b>1 分鐘內上傳 20 個檔案以上</b>（同一個連線 10 分鐘內最多提醒一次）。視窗不在最前面時，另外跳一則 Windows 通知。</p>
+<p>它只是告訴你，上傳照常進行，不等你回答。<b>看到時：</b>按 <b class="ui">看紀錄</b> 看它做了什麼；不是你要它做的，到下方工作列取消，或在「AI 連線」視窗關掉。這一列要按 <b class="ui">關閉</b> 才收掉；按關閉不會停止上傳。只算 AI 上傳的，你自己傳的不算。</p>
+<!--shot:safety-ai-upload|畫面下方一列寫著 AI 正在上傳檔案到備份主機，有看紀錄與關閉兩個按鈕|AI 上傳時的提醒。-->
+
+<h4 id="safety-archive">壓縮檔想解到別的地方</h4>
+<p>壓縮檔裡有項目想寫到你選的資料夾外面（名稱是網路路徑、完整路徑、帶磁碟機代號、<code>..</code> 或冒號）時，那一項不會解出來，結果報告多一句：<b class="ui">正常的壓縮檔不會這樣，來路不明的話不要用。</b></p>
+
+<h4 id="safety-rename">資料夾裡的檔案被大量改名</h4>
+<p>你正在看的本機資料夾裡，1 分鐘內有 20 個以上的檔案名稱變成同一個少見、原本沒有的副檔名，而且不是檔案總管做的，清單上方會出現：</p>
+<div class="box warn">這個資料夾在 1 分鐘內有 N 個檔案的名稱變成 .xxx，不是檔案總管做的。不是你或你的程式做的話，先拔掉網路線，再找人看。</div>
+<ul>
+<li>轉成大家認得的格式（例如 jpg → webp、mkv → mp4）不會提示。勒索程式常改成陌生的副檔名，但<b>你用別的程式把很多檔案改成少見的副檔名時也會出現</b>，按 <b class="ui">知道了</b> 即可。按過之後，同一個資料夾同一種副檔名到關閉程式前不再提示。</li>
+<li>只看得到<b>開著、正在看</b>的本機資料夾：背景分頁、其他資料夾、網路磁碟和遠端都不看。它不是防勒索工具，沒出現不代表沒事。</li>
+</ul>
+<!--shot:safety-renamed|清單上方一列提示寫著這個資料夾有很多檔案的名稱變成 .locked，有知道了按鈕|大量改名的提示。-->
+
 <h2 id="features">4　檔案操作</h2>
 <h3 id="context">4.1 右鍵選單</h3>
 <ul>
@@ -771,7 +830,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li>下面會顯示進度，可以取消。解完可以按 <b class="ui">復原</b>。</li>
 <li>遇到同名：<b class="ui">略過</b>、<b class="ui">兩個都留</b>、<b class="ui">取代</b>。取代時舊檔進資源回收筒；資料夾是合併，只換同名檔。</li>
 <li>取代到一半按取消：已經取代的保持新的（可以復原），還沒做到的不動。結果會寫取代了幾個、幾個沒有取代。</li>
-<li>網路下載的壓縮檔，解出來的檔案仍然標記「來自網際網路」。</li>
+<li>網路下載的壓縮檔，解出來的檔案仍然標記「來自網際網路」。從遠端連線抓的壓縮檔本身沒有標記，解出來的也沒有。</li>
 <li>解開後超過 1 GB 而且超過壓縮檔的 100 倍，或超過 10 萬個項目，會先問 <b class="ui">要繼續解壓縮嗎？</b></li>
 <li>名稱有問題（例如想跳出目的資料夾）或連結類的項目不解，會列出原因。</li>
 <li>遠端主機上的壓縮檔要先下載再解。</li>
@@ -837,7 +896,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <tr><td><b class="ui">FTPS（990）</b></td><td>管理者說是「隱含式」FTPS、或指定埠 990 時。</td></tr>
 <tr><td><b class="ui">FTP</b>（埠 21）</td><td>真的沒別的辦法才用。<b>沒有加密。</b></td></tr>
 </table>
-<p>家裡的 NAS 建議用 SFTP 或 FTPS（怎麼開見<a href="#synology">下面</a>）。</p>
+<p>家裡的 NAS 建議用 SFTP 或 FTPS（怎麼開見<a href="#synology">下面</a>）。FTP 和匿名的連線會標「<a href="#safety-site">未加密</a>」「<a href="#safety-site">匿名</a>」。</p>
 <!--shot:remote-new|新增連線視窗：名稱、類型、主機、埠、帳號、登入方式、開啟位置|新增連線。密碼不在這裡填，連線時才問。-->
 <h3 id="remote-auto">自動判斷類型</h3>
 <p>按下側欄的連線時，程式先看主機開了什麼，<b>這一步不送帳號、密碼、金鑰</b>。認出來就把類型與埠存進連線設定，之後直接連、不再判斷；打開 <b class="ui">編輯</b> 看到的就是認出來的類型。想重新判斷就再選一次 <b class="ui">自動</b> 後儲存。</p>
@@ -1119,7 +1178,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <p>AI 連線開著時，AI 工具也能用你設定好的遠端連線：列出連線與資料夾、下載到允許的資料夾、從允許的資料夾上傳、新增連線。</p>
 <table>
 <tr><th>遠端：AI 要做的事</th><th>會怎樣</th></tr>
-<tr><td>列出、下載、上傳新的檔案</td><td>直接做；下面工作列標「AI 要求」，可以取消。</td></tr>
+<tr><td>列出、下載、上傳新的檔案</td><td>直接做；下面工作列標「AI 要求」，可以取消。第一次或大量上傳另外<a href="#safety-ai">提醒你</a>。</td></tr>
 <tr><td>改名、刪除、搬移、上傳時覆蓋同名檔</td><td><b>每一次</b>都跳出確認視窗，你按了才做。沒有「以後都允許」。</td></tr>
 <tr><td>第一次使用 AI 新增的連線</td><td>連線之前先跳一次確認視窗（<a href="#ai-first">下面</a>）。</td></tr>
 <tr><td>第一次連一台主機、輸入密碼</td><td>指紋與密碼由<b>你</b>在視窗確認與輸入，不經過 AI。</td></tr>
@@ -1253,7 +1312,7 @@ omit_skill_descriptions = false</pre></div>
 <li><b>找檔案內容</b>：多個詞要在同一行；PDF 不找；Word 預覽不會跳到找到的那一段；超過 64 MB 的文字檔、超過 256 MB 的 Office 檔與沒下載的雲端檔案不找。</li>
 <li><b>預覽</b>不支援影音、資料夾；Word、PowerPoint 只顯示內容，版面跟原本程式不一樣；試算表最多 2000 列、30 欄；PowerPoint 95 以前的簡報看不了；網頁不執行指令碼、不連網路。</li>
 <li><b>復原</b>只記這次開程式後最近 20 個動作（AI 做的另外記 20 個，要從完成提示復原）。</li>
-<li><b>下載</b>到 FAT32、exFAT 的磁碟不會帶「來自網際網路」標記；FAT32 單一檔案最大 4 GB。</li>
+<li><b>下載</b>（網址下載和遠端下載都一樣）到 FAT32、exFAT 的磁碟不會帶「來自網際網路」標記；FAT32 單一檔案最大 4 GB。</li>
 <li><b>下載</b>只支援 http／https 的直接網址：不能下影音網站、BT。要登入的檔案要自己貼 Cookie。定時下載要檔案總管開著。「多個網址…」那批不帶 Cookie。伺服器不支援分段時只能一條、不能續傳；需要帳號密碼的代理伺服器不支援。</li>
 <li><b>沒有數位簽章</b>，安裝時會有警告。</li>
 <li><b>沒有自動更新</b>，新版要自己裝。</li>
@@ -1264,7 +1323,7 @@ omit_skill_descriptions = false</pre></div>
 <li>FTP 的檔案清單格式看不懂的行只顯示、不能操作，含這種項目的資料夾不能整個刪。比較舊的 FTP 伺服器（不支援 <code>MLSD</code>），顯示的時間只是大概。</li>
 <li>不支援舊的不安全加密（SSH 的 SHA-1、CBC、DSA；TLS 1.0／1.1）。</li>
 <li>名稱解不出來的檔案只顯示、不能操作（可改 <b class="ui">檔名編碼</b>）。</li>
-<li>從遠端下載的檔案不會加上「來自網際網路」標記，打開前自己確認來源。</li>
+<li>從遠端下載的程式和指令檔會加「來自網際網路」標記；文件、圖片、壓縮檔不會，從遠端抓的壓縮檔解出來的程式也不會有標記，打開前自己確認來源。<a href="#safety-download">說明</a></li>
 <li>遠端檔案改完不會自動傳回（要按「上傳」）；沒有改權限、限速、同步、掛成磁碟機。</li>
 </ul>
 <h2 id="trouble">12　遇到問題</h2>
@@ -1368,7 +1427,7 @@ omit_skill_descriptions = false</pre></div>
 </table>
 <h2 id="version">13　版本與授權</h2>
 <ul>
-<li><b>目前版本：1.5.1</b>。在工具列的說明 → <b class="ui">關於</b> 看得到版本，也可以複製版本資訊給協助你的人。</li>
+<li><b>目前版本：1.5.2</b>。在工具列的說明 → <b class="ui">關於</b> 看得到版本，也可以複製版本資訊給協助你的人。</li>
 <li><b>授權：MIT。</b>程式用到的其他套件與它們的授權，在 <b class="ui">關於</b> 視窗可以打開清單，也放在安裝資料夾的 <code>docs</code> 裡。</li>
 <li>沒有自動更新，新版要自己裝。安裝檔還沒有數位簽章，安裝時會有警告。</li>
 </ul>
@@ -1376,6 +1435,7 @@ omit_skill_descriptions = false</pre></div>
 <!--shot:help|按下說明按鈕出現使用說明、這一版更新了什麼、關於、語言（Language）|說明按鈕。-->
 <table>
 <tr><th style="white-space:nowrap">版本</th><th>重點</th></tr>
+<tr><td style="white-space:nowrap">1.5.2</td><td>安全提示：名稱旁的小標、捷徑的目標與參數、遠端下載的程式加標記、「未加密」「匿名」、AI 上傳提醒、大量改名提示；修正免安裝版旁的假 DLL 可能被載入。</td></tr>
 <tr><td style="white-space:nowrap">1.5.1</td><td>解壓縮、搬移、丟回收筒變快；照日期排序時資料夾和檔案混排；暫停與排隊的顯示、矮視窗的版面改善；圖示指到別台電腦時不自動讀取。</td></tr>
 <tr><td style="white-space:nowrap">1.5.0</td><td>搜尋檔案內容；找大檔、暫存籃、批次改名加日期；暫停與排隊；直接編輯遠端檔案；下載定時、解壓、限速；AI 可提出改名、搬移、刪除與下載。</td></tr>
 <tr><td style="white-space:nowrap">1.4.3</td><td>英文介面；複製小檔快很多；網路不好時自動下載較快；AI 操作更安全、安全性修正。</td></tr>

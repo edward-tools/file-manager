@@ -23,6 +23,7 @@ use crate::keys::{
     OpenContextMenu, OpenInNewTab, OpenItem,
 };
 use crate::main_view::drag::zone;
+use crate::main_view::net::remote_site;
 use crate::main_view::search::{under_nowhere, under_remote};
 use crate::main_view::spring::{Spring, spring_zone};
 use crate::main_view::tree::{SideRow, TreeContent, TreeKey, TreeRow, expandable, root_path};
@@ -232,6 +233,33 @@ pub(super) fn cut_off(label: &str, room: f32, selected: bool, window: &Window) -
         None,
     );
     f32::from(shaped.width) > room
+}
+
+/// 名稱旁的小標（「未加密」「匿名」）。
+pub(super) fn mark(text: &'static str, color: Hsla) -> Div {
+    div()
+        .flex_shrink_0()
+        .px(px(4.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(color)
+        .text_color(color)
+        .font_weight(FontWeight::NORMAL)
+        .child(text)
+}
+
+pub(super) fn mark_width(text: &str, window: &Window) -> f32 {
+    let style = TextStyle {
+        font_family: UI_FONT.into(),
+        ..TextStyle::default()
+    };
+    let shaped = window.text_system().shape_line(
+        SharedString::from(text.to_owned()),
+        px(SMALL),
+        &[style.to_run(text.len())],
+        None,
+    );
+    f32::from(shaped.width).ceil() + 10.
 }
 
 /// 側欄的名稱；放不下就讓整列停上去時顯示完整名稱。
@@ -979,10 +1007,29 @@ impl Main {
             })
             .collect();
         let ellipsis = text_width("…", &style) + 8. + CHEVRON;
+        // 連上沒加密或匿名的主機時，最右邊一直標著。
+        let mut marks = Vec::new();
+        if let Some(site) = remote_site(&self.ws.pane().location)
+            .filter(|id| self.net.live.contains(*id))
+            .and_then(|id| self.site(id))
+        {
+            if site.unencrypted() {
+                let text = fm_core::t!(app_downloads::not_encrypted);
+                marks.push(("address-plain", text, colors.warning));
+            }
+            if site.anonymous() {
+                let text = fm_core::t!(app_downloads::anonymous);
+                marks.push(("address-anonymous", text, colors.muted));
+            }
+        }
+        let marked: f32 = marks
+            .iter()
+            .map(|(_, text, _)| mark_width(text, window) + 6.)
+            .sum();
         // 扣掉框線、內距和留給「點空白處打路徑」的那一段。第一格還沒量到就全畫。
         let budget = match self.address_width {
             0. => f32::MAX,
-            width => width - 2. - 6. - 24.,
+            width => width - 2. - 6. - 24. - marked,
         };
         let (skipped, dots) = elided(&widths, ellipsis, budget);
         let last = crumbs.len() - 1;
@@ -1072,6 +1119,14 @@ impl Main {
                     .cursor_text()
                     .on_click(cx.listener(|m, _, w, cx| m.edit_address(w, cx))),
             )
+            .children(marks.into_iter().map(|(id, text, color)| {
+                mark(text, color)
+                    .mr(px(6.))
+                    .text_size(px(SMALL))
+                    .id(id)
+                    .aria_label(text)
+                    .test_support()
+            }))
             .into_any_element()
     }
 

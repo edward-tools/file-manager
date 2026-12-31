@@ -1,5 +1,6 @@
 //! 下載：新增視窗、進度面板、關程式前的詢問。
 
+use std::mem::discriminant;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -146,6 +147,10 @@ impl Main {
             Event::Item(item) => {
                 self.ai_fetch_item(&item);
                 let found = self.loads.items.iter_mut().find(|i| i.id == item.id);
+                // 開始、暫停、失敗：正在寫哪些資料夾跟著變（只有進度變的不算）。
+                let turned = found
+                    .as_ref()
+                    .is_none_or(|old| discriminant(&old.state) != discriminant(&item.state));
                 match found {
                     Some(old) => {
                         // 重讀清單才看到完成的（別的視窗下載的）不算：那邊已經做過了。
@@ -159,6 +164,7 @@ impl Main {
                             );
                         old.clone_from(&item);
                         if finished {
+                            self.own_changed(vec![item.folder.clone()], cx);
                             self.download_finished(&item, window, cx);
                         }
                     }
@@ -169,14 +175,19 @@ impl Main {
                         self.loads.items.push(item);
                     }
                 }
+                if turned {
+                    self.share_changes();
+                }
             }
             Event::Removed { id } => {
                 self.ai_fetch_removed(&id);
                 self.loads.items.retain(|i| i.id != id);
+                self.share_changes();
             }
             Event::Trouble { message } => {
                 self.loads.trouble = Some(message.into());
                 self.loads.open = true;
+                self.share_changes();
             }
             Event::Listed { ids } => self.downloads_listed(ids, window, cx),
             // `WindowsDownloads` 自己處理掉，不會轉到這裡。
@@ -199,6 +210,24 @@ impl Main {
             return self.say(super::files::closing(), cx);
         }
         self.loads.asking = None;
+        // 動手之前就讓別的視窗知道下載要寫到哪。
+        if begins {
+            let folder = match &command {
+                Command::Start(new) => Some(new.folder.clone()),
+                Command::Resume { id }
+                | Command::Restart { id }
+                | Command::Retarget { id, .. }
+                | Command::Accept { id }
+                | Command::SignIn { id, .. } => self
+                    .loads
+                    .items
+                    .iter()
+                    .find(|i| i.id == *id)
+                    .map(|i| i.folder.clone()),
+                _ => None,
+            };
+            self.share_with(folder.into_iter().collect());
+        }
         if let Some(downloads) = &self.loads.backend {
             downloads.send(command);
         }

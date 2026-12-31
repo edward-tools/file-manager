@@ -235,6 +235,10 @@ pub fn not_encrypted() -> &'static str {
     "未加密"
 }
 
+pub fn anonymous() -> &'static str {
+    "匿名"
+}
+
 pub fn no_resume() -> &'static str {
     "不能續傳"
 }

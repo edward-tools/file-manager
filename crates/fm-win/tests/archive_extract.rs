@@ -671,6 +671,66 @@ fn hostile_names_never_leave_the_destination() {
     assert_eq!(read(&target.join("ok/case (2).TXT")), "2");
 }
 
+/// ZIP 與 7z 裡的符號連結：不建立，後面想穿過它寫的檔案也只落在目的資料夾裡。
+#[test]
+fn links_inside_zip_and_7z_are_not_created() {
+    let sandbox = sandbox("a6-links");
+    let elsewhere = sandbox.other.to_string_lossy().replace('\\', "/");
+    let zip = sandbox.dir.join("links.zip");
+    {
+        let mut writer = zip::ZipWriter::new(fs::File::create(&zip).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        writer
+            .add_symlink("link", elsewhere.as_str(), options)
+            .unwrap();
+        writer.start_file("link/through.txt", options).unwrap();
+        writer.write_all(b"data").unwrap();
+        writer.finish().unwrap();
+    }
+    let seven = sandbox.dir.join("links.7z");
+    {
+        let mut writer = sevenz_rust2::ArchiveWriter::create(&seven).unwrap();
+        // Unix 模式的符號連結，以及 Windows 的重新分析點。
+        for (name, attributes) in [("link", 0xA1FF_8000_u32), ("point", 0x400)] {
+            let mut entry = sevenz_rust2::ArchiveEntry::new_file(name);
+            entry.has_windows_attributes = true;
+            entry.windows_attributes = attributes;
+            writer
+                .push_archive_entry(entry, Some(elsewhere.as_bytes()))
+                .unwrap();
+        }
+        writer
+            .push_archive_entry(
+                sevenz_rust2::ArchiveEntry::new_file("link/through.txt"),
+                Some(&b"data"[..]),
+            )
+            .unwrap();
+        writer.finish().unwrap();
+    }
+    for (archive, links) in [(&zip, 1), (&seven, 2)] {
+        let target = into(
+            &sandbox,
+            &format!("out-{}", archive.extension().unwrap().display()),
+        );
+        let mut request = extract(archive, &target);
+        request.mode = ExtractMode::Here;
+        let outcome = only_adds_inside(&sandbox, &target, || run(&sandbox, request));
+        assert!(rejected(&outcome) >= links, "{outcome:#?}");
+        assert!(target.join("link").is_dir(), "{outcome:#?}");
+        assert_eq!(read(&target.join("link/through.txt")), "data");
+        for (path, _) in snapshot(&target) {
+            let meta = fs::symlink_metadata(target.join(&path)).unwrap();
+            assert!(
+                !meta.file_type().is_symlink(),
+                "建了連結 {}",
+                path.display()
+            );
+        }
+        no_leftovers(&target);
+    }
+    assert!(!sandbox.other.join("through.txt").exists());
+}
+
 /// 目的地裡本來就有指到外面的連結（junction）：不會寫穿過去。
 #[test]
 fn an_existing_junction_in_the_destination_is_not_followed() {

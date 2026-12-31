@@ -11,12 +11,20 @@ use fm_core::api::{
 };
 use fm_core::markdown::{self, Block};
 use fm_core::preview::{self, Actual, Line, RichKind, TextLayout};
+use fm_core::risky::ShortcutWarning;
 use fm_core::search::Place;
-use fm_core::{format, path};
+use fm_core::{format, path, risky};
 use gpui_kit::*;
 
 use super::Main;
 use crate::images::render_image;
+
+/// 捷徑預覽上方的提醒。
+#[derive(Default)]
+pub struct ShortcutNotes {
+    pub elsewhere: bool,
+    pub warnings: Vec<ShortcutWarning>,
+}
 
 /// 面板寬度跟著視窗走。
 pub(crate) fn preview_width(window: f32) -> f32 {
@@ -93,8 +101,11 @@ pub struct PreviewState {
     modified: Option<SystemTime>,
     size: Option<u64>,
     pub name: SharedString,
+    /// 名稱藏了左右反轉字元（`name` 已換成代號）。
+    pub hidden_characters: bool,
     pub facts: Vec<(&'static str, SharedString)>,
     pub body: PreviewBody,
+    pub shortcut: Option<ShortcutNotes>,
     /// 「只顯示開頭」之類的提醒。
     pub note: Option<SharedString>,
     pub is_log: bool,
@@ -257,9 +268,11 @@ impl Main {
             path: entry.location.clone(),
             modified: entry.modified,
             size: entry.size,
-            name: entry.display.to_string().into(),
+            name: risky::reveal_bidi(&entry.display).into_owned().into(),
+            hidden_characters: risky::has_bidi_control(&entry.display),
             facts: facts(&entry),
             body,
+            shortcut: None,
             note: None,
             is_log: preview::text_layout(&entry.location) == TextLayout::Log,
             layout: None,
@@ -587,6 +600,21 @@ impl Main {
                     PreviewBody::Image,
                 );
             }
+            Ok(Preview::Shortcut {
+                target,
+                arguments,
+                elsewhere,
+            }) => {
+                let warnings = risky::shortcut_warnings(target.as_deref(), &arguments);
+                state.shortcut = Some(ShortcutNotes {
+                    elsewhere,
+                    warnings,
+                });
+                let text = shortcut_text(target.as_deref(), &arguments);
+                state.body = text_body(TextLayout::Plain, &text, columns).0;
+                // 窗格變寬變窄時照這份原文重新折行。
+                state.source = Some((text, columns, false));
+            }
             Err(error) => {
                 let text = match error.kind {
                     ErrorKind::Unsupported => error.message,
@@ -615,6 +643,23 @@ impl Main {
             state.body = body;
         }
     }
+}
+
+/// 目標與完整參數；反轉字元換成代號。
+fn shortcut_text(target: Option<&str>, arguments: &str) -> String {
+    let target = target.unwrap_or_else(|| fm_core::t!(app_list::shortcut::no_target));
+    let arguments = match arguments {
+        "" => fm_core::t!(app_list::shortcut::no_arguments),
+        other => other,
+    };
+    let arguments = arguments.replace("\r\n", "\n").replace('\r', "\n");
+    format!(
+        "{}\n{}\n\n{}\n{}",
+        fm_core::t!(app_list::shortcut::target),
+        risky::reveal_bidi(target),
+        fm_core::t!(app_list::shortcut::arguments),
+        risky::reveal_bidi(&arguments),
+    )
 }
 
 /// 文字照哪一種排版：看副檔名，內容跟副檔名不一樣的看內容。

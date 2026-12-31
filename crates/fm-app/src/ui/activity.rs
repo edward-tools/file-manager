@@ -254,6 +254,50 @@ impl Main {
                 parts.push(report_panel(index, report, height, colors, cx));
             }
         }
+        for (index, notice) in self.net.ai_notices.iter().enumerate() {
+            let site = notice.site.clone();
+            let text = t!(app_ai::uploading_notice(
+                &notice.since,
+                notice.files,
+                &notice.name
+            ));
+            // 窄視窗放不下時按鈕換到下一行。
+            let line_box = row()
+                .flex_wrap()
+                .justify_end()
+                .child(icon(IconName::Upload, 14., colors.warning))
+                .child(line(text).flex_1().min_w(px(160.)))
+                .child(
+                    text_button(
+                        ("ai-upload-log", index),
+                        t!(app_ai::view_log),
+                        false,
+                        colors,
+                    )
+                    .on_click(cx.listener(|m, _, _, cx| m.open_ai_log(cx)))
+                    .test_support(),
+                )
+                .child(
+                    text_button(
+                        ("ai-upload-close", index),
+                        t!(app_ai::close_notice),
+                        false,
+                        colors,
+                    )
+                    .on_click(cx.listener(move |m, _, _, cx| {
+                        m.net.ai_notices.retain(|n| n.site != site);
+                        cx.notify();
+                    }))
+                    .test_support(),
+                );
+            parts.push(
+                band(colors)
+                    .id(("ai-upload", index))
+                    .child(line_box)
+                    .test_support()
+                    .into_any_element(),
+            );
+        }
         if let Some(toast) = &self.files.toast {
             let undo = toast.undo.filter(|&id| self.files.undo.contains(id));
             let line_box = row()

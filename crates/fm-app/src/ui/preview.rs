@@ -5,14 +5,16 @@ use std::rc::Rc;
 
 use fm_core::markdown::{Block, Mark};
 use fm_core::preview::{Line, RichKind};
+use fm_core::risky::ShortcutWarning;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::marks::NameMarks;
 use super::{icon, icon_button, line, text_button};
-use crate::main_view::{DocView, Main, PreviewBody};
+use crate::main_view::{DocView, Main, PreviewBody, ShortcutNotes};
 use crate::theme::{MONO_FONT, Palette, SMALL};
 
 const LINE_HEIGHT: f32 = 17.;
@@ -351,6 +353,29 @@ fn controls(doc: &DocView, colors: Palette, cx: &mut Context<Main>) -> Option<An
     }
 }
 
+/// 「在別台電腦」灰字；要注意的事琥珀色，一件一行。
+fn shortcut_notes(notes: &ShortcutNotes, colors: Palette) -> impl IntoElement {
+    let warnings = notes.warnings.iter().map(|warning| {
+        let text = match warning {
+            ShortcutWarning::RunsCommand => fm_core::t!(app_list::shortcut::runs_command),
+            ShortcutWarning::ManyBlanks => fm_core::t!(app_list::shortcut::many_blanks),
+            ShortcutWarning::LongArguments => fm_core::t!(app_list::shortcut::long_arguments),
+        };
+        div().text_color(colors.warning).child(text)
+    });
+    div()
+        .id("preview-shortcut")
+        .children(notes.elsewhere.then(|| {
+            div()
+                .id("preview-elsewhere")
+                .text_color(colors.muted)
+                .child(fm_core::t!(app_list::shortcut::elsewhere))
+                .test_support()
+        }))
+        .children(warnings)
+        .test_support()
+}
+
 impl Main {
     pub(super) fn preview_panel(
         &mut self,
@@ -436,6 +461,9 @@ impl Main {
             .map(|d| d.images.clone())
             .unwrap_or_default();
         let mut header = title(state.name.clone());
+        if state.hidden_characters {
+            header = header.children(NameMarks::hidden_only().tags("preview", colors));
+        }
         if state.is_log && matches!(state.body, PreviewBody::Lines { .. }) {
             let (top, bottom) = (scroll.clone(), scroll.clone());
             header = header
@@ -587,6 +615,7 @@ impl Main {
             .pb(px(8.))
             .text_size(px(SMALL))
             .children(facts)
+            .children(state.shortcut.as_ref().map(|s| shortcut_notes(s, colors)))
             .children(
                 state
                     .note

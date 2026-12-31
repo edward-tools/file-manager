@@ -172,6 +172,20 @@ pub(crate) fn find(file: PathBuf) -> Reply<Option<(PathBuf, bool)>> {
     })
 }
 
+/// 捷徑寫的目標與參數，給預覽看。只讀捷徑檔；要在 STA 執行緒呼叫。
+pub(crate) fn written(file: &Path) -> Result<(Option<PathBuf>, String), FmError> {
+    let Some(link) = load(file)? else {
+        return Ok((None, String::new()));
+    };
+    let target = recorded(&link)?.map(|(target, _)| target);
+    // 參數最長 65,535 字，超過 260 字的部分內建的內容視窗看不到，這裡要拿完整的。
+    let mut buffer = vec![0u16; 65_536];
+    // SAFETY: 緩衝區由綁定帶長度。
+    unsafe { link.GetArguments(&mut buffer) }.map_err(|e| error::from_windows(&e))?;
+    let end = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+    Ok((target, String::from_utf16_lossy(&buffer[..end])))
+}
+
 /// 在呼叫的這條 STA 執行緒載入捷徑。
 fn load(file: &Path) -> Result<Option<IShellLinkW>, FmError> {
     let failed = |e: windows::core::Error| error::from_windows(&e);
@@ -260,6 +274,41 @@ mod tests {
             ask(r"\\nas\share\b.lnk").recv_blocking().unwrap().unwrap(),
             7
         );
+    }
+
+    #[test]
+    fn the_whole_argument_string_is_read() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap()
+            .join("target")
+            .join("testdata")
+            .join(format!("lnk-args-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("a.lnk");
+        // 遠超過 260 字的參數要整串讀得到。刻意用無害的內容：指令工具加大量空白的捷徑會被防毒擋下。
+        let arguments = format!("--note {} 最後面", "很長".repeat(2_000));
+        {
+            let _com = crate::com::init_sta();
+            let (at, target) = (wide(&file), wide(root.join("目標.txt")));
+            let text = wide(Path::new(&arguments));
+            // SAFETY: 字串都以 0 結尾且活到呼叫結束。
+            unsafe {
+                let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_ALL).unwrap();
+                link.SetPath(PCWSTR(target.as_ptr())).unwrap();
+                link.SetArguments(PCWSTR(text.as_ptr())).unwrap();
+                let saved: IPersistFile = link.cast().unwrap();
+                saved.Save(PCWSTR(at.as_ptr()), true).unwrap();
+            }
+        }
+        let _com = crate::com::init_sta();
+        let (target, read) = written(&file).unwrap();
+        let target = target.unwrap().to_string_lossy().to_lowercase();
+        assert!(target.ends_with("目標.txt"), "{target}");
+        assert_eq!(read, arguments);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

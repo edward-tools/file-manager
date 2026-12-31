@@ -6,6 +6,11 @@ fn main() {
     }
     // 系統元件只從 System32 載入，不理程式旁邊放的同名 DLL（打包時會檢查）。
     println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    // 它們自己再匯入的 DLL 不受上面的旗標管：延後到 `main` 限定搜尋範圍之後才載入（見 fm-app）。
+    for dll in ["crypt32", "winhttp"] {
+        println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{dll}.dll");
+    }
+    println!("cargo:rustc-link-arg-bins=delayimp.lib");
     // 版本號由 Cargo.toml 帶入。
     let mut resource = winresource::WindowsResource::new();
     resource

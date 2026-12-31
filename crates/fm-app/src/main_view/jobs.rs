@@ -501,7 +501,10 @@ impl Main {
                 uncertain: false,
             });
         }
-        let title = t!(app_archive::did_nothing(&fileops::describe(&op.request)));
+        let title = t!(app_archive::did_nothing(&fileops::describe(&op.request))).to_string();
+        // 全部因為想寫到目的資料夾外面而被拒：同解開一部分時的那一句。
+        let why = plan.blocked.iter().map(|b| b.error.message.as_str());
+        let title = fm_core::fileops::warn_escape(&op.request, why, title);
         self.push_report(fileops::Report { title, lines });
         // 其他原因被擋下的復原，標記留著，改好之後還能再按。
         self.abandon(op);
@@ -608,6 +611,8 @@ impl Main {
             .as_ref()
             .map(|ai| ai.ticket.grant())
             .unwrap_or_default();
+        // 動手之前就讓別的視窗知道。
+        self.share_with(self.folders_of(&op.request));
         let job = ops.start(plan, choices);
         let events = job.events.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
@@ -642,6 +647,7 @@ impl Main {
             _task: task,
             _timer: timer,
         });
+        self.share_changes();
         cx.notify();
     }
 
@@ -798,6 +804,17 @@ impl Main {
                 self.sizes_changed(now);
             }
         }
+        let mut touched = super::mass_rename::request_folders(&op.request);
+        let done = outcome.items.iter().flat_map(|item| match &item.result {
+            ItemResult::Done { now } => [Some(&item.source), now.as_ref()],
+            _ => [None, None],
+        });
+        touched.extend(
+            done.flatten()
+                .chain(&held)
+                .filter_map(|p| p.parent().map(Path::to_path_buf)),
+        );
+        self.own_changed(touched, cx);
         self.finish_rename(&op, &summary, window, cx);
         self.follow(&op.request, &outcome, cx);
         self.shelf_moved(key, &outcome, cx);

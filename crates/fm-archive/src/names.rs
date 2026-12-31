@@ -27,6 +27,9 @@ pub fn segments(raw: &str) -> Result<Vec<String>, String> {
             ".." => return Err(t!(archive::climbs_out).into()),
             _ => {}
         }
+        if part.contains(':') {
+            return Err(t!(archive::bad_part(part, t!(archive::colon_name))));
+        }
         if let Some(problem) = name_problem(OsStr::new(part)) {
             return Err(t!(archive::bad_part(part, &problem.to_string())));
         }

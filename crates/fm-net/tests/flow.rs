@@ -1415,3 +1415,118 @@ async fn an_edited_copy_goes_back_and_a_changed_original_is_noticed() {
     assert!(done.all_done(), "{done:?}");
     assert_eq!(rig.server.data("/home/a.conf").unwrap(), b"mine, edited");
 }
+
+fn zone(path: &std::path::Path) -> Option<String> {
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    std::fs::read_to_string(stream).ok()
+}
+
+fn unix_seconds(path: &std::path::Path) -> u64 {
+    let time = std::fs::metadata(path).unwrap().modified().unwrap();
+    time.duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+#[tokio::test]
+async fn downloaded_programs_and_scripts_are_marked_and_keep_the_server_time() {
+    let mut rig = Rig::new();
+    rig.server.folder("/home/d");
+    let marked = ["setup.exe", "run.PS1", "page.url"];
+    let plain = ["a.docx", "a.zip", "a.jpg", "readme"];
+    for name in marked.iter().chain(&plain) {
+        rig.server.file(&format!("/home/d/{name}"), b"new");
+    }
+    rig.server.folder("/home/d/sub");
+    rig.server.file("/home/d/sub/inner.bat", b"new");
+    let out = rig.temp.0.join("out");
+    std::fs::create_dir(&out).unwrap();
+    let work = Work::Download {
+        items: vec![rig.target("/home/d")],
+        into: out.clone(),
+    };
+    let done = rig.work(work.clone(), Decision::Skip).await;
+    assert!(done.all_done(), "{done:?}");
+    for name in marked.iter().copied().chain(["sub/inner.bat"]) {
+        let file = out.join("d").join(name);
+        assert_eq!(
+            zone(&file).as_deref(),
+            Some("[ZoneTransfer]\r\nZoneId=3\r\n"),
+            "{name}"
+        );
+        assert_eq!(unix_seconds(&file), 1_700_000_000, "{name}");
+        assert_eq!(read(file), b"new", "{name}");
+    }
+    for name in plain {
+        let file = out.join("d").join(name);
+        assert_eq!(zone(&file), None, "{name}");
+        assert_eq!(unix_seconds(&file), 1_700_000_000, "{name}");
+    }
+
+    // 取代：換上去的新檔有標記。兩個都留：另存的那一份也有。
+    let into = out.join("d");
+    let exe = into.join("setup.exe");
+    let single = Work::Download {
+        items: vec![rig.target("/home/d/setup.exe")],
+        into: into.clone(),
+    };
+    for (decision, result) in [
+        (Decision::Replace, "setup.exe"),
+        (Decision::KeepBoth, "setup (2).exe"),
+    ] {
+        std::fs::write(&exe, b"mine, longer").unwrap();
+        let done = rig.work(single.clone(), decision).await;
+        assert!(done.all_done(), "{done:?}");
+        assert_eq!(read(into.join(result)), b"new");
+        assert_eq!(
+            zone(&into.join(result)).as_deref(),
+            Some("[ZoneTransfer]\r\nZoneId=3\r\n"),
+            "{result}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_resumed_download_is_marked_and_the_edit_copy_is_not() {
+    let mut rig = Rig::new();
+    let data = bytes(4 * MB, 7);
+    rig.server.file("/home/big.exe", &data);
+    let out = rig.temp.0.join("out");
+    std::fs::create_dir(&out).unwrap();
+    rig.server.state().faults.slow = Some(Duration::from_millis(20));
+    let work = Work::Download {
+        items: vec![rig.target("/home/big.exe")],
+        into: out.clone(),
+    };
+    let (id, _) = rig.prepare(work.clone()).await;
+    rig.send(Command::Start {
+        id,
+        decisions: Vec::new(),
+    });
+    rig.until(|e| match e {
+        Event::Progress { progress, .. } if progress.bytes_done > 0 => Some(()),
+        _ => None,
+    })
+    .await;
+    rig.send(Command::Cancel { id });
+    assert!(rig.finish(id).await.cancelled);
+    assert!(!out.join("big.exe").exists());
+    rig.server.state().faults.slow = None;
+    let done = rig.work(work, Decision::Skip).await;
+    assert!(done.all_done(), "{done:?}");
+    assert_eq!(read(out.join("big.exe")), data);
+    assert!(zone(&out.join("big.exe")).is_some());
+    assert_eq!(unix_seconds(&out.join("big.exe")), 1_700_000_000);
+
+    // 「編輯」的暫存副本在設定資料夾的 `edit` 底下。
+    let copy = rig.temp.0.join("state/edit/1/f");
+    std::fs::create_dir_all(&copy).unwrap();
+    let work = Work::Download {
+        items: vec![rig.target("/home/big.exe")],
+        into: copy.clone(),
+    };
+    let done = rig.work(work, Decision::Skip).await;
+    assert!(done.all_done(), "{done:?}");
+    assert_eq!(zone(&copy.join("big.exe")), None);
+}

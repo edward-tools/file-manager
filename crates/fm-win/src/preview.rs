@@ -19,7 +19,7 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::Variant::VT_UI2;
 use windows::core::{Interface, w};
 
-use crate::{error, link, meta, path, thumbnail};
+use crate::{error, far, link, link_target, meta, path, thumbnail};
 
 const TEXT_LIMIT: u64 = 2 * 1024 * 1024;
 const PIXEL_LIMIT: u64 = 200_000_000;
@@ -62,11 +62,27 @@ pub(crate) fn load(file: &Path, max_pixels: u32) -> Result<Preview, FmError> {
             return Err(unsupported());
         }
     }
-    if IMAGES.contains(&extension.as_str()) {
+    if extension == "lnk" {
+        drop(opened);
+        shortcut(file)
+    } else if IMAGES.contains(&extension.as_str()) {
         image(&opened, max_pixels)
     } else {
         text(opened)
     }
+}
+
+/// 捷徑看它寫了什麼。目標只看字面與本機的連線表，不連過去。
+fn shortcut(file: &Path) -> Result<Preview, FmError> {
+    let (target, arguments) = link_target::written(file)?;
+    let elsewhere = target
+        .as_deref()
+        .is_some_and(|t| far::server_of(t).is_some());
+    Ok(Preview::Shortcut {
+        target: target.map(|t| t.to_string_lossy().into_owned()),
+        arguments,
+        elsewhere,
+    })
 }
 
 fn unsupported() -> FmError {

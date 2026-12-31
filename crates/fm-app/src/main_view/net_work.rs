@@ -356,7 +356,11 @@ impl Main {
 
     fn drop_job(&mut self, id: u64) -> Option<Transfer> {
         let at = self.net.jobs.iter().position(|j| j.id == id)?;
-        Some(self.net.jobs.remove(at))
+        let job = self.net.jobs.remove(at);
+        if matches!(job.work, Work::Download { .. }) {
+            self.share_changes();
+        }
+        Some(job)
     }
 
     /// 放棄一個還沒動手的。
@@ -612,6 +616,7 @@ impl Main {
         if job.moves_files() {
             self.files.jobs_open = true;
         }
+        self.share_changes();
         self.net.send(Command::Start { id, decisions });
         cx.notify();
     }
@@ -630,6 +635,9 @@ impl Main {
         let Some(job) = self.drop_job(id) else {
             return;
         };
+        if let Work::Download { into, .. } = &job.work {
+            self.own_changed(vec![into.clone()], cx);
+        }
         let mut lines = Vec::new();
         let (mut done, mut skipped) = (0, 0);
         for item in &items {

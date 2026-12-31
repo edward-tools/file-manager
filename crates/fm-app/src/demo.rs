@@ -87,6 +87,31 @@ impl DemoBackend {
         }
     }
 
+    /// 模擬外面的程式改名（測試用）。
+    pub fn rename_outside(&self, folder: &Path, from: &str, to: &str) {
+        if let Some(tree) = self.world.take(&folder.join(from)) {
+            self.world.put(folder, tree, to);
+        }
+    }
+
+    /// 截圖用：在 `folder` 放 24 個檔，`after` 之後假裝別的程式把它們改成 `.locked`。
+    pub fn lock_later(&self, folder: &Path, after: std::time::Duration) {
+        let names: Vec<String> = (1..=24).map(|i| format!("report-{i:02}.docx")).collect();
+        for name in &names {
+            self.add_file(folder, name);
+        }
+        let world = self.world.clone();
+        let folder = folder.to_path_buf();
+        std::thread::spawn(move || {
+            std::thread::sleep(after);
+            for name in names {
+                if let Some(tree) = world.take(&folder.join(&name)) {
+                    world.put(&folder, tree, &format!("{name}.locked"));
+                }
+            }
+        });
+    }
+
     /// 這個資料夾現在有幾個還活著的監看（測試用）。
     pub fn watching(&self, folder: &Path) -> usize {
         self.world.watching(folder)
@@ -310,6 +335,24 @@ fn this_pc(world: &World) -> Vec<Entry> {
     entries
 }
 
+/// 「安全示範」裡的兩個捷徑寫了什麼。
+fn sample_shortcut(name: &str) -> Option<Preview> {
+    let (target, arguments, elsewhere) = match name {
+        "可疑捷徑.lnk" => (
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+            format!("-NoProfile{}-Command \"Write-Output demo\"", " ".repeat(60)),
+            false,
+        ),
+        "公司共用.lnk" => (r"\\nas\share\forms", String::new(), true),
+        _ => return None,
+    };
+    Some(Preview::Shortcut {
+        target: Some(target.into()),
+        arguments,
+        elsewhere,
+    })
+}
+
 /// 依路徑產生資料夾內容。`None`：不存在。
 fn folder(path: &str) -> Option<Vec<Entry>> {
     let mut f = Folder::new(path);
@@ -356,6 +399,17 @@ fn folder(path: &str) -> Option<Vec<Entry>> {
             f.push("連結到下載", EntryKind::Folder, None).flags.link = true;
             f.files(&[("pagefile-demo.sys", 1 << 30)]);
         }
+        // 名稱上的安全小標與捷徑預覽；只能用路徑打開。
+        r"D:\安全示範" => f.files(&[
+            ("發票.pdf.exe", 1_204_224),
+            ("照片.jpg          .scr", 812_032),
+            ("報告.doc.lnk", 1_204),
+            ("合約\u{202e}fdp.exe", 402_944),
+            ("可疑捷徑.lnk", 2_048),
+            ("公司共用.lnk", 1_204),
+            ("setup.exe", 84_213_004),
+            ("報告.docx", 18_432),
+        ]),
         // 只有預覽的畫面測試會用路徑打開。
         r"D:\預覽示範" => f.files(&[
             ("網頁.html", 2_048),
@@ -732,6 +786,14 @@ impl Backend for DemoBackend {
             })
         };
         let name = file.to_string_lossy();
+        let shortcut = file
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(words::zh)
+            .and_then(|n| sample_shortcut(&n));
+        if let Some(found) = shortcut {
+            return self.reply(80, Ok(found));
+        }
         let result = match extension(file).as_str() {
             "jpg" | "png" => {
                 let width = max_pixels.min(960);

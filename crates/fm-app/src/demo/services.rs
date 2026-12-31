@@ -11,6 +11,7 @@ use fm_core::api::{Receiver, Reply};
 use fm_core::download::{
     Command, Connections, Downloads, Event, Item, ItemExtra, ItemState, NewDownload, When,
 };
+use fm_core::net::RemotePath;
 use fm_core::remote::{AiWork, AppCall, LogLine, Remote, RemoteEvent, RemoteSettings, State};
 
 use crate::main_view::download_url::{host, is_plain};
@@ -98,6 +99,11 @@ impl DemoRemote {
 }
 
 impl Remote for DemoRemote {
+    fn now(&self) -> SystemTime {
+        // 2026-12-31 21:35（台北）。
+        SystemTime::UNIX_EPOCH + Duration::from_secs(1_798_724_100)
+    }
+
     fn apply(&self, settings: RemoteSettings) -> Reply<()> {
         let mut applied = self.applied.lock().unwrap();
         // 示範視窗：打開時放幾筆要求，看得到紀錄長什麼樣。
@@ -111,6 +117,21 @@ impl Remote for DemoRemote {
                 offset: 0,
             };
             self.ask_run(AiTicket(job), want);
+            // 截圖用：清單裡有 `ai-upload` 這筆連線時，AI 傳一個檔上去，看得到提醒那一列。
+            // 來源要是真的存在的檔，用自己這支程式。
+            if let (Ok(source), Some(into)) =
+                (std::env::current_exe(), RemotePath::parse("/backup"))
+            {
+                let job =
+                    fm_core::ai_job::AiJob::new(2, "remote_upload", String::new(), Vec::new());
+                let want = AiWork::RemoteUpload {
+                    connection: "ai-upload".into(),
+                    sources: vec![source],
+                    into,
+                    replace: false,
+                };
+                self.ask_run(AiTicket(job), want);
+            }
         }
         applied.push(settings);
         let (sender, receiver) = async_channel::unbounded();

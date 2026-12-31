@@ -1,4 +1,4 @@
-# File Manager FM 1.5.1: notes for IT
+# File Manager FM 1.5.2: notes for IT
 
 For your IT and security team. Only verified facts are stated; what is still open is listed at the end. There is one edition, offered as an installer and as a portable ZIP.
 
@@ -102,12 +102,13 @@ No automatic updates and no usage data sent back. FTPS certificates are checked 
 | Git status | Reads `.git` only; runs no git or hooks |
 | Clipboard | When the user copies, cuts or pastes (see the download hint below); pasting mail attachment content writes it out as above |
 | Remembers passwords | Only for remote connections with "Remember password", in Windows Credential Manager (`FileManagerFm:net:…`). Archive passwords aren't saved |
-| Marks downloads | Adds the `Zone.Identifier` stream (host name only). On drives without streams (FAT32, exFAT) the download completes without it and says so. Files from remote connections aren't marked |
+| Marks downloads | Adds the `Zone.Identifier` stream (host name only). On drives without streams (FAT32, exFAT) the download completes without it and says so. From 1.5.2, programs, scripts, installers and shortcuts (by the final extension) downloaded over remote connections (SFTP, FTPS, FTP) are marked too, with `ZoneId=3` only (no host, account or path); documents, pictures, archives and the temporary copies used to edit remote files aren't; on drives without streams they are saved without it and without a notice |
+| Safety notices (1.5.2) | Notices only; nothing is blocked or deleted and there is no setting: marks on programs and shortcuts posing as documents and on order-reversing characters; the shortcut preview lists target and arguments (reads the shortcut file only, no connection); FTP and anonymous connections are marked "Unsecured" and "Anonymous"; one extra sentence when an archive item tries to write outside the destination; a notice when many file names in the local folder in view change to an unfamiliar extension (conversions to common formats don't count; compares listed names only; reads no contents and sends nothing) |
 | Reads SSH files and ssh-agent | `fm-net.exe` reads `%USERPROFILE%\.ssh\known_hosts` read-only (only to say a host key has been seen); reads a key file the user selects; for "ssh-agent" sign-in connects to `\\.\pipe\openssh-ssh-agent` |
 | Lists processes | Only when `fm-ai.exe` can't reach the pipe: it looks once for the same user's `fm.exe`, to tell "not open" from "AI access off". Reads names and owners only |
 | Reads the registry | Read only: Windows version, Recycle Bin settings, WinRAR location, packaged apps' context menu items, "New" document types |
 | Foreground window | The UI library sends one simulated Alt press with `SendInput` when bringing its window forward; other programs' menu items use `AllowSetForegroundWindow`/`SetForegroundWindow` so their windows can appear |
-| AI access | Off by default. When on, for local files an AI tool can view, extract, compress, convert, split/join and mount ISOs in folders the user allows; it can't run files, and it can only *propose* renaming, moving, recycling and downloading, which happen when the user presses OK (those two categories are off by default). For remote servers it can add connections and, with the user's saved connections, list, download and upload new files (done directly, visible in the task bar, cancelable); rename, delete, move and overwrite prompt every time. Passwords don't pass through the AI, and key file paths and host fingerprints aren't given to it. "Allowed folders" apply to local paths only: the saved connection list (name, host, port, user) is visible regardless. The user can switch six categories (below; the first four on by default, the last two off) and set "AI can use it" and "AI can only use this folder" per connection; disallowed connections aren't listed. These are user settings with no company-wide lock. AI can't see the Recycle Bin page or permanently delete local files. New in 1.4.3: connections added by AI, places AI can't write to, accident protection. New in 1.5.0: asking before Startup folders, proposals and download requests, activity log |
+| AI access | Off by default. When on, for local files an AI tool can view, extract, compress, convert, split/join and mount ISOs in folders the user allows; it can't run files, and it can only *propose* renaming, moving, recycling and downloading, which happen when the user presses OK (those two categories are off by default). For remote servers it can add connections and, with the user's saved connections, list, download and upload new files (done directly, visible in the task bar, cancelable); rename, delete, move and overwrite prompt every time. Passwords don't pass through the AI, and key file paths and host fingerprints aren't given to it. "Allowed folders" apply to local paths only: the saved connection list (name, host, port, user) is visible regardless. The user can switch six categories (below; the first four on by default, the last two off) and set "AI can use it" and "AI can only use this folder" per connection; disallowed connections aren't listed. From 1.5.2, when AI uploads through a connection for the first time, or 20 or more files within a minute (at most once in 10 minutes per connection), a notice appears at the bottom, plus a Windows notification if the window isn't in front; it informs only and doesn't block the upload. These are user settings with no company-wide lock. AI can't see the Recycle Bin page or permanently delete local files. New in 1.4.3: connections added by AI, places AI can't write to, accident protection. New in 1.5.0: asking before Startup folders, proposals and download requests, activity log |
 | Connections added by AI | A connection added with `remote_add` prompts before its first use (before connecting), showing host, port, user and type; it connects only on "Allow". Connections the user added, and existing ones, are unaffected |
 | Places AI can't write to | Whether or not inside an allowed folder, AI can't write to: the settings folder actually in use, `%LOCALAPPDATA%\Programs\` and the program's own folder (checked after resolving shortcuts, junctions and short names; archive entries one by one). Reading and the user's own actions are unaffected |
 | AI writing into Startup folders asks first | The Startup folders of the current user and all users (and below): any AI action that writes files there opens a window listing files and location and warning they run at sign-in; default Cancel, written only on "Allow once", asked every time; the real location is checked again before writing; a download there uses only the file name shown in the window and writes nothing if that name is taken; without administrator rights the all users' folder fails (no elevation). Moving or renaming that folder or a parent, or extracting elsewhere items that would land in it, is refused outright (1.4.3 refused all writes) |
@@ -134,7 +135,7 @@ No automatic updates and no usage data sent back. FTPS certificates are checked 
 
 `remote_sites` works if either remote switch is on. `job` follows the category of the tool that started the job; turning it off stops unfinished jobs and withholds their results.
 
-System DLLs imported by the executables are loaded only from `System32` (`DependentLoadFlags=0x800`), so a DLL of the same name placed beside the program isn't loaded.
+System DLLs imported by the executables are loaded only from `System32` (`DependentLoadFlags=0x800`). From 1.5.2 the four executables also call `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS)` at start, so DLLs loaded by name later (including delay-loaded ones) come only from `System32` and from folders a loaded component adds itself with `AddDllDirectory`. The program's own folder, the current folder and `PATH` aren't searched, so a DLL of the same name placed beside the program isn't loaded. The four executables add no folders themselves. Loads by full path (other programs' context menu components, WebView2) aren't affected. 1.5.1 and earlier had only the first measure, so some same-named DLLs beside the portable version could still be loaded.
 
 The program doesn't inject into other programs, install keyboard hooks, load drivers, read disk sectors directly, use packers or obfuscation, or change file associations.
 
@@ -175,6 +176,7 @@ Its own data is in `%LOCALAPPDATA%\FileManagerFm\`:
 | `shelf.dat`, `shelf.lock`, `shelf.alive` | Shelf (DPAPI encrypted) |
 | `edit\` | Copies and records of remote files being edited (no passwords) |
 | `ai-log.jsonl` | AI activity log (1 MB cap) |
+| `own-changes\` | From 1.5.2. One small file per window listing the folders it is changing or has just changed (about 65 seconds), so other windows don't report its renames as suspicious. Contains folder paths; removed once that window has nothing in progress or just finished (about a minute after its last action) and when the program closes normally; anything left by a crash or power cut is cleared at the next start or when another window reads the folder |
 | `journal\` | Operation log (used to clean up unfinished temporary items) |
 | `net\journal\` | Operation log when `fm-net.exe` recycles old files |
 | `net-resume.json`, `net-resume.lock`, `net-resume.<n>.new` | Resume records for remote transfers |
@@ -243,13 +245,13 @@ All other writes are results the user (or an AI tool with "AI access") asked for
 
 Each release comes with `SHA256SUMS.txt`: SHA-256 of the installer and the portable ZIP. The files are currently **not signed**, so Windows may show "Unknown publisher". Check what you receive:
 
-`Get-FileHash -LiteralPath .\file-manager-fm-1.5.1-x64.msi | Format-List`
+`Get-FileHash -LiteralPath .\file-manager-fm-1.5.2-x64.msi | Format-List`
 
 The reference is `SHA256SUMS.txt` on the GitHub release page.
 
 Since 1.4.2 the installer and portable version on the GitHub release page are built by GitHub's machines from the public source and carry a build provenance attestation. With GitHub CLI installed and signed in (the four executables can be checked the same way):
 
-`gh attestation verify .\file-manager-fm-1.5.1-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.5.1 --deny-self-hosted-runners`
+`gh attestation verify .\file-manager-fm-1.5.2-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.5.2 --deny-self-hosted-runners`
 
 It proves where the file came from. It isn't a digital signature and doesn't show the program is free of problems.
 

@@ -366,6 +366,7 @@ fn remote_sites_have_open_and_new_tab(cx: &mut TestAppContext) {
             direct: false,
             detected: false,
             ai_added: false,
+            ai_uploaded: false,
             ai: Default::default(),
         }];
         cx.notify();

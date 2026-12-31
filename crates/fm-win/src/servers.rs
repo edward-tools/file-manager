@@ -699,6 +699,7 @@ mod tests {
             direct: false,
             detected: false,
             ai_added: false,
+            ai_uploaded: false,
             ai: Default::default(),
         };
         owner.note_sites(&Command::Site {

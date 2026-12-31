@@ -9,6 +9,7 @@ mod dialogs;
 mod downloads;
 mod downloads_more;
 mod edit;
+mod marks;
 mod net;
 mod overlay;
 mod pane;

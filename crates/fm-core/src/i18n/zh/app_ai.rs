@@ -428,6 +428,22 @@ pub fn log_empty() -> &'static str {
     "還沒有 AI 動作紀錄。"
 }
 
+pub fn uploading_notice(since: &str, files: u64, name: &dyn std::fmt::Display) -> String {
+    format!("AI 在 {since} 開始上傳 {files} 個檔案到「{name}」")
+}
+
+pub fn notice_title() -> &'static str {
+    "檔案總管"
+}
+
+pub fn view_log() -> &'static str {
+    "看紀錄"
+}
+
+pub fn close_notice() -> &'static str {
+    "關閉"
+}
+
 pub fn log_cleared() -> &'static str {
     "已清除 AI 動作紀錄。"
 }

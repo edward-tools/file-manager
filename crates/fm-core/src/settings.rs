@@ -1,8 +1,9 @@
 //! 設定檔。整個程式只有這個模組會寫檔，而且只寫自己的設定資料夾。
 
 use std::fs;
-use std::io;
+use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -530,16 +531,22 @@ impl Settings {
     }
 }
 
+/// 跨視窗的改動紀錄放在設定資料夾底下的這裡。
+const CHANGES_NAME: &str = "own-changes";
+
 /// 設定資料夾。
 #[derive(Clone)]
 pub struct Store {
     folder: PathBuf,
+    /// 自己的改動紀錄開著的那個檔案；關掉（或行程結束）系統就刪掉它。
+    changes: Arc<Mutex<Option<fs::File>>>,
 }
 
 impl Store {
     pub fn new(folder: impl Into<PathBuf>) -> Self {
         Self {
             folder: folder.into(),
+            changes: Arc::default(),
         }
     }
 
@@ -728,6 +735,71 @@ impl Store {
         fs::write(&temp, json)?;
         fs::rename(&temp, self.file())?;
         self.write_language(settings.language)
+    }
+
+    /// 這個視窗正在改、剛改完哪些資料夾，寫給同一台電腦上的其他視窗看。一個行程一個檔。
+    /// 裡面有資料夾路徑，所以只在有話要說的時候存在：空字串就刪掉（視窗正常關閉時也這樣叫）。
+    /// 當掉或停電留下的，下次啟動由 [`Store::remove_old_changes`] 清掉。
+    pub fn write_own_changes(&self, text: &str) -> io::Result<()> {
+        let mut held = self.changes.lock().unwrap_or_else(|e| e.into_inner());
+        if text.is_empty() {
+            *held = None;
+            return match fs::remove_file(self.own_changes_file()) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            };
+        }
+        let file = match &mut *held {
+            Some(file) => file,
+            none => none.insert(self.create_own_changes()?),
+        };
+        file.seek(SeekFrom::Start(0))?;
+        file.write_all(text.as_bytes())?;
+        file.set_len(text.len() as u64)
+    }
+
+    fn own_changes_file(&self) -> PathBuf {
+        let name = format!("{}.txt", std::process::id());
+        self.folder.join(CHANGES_NAME).join(name)
+    }
+
+    fn create_own_changes(&self) -> io::Result<fs::File> {
+        fs::create_dir_all(self.folder.join(CHANGES_NAME))?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_SHARE_READ: u32 = 1;
+            // 不讓別人刪，啟動清理才分得出哪些還有主人。
+            options.share_mode(FILE_SHARE_READ);
+        }
+        options.open(self.own_changes_file())
+    }
+
+    /// 其他開著的視窗寫的內容。刪得掉的是沒有主人的舊紀錄（當掉的視窗留下的），
+    /// 刪掉、不算；還開著的視窗的檔案刪不動。
+    pub fn other_changes(&self) -> Vec<String> {
+        let mine = self.own_changes_file();
+        self.changes_files()
+            .filter(|path| *path != mine && fs::remove_file(path).is_err())
+            .filter_map(|path| fs::read_to_string(path).ok())
+            .collect()
+    }
+
+    /// 啟動時叫一次（自己還沒開始寫）：沒有主人的舊紀錄刪掉，行程編號剛好跟自己一樣的也是。
+    pub fn remove_old_changes(&self) {
+        for path in self.changes_files() {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    fn changes_files(&self) -> impl Iterator<Item = PathBuf> {
+        fs::read_dir(self.folder.join(CHANGES_NAME))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|file| file.path())
     }
 
     /// 磁碟上現在的設定。沒有檔案是 `None`；內容讀不懂是 `InvalidData`，檔案原封不動。
@@ -1398,6 +1470,94 @@ mod tests {
             .update_recent(&flip, &flip, |r| r.items.clear())
             .unwrap();
         assert!(!folder.join(recent::FILE_NAME).exists());
+    }
+}
+
+#[cfg(test)]
+mod own_changes_tests {
+    use super::*;
+
+    fn fresh(name: &str) -> (PathBuf, Store) {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/testdata/settings")
+            .join(format!("{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let store = Store::new(&folder);
+        (folder, store)
+    }
+
+    #[test]
+    fn only_what_other_windows_wrote_comes_back() {
+        let (folder, store) = fresh("own-changes");
+        assert!(store.other_changes().is_empty());
+        store.write_own_changes("mine").unwrap();
+        assert!(store.other_changes().is_empty());
+        let other = folder.join(CHANGES_NAME).join("1.txt");
+        let held = open_window(&other, "theirs");
+        assert_eq!(store.other_changes(), ["theirs"]);
+        store.remove_old_changes();
+        assert!(other.exists());
+        drop(held);
+    }
+
+    /// 另一個還開著的視窗的紀錄檔：開著不放、不讓別人刪。
+    fn open_window(path: &Path, text: &str) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .share_mode(1)
+            .open(path)
+            .unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+        file
+    }
+
+    #[test]
+    fn a_crashed_window_is_not_listened_to() {
+        let (folder, store) = fresh("own-changes-crashed");
+        let shared = folder.join(CHANGES_NAME);
+        fs::create_dir_all(&shared).unwrap();
+        fs::write(shared.join("1.txt"), "0\tc:\\gone").unwrap();
+        assert!(store.other_changes().is_empty());
+        assert!(!shared.join("1.txt").exists());
+    }
+
+    #[test]
+    fn own_record_is_gone_when_empty() {
+        let (folder, store) = fresh("own-changes-gone");
+        let mine = folder
+            .join(CHANGES_NAME)
+            .join(format!("{}.txt", std::process::id()));
+        store.write_own_changes("a longer line").unwrap();
+        store.write_own_changes("short").unwrap();
+        assert_eq!(fs::read_to_string(&mine).unwrap(), "short");
+        // 還開著的視窗的紀錄刪不掉。
+        assert!(!cfg!(windows) || fs::remove_file(&mine).is_err());
+        store.write_own_changes("").unwrap();
+        assert!(!mine.exists());
+        // 本來就沒有也不算錯。
+        store.write_own_changes("").unwrap();
+        // 沒清就結束（當掉）：檔案留著，下次啟動的清理刪得掉。
+        store.write_own_changes("again").unwrap();
+        drop(store);
+        assert!(mine.exists());
+        fs::remove_file(&mine).unwrap();
+    }
+
+    #[test]
+    fn leftovers_are_removed_at_start() {
+        let (folder, store) = fresh("own-changes-left");
+        let shared = folder.join(CHANGES_NAME);
+        fs::create_dir_all(&shared).unwrap();
+        fs::write(shared.join("1.txt"), "0\tc:\\gone").unwrap();
+        // 行程編號被重用：上一個同號行程留下的。
+        let reused = shared.join(format!("{}.txt", std::process::id()));
+        fs::write(&reused, "0\tc:\\gone").unwrap();
+        store.remove_old_changes();
+        assert!(!shared.join("1.txt").exists());
+        assert!(!reused.exists());
     }
 }
 

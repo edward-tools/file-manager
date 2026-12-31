@@ -233,6 +233,10 @@ pub fn not_encrypted() -> &'static str {
     "Unsecured"
 }
 
+pub fn anonymous() -> &'static str {
+    "Anonymous"
+}
+
 pub fn no_resume() -> &'static str {
     "No resume"
 }

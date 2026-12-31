@@ -1,8 +1,22 @@
 //! `fm-ai <指令>`：有哪些指令見 `fm-ai help`。
 //! 輸出一律 UTF-8 的 JSON；`help`、`guide`、`skill`、`version` 是純文字。
 
+/// 程式旁邊放的同名 DLL 不可以被載入：之後用名稱載入的只從 System32 找（同 `fm_win::system_dlls_only`，
+/// 這個程式不依賴 `fm-win`）。
+#[cfg(windows)]
+fn system_dlls_only() {
+    use windows::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_SYSTEM32, LOAD_LIBRARY_SEARCH_USER_DIRS, SetDefaultDllDirectories,
+    };
+    // SAFETY: 只改這個行程的搜尋順序。
+    let _ = unsafe {
+        SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS)
+    };
+}
+
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
+    system_dlls_only();
     cli::run()
 }
 

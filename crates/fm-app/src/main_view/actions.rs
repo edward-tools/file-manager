@@ -246,6 +246,8 @@ impl Main {
                 ui.per_row = 1;
             }
         }
+        // 換了位置（含不是資料夾的清單）：回來時重新起算。
+        self.forget_names(id);
         self.start_watch(id, cx);
         // 晚到的慢速路徑可能是別欄的：不清它的訊息，也不關任何編輯框。
         if self.active_id() == id {

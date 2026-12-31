@@ -50,6 +50,8 @@ mod groups;
 mod help;
 #[path = "ui/marquee.rs"]
 mod marquee;
+#[path = "ui/mass_rename.rs"]
+mod mass_rename;
 #[path = "ui/menu.rs"]
 mod menu;
 #[path = "ui/merged.rs"]
@@ -68,6 +70,8 @@ mod recent;
 mod remote;
 #[path = "ui/review.rs"]
 mod review;
+#[path = "ui/safety.rs"]
+mod safety;
 #[path = "ui/search.rs"]
 mod search;
 #[path = "ui/servers.rs"]

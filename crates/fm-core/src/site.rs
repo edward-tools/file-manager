@@ -354,6 +354,7 @@ mod tests {
             direct: false,
             detected: false,
             ai_added: false,
+            ai_uploaded: false,
             ai: Default::default(),
         };
         let found = Site {
@@ -430,6 +431,7 @@ mod tests {
             direct: false,
             detected: false,
             ai_added: false,
+            ai_uploaded: false,
             ai: Default::default(),
         }
     }

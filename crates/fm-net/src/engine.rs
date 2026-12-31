@@ -61,6 +61,8 @@ pub struct Shared {
     pub vault: Arc<dyn Vault>,
     pub bin: Arc<dyn Recycler>,
     pub resume: Resume,
+    /// 「編輯」的暫存副本放在這裡面。
+    pub edit_copies: Option<PathBuf>,
     hosts: Mutex<HashMap<String, Arc<Host>>>,
     asks: Mutex<HashMap<u64, (String, oneshot::Sender<Answer>)>>,
     next: AtomicU64,
@@ -167,6 +169,7 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(parts: Parts) -> Self {
+        let edit_copies = parts.state_dir.as_ref().map(|dir| dir.join("edit"));
         let resume = Resume::open(parts.state_dir);
         let shared = Arc::new_cyclic(|me| Shared {
             output: parts.output,
@@ -174,6 +177,7 @@ impl Engine {
             vault: parts.vault,
             bin: parts.bin,
             resume,
+            edit_copies,
             hosts: Default::default(),
             asks: Default::default(),
             next: AtomicU64::new(1),

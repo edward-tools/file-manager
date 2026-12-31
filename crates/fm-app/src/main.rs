@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fm_app::demo::{DemoBackend, DemoDownloads, DemoRemote, DemoServers, DemoShell, DemoShellMenu};
@@ -167,6 +167,10 @@ fn use_demo(options: &mut Options) {
     options.tools = Some(Arc::new(backend.tools()) as Arc<dyn Tools>);
     options.archives = Some(Arc::new(backend.archives()) as Arc<dyn Archives>);
     options.discs = Some(Arc::new(backend.discs()) as Arc<dyn Discs>);
+    // 截圖用：這個資料夾開起來幾秒後，像被別的程式大量改名。
+    if let Some(folder) = std::env::var_os("FM_DEMO_LOCKED") {
+        backend.lock_later(Path::new(&folder), std::time::Duration::from_secs(4));
+    }
     options.backend = Arc::new(backend);
 }
 
@@ -229,6 +233,8 @@ fn language(args: &Args) -> LanguageContext {
 }
 
 fn main() {
+    // 要在任何事之前。
+    fm_win::system_dlls_only();
     // 工作行程用啟動它的那一方的語言。
     i18n::set_from_args();
     // 解壓、壓縮的工作行程：最先判斷，不初始化畫面。

@@ -128,6 +128,8 @@ function New-Pane($path, $view = 'Compact') {
 
 function New-Config($name, $left, $right, $dual, $view = 'Details', $width = 1100, $height = 760) {
     $folder = Join-Path $out "config\$name"
+    # 上一次留下的 sites.json 會記得「AI 傳過了」，提醒就不出來。
+    if (Test-Path $folder) { Remove-Item -Recurse -Force $folder }
     New-Item -ItemType Directory -Force $folder | Out-Null
     $tab = @{ panes = @((New-Pane $left $view), (New-Pane $right $view)); dual = $dual; active = 0 }
     $second = @{ panes = @((New-Pane 'C:\Users\demo\Downloads'), (New-Pane $null)); dual = $false; active = 0 }
@@ -196,6 +198,20 @@ function Scroll-Side($window) {
 }
 # 收起示範的下載面板，清單才露得出來。
 $fold = { param($w) Send-Click $w 1057 483 }
+function Scroll-Side($window) {
+    $scale = [Shot]::GetDpiForWindow($window) / 96.0
+    $r = New-Object Shot+R
+    [void][Shot]::GetWindowRect($window, [ref]$r)
+    [long]$at = (($r.L + [int](100 * $scale)) -band 0xFFFF) -bor ([long](($r.T + [int](500 * $scale)) -band 0xFFFF) -shl 16)
+    foreach ($i in 1..8) { [void][Shot]::PostMessage($window, 0x20A, [IntPtr](-120L * 65536), [IntPtr]$at); Start-Sleep -Milliseconds 40 }
+    Start-Sleep -Milliseconds 300
+}
+function Move-Away($window) {
+    $scale = [Shot]::GetDpiForWindow($window) / 96.0
+    [long]$at = ([int](500 * $scale)) -bor ([long][int](300 * $scale) -shl 16)
+    [void][Shot]::PostMessage($window, 0x200, [IntPtr]0, [IntPtr]$at)
+    Start-Sleep -Milliseconds 800
+}
 $foldTall = { param($w) Send-Click $w 1057 483; Scroll-Side $w }
 function Open-Site($w, [int]$index) { & $foldTall $w; Send-Click $w 60 (Site-Y $index); Start-Sleep -Milliseconds 500 }
 function Hover($window, [double]$x, [double]$y) {
@@ -358,6 +374,47 @@ foreach ($look in 'light', 'dark') {
     }
 }
 
+# 安全提示：名稱小標、捷徑預覽的注意、壓縮檔結果的那一句。中英各一份。
+$safe = 'D:\安全示範'
+foreach ($lang in 'zh', 'en') {
+    # 可疑捷徑在清單第幾列、部分損壞的壓縮檔在第幾列（中英排序不同）。
+    $odd, $bad = if ($lang -eq 'zh') { 2, 17 } else { 2, 12 }
+    $safety = @(
+        @{ name = 'list'; left = $safe; view = 'Details'; steps = { param($w) & $fold $w } }
+        @{ name = 'list-compact'; left = $safe; steps = { param($w) & $fold $w } }
+        @{ name = 'columns'; left = $safe; view = 'List'; steps = { param($w) & $fold $w } }
+        @{ name = 'thumbs'; left = $safe; view = 'Thumbnails'; wait = 3; steps = { param($w) & $fold $w } }
+        @{ name = 'shortcut'; left = $safe; steps = [scriptblock]::Create("param(`$w) & `$fold `$w; Send-Click `$w `$rowX (One-Y $odd); Send-Key `$w 0x20 `$false") }
+        @{ name = 'archive'; left = 'D:\壓縮示範'; steps = [scriptblock]::Create("param(`$w) & `$fold `$w; Arc-Sub `$w $bad 0; Start-Sleep -Seconds 2; Send-Click `$w 748 419; Start-Sleep -Seconds 4") }
+    )
+    foreach ($entry in $safety) { $entry.name = "safety-$lang-$($entry.name)"; $entry.theme = '--light'; $entry.lang = $lang; $shots += $entry }
+}
+
+# 安全提示（二）：遠端連線的「未加密」「匿名」、AI 上傳提醒、大量改名提示。
+# 連線只給這幾張用，不影響別張的側欄。
+foreach ($lang in 'zh', 'en') {
+    $names, $folder = if ($lang -eq 'zh') {
+        @('家裡 NAS', '舊印表機', '公開下載站', '備份主機'), 'D:\專案\網站'
+    } else {
+        @('Home NAS', 'Old printer', 'Public mirror', 'Backup server'), 'D:\Projects\Storefront'
+    }
+    $marked = @(
+        (New-Site 'a' $names[0] 'nas.example')
+        (New-Site 'p' $names[1] 'ftp.example' 'ftp')
+        (New-Site 'n' $names[2] 'pub.example' 'ftp')
+        (New-Site 'ai-upload' $names[3] 'backup.example')
+    )
+    $marked[2].user = ''
+    $safety = @(
+        # 展開側欄、捲到底、點第三筆（匿名的 FTP），再把滑鼠移開。
+        @{ name = 'marks'; left = $folder; steps = { param($w) & $fold $w; Scroll-Side $w; Send-Click $w 60 670; Start-Sleep -Seconds 1; Move-Away $w } }
+        @{ name = 'ai-upload'; left = $folder; ai = $true; wait = 6; steps = { param($w) Send-Click $w 1058 423; Move-Away $w } }
+        # 示範模式 4 秒後把 24 個檔案改名。兩張都先把示範的下載清單收起來。
+        @{ name = 'renamed'; left = $folder; view = 'Details'; locked = $folder; wait = 7; steps = { param($w) Send-Click $w 1058 485; Move-Away $w } }
+    )
+    foreach ($entry in $safety) { $entry.name = "safety-$lang-$($entry.name)"; $entry.theme = '--light'; $entry.lang = $lang; $entry.sites = $marked; $shots += $entry }
+}
+
 # 視窗一出現就移到所有螢幕外（不改大小、不啟用、壓在最下面），使用者看不到；PrintWindow 照樣拍得到。
 function Get-Window($process, $name) {
     foreach ($i in 1..3000) {
@@ -374,6 +431,8 @@ function Get-Window($process, $name) {
 
 foreach ($shot in $shots) {
     if ($Only -and $shot.name -notin $Only) { continue }
+    $usual = $sites
+    if ($shot.sites) { $sites = $shot.sites }
     $config = New-Config $shot.name $shot.left $shot.right ([bool]$shot.dual) ($shot.view ?? 'Compact') ($shot.width ?? 1100) ($shot.height ?? 760)
     if ($shot.ai) {
         $file = Join-Path $config 'settings.json'
@@ -381,8 +440,11 @@ foreach ($shot in $shots) {
         $settings | Add-Member remote @{ enabled = $true; folders = @() }
         $settings | ConvertTo-Json -Depth 8 | Set-Content $file -Encoding utf8NoBOM
     }
+    $sites = $usual
     $env:FM_LOOK = $shot.look
-    $process = Start-Process $exe -ArgumentList '--demo', $shot.theme, '--config-dir', "`"$config`"" -PassThru
+    $env:FM_DEMO_LOCKED = $shot.locked
+    $language = if ($shot.lang) { '--lang', $shot.lang } else { @() }
+    $process = Start-Process $exe -ArgumentList (@('--demo', $shot.theme) + $language + @('--config-dir', "`"$config`"")) -PassThru
     $window = Get-Window $process $shot.name
     Start-Sleep -Seconds ($shot.wait ?? 2)
     if ([Shot]::GetForegroundWindow() -eq $window) { Write-Warning "$($shot.name)：視窗拿到了焦點" }

@@ -1,6 +1,6 @@
 //! 遠端連線的畫面。假的引擎是 `DemoServers`，不連任何地方。
 
-use fm_app::demo::{DemoRemote, DemoServers};
+use fm_app::demo::{DemoDownloads, DemoRemote, DemoServers};
 use std::sync::atomic::Ordering::SeqCst;
 
 use fm_app::main_view::net_work::NetDialog;
@@ -30,6 +30,7 @@ pub(super) fn site(id: &str, host: &str, login: Login) -> Site {
         direct: false,
         detected: false,
         ai_added: false,
+        ai_uploaded: false,
         ai: Default::default(),
     }
 }
@@ -1867,4 +1868,126 @@ fn the_list_stays_visible_under_the_edit_bar_shelf_and_downloads(cx: &mut TestAp
             "{width}x{height}: {top} {tall}"
         );
     }
+}
+
+fn marks_site(id: &str, protocol: Protocol, user: &str) -> Site {
+    Site {
+        protocol,
+        user: user.into(),
+        plain_accepted: true,
+        ..site(id, &format!("{id}.example"), Login::Password)
+    }
+}
+
+#[gpui_kit::test]
+fn plain_and_anonymous_ftp_stay_marked(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    let list = vec![
+        marks_site("plain", Protocol::Ftp, "demo"),
+        marks_site("anon", Protocol::FtpsExplicit, ""),
+        marks_site("auto", Protocol::Auto, "anonymous"),
+        site("a", "open.example", Login::Agent),
+    ];
+    net.app
+        .main
+        .update(&mut net.app.cx, |m, _| m.settings.sites = list);
+    net.app.main.update(&mut net.app.cx, |_, cx| cx.notify());
+    net.app.settle();
+    let shown = |net: &mut Net, id: &'static str| {
+        net.app.cx.update(|window, _| window.try_find(id).is_some())
+    };
+    // 側欄不用連線就標；沒連線時路徑列不標。
+    assert!(shown(&mut net, "site-plain"));
+    assert!(shown(&mut net, "site-anonymous"));
+    assert!(!shown(&mut net, "address-plain"));
+    net.connect("plain");
+    assert!(shown(&mut net, "address-plain"));
+    assert!(!shown(&mut net, "address-anonymous"));
+    net.connect("anon");
+    assert!(!shown(&mut net, "address-plain"));
+    assert!(shown(&mut net, "address-anonymous"));
+    net.connect("a");
+    assert!(!shown(&mut net, "address-plain"));
+    assert!(!shown(&mut net, "address-anonymous"));
+}
+
+#[gpui_kit::test]
+fn ai_uploads_are_announced_once_and_when_there_are_many(cx: &mut TestAppContext) {
+    let local = std::path::absolute(folder("ai-upload-local")).unwrap();
+    std::fs::create_dir_all(local.join("many")).unwrap();
+    std::fs::write(local.join("one.txt"), "1").unwrap();
+    for n in 0..20 {
+        std::fs::write(local.join(format!("many/{n}.txt")), "1").unwrap();
+    }
+    let servers = Arc::new(DemoServers::new(true));
+    let remote = Arc::new(DemoRemote::new(true));
+    let downloads = Arc::new(DemoDownloads::new(true));
+    let backends = (servers.clone(), remote.clone(), downloads.clone());
+    let config = folder("ai-upload-config");
+    let app = open_extra(cx, PROJECT, Some(config.clone()), move |_, options| {
+        options.servers = Some(backends.0);
+        options.remote = Some(backends.1);
+        options.downloads = Some(backends.2);
+    });
+    let mut net = Net { app, servers };
+    net.app.main.update(&mut net.app.cx, |m, cx| {
+        m.settings.remote.enabled = true;
+        m.change_sites(
+            |list| *list = vec![site("a", "open.example", Login::Agent)],
+            cx,
+        );
+    });
+    net.app.settle();
+    let upload = |net: &mut Net, number: u64, source: PathBuf, into: &str| {
+        let job = fm_core::ai_job::AiJob::new(number, "remote_upload", String::new(), Vec::new());
+        let watched = job.clone();
+        remote.ask_run(
+            fm_core::ai_job::AiTicket(job),
+            fm_core::remote::AiWork::RemoteUpload {
+                connection: "a".into(),
+                sources: vec![source],
+                into: fm_core::net::RemotePath::parse(into).unwrap(),
+                replace: false,
+            },
+        );
+        net.app.settle();
+        let done = watched.info();
+        assert_eq!(done.status, fm_core::ai_job::JobStatus::Done, "{done:?}");
+    };
+    let told = |net: &mut Net| {
+        net.app
+            .read(|m| m.net.ai_notices.iter().map(|n| n.files).collect::<Vec<_>>())
+    };
+
+    upload(&mut net, 1, local.join("one.txt"), "/home/demo");
+    assert_eq!(told(&mut net), [1]);
+    assert!(net.has(("ai-upload-log", 0)));
+    assert!(net.app.read(|m| m.site("a").unwrap().ai_uploaded));
+    // 檔案總管在最前面：不發 Windows 通知。
+    assert!(downloads.notices().is_empty());
+    net.tap(("ai-upload-close", 0));
+    assert!(told(&mut net).is_empty());
+
+    // 第一次的提醒不壓掉接著的大量上傳。
+    upload(&mut net, 2, local.join("many"), "/home/second");
+    assert_eq!(told(&mut net), [21]);
+    net.tap(("ai-upload-close", 0));
+    // 大量上傳的提醒十分鐘內不重複。
+    upload(&mut net, 5, local.join("many"), "/home/fifth");
+    assert!(told(&mut net).is_empty());
+
+    net.app
+        .cx
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(601));
+    net.app.settle();
+    upload(&mut net, 3, local.join("one.txt"), "/home/third");
+    assert!(told(&mut net).is_empty());
+    net.app.cx.deactivate_window();
+    upload(&mut net, 4, local.join("many"), "/home/fourth");
+    assert_eq!(told(&mut net), [21]);
+    let notices = downloads.notices();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].1.contains("21"), "{notices:?}");
+    assert!(notices[0].1.starts_with("AI 在 "), "{notices:?}");
 }

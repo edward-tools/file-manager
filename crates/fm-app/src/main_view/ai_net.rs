@@ -14,7 +14,7 @@
 use fm_core::t;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use fm_core::ai_job::{AiJob, AiTicket, JobProgress, JobStatus};
 use fm_core::format::{size_text, visible};
@@ -92,6 +92,15 @@ impl Destination {
         }
         t!(app_ai::server_line(protocol, user, &host, *port))
     }
+}
+
+/// 「AI 正在上傳」那一列。按了關閉才收掉。
+pub struct AiNotice {
+    pub site: String,
+    pub name: String,
+    pub files: u64,
+    /// 開始上傳的時間（寫法同 AI 動作紀錄）。
+    pub since: String,
 }
 
 /// 一件交給引擎的 AI 工作。
@@ -1318,7 +1327,7 @@ impl Main {
             if **before != seen {
                 return self.ai_drop(at, Some(t!(app_ai::changed_after).to_owned()));
             }
-            return self.ai_start(at, seen, replace);
+            return self.ai_start(at, seen, replace, window, cx);
         }
         // 改名的新名稱已經有人用：不做，也不用問。
         if let Work::Rename { item, .. } = &work
@@ -1360,7 +1369,7 @@ impl Main {
         };
         // 同名的全部略過，不蓋任何東西，不用問。
         if nothing && merged {
-            return self.ai_start(at, seen, replace);
+            return self.ai_start(at, seen, replace, window, cx);
         }
         if nothing {
             for clash in &seen.clashes {
@@ -1372,7 +1381,7 @@ impl Main {
             return self.ai_end_idle(at);
         }
         if matches!(job.approval, Approval::NotNeeded) {
-            return self.ai_start(at, seen, replace);
+            return self.ai_start(at, seen, replace, window, cx);
         }
         // 正在停下來關閉：不再跳新的確認視窗。
         if self.files.stopping || self.net.closing {
@@ -1390,7 +1399,14 @@ impl Main {
     }
 
     /// 開始做。同名的：覆蓋要使用者確認過；下載另外取名；其他略過。
-    fn ai_start(&mut self, at: usize, seen: Seen, replace: bool) {
+    fn ai_start(
+        &mut self,
+        at: usize,
+        seen: Seen,
+        replace: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // 取消之後不可以開始動手。
         if self.net.ai[at].ticket.cancelled() {
             return self.ai_drop(at, None);
@@ -1416,8 +1432,71 @@ impl Main {
             });
         }
         let id = job.id;
+        let site = job.site.clone();
+        let files = match &seen.work {
+            Work::Upload { .. } => {
+                // 略過的同名檔不算；資料夾同名是併進去，裡面的照傳。
+                let skipped = seen
+                    .clashes
+                    .iter()
+                    .zip(&decisions)
+                    .filter(|(clash, d)| **d == Decision::Skip && !clash.incoming.folder)
+                    .count();
+                let all: u64 = seen.inside.iter().map(|i| i.files).sum();
+                all.saturating_sub(skipped as u64)
+            }
+            _ => 0,
+        };
         job.step = Step::Run(seen.work);
+        if download {
+            self.share_changes();
+        }
         self.net.send(Command::Start { id, decisions });
+        if files > 0 {
+            self.ai_uploading(site, files, window, cx);
+        }
+    }
+
+    /// AI 開始傳檔案出去：第一次傳到這條連線、或短時間傳很多時提醒。只提醒，不擋。
+    fn ai_uploading(&mut self, id: String, files: u64, window: &Window, cx: &mut Context<Self>) {
+        self.reload_sites(cx);
+        let first = !self.site(&id).is_some_and(|s| s.ai_uploaded);
+        if first {
+            self.change_sites(
+                |sites| {
+                    if let Some(found) = sites.iter_mut().find(|s| s.id == id) {
+                        found.ai_uploaded = true;
+                    }
+                },
+                cx,
+            );
+        }
+        let now = cx.background_executor().now();
+        let Some((files, since)) = self.net.ai_uploads.upload(&id, files, first, now) else {
+            return;
+        };
+        let clock = self.ai.backend.as_ref().map(|r| r.now());
+        let clock = clock.unwrap_or_else(SystemTime::now);
+        let since = clock
+            .checked_sub(now.saturating_duration_since(since))
+            .unwrap_or(clock);
+        let since = local_time_text(since);
+        let name = self.site_name(&id);
+        if !window.is_window_active()
+            && let Some(downloads) = &self.loads.backend
+        {
+            downloads.notify(
+                t!(app_ai::notice_title),
+                &t!(app_ai::uploading_notice(&since, files, &name)),
+            );
+        }
+        self.net.ai_notices.retain(|n| n.site != id);
+        self.net.ai_notices.push(AiNotice {
+            site: id,
+            name,
+            files,
+            since,
+        });
     }
 
     /// 確認視窗按了「確定」或「取消」。只有畫面上的操作會走到這裡。
@@ -1646,6 +1725,7 @@ impl Main {
             return self.ai_found(at);
         }
         let job = self.net.ai.remove(at);
+        self.ai_wrote_locally(&job, cx);
         if !matches!(
             kind,
             FailKind::NotFound | FailKind::Denied | FailKind::Unsupported | FailKind::Other
@@ -1663,6 +1743,13 @@ impl Main {
         }
     }
 
+    /// AI 的下載做完（或停了）：跟使用者的下載一樣，算檔案總管自己改的。
+    fn ai_wrote_locally(&mut self, job: &AiTransfer, cx: &mut Context<Self>) {
+        if let Some(Work::Download { into, .. }) = job.running_work() {
+            self.own_changed(vec![into.clone()], cx);
+        }
+    }
+
     fn ai_transferred(
         &mut self,
         at: usize,
@@ -1672,6 +1759,7 @@ impl Main {
         cx: &mut Context<Self>,
     ) {
         let mut job = self.net.ai.remove(at);
+        self.ai_wrote_locally(&job, cx);
         self.say_left_behind(&job.title, &items, cx);
         let verb = job.verb();
         let deleting = matches!(job.want, AiWork::RemoteDelete { .. });

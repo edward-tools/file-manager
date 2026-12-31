@@ -323,6 +323,40 @@ fn restored_to(outcome: &Outcome) -> String {
     }
 }
 
+fn failures(outcome: &Outcome) -> impl Iterator<Item = &str> {
+    outcome.items.iter().filter_map(|item| match &item.result {
+        ItemResult::Failed(error) => Some(error.message.as_str()),
+        _ => None,
+    })
+}
+
+/// 有項目想寫到目的資料夾外面（或藏在別的檔案後面）時，標題最後多一句；一次只寫一句。
+pub fn warn_escape<'a>(
+    request: &Request,
+    messages: impl IntoIterator<Item = &'a str>,
+    title: String,
+) -> String {
+    let escapes = |message: &str| {
+        [
+            crate::either!(archive::network_path),
+            crate::either!(archive::absolute_path),
+            crate::either!(archive::drive_letter),
+            crate::either!(archive::climbs_out),
+        ]
+        .concat()
+        .contains(&message)
+            || crate::either!(archive::colon_name)
+                .iter()
+                .any(|colon| message.ends_with(colon))
+    };
+    let found = matches!(request, Request::Extract(_)) && messages.into_iter().any(escapes);
+    if !found {
+        return title;
+    }
+    let warning = crate::t!(archive::not_normal).to_string();
+    crate::t!(core::fileops::sentences(&[title, warning]))
+}
+
 /// `chosen`：使用者自己在衝突視窗選略過的來源。只有這些沒做、其他都成功時算成功。
 pub fn summarize(request: &Request, outcome: &Outcome, chosen: &[PathBuf]) -> Summary {
     let verb = verb(request);
@@ -409,21 +443,23 @@ pub fn summarize(request: &Request, outcome: &Outcome, chosen: &[PathBuf]) -> Su
             })
             .collect();
         all.extend(lines);
+        let title = crate::t!(core::fileops::sentences(&title));
         return Summary::Problems(Report {
-            title: crate::t!(core::fileops::sentences(&title)),
+            title: warn_escape(request, failures(outcome), title),
             lines: all,
         });
     }
+    let title = crate::t!(core::fileops::sentences(
+        &std::iter::once(crate::t!(core::fileops::summary(
+            verb,
+            cancelled,
+            &crate::t!(core::fileops::list(&parts))
+        )))
+        .chain(outcome.notes.iter().cloned())
+        .collect::<Vec<_>>(),
+    ));
     Summary::Problems(Report {
-        title: crate::t!(core::fileops::sentences(
-            &std::iter::once(crate::t!(core::fileops::summary(
-                verb,
-                cancelled,
-                &crate::t!(core::fileops::list(&parts))
-            )))
-            .chain(outcome.notes.iter().cloned())
-            .collect::<Vec<_>>(),
-        )),
+        title: warn_escape(request, failures(outcome), title),
         lines,
     })
 }
@@ -575,6 +611,44 @@ mod tests {
             undo: None,
             notes: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_way_out_of_the_destination_adds_one_sentence() {
+        let request = Request::Extract(crate::archive::Extract::new(r"C:\t\a.zip", r"C:\t"));
+        let failed = |message: String| {
+            ItemResult::Failed(FmError {
+                kind: ErrorKind::InvalidName,
+                message,
+                code: None,
+            })
+        };
+        let title = |request: &Request, results| {
+            let Summary::Problems(report) = summarize(request, &outcome(results, false), &[])
+            else {
+                panic!("要留面板");
+            };
+            report.title
+        };
+        let sentence = crate::t!(archive::not_normal);
+        let colon = crate::t!(archive::bad_part("a.txt:x", crate::t!(archive::colon_name)));
+        for why in [
+            crate::t!(archive::climbs_out).to_string(),
+            crate::t!(archive::network_path).to_string(),
+            crate::t!(archive::absolute_path).to_string(),
+            crate::t!(archive::drive_letter).to_string(),
+            colon,
+        ] {
+            let got = title(&request, vec![failed(why.clone()), failed(why)]);
+            assert_eq!(got.matches(sentence).count(), 1, "{got}");
+            assert!(got.ends_with(sentence), "{got}");
+        }
+        // 別的原因、不是解壓的，都不說。
+        let other = failed(crate::t!(archive::link_not_created).to_string());
+        assert!(!title(&request, vec![other]).contains(sentence));
+        let recycle = Request::Recycle { items: vec![] };
+        let climbs = failed(crate::t!(archive::climbs_out).to_string());
+        assert!(!title(&recycle, vec![climbs]).contains(sentence));
     }
 
     #[test]

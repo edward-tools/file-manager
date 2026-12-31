@@ -178,6 +178,14 @@ pub enum Preview {
         /// 原圖尺寸，bitmap 可能已縮小。
         original: (u32, u32),
     },
+    /// 捷徑檔裡寫的東西；只讀檔，不追目標。
+    Shortcut {
+        /// 指向「控制台」這類沒有一般路徑的項目是 `None`。
+        target: Option<String>,
+        arguments: String,
+        /// 目標在別台電腦上。
+        elsewhere: bool,
+    },
 }
 
 /// PDF、Office、網頁的預覽要哪一頁、畫多寬。

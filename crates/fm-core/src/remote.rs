@@ -1058,6 +1058,10 @@ pub trait Remote: Send + Sync + 'static {
     /// 畫面要處理的；只能取一次。
     fn calls(&self) -> Receiver<AppCall>;
     fn events(&self) -> Receiver<RemoteEvent>;
+    /// 現在的時間。示範資料回固定的，截圖才不會每次不同。
+    fn now(&self) -> std::time::SystemTime {
+        std::time::SystemTime::now()
+    }
 }
 
 #[cfg(test)]

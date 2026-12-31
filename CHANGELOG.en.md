@@ -2,6 +2,24 @@
 
 [繁體中文](CHANGELOG.md)
 
+## 1.5.2 (2027-01-01)
+
+This release is about safety notices. The notices **only inform you: nothing is blocked, locked or deleted, there is no switch, and they don't replace antivirus**. Windows itself may still warn about or block a file marked as coming from the internet when you open it.
+
+**Security fix**
+
+- In 1.5.1 and earlier, the portable version could load a fake DLL of the same name placed beside the program. This version fixes it. Keep the portable version in a folder of its own, and update to this version.
+
+**New**
+
+- Programs and shortcuts posing as documents or pictures are marked next to their names, as are characters that reverse the reading order.
+- Press Space on a shortcut to see its target and arguments; those that run a command, hide a lot of blank space or are unusually long get a "Caution" line.
+- Programs, scripts, installers and shortcuts downloaded over SFTP, FTPS or FTP get the "from the internet" mark. Documents, pictures and archives don't, and programs extracted from an archive fetched from a server have no mark; FAT32 and exFAT can't store it.
+- FTP connections are marked "Unsecured"; FTP/FTPS connections without a user are marked "Anonymous".
+- You are told when AI uploads through a connection for the first time, or uploads 20 or more files within a minute.
+- When an archive item tries to write outside the destination, the result report adds a warning (the item was never extracted).
+- A notice appears when another program changes many file names in the local folder you are viewing to an unfamiliar extension (conversions to common formats such as webp or mp4 don't count). It watches only the folder in view and isn't ransomware protection; it also appears when you use another program to change files to an uncommon extension.
+
 ## 1.5.1 (2026-12-31)
 
 **Faster**

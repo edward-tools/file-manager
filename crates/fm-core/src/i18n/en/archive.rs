@@ -146,6 +146,14 @@ pub fn climbs_out() -> &'static str {
     "It contains \"..\" and would leave the destination folder"
 }
 
+pub fn colon_name() -> &'static str {
+    "The name has a colon"
+}
+
+pub fn not_normal() -> &'static str {
+    "Normal archives don't do this. If you don't know where this one came from, don't use it."
+}
+
 pub fn bad_part(part: &str, problem: &str) -> String {
     format!("\"{part}\" can't be used: {problem}")
 }

@@ -22,6 +22,7 @@ mod jobs;
 pub mod language;
 mod loading;
 pub(crate) mod marquee;
+mod mass_rename;
 pub mod menu;
 pub mod net;
 pub mod net_forms;
@@ -79,7 +80,7 @@ pub use jobs::{JobState, Preparing, Running};
 pub use menu::{ArchiveItem, ArchiveRequest, MenuRow, SubMenu};
 pub use others::{Art, Others};
 pub use popup::{Pick, Popup, PopupItem, PopupKind};
-pub use preview::{DocView, PreviewBody, PreviewState};
+pub use preview::{DocView, PreviewBody, PreviewState, ShortcutNotes};
 pub(crate) use preview::{local_time_text, preview_width};
 pub use remote::Ai;
 pub use rename::Rename;
@@ -194,6 +195,7 @@ pub struct Main {
     settings_closing: bool,
     sync_task: Option<Task<()>>,
     pub panes: HashMap<u64, PaneUi>,
+    renames: mass_rename::Renames,
     pub places: Vec<Place>,
     pub(crate) disks: disks::Disks,
     /// 上一格畫面上的資料夾；換掉了就清它的逐檔圖示。
@@ -347,6 +349,9 @@ impl Main {
                 }
             }
         }
+        if let Some(found) = &store {
+            found.remove_old_changes();
+        }
         // 另開的視窗只開指定的資料夾，不帶上次的分頁。
         let saved: &[_] = if secondary { &[] } else { &settings.tabs };
         let mut ws = Workspace::new(saved, settings.active_tab, settings.show_hidden);
@@ -492,6 +497,7 @@ impl Main {
             settings_closing: false,
             sync_task: None,
             panes: HashMap::new(),
+            renames: Default::default(),
             places: Vec::new(),
             disks: Default::default(),
             shown: Vec::new(),
@@ -929,6 +935,7 @@ impl Main {
         self.edits.drop_unchanged();
         let recent = self.flush_recent(cx);
         let Some(saved) = self.flush_settings(Some(window), cx) else {
+            self.drop_own_changes();
             return true;
         };
         self.settings_closing = true;
@@ -949,7 +956,8 @@ impl Main {
                 }
             })
             .await;
-            let _ = this.update_in(cx, |_, window, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.drop_own_changes();
                 window.remove_window();
                 if quit {
                     cx.quit();

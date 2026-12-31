@@ -146,6 +146,14 @@ pub fn climbs_out() -> &'static str {
     "含有「..」，會跑到目的資料夾外面"
 }
 
+pub fn colon_name() -> &'static str {
+    "名稱帶冒號"
+}
+
+pub fn not_normal() -> &'static str {
+    "正常的壓縮檔不會這樣，來路不明的話不要用。"
+}
+
 pub fn bad_part(part: &str, problem: &str) -> String {
     format!("「{part}」不能用：{problem}")
 }

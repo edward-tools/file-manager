@@ -131,13 +131,8 @@ pub(super) fn open_pack(archive: &Path, encoding: NameEncoding) -> Result<Pack, 
             d("..\\壞東西.txt", "..\\Bad thing.txt"),
             Some(10),
         );
-        bad.problem = Some(
-            d(
-                "名稱想跳出目的資料夾。",
-                "The name tries to escape the destination folder.",
-            )
-            .to_owned(),
-        );
+        // 跟真的解壓用同一句，結果才會多出那句提醒。
+        bad.problem = Some(fm_core::t!(archive::climbs_out).to_owned());
         entries.push(bad);
     }
     Ok(Pack {

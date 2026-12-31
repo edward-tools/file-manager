@@ -641,6 +641,14 @@ pub mod chrome {
     }
 }
 
+pub mod mass_rename {
+    pub fn found(count: usize, extension: &str) -> String {
+        format!(
+            "這個資料夾在 1 分鐘內有 {count} 個檔案的名稱變成 .{extension}，不是檔案總管做的。不是你或你的程式做的話，先拔掉網路線，再找人看。"
+        )
+    }
+}
+
 pub mod common {
     pub fn got_it() -> &'static str {
         "知道了"
@@ -1278,6 +1286,66 @@ pub mod pane {
 
     pub fn busy() -> &'static str {
         "處理中…"
+    }
+}
+
+pub mod marks {
+    pub fn program() -> &'static str {
+        "程式"
+    }
+
+    pub fn program_tip() -> &'static str {
+        "名稱看起來像文件或圖片，其實是程式或指令檔，打開可能會執行。"
+    }
+
+    pub fn shortcut() -> &'static str {
+        "捷徑"
+    }
+
+    pub fn shortcut_tip() -> &'static str {
+        "這是捷徑，打開的是它指向的東西，不一定是名稱裡寫的那種檔案。"
+    }
+
+    pub fn hidden() -> &'static str {
+        "名稱有隱藏字元"
+    }
+
+    pub fn hidden_tip() -> &'static str {
+        "名稱裡有左右反轉字元，看到的順序可能是假的。⟨U+…⟩ 是那個字元的位置。"
+    }
+}
+
+pub mod shortcut {
+    pub fn target() -> &'static str {
+        "目標"
+    }
+
+    pub fn arguments() -> &'static str {
+        "參數"
+    }
+
+    pub fn no_target() -> &'static str {
+        "（沒有一般的路徑）"
+    }
+
+    pub fn no_arguments() -> &'static str {
+        "（沒有）"
+    }
+
+    pub fn elsewhere() -> &'static str {
+        "在別台電腦"
+    }
+
+    pub fn runs_command() -> &'static str {
+        "注意：這個捷徑會執行指令"
+    }
+
+    pub fn many_blanks() -> &'static str {
+        "注意：參數裡藏了大量空白"
+    }
+
+    pub fn long_arguments() -> &'static str {
+        "注意：參數特別長"
     }
 }
 

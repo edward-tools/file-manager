@@ -51,6 +51,7 @@ mod shell;
 mod shell_menu;
 mod shell_new;
 mod sizes;
+mod system_dlls;
 mod taken;
 mod thumbnail;
 mod under;
@@ -86,6 +87,7 @@ pub use crate::shell_menu::{WORKER_ARG as SHELL_MENU_WORKER_ARG, WindowsShellMen
 pub use locale::{
     first_day_of_week, installed, installer_language, startup_language, windows_language,
 };
+pub use system_dlls::system_dlls_only;
 
 /// `fm.exe --shell-menu-worker` 的本體：讀並執行其他程式的右鍵項目。
 pub fn run_shell_menu_worker() -> i32 {

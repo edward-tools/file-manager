@@ -452,6 +452,25 @@ pub fn log_empty() -> &'static str {
     "No AI activity has been logged yet."
 }
 
+pub fn uploading_notice(since: &str, files: u64, name: &dyn std::fmt::Display) -> String {
+    match files {
+        1 => format!("AI started uploading 1 file to \"{name}\" at {since}"),
+        _ => format!("AI started uploading {files} files to \"{name}\" at {since}"),
+    }
+}
+
+pub fn notice_title() -> &'static str {
+    "File Manager"
+}
+
+pub fn view_log() -> &'static str {
+    "View log"
+}
+
+pub fn close_notice() -> &'static str {
+    "Close"
+}
+
 pub fn log_cleared() -> &'static str {
     "AI activity log cleared."
 }

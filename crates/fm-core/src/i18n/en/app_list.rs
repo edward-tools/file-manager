@@ -675,6 +675,14 @@ pub mod chrome {
     }
 }
 
+pub mod mass_rename {
+    pub fn found(count: usize, extension: &str) -> String {
+        format!(
+            "The names of {count} files in this folder changed to .{extension} within 1 minute, and File Manager did not do it. If neither you nor a program of yours did, unplug the network cable first, then get someone to look."
+        )
+    }
+}
+
 pub mod common {
     pub fn got_it() -> &'static str {
         "Got it"
@@ -1354,6 +1362,66 @@ pub mod pane {
 
     pub fn busy() -> &'static str {
         "Working…"
+    }
+}
+
+pub mod marks {
+    pub fn program() -> &'static str {
+        "Program"
+    }
+
+    pub fn program_tip() -> &'static str {
+        "The name looks like a document or picture, but this is a program or script. Opening it may run it."
+    }
+
+    pub fn shortcut() -> &'static str {
+        "Shortcut"
+    }
+
+    pub fn shortcut_tip() -> &'static str {
+        "This is a shortcut. Opening it opens whatever it points to, which may not be the kind of file named."
+    }
+
+    pub fn hidden() -> &'static str {
+        "Hidden characters"
+    }
+
+    pub fn hidden_tip() -> &'static str {
+        "The name contains right-to-left override characters, so the order you see may be fake. ⟨U+…⟩ shows where they are."
+    }
+}
+
+pub mod shortcut {
+    pub fn target() -> &'static str {
+        "Target"
+    }
+
+    pub fn arguments() -> &'static str {
+        "Arguments"
+    }
+
+    pub fn no_target() -> &'static str {
+        "(not an ordinary path)"
+    }
+
+    pub fn no_arguments() -> &'static str {
+        "(none)"
+    }
+
+    pub fn elsewhere() -> &'static str {
+        "On another computer"
+    }
+
+    pub fn runs_command() -> &'static str {
+        "Caution: this shortcut runs a command"
+    }
+
+    pub fn many_blanks() -> &'static str {
+        "Caution: the arguments hide a lot of blank space"
+    }
+
+    pub fn long_arguments() -> &'static str {
+        "Caution: the arguments are unusually long"
     }
 }
 

@@ -295,6 +295,23 @@ fn refused_names_are_listed_in_full_before_and_after(cx: &mut TestAppContext) {
     assert!(report.contains(r"..\壞東西.txt"), "{report}");
     assert!(report.contains("沒有全部完成"), "{report}");
     assert!(report.contains("解開了"), "{report}");
+    let warning = "正常的壓縮檔不會這樣，來路不明的話不要用。";
+    assert_eq!(report.matches(warning).count(), 1, "{report}");
+}
+
+#[gpui_kit::test]
+fn an_archive_with_only_refused_names_gets_the_same_sentence(cx: &mut TestAppContext) {
+    let mut app = demo(cx);
+    // 示範資料：「空的」沒有正常項目，「部分」加一個想跑到外面的。
+    app.fake
+        .demo
+        .add_file(Path::new(r"D:\壓縮示範"), "空的部分.zip");
+    app.settle();
+    app.on("空的部分.zip", "解壓縮");
+    let report = app.report_text();
+    assert!(report.contains("沒有做任何事"), "{report}");
+    let warning = "正常的壓縮檔不會這樣，來路不明的話不要用。";
+    assert_eq!(report.matches(warning).count(), 1, "{report}");
 }
 
 #[gpui_kit::test]

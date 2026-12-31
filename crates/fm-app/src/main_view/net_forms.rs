@@ -84,6 +84,7 @@ pub(crate) fn blank() -> SiteConfig {
         direct: false,
         detected: false,
         ai_added: false,
+        ai_uploaded: false,
         ai: Default::default(),
     }
 }
@@ -118,6 +119,7 @@ impl Main {
         self.reload_sites(cx);
         if let Some(mut found) = self.site(id).cloned() {
             found.id = String::new();
+            found.ai_uploaded = false;
             found.name = fm_core::t!(app_remote::copy_of(&found.name));
             self.site_form(true, found, window, cx);
         }

@@ -489,6 +489,8 @@ impl Main {
             task: None,
         };
         self.finder.results.insert(id, results);
+        // 看搜尋結果時不看資料夾，返回後重新起算。
+        self.forget_names(id);
         self.sync_preview(cx);
     }
 

@@ -17,7 +17,7 @@ $words = [ordered]@{
     '舊主機' = 'Old server'; '報表上傳' = 'Report upload'; '舊系統匯出' = 'Legacy export'
     '預算 2027.xlsx' = 'Budget 2027.xlsx'; 'M1-唯讀版規格.md' = 'M1 read-only spec.md'; '密碼abc' = 'passwordabc'
     '動作測試' = 'Action tests'; '目的地' = 'Destination'; '工具示範' = 'Tools demo'; '左邊' = 'Left'; '右邊' = 'Right'
-    '壓縮示範' = 'Archive demo'; '專案' = 'Projects'; '網站' = 'Storefront'; '相片' = 'Photos'
+    '壓縮示範' = 'Archive demo'; '安全示範' = 'Safety demo'; '專案' = 'Projects'; '網站' = 'Storefront'; '相片' = 'Photos'
     '簡報' = 'Slides'; '提案' = 'Deck'; '報告' = 'report'
 }
 function T([string]$text) {
@@ -376,6 +376,8 @@ foreach ($name in 'archive-light-menu', 'archive-light-menu-iso', 'archive-light
     'tools-light-encode', 'tools-light-split', 'tools-light-join', 'tools-light-git', 'others-light-menu') {
     $borrowed[$name] = $name
 }
+# 安全提示的圖（1.5.2）：shots.ps1 裡中英各一份。
+foreach ($name in 'list', 'shortcut', 'marks', 'ai-upload', 'renamed') { $borrowed["safety-$name"] = "safety-$Lang-$name" }
 $wanted = @($borrowed.Keys | Where-Object { -not $Only -or $_ -in $Only })
 if ($wanted) {
     $list = ($wanted | ForEach-Object { "'$($borrowed[$_])'" }) -join ','
@@ -395,7 +397,7 @@ if ($wanted) {
         $shotsOut = Join-Path $root 'target\shots\en'
         $changes += @(
             @("Join-Path `$root 'target\shots'", "Join-Path `$root 'target\shots\en'"),
-            @("-ArgumentList '--demo',", "-ArgumentList '--demo', '--lang', 'en',"),
+            @('else { @() }', "else { '--lang', 'en' }"),
             # 壓縮與工具兩個示範資料夾照名稱排序，英文名的順序不一樣，列號要跟著換。
             @('Arc-Menu $w 11; Menu-Keys', 'Arc-Menu $w 16; Menu-Keys'),
             @('& $fold $w; Arc-Menu $w 9 }', '& $fold $w; Arc-Menu $w 7 }'),

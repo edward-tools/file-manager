@@ -109,9 +109,27 @@ pub struct Site {
     /// AI 新增、使用者還沒確認過：AI 第一次用它之前要先問。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ai_added: bool,
+    /// AI 傳過檔案到這條連線了（第一次會提醒使用者）。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ai_uploaded: bool,
     /// AI 能不能用這筆連線、限在哪個資料夾。沒有限制時不寫進檔案。
     #[serde(default, skip_serializing_if = "SiteAi::is_default")]
     pub ai: SiteAi,
+}
+
+impl Site {
+    /// 沒有加密的 FTP。類型是「自動」的要認出來才算。
+    pub fn unencrypted(&self) -> bool {
+        self.protocol == Protocol::Ftp
+    }
+
+    /// FTP（含 FTPS）的匿名登入。
+    pub fn anonymous(&self) -> bool {
+        matches!(
+            self.protocol,
+            Protocol::Ftp | Protocol::FtpsExplicit | Protocol::FtpsImplicit
+        ) && (self.user.is_empty() || self.user.eq_ignore_ascii_case("anonymous"))
+    }
 }
 
 /// 一筆連線給 AI 的限制。沒有這個欄位（1.4.1 以前存的）就是可以用、不限資料夾。
@@ -698,6 +716,21 @@ mod tests {
 
     fn path(text: &str) -> RemotePath {
         RemotePath::parse(text).unwrap()
+    }
+
+    #[test]
+    fn the_anonymous_account_is_recognised_in_any_case() {
+        let mut site: Site = serde_json::from_str(
+            r#"{"id":"a","name":"a","protocol":"ftp","host":"h","port":21,"user":""}"#,
+        )
+        .unwrap();
+        site.protocol = Protocol::Ftp;
+        for user in ["", "anonymous", "Anonymous", "ANONYMOUS"] {
+            site.user = user.into();
+            assert!(site.anonymous(), "{user}");
+        }
+        site.user = "amy".into();
+        assert!(!site.anonymous());
     }
 
     #[test]

@@ -22,6 +22,7 @@ use gpui_kit::*;
 
 mod grouped;
 
+use super::marks::{NameMarks, shown_name};
 use super::{icon, line, text_button};
 use crate::art::{self, Art};
 use crate::images::ImageKey;
@@ -368,6 +369,7 @@ impl Main {
             );
         }
 
+        column = column.children(self.rename_alert(id, index, look.colors, cx));
         column = column.children(self.search_bar(id, index, look.colors, cx));
         column = column.children(self.recent_bar(id, index, look.colors, cx));
         column = column.children(self.bin_bar(id, index, look.colors, cx));
@@ -1193,14 +1195,21 @@ impl Main {
                 .gap(px(10.))
                 .px(px(9.))
                 .child(symbol);
+            let marks = NameMarks::of(&entry.display, entry.kind != EntryKind::File);
+            let marks = if editing.is_some() {
+                NameMarks::default()
+            } else {
+                marks
+            };
             name = match editing {
                 Some(editor) => name.child(div().flex_1().min_w_0().child(editor)),
                 // 有符合的那一行要接在後面時，長名稱讓出一些位置。
-                None => name.child(line(entry.display.to_string()).when(
+                None => name.child(line(shown_name(&entry.display)).when(
                     self.content_hit(look.pane, &entry.location).is_some(),
                     |this| this.max_w(relative(0.65)),
                 )),
             };
+            name = name.children(marks.tags(&format!("{}-{row}", look.pane), colors));
             if entry.flags.cloud_only {
                 name = name.child(icon(IconName::Cloud, 12., colors.accent));
             }
@@ -1308,7 +1317,7 @@ impl Main {
             false => {
                 let widest = longest_names(&pane.listing)
                     .iter()
-                    .map(|name| text_width(name, TEXT, window))
+                    .map(|(name, marks)| text_width(name, TEXT, window) + marks)
                     .fold(0., f32::max);
                 // 只有一欄的那一段，標題也要放得下。
                 let heading = pane
@@ -1428,10 +1437,14 @@ impl Main {
         let symbol = self.entry_icon(entry, 16., window, cx);
         let dim = entry.flags.hidden || entry.flags.system;
         let cut = self.is_cut(&entry.location);
-        let name: SharedString = entry.display.to_string().into();
-        // 放不下的名稱，停上去看全名。
-        let clipped = text_width(&name, TEXT, window) + LIST_EXTRA > width;
+        let name = shown_name(&entry.display);
         let editor = self.rename_editor(look, entry, window, cx);
+        let marks = match editor {
+            Some(_) => NameMarks::default(),
+            None => NameMarks::of(&entry.display, entry.kind != EntryKind::File),
+        };
+        // 放不下的名稱，停上去看全名。
+        let clipped = text_width(&name, TEXT, window) + marks.width() + LIST_EXTRA > width;
         self.item(look, row, cx)
             .w_full()
             .h_full()
@@ -1448,8 +1461,10 @@ impl Main {
             .child(symbol)
             .child(match editor {
                 Some(editor) => div().flex_1().min_w_0().child(editor),
-                None => line(name).flex_1(),
+                // 有小標時名稱不撐滿，小標才會緊跟在後面。
+                None => line(name).when(!marks.any(), |this| this.flex_1()),
             })
+            .children(marks.tags(&format!("{}-{row}", look.pane), look.colors))
     }
 
     fn grid(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -1573,8 +1588,27 @@ impl Main {
                 .line_height(px(17.))
                 .line_clamp(2)
                 .text_ellipsis()
-                .child(SharedString::from(entry.display.to_string())),
+                .child(shown_name(&entry.display)),
         };
+        // 縮圖檢視的名稱只有兩行：小標放在圖的下緣，不佔名稱的位置。
+        let marks = NameMarks::of(&entry.display, entry.kind != EntryKind::File);
+        let marks = marks.any().then(|| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .flex()
+                .flex_wrap()
+                .justify_center()
+                .gap(px(2.))
+                .children(
+                    marks
+                        .tags(&format!("{}-{row}", look.pane), look.colors)
+                        .into_iter()
+                        .map(|tag| div().rounded(px(6.)).bg(look.colors.chrome).child(tag)),
+                )
+        });
         self.item(look, row, cx)
             .w(px(cell_width(thumb)))
             .h(px(cell_height(thumb) - 4.))
@@ -1594,6 +1628,7 @@ impl Main {
                     .items_center()
                     .justify_center()
                     .child(picture)
+                    .children(marks)
                     .children(mark.map(|mark| {
                         div()
                             .absolute()
@@ -1683,24 +1718,29 @@ const LIST_NAME_AT: f32 = 31.;
 const LIST_NARROWEST: f32 = 120.;
 const LIST_WIDEST: f32 = 320.;
 
-/// 看起來最長的幾個名稱（中文算兩格）；一萬個也只走一遍，量寬度只量這幾個。
-fn longest_names(listing: &Listing) -> Vec<String> {
-    let mut found: Vec<(usize, &str)> = Vec::new();
+/// 看起來最長的幾個名稱（中文算兩格）與它們的小標寬；一萬個也只走一遍，量寬度只量這幾個。
+fn longest_names(listing: &Listing) -> Vec<(SharedString, f32)> {
+    let mut found: Vec<(usize, &Entry, f32)> = Vec::new();
     for entry in (0..listing.len()).filter_map(|row| listing.entry(row)) {
-        let weight = entry
+        let marks = NameMarks::of(&entry.display, entry.kind != EntryKind::File).width();
+        let mut weight = entry
             .display
             .chars()
             .map(|c| if c.is_ascii() { 1 } else { 2 })
             .sum::<usize>();
+        weight += (marks / 6.6) as usize;
         if found.len() < 8 {
-            found.push((weight, &entry.display));
+            found.push((weight, entry, marks));
         } else if let Some(least) = found.iter_mut().min_by_key(|f| f.0)
             && least.0 < weight
         {
-            *least = (weight, &entry.display);
+            *least = (weight, entry, marks);
         }
     }
-    found.into_iter().map(|f| f.1.to_owned()).collect()
+    found
+        .into_iter()
+        .map(|(_, entry, marks)| (shown_name(&entry.display), marks))
+        .collect()
 }
 
 /// 一段介面文字畫出來多寬。

@@ -253,6 +253,13 @@ impl Main {
         if let Some(location) = visited {
             self.note_recent(&location, false, cx);
         }
+        if applied.finished {
+            // 列不出來（離線、不見了）的期間發生什麼不知道。
+            match self.ws.pane_by_id(id).map(|p| &p.state) {
+                Some(LoadState::Done) => self.watch_renames(id, cx),
+                _ => self.forget_names(id),
+            }
+        }
         self.find_again(id, applied.finished);
         if applied.finished {
             self.fill_sizes(id);
@@ -310,6 +317,10 @@ impl Main {
             self.sizes_changed(&folder);
         }
         let visible = self.is_visible(id);
+        // 看不到或斷掉的期間發生什麼不知道。
+        if lost || !visible {
+            self.forget_names(id);
+        }
         let active = self.ws.pane().id == id;
         let Some(pane) = self.ws.pane_by_id(id) else {
             return;

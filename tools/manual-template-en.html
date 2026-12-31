@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>File Manager FM 1.5.1 user guide</title>
+<title>File Manager FM 1.5.2 user guide</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath fill='%230d7580' d='M32 48H122L144 24H224Q240 24 240 40V200H16V64Q16 48 32 48Z'/%3E%3Crect x='8' y='76' width='240' height='156' rx='20' fill='%231fb5a8'/%3E%3Crect x='44' y='112' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='112' width='124' height='32' rx='10' fill='%23fff'/%3E%3Crect x='44' y='170' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='170' width='92' height='32' rx='10' fill='%23fff'/%3E%3C/svg%3E">
 <style>
 :root{color-scheme:light dark;--bg:#fdfeff;--side:#f3f6fa;--card:#f7f9fc;--fg:#1b2430;--dim:#56627a;--line:#dfe4ec;--accent:#1f66d8;--soft:#dbe9ff;--warn:#fdf3dd;--warnline:#b36b00;--mark:#d6336c}
@@ -97,11 +97,11 @@ dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;b
 <div class="layout">
 <nav aria-label="Contents">
 <p class="brand">File Manager FM</p>
-<small>Version 1.5.1 user guide</small>
+<small>Version 1.5.2 user guide</small>
 <input id="q" type="search" placeholder="Search the guide" aria-label="Search the guide" autocomplete="off">
 <div id="hits" aria-live="polite"></div>
 <ol>
-<li><a href="#new">What's new (1.5.1)</a></li>
+<li><a href="#new">What's new (1.5.2)</a></li>
 <li><a href="#install">1&ensp;Install, upgrade, remove</a></li>
 <li class="sub"><a href="#upgrade">Upgrade</a></li>
 <li class="sub"><a href="#portable">Portable version</a></li>
@@ -118,6 +118,7 @@ dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;b
 <li class="sub"><a href="#resize">3.6 Widening panes</a></li>
 <li class="sub"><a href="#preview">3.7 Preview</a></li>
 <li class="sub"><a href="#search">3.8 Search</a></li>
+<li class="sub"><a href="#safety">3.9 Safety notices</a></li>
 <li><a href="#features">4&ensp;File operations</a></li>
 <li class="sub"><a href="#context">4.1 Right-click menu</a></li>
 <li class="sub"><a href="#select">4.2 Selecting</a></li>
@@ -158,24 +159,23 @@ dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;b
 </nav>
 <main>
 <h1>File Manager FM user guide</h1>
-<p class="lead">Version 1.5.1. A file manager that can take the place of Windows File Explorer. Click a picture to enlarge it. Files, servers and connections in the pictures are sample data.</p>
-<h2 id="new">What's new (1.5.1)</h2>
+<p class="lead">Version 1.5.2. A file manager that can take the place of Windows File Explorer. Click a picture to enlarge it. Files, servers and connections in the pictures are sample data.</p>
+<h2 id="new">What's new (1.5.2)</h2>
 <ul>
-<li><b>Much faster:</b> extracting many small files, moving within one disk and sending things to the Recycle Bin; batch rename and a long download list are much smoother.</li>
-<li><b>Sorting by date modified</b> now mixes folders and files by time. <a href="#view">Details</a></li>
-<li><b>Paused and waiting jobs are easier to see</b> on the status bar. <a href="#pause">Details</a></li>
-<li><b>Short windows work better:</b> the panels at the bottom fold into one line with Show more.</li>
-<li><b>Go to</b> now finds Desktop, Downloads and the other Quick access places. <a href="#quick">Go to</a></li>
-<li><b>Add to shelf</b> is always on the first level of the right-click menu. <a href="#shelf">Shelf</a></li>
-<li><b>Icons that point to another computer are no longer fetched on their own;</b> a plain icon is shown. <a href="#shortcut">Details</a></li>
-<li>Largest files shows which subfolder each one is in; a failed download keeps its file name.</li>
+<li><b>Safety marks next to names:</b> programs and shortcuts posing as documents, and order-reversing characters in names. <a href="#safety-name">Details</a></li>
+<li><b>Press Space on a shortcut to see its target and arguments;</b> suspicious ones get a "Caution" line. <a href="#safety-shortcut">Details</a></li>
+<li><b>Programs and scripts downloaded from a server get the "from the internet" mark.</b> <a href="#safety-download">Details</a></li>
+<li><b>FTP and anonymous connections are marked "Unsecured" and "Anonymous".</b> <a href="#safety-site">Details</a></li>
+<li><b>You are told when AI uploads for the first time or in bulk.</b> <a href="#safety-ai">Details</a></li>
+<li><b>A notice when many files in the open folder are renamed at once.</b> <a href="#safety-rename">Details</a></li>
+<li><b>Security fix:</b> in 1.5.1 and earlier, the portable version could load a fake DLL of the same name placed beside the program. This version fixes it. Keep the portable version in a folder of its own. <a href="#portable">Portable version</a></li>
 </ul>
 
 <h2 id="install">1&ensp;Install, upgrade, remove</h2>
 <ol start="0">
 <li><b>Check the file first.</b> Open PowerShell in the folder that holds the installer and type:
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.5.1-x64.msi | Format-List</pre></div>
-The <code>Hash</code> shown must be exactly the same as the line for <code>file-manager-fm-1.5.1-x64.msi</code> in <code>SHA256SUMS.txt</code> on the GitHub release page (upper or lower case doesn't matter). If it isn't, don't install.</li>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.5.2-x64.msi | Format-List</pre></div>
+The <code>Hash</code> shown must be exactly the same as the line for <code>file-manager-fm-1.5.2-x64.msi</code> in <code>SHA256SUMS.txt</code> on the GitHub release page (upper or lower case doesn't matter). If it isn't, don't install.</li>
 <li>Double-click the <code>.msi</code> file. The first screen asks for the language.</li>
 <li>When it finishes, "File Manager FM" is in the Start menu and on the desktop.</li>
 </ol>
@@ -195,11 +195,11 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <h4 id="attest">Optional: confirm where the installer was built</h4>
 <p>Since 1.4.2, the installer and portable version on the release page are built by GitHub's machines from the public source code and come with a provenance attestation. To check it you need GitHub CLI, installed and signed in; the command is on the project's GitHub page under "How to verify a download". It only proves where the file came from. It isn't a Windows digital signature, so the warnings above still appear.</p>
 <h3 id="upgrade">Upgrade</h3>
-<p>Just run the 1.5.1 installer over the old version; there's no need to remove it first, and your settings, pins, tabs and remote connections are kept (only a very old copy under <code>C:\Program Files\FileManagerFm\</code> has to be removed first). You can install <b>while File Manager FM is open</b>; it isn't forced to close. <b>Close every window and open it again</b> to get the new version. Installing an older version is blocked.</p>
+<p>Just run the 1.5.2 installer over the old version; there's no need to remove it first, and your settings, pins, tabs and remote connections are kept (only a very old copy under <code>C:\Program Files\FileManagerFm\</code> has to be removed first). You can install <b>while File Manager FM is open</b>; it isn't forced to close. <b>Close every window and open it again</b> to get the new version. Installing an older version is blocked.</p>
 <p>If an old window later shows a line asking you to reopen File Manager, close it and open it again. To check the version, select the help button on the toolbar, then <b class="ui">About</b>. Upgrading from 1.4.2 or earlier, you're asked for the language once.</p>
 <h3 id="portable">Portable version</h3>
-<p>Extract the whole <code>file-manager-fm-1.5.1-x64-portable.zip</code> and run <code>fm.exe</code>. Nothing is installed. The first time it starts, it asks which language to use.</p>
-<div class="box warn"><b>Keep it in a folder of its own,</b> for example <code>Downloads\FM</code>. AI isn't allowed to write into the folder the program is in (see <a href="#ai-keepout">places AI can't write to</a>), so if you put the files straight into <b class="ui">Downloads</b>, AI can't save anything anywhere under Downloads.</div>
+<p>Extract the whole <code>file-manager-fm-1.5.2-x64-portable.zip</code> and run <code>fm.exe</code>. Nothing is installed. The first time it starts, it asks which language to use.</p>
+<div class="box warn"><b>Keep it in a folder of its own,</b> for example <code>Downloads\FM</code>. AI isn't allowed to write into the folder the program is in (see <a href="#ai-keepout">places AI can't write to</a>), so if you put the files straight into <b class="ui">Downloads</b>, AI can't save anything anywhere under Downloads. A folder of its own also keeps other downloaded files away from the program.</div>
 <!--shot:lang-first|A small window titled Language with choices for Same as Windows, Traditional Chinese and English|The question the portable version asks on first start.-->
 <h3 id="language">Language</h3>
 <p>The interface, this guide and the text shown to AI tools come in Traditional Chinese and English.</p>
@@ -411,6 +411,7 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <tr><td>Word (docx, doc, dot)</td><td>Headings, paragraphs, lists, tables, pictures. The layout isn't exactly Word's. Very old Word 6/95 files show text only.</td></tr>
 <tr><td>Excel (xlsx, xlsm, xls, xlsb)</td><td>Tables with sheet switching; values as saved (up to 2,000 rows and 30 columns).</td></tr>
 <tr><td>PowerPoint (pptx, ppt, pps, pot)</td><td>One slide at a time, with <b class="ui">Previous slide</b> and <b class="ui">Next slide</b>. Old formats show text only; files older than PowerPoint 95 can't be shown.</td></tr>
+<tr><td>Shortcuts (lnk)</td><td>Target and arguments, with a "Caution" line for suspicious ones. <a href="#safety-shortcut">Details</a></td></tr>
 <tr><td>Web pages (html, htm)</td><td>The page as displayed, or its <b class="ui">Source</b>. No scripts run, nothing is fetched from the network, links don't open.</td></tr>
 </table>
 <ul>
@@ -490,6 +491,64 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 </ul>
 <p>In both kinds of search, right-click a result for <b class="ui">Open</b>, <b class="ui">Open file location</b>, <b class="ui">Copy</b> and <b class="ui">Copy path</b>. To rename or delete, open its location first. <kbd>Esc</kbd> returns to your folder.</p>
 <!--shot:search|Searching This PC for "report", listing names and locations|Search results. The notice at the top means the list is still being built.-->
+<h3 id="safety">3.9 Safety notices</h3>
+<p>From 1.5.2, File Manager marks a few common traps and risks, or says a sentence about them.</p>
+<div class="box warn"><b>These are notices only: the app doesn't block, lock or delete anything, and there is no switch.</b> They don't replace antivirus, and a file without a mark isn't necessarily safe. Windows itself may still warn about or block a file marked as coming from the internet when you open it.</div>
+
+<h4 id="safety-name">Marks next to names</h4>
+<table>
+<tr><th style="white-space:nowrap">Mark</th><th>What it means</th><th>What to do</th></tr>
+<tr><td style="white-space:nowrap"><b class="ui">Program</b></td><td>The name looks like a document or picture (for example <code>Invoice.pdf.exe</code>, or <code>photo.jpg</code>, a long run of spaces, then <code>.scr</code>), but it is a program or script. Opening it may run it.</td><td>If you didn't put it there and can't say what it is, don't open it.</td></tr>
+<tr><td style="white-space:nowrap"><b class="ui">Shortcut</b></td><td>The name looks like a document, but it is a shortcut (for example <code>report.doc.lnk</code>). Opening it opens whatever it points to.</td><td>Press <kbd>Space</kbd> first to see where it points.</td></tr>
+<tr><td style="white-space:nowrap"><b class="ui">Hidden characters</b></td><td>The name contains characters that reverse the reading order, so what you see may be fake. Text such as <code>⟨U+202E⟩</code> shows where they are.</td><td>Check the Type column for what it really is; if you don't know where it came from, don't open it.</td></tr>
+</table>
+<p>The marks appear in all four views, search results, Recent, remote lists and inside archives; in Thumbnails view they sit at the bottom of the picture. Hover over a mark for an explanation. "Program" and "Shortcut" apply to files only, and only when the extension before the last one looks like a document, picture, audio, video or archive; an ordinary <code>setup.exe</code> isn't marked.</p>
+<!--shot:safety-list|Sample folder with file names marked Program, Shortcut and Hidden characters|Marks next to names.-->
+
+<h4 id="safety-shortcut">Where a shortcut points</h4>
+<p>Select a <code>.lnk</code> shortcut and press <kbd>Space</kbd>: the preview lists its <b class="ui">Target</b> and <b class="ui">Arguments</b>, and adds <b class="ui">On another computer</b> when that is the case. The preview reads only the shortcut file and doesn't connect anywhere. A "Caution" line appears in three cases:</p>
+<ul>
+<li><b class="ui">Caution: this shortcut runs a command</b>: the target is a tool such as PowerShell, Command Prompt or mshta, and it has arguments.</li>
+<li><b class="ui">Caution: the arguments hide a lot of blank space</b>: often used to push the real command out of sight.</li>
+<li><b class="ui">Caution: the arguments are unusually long</b>: more than 1,000 characters.</li>
+</ul>
+<p><b>What to do:</b> if you didn't make the shortcut, don't double-click it. Shortcuts made by your company or by software can match too; when unsure, ask whoever gave it to you.</p>
+<!--shot:safety-shortcut|Preview of a shortcut listing target and arguments with a caution line|Press Space to see what a shortcut says.-->
+
+<h4 id="safety-download">Programs fetched from a server are marked</h4>
+<p><b>Programs, scripts, installers and shortcuts</b> (<code>.exe</code>, <code>.msi</code>, <code>.bat</code>, <code>.cmd</code>, <code>.ps1</code>, <code>.vbs</code>, <code>.js</code>, <code>.reg</code>, <code>.lnk</code> and so on) downloaded over a remote connection (SFTP, FTPS, FTP) are saved with the "from the internet" mark, so Windows and antivirus know they came from outside. The final saved name decides.</p>
+<ul>
+<li><b>Not marked:</b> documents, pictures and archives. An archive fetched from a server has no mark, so <b>programs extracted from it have none either</b>; check the source before opening them.</li>
+<li>The temporary copy used to edit a remote file isn't marked.</li>
+<li>FAT32 and exFAT USB drives or memory cards can't store the mark: the download completes without it, and you aren't told.</li>
+</ul>
+
+<h4 id="safety-site">"Unsecured" and "Anonymous" connections</h4>
+<table>
+<tr><th style="white-space:nowrap">Mark</th><th>What it means</th><th>What to do</th></tr>
+<tr><td style="white-space:nowrap"><b class="ui">Unsecured</b></td><td>The connection uses FTP. User name, password and file contents cross the network unencrypted.</td><td>Use SFTP or FTPS if the server supports it; otherwise don't send anything important.</td></tr>
+<tr><td style="white-space:nowrap"><b class="ui">Anonymous</b></td><td>An FTP or FTPS connection with no user name (or the user <code>anonymous</code>, in any capitals), so usually no password is needed.</td><td>Files there weren't necessarily put there by someone you trust; don't run programs you download from it.</td></tr>
+</table>
+<p>The marks appear beside the connection in the navigation pane and, once connected, at the right of the path bar; where the pane has no room for words they become small icons. A connection of type Automatic is marked only after it connects and turns out to be FTP.</p>
+<!--shot:safety-marks|Remote connections in the navigation pane and the path bar marked Unsecured and Anonymous|Marks for FTP and anonymous connections.-->
+
+<h4 id="safety-ai">AI upload notice</h4>
+<p>With AI access on and AI allowed to work with remote servers, a row <b class="ui">AI started uploading N file(s) to "connection name" at 2026/12/31 21:35</b> (the time the upload started) appears at the bottom in two cases: the <b>first time</b> AI uploads through a connection, or when it uploads <b>20 or more files within 1 minute</b> (at most once in 10 minutes per connection). If the window isn't in front, a Windows notification appears as well.</p>
+<p>It only informs you: the upload carries on without waiting for an answer. <b>What to do:</b> press <b class="ui">View log</b> to see what it did; if you didn't ask for it, cancel it in the task bar at the bottom, or turn it off in the AI access window. The row stays until you press <b class="ui">Close</b>; closing it doesn't stop the upload. Only AI uploads count, not your own.</p>
+<!--shot:safety-ai-upload|A row at the bottom saying AI is uploading files to the backup server, with View log and Close buttons|The notice while AI uploads.-->
+
+<h4 id="safety-archive">An archive trying to write elsewhere</h4>
+<p>When an item in an archive tries to write outside the folder you chose (its name is a network path, a full path, has a drive letter, <code>..</code> or a colon), that item isn't extracted and the result report adds: <b class="ui">Normal archives don't do this. If you don't know where this one came from, don't use it.</b></p>
+
+<h4 id="safety-rename">Many files renamed at once</h4>
+<p>If, in the local folder you are looking at, 20 or more file names within 1 minute come to end in the same uncommon extension that wasn't there before, and File Manager didn't do it, this appears above the list:</p>
+<div class="box warn">The names of N files in this folder changed to .xxx within 1 minute, and File Manager did not do it. If neither you nor a program of yours did, unplug the network cable first, then get someone to look.</div>
+<ul>
+<li>Converting to well-known formats (such as jpg to webp, or mkv to mp4) doesn't show it. Ransomware often uses unfamiliar extensions, but <b>it also appears when you use another program to change many files to an uncommon extension</b>; then just press <b class="ui">Got it</b>. After that, the same folder and extension aren't reported again until you close the program.</li>
+<li>Only the local folder that is <b>open and in view</b> is watched: not background tabs, other folders, network drives or servers. It isn't ransomware protection, and no notice doesn't mean all is well.</li>
+</ul>
+<!--shot:safety-renamed|A notice above the list saying many files in this folder were renamed to .locked, with a Got it button|The mass rename notice.-->
+
 <h2 id="features">4&ensp;File operations</h2>
 <h3 id="context">4.1 Right-click menu</h3>
 <ul>
@@ -767,7 +826,7 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <li>Progress shows below and can be canceled. <b class="ui">Undo</b> is available afterwards.</li>
 <li>Duplicate names: <b class="ui">Skip</b>, <b class="ui">Keep both</b> or <b class="ui">Replace</b>. Replaced files go to the Recycle Bin; folders are merged and only same-named files are replaced.</li>
 <li>If you cancel partway through replacing, what was replaced stays new (and can be undone); the rest is untouched. The result says how many were replaced.</li>
-<li>Files from a downloaded archive stay marked as coming from the internet.</li>
+<li>Files from a downloaded archive stay marked as coming from the internet. An archive fetched over a remote connection has no mark, so what you extract from it has none.</li>
 <li>If the contents are over 1 GB and more than 100 times the archive's size, or more than 100,000 items, you're asked <b class="ui">Continue extracting?</b></li>
 <li>Entries with problem names (such as trying to escape the destination) and links aren't extracted; reasons are listed.</li>
 <li>Download an archive on a remote server before extracting it.</li>
@@ -833,7 +892,7 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <tr><td><b class="ui">FTPS (990)</b></td><td>The administrator says "implicit" FTPS or port 990.</td></tr>
 <tr><td><b class="ui">FTP</b> (port 21)</td><td>Only if there's truly no other way. <b>Not encrypted.</b></td></tr>
 </table>
-<p>For a home NAS, use SFTP or FTPS (see <a href="#synology">how to turn them on</a>).</p>
+<p>For a home NAS, use SFTP or FTPS (see <a href="#synology">how to turn them on</a>). FTP and anonymous connections are marked "<a href="#safety-site">Unsecured</a>" and "<a href="#safety-site">Anonymous</a>".</p>
 <!--shot:remote-new|New connection window with name, type, host, port, user, sign-in method and start folder|A new connection. The password is asked when connecting.-->
 <h3 id="remote-auto">Automatic type</h3>
 <p>When you select a connection, the program first checks what the server offers, <b>without sending any user name, password or key</b>. It saves the type and port it finds, and connects directly from then on; <b class="ui">Edit</b> shows the detected type. To detect again, choose <b class="ui">Automatic</b> and save.</p>
@@ -1115,7 +1174,7 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <p>With AI access on, AI tools can also use your saved connections: list connections and folders, download into allowed folders, upload from allowed folders, add connections.</p>
 <table>
 <tr><th>Remote: AI wants to</th><th>What happens</th></tr>
-<tr><td>List, download, upload new files</td><td>Done directly, shown in the task bar as an AI request and cancelable.</td></tr>
+<tr><td>List, download, upload new files</td><td>Done directly, shown in the task bar as an AI request and cancelable. A first or bulk upload also <a href="#safety-ai">notifies you</a>.</td></tr>
 <tr><td>Rename, delete, move, overwrite on upload</td><td>A prompt <b>every time</b>; it runs only if you agree. There's no "always allow".</td></tr>
 <tr><td>Use a connection AI added, for the first time</td><td>A prompt before connecting (<a href="#ai-first">below</a>).</td></tr>
 <tr><td>First connection to a server, passwords</td><td><b>You</b> confirm the fingerprint and type the password; neither passes through AI.</td></tr>
@@ -1249,7 +1308,7 @@ omit_skill_descriptions = false</pre></div>
 <li><b>File contents search</b>: words must be on the same line; PDF isn't searched; the Word preview doesn't jump to the paragraph found; text files over 64 MB, Office files over 256 MB and online-only cloud files aren't searched.</li>
 <li><b>Preview:</b> no video or folders; Word and PowerPoint show content, not the exact layout; spreadsheets up to 2,000 rows by 30 columns; presentations older than PowerPoint 95 can't be shown; web pages run no scripts and use no network.</li>
 <li><b>Undo</b> covers the last 20 actions of this session (AI's 20 are separate and undone from the notice).</li>
-<li><b>Downloads</b> to FAT32 or exFAT aren't marked as from the internet; FAT32 files are limited to 4 GB.</li>
+<li><b>Downloads</b> (web addresses and remote servers alike) to FAT32 or exFAT aren't marked as from the internet; FAT32 files are limited to 4 GB.</li>
 <li><b>Downloads</b> need a direct http or https link: no video sites or BitTorrent. Files behind a sign-in need a cookie you paste. Scheduled downloads need File Manager open. "Several URLs" downloads send no cookie. Without range support there's one connection and no resume; password proxies aren't supported.</li>
 <li><b>No digital signature</b>, so installing shows warnings.</li>
 <li><b>No automatic updates.</b></li>
@@ -1260,7 +1319,7 @@ omit_skill_descriptions = false</pre></div>
 <li>FTP listing lines that can't be understood are shown but not usable, and folders containing them can't be deleted whole. Old FTP servers without <code>MLSD</code> give approximate times.</li>
 <li>Old insecure encryption isn't supported (SSH SHA-1, CBC, DSA; TLS 1.0 and 1.1).</li>
 <li>Names that can't be decoded are shown but not usable (try another <b class="ui">File name encoding</b>).</li>
-<li>Files downloaded from remote servers aren't marked as from the internet.</li>
+<li>Programs and scripts downloaded from remote servers are marked as from the internet; documents, pictures and archives aren't, and programs extracted from an archive fetched from a server have no mark either, so check the source before opening. <a href="#safety-download">Details</a></li>
 <li>Edited remote files aren't uploaded automatically (press Upload); no permission changes, speed limits, sync or mounting as a drive.</li>
 </ul>
 <h2 id="trouble">12&ensp;Troubleshooting</h2>
@@ -1365,7 +1424,7 @@ omit_skill_descriptions = false</pre></div>
 </table>
 <h2 id="version">13&ensp;Version and license</h2>
 <ul>
-<li><b>Current version: 1.5.1</b>. Help button, then <b class="ui">About</b>, shows it and can copy version info for whoever helps you.</li>
+<li><b>Current version: 1.5.2</b>. Help button, then <b class="ui">About</b>, shows it and can copy version info for whoever helps you.</li>
 <li><b>License: MIT.</b> The other packages used and their licenses are listed from the <b class="ui">About</b> window and in the <code>docs</code> folder of the installation.</li>
 <li>There are no automatic updates; install new versions yourself. The installer isn't digitally signed yet.</li>
 </ul>
@@ -1373,6 +1432,7 @@ omit_skill_descriptions = false</pre></div>
 <!--shot:help|The help button menu with User guide, What's new, About and Language|The help button.-->
 <table>
 <tr><th style="white-space:nowrap">Version</th><th>Highlights</th></tr>
+<tr><td style="white-space:nowrap">1.5.2</td><td>Safety notices: marks next to names, shortcut target and arguments, a mark on programs downloaded from servers, "Unsecured" and "Anonymous", AI upload notice, mass rename notice; fixes the portable version possibly loading a fake DLL placed beside it.</td></tr>
 <tr><td style="white-space:nowrap">1.5.1</td><td>Faster extracting, moving and recycling; date sorting mixes folders and files; clearer paused and waiting jobs and a better short-window layout; icons on other computers are no longer fetched.</td></tr>
 <tr><td style="white-space:nowrap">1.5.0</td><td>Search inside files; largest files, shelf, dates in batch rename; pause and queue; edit remote files; scheduled, extracting and speed-limited downloads; AI can propose renaming, moving, deleting and downloading.</td></tr>
 <tr><td style="white-space:nowrap">1.4.3</td><td>English interface; much faster copying of small files; faster automatic downloads on poor networks; safer AI access and security fixes.</td></tr>

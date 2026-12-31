@@ -18,7 +18,7 @@ use fm_core::{path, site};
 use gpui_kit::*;
 
 use super::Main;
-use super::ai_net::AiTransfer;
+use super::ai_net::{AiNotice, AiTransfer};
 use super::files::Dialog;
 use super::net_work::{NetClip, NetReport, Transfer};
 
@@ -58,6 +58,9 @@ pub struct Net {
     pub ai: Vec<AiTransfer>,
     /// AI 連上過、還沒斷的。不算使用者的 `live`：使用者的分頁不因此自己連。
     pub(crate) ai_live: HashSet<String>,
+    /// AI 上傳的提醒：門檻的計數與畫面上的那幾列。
+    pub(crate) ai_uploads: fm_core::ai_upload::Watch,
+    pub ai_notices: Vec<AiNotice>,
     pub reports: Vec<NetReport>,
     /// 程式內剪下或複製的遠端項目；不放進 Windows 剪貼簿。
     pub clip: Option<NetClip>,
@@ -79,6 +82,8 @@ impl Net {
             jobs: Vec::new(),
             ai: Vec::new(),
             ai_live: HashSet::new(),
+            ai_uploads: Default::default(),
+            ai_notices: Vec::new(),
             reports: Vec::new(),
             clip: None,
             closing: false,

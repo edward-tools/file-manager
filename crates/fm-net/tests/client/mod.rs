@@ -50,6 +50,7 @@ pub fn site(id: &str, port: u16, user: &str) -> Site {
         direct: false,
         detected: false,
         ai_added: false,
+        ai_uploaded: false,
         ai: Default::default(),
     }
 }

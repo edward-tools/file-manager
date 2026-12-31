@@ -13,6 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::dialogs::{field, note, segments};
+use super::marks::{NameMarks, shown_name};
 use super::overlay::{button, buttons, card, disabled};
 use super::{icon, line, text_button};
 use crate::keys::{self, *};
@@ -571,10 +572,12 @@ impl Main {
                 } else {
                     colors.muted
                 };
-                let name = match &node.problem {
-                    Some(why) => t!(app_archive::not_extractable(&node.name, why)),
-                    None => node.name.clone(),
+                let shown = shown_name(&node.name);
+                let name: SharedString = match &node.problem {
+                    Some(why) => t!(app_archive::not_extractable(&shown, why)).into(),
+                    None => shown,
                 };
+                let marks = NameMarks::of(&node.name, node.folder);
                 let id = SharedString::from(format!("arc-{row}"));
                 let enter = node.folder;
                 Some(
@@ -594,7 +597,17 @@ impl Main {
                         .hover(|s| s.bg(colors.hover))
                         .child(icon(symbol, 14., tint))
                         .child(icon(kind, 14., colors.muted))
-                        .child(line(name).flex_1().flex_basis(px(0.)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex_basis(px(0.))
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(line(name))
+                                .children(marks.tags(&format!("arc-{row}"), colors)),
+                        )
                         .when(node.encrypted, |this| {
                             this.child(icon(IconName::Lock, 12., colors.muted))
                         })
