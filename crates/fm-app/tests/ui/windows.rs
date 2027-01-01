@@ -101,6 +101,61 @@ fn two_windows_do_not_overwrite_each_other(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_other_window_follows_custom_commands_and_presets(cx: &mut TestAppContext) {
+    use fm_core::custom::CustomCommand;
+    use fm_core::settings::{RenamePreset, SavedRule};
+
+    let folder = config("commands-presets");
+    let mut a = window(cx, &folder);
+    let mut b = window(cx, &folder);
+    let command = CustomCommand {
+        id: 1,
+        name: "處理".into(),
+        program: r"C:\Tools\tool.exe".into(),
+        ..Default::default()
+    };
+    let preset = RenamePreset {
+        name: "加前綴".into(),
+        stem_only: true,
+        rule: SavedRule::Affix {
+            before: "a".into(),
+            after: String::new(),
+        },
+    };
+    a.main.update(&mut a.cx, |m, cx| {
+        m.settings.custom_commands.push(command.clone());
+        assert!(m.settings.save_preset(preset.clone()));
+        m.save_now(None, cx);
+    });
+    pass(&mut a);
+    pass(&mut b);
+    assert_eq!(
+        b.read(|m| m.settings.custom_commands.clone()),
+        std::slice::from_ref(&command),
+        "B 要看得到新指令"
+    );
+    assert_eq!(b.read(|m| m.settings.rename_presets.len()), 1);
+
+    a.main.update(&mut a.cx, |m, cx| {
+        m.settings.custom_commands.clear();
+        m.settings.rename_presets.clear();
+        m.save_now(None, cx);
+    });
+    pass(&mut a);
+    pass(&mut b);
+    assert!(
+        b.read(|m| m.settings.custom_commands.is_empty()),
+        "B 也要沒有"
+    );
+    // B 之後存別的東西，不可以把刪掉的寫回去。
+    pin(&mut b, r"D:\相片");
+    pass(&mut b);
+    let now = stored(&folder);
+    assert!(now.custom_commands.is_empty(), "刪掉的不可以回來");
+    assert!(now.rename_presets.is_empty(), "刪掉的不可以回來");
+}
+
+#[gpui_kit::test]
 fn a_damaged_file_is_not_written_over(cx: &mut TestAppContext) {
     let folder = config("damaged");
     let mut a = window(cx, &folder);
@@ -122,4 +177,33 @@ fn closing_waits_for_the_final_settings_write(cx: &mut TestAppContext) {
     assert!(!can_close, "最後一次存檔還在背景執行");
     app.cx.run_until_parked();
     assert_eq!(stored(&folder).columns.size, 154.0);
+}
+
+#[gpui_kit::test]
+fn two_windows_keep_each_others_folder_columns(cx: &mut TestAppContext) {
+    use fm_core::columns::Column;
+    use fm_core::settings::SavedLocation;
+
+    let folder = config("columns");
+    let mut a = window(cx, &folder);
+    let mut b = window(cx, &folder);
+    a.submit(r"D:\專案");
+    b.submit(r"D:\相片");
+    for (app, column) in [(&mut a, Column::Created), (&mut b, Column::Taken)] {
+        let at = app.bounds_of(("sort", 0usize)).center();
+        app.press(at, MouseButton::Right, 1);
+        app.click(match column {
+            Column::Created => "建立日期",
+            _ => "拍攝日期",
+        });
+        pass(app);
+    }
+    pass(&mut a);
+    pass(&mut b);
+    let now = stored(&folder);
+    for (path, column) in [(r"D:\專案", Column::Created), (r"D:\相片", Column::Taken)] {
+        let at = SavedLocation::from(&Location::Folder(path.into()));
+        let prefs = now.folder_view(&at).unwrap_or_else(|| panic!("缺 {path}"));
+        assert!(prefs.columns.unwrap().is_shown(column), "{path}");
+    }
 }

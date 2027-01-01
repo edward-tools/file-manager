@@ -239,9 +239,9 @@ impl Main {
             return;
         }
         self.drop_preview(cx);
-        // 投影片與工作表直接翻到符合的那一張。
+        // 投影片、工作表、PDF 直接翻到符合的那一張（頁）。
         let page = match &mark {
-            Some(Place::Slide(number)) => number.saturating_sub(1),
+            Some(Place::Slide(number) | Place::Page(number)) => number.saturating_sub(1),
             Some(Place::Row { sheet, .. }) => *sheet,
             _ => 0,
         };

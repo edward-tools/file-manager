@@ -1,4 +1,4 @@
-//! 測試用：`probe list|places|preview|thumb|watch <路徑>`。
+//! 手動檢查用：`probe list|places|preview|thumb|watch <路徑>`。
 //!
 //! `list` 的路徑可以是 `thispc`、`\\伺服器` 或資料夾；`watch` 可以多給秒數（預設 30）。
 
@@ -129,6 +129,9 @@ fn run(command: &str, target: &str, seconds: u64) -> bool {
             while start.elapsed() < Duration::from_secs(seconds) {
                 match events.try_recv() {
                     Ok(WatchEvent::Changed) => println!("[{:?}] Changed", start.elapsed()),
+                    Ok(WatchEvent::Names(names)) => {
+                        println!("[{:?}] Names {names:?}", start.elapsed())
+                    }
                     Ok(WatchEvent::Lost) => {
                         println!("[{:?}] Lost", start.elapsed());
                         break;

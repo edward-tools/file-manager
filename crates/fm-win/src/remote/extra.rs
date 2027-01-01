@@ -8,15 +8,16 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 use std::thread;
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_channel::{Receiver, TryRecvError};
 use fm_core::ai_job::{AiJob, AiTicket, JobProgress, StartupPlace};
 use fm_core::remote::{
     AiWork, Answer, AppCall, DuplicateFile, DuplicateGroup, Duplicates, FolderCompared, FolderRow,
-    GitEntry, GitInfo, Holder, Holders, MOST_LARGEST, OVERVIEW_FILES, OVERVIEW_TYPES, Overview,
-    Problem, Refusal, SizedFile, SizedFolder, SpaceInfo, TypeTotal,
+    GitEntry, GitInfo, GrownFolder, Holder, Holders, MOST_LARGEST, OVERVIEW_FILES, OVERVIEW_TYPES,
+    Overview, Problem, Refusal, SinceLast, SizedFile, SizedFolder, SpaceInfo, TypeTotal,
 };
+use fm_core::space_history;
 use fm_core::tools::{
     CompareKind, CompareReport, DupFile, DupReport, GitMark, GitStatus, ImageEdit, ImageKind, Make,
     Newline, Resize, Skipped, TextEncoding, ToolEvent, ToolProgress, Tools, Turn, parse_part,
@@ -151,7 +152,56 @@ fn space_info(folder: &Path, found: &Survey, allowed: &Allowed) -> SpaceInfo {
         unreadable: found.unreadable,
         cloud_only: found.cloud_only,
         links: found.links,
+        since_last: None,
     }
+}
+
+/// 跟上次比，再把這次記下來。紀錄寫不進去不影響這次的結果。
+fn since_last(
+    config: &Path,
+    folder: &Path,
+    found: &Survey,
+    limit: usize,
+    allowed: &Allowed,
+) -> Option<SinceLast> {
+    let now = space_history::Scan {
+        folder: shown(folder),
+        at: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|d| i64::try_from(d.as_secs()).ok())
+            .unwrap_or_default(),
+        files: found.files,
+        size: found.bytes,
+        folders: found
+            .tree
+            .iter()
+            .map(|(path, files, size)| (path.to_string_lossy().into_owned(), *files, *size))
+            .collect(),
+    };
+    let before = space_history::previous(config, &now.folder);
+    let _ = space_history::keep(config, &now);
+    let before = before?;
+    let grown = space_history::grown(&before, &now);
+    Some(SinceLast {
+        at: before.at,
+        files_before: before.files,
+        size_before: before.size,
+        grown_total: grown.len() as u64,
+        grown: grown
+            .into_iter()
+            .take(limit)
+            .filter_map(|one| {
+                let path = folder.join(&one.folder);
+                allowed.folder(path.to_str()?)?;
+                Some(GrownFolder {
+                    path: shown(&path),
+                    size: one.size,
+                    size_before: one.before,
+                })
+            })
+            .collect(),
+    })
 }
 
 fn overview_of(folder: &Path, found: &Survey, allowed: &Allowed) -> Overview {
@@ -628,16 +678,17 @@ impl Request<'_> {
             Err(refused) => return refused,
         };
         let folders = self.folders.to_vec();
+        let config = self.shared.follow.get().cloned();
         self.watch(job, move |job| {
             let found = match walk(job, &folder, limit as usize, |_| {})? {
                 Ok(found) => found,
                 Err(answer) => return Some(answer),
             };
-            Some(Answer::Space(space_info(
-                &folder,
-                &found,
-                &Allowed::new(&folders),
-            )))
+            let allowed = Allowed::new(&folders);
+            let mut info = space_info(&folder, &found, &allowed);
+            info.since_last =
+                config.and_then(|c| since_last(&c, &folder, &found, limit as usize, &allowed));
+            Some(Answer::Space(info))
         })
     }
 

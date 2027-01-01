@@ -122,6 +122,7 @@ Git Bash：
 
 - 輸出是一行 UTF-8 JSON。PowerShell 接收輸出前要像上面那樣設定編碼，否則中文可能變亂碼。
 - 路徑用完整路徑。資料夾路徑結尾不要放反斜線；磁碟機根目錄例外，要照 `E:\` 這樣寫（`mount` 回的 `drive` 原樣傳回去就好，只寫 `E:` 會被當成範圍外）。
+- 只要幾個欄位時：清單類的工具可以帶 `fields`（命令列 `--fields path,size`），每一筆只回這些欄位，其他像 `total`、`partial` 照舊；`state` 帶 `fields` 是只回那幾項（例如 `drives`）。欄位名用回傳裡的名稱，寫錯會回 `bad_request` 並列出可用的。結果要用 `job` 拿的，在 `job` 也帶一次。
 
 ## state
 
@@ -318,6 +319,7 @@ fm-ai overview 'D:\work'
 ```
 
 - `space.folders` 是直接子資料夾（大小與檔案數含裡面全部），`space.largest` 是最大的檔案。大資料夾回 `job.id`。
+- 同一個資料夾查過第二次起，`space.since_last` 是跟上次比：上次的時間 `at`、當時的總大小 `size_before`，`grown[]` 是新出現或變大的資料夾（`path`、`size`、`size_before`）。第一次沒有這個欄位。每次都重新掃，上次的紀錄只拿來比。紀錄每個資料夾最多 5 筆、合計 50 MB，使用者可以清除；清掉後下一次就沒有 `since_last`。
 - `overview.complete` 是 `false` 表示還沒算完，數字是目前算到的；用 `overview.job` 查 `job` 拿完整結果。
 - `overview.same_name_size_groups` 只比名稱與大小，要確定是不是重複用 `duplicates`。
 

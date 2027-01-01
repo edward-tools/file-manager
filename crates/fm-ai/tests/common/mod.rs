@@ -52,6 +52,8 @@ fn entry(path: &Path) -> Entry {
         sort_key: Arc::from([].as_slice()),
         id: None,
         remote: None,
+        created: None,
+        media: None,
     }
 }
 

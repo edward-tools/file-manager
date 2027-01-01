@@ -39,7 +39,12 @@ impl Main {
             );
         }
         card(t!(app_settings::title), colors)
-            .child(div().flex_shrink_0().child(t!(app_settings::language)))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(t!(app_settings::language)),
+            )
             .child(div().flex().child(choices))
             .child(
                 div()
@@ -47,6 +52,7 @@ impl Main {
                     .text_color(colors.muted)
                     .child(t!(app_settings::language_note)),
             )
+            .child(self.command_list(colors, cx))
             .child(
                 buttons().child(
                     button("settings-close", t!(app_settings::close), true, colors)

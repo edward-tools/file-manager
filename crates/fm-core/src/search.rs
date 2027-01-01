@@ -338,7 +338,12 @@ pub struct ContentSkips {
     pub cloud: u64,
     /// 打不開、讀不懂（壞檔、有密碼）。
     pub unreadable: u64,
+    /// 一個字都抽不到的 PDF（多半是掃描的圖片）。
+    pub no_text: u64,
 }
+
+/// 搜尋工作行程回這個：檔案打得開，但裡面沒有可搜尋的文字。
+pub const NO_TEXT: &str = "no-text";
 
 /// 符合的地方在檔案的哪裡。編號都從 1 起算。
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -352,6 +357,7 @@ pub enum Place {
         row: u32,
     },
     Slide(u32),
+    Page(u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -452,6 +458,8 @@ mod tests {
             sort_key: [].into(),
             id: None,
             remote: None,
+            created: None,
+            media: None,
         }
     }
 

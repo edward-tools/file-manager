@@ -1,7 +1,7 @@
 //! 搜尋檔案內容：一層一層走（同 [`crate::under`]），邊走邊把檔案分給讀檔的執行緒。
 //!
 //! - 文字檔自己讀（UTF-8、UTF-16、Big5，判斷方式同預覽）；二進位檔不算。
-//! - Office 檔的解析在另一個行程（`fm.exe --search-worker`，有記憶體上限）：壞檔讓它
+//! - Office 與 PDF 的解析在另一個行程（`fm.exe --search-worker`，有記憶體上限）：壞檔讓它
 //!   當掉或卡住只賠那一個檔案，下一個檔案換一個新行程。
 //! - 雲端未下載的不讀（開檔也帶「不要下載」旗標）；連結不跟。
 //! - 丟掉 `Receiver` 就停：每讀一段、每等一下都看一次。
@@ -15,7 +15,7 @@ use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -23,7 +23,7 @@ use async_channel::Sender;
 use fm_core::api::{Entry, EntryKind};
 use fm_core::preview::{self, RichKind};
 use fm_core::search::{
-    CONTENT_TEXT_LIMIT, ContentHit, ContentSkips, Needle, UnderEvent, UnderQuery,
+    CONTENT_TEXT_LIMIT, ContentHit, ContentSkips, NO_TEXT, Needle, UnderEvent, UnderQuery,
 };
 use fm_preview::protocol::{LONGEST_ANSWER, SEARCH_ARG, SearchAnswer, SearchTask};
 use windows::Win32::Foundation::HANDLE;
@@ -38,12 +38,15 @@ const TEXT_READERS: usize = 4;
 const OFFICE_READERS: usize = 2;
 /// 排隊中的檔案最多幾個（走得比讀得快時停下來等）。
 const QUEUE: usize = 256;
-/// 一個 Office 檔最多解析這麼久。
+/// 一個 Office 檔最多解析這麼久；PDF 頁數多，給久一點。
 const PATIENCE: Duration = Duration::from_secs(10);
+const PDF_PATIENCE: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(30);
 /// 一個工作行程做這麼多件就換新的，記憶體不會越積越多。
 const JOBS_PER_WORKER: usize = 200;
 const PROGRESS: Duration = Duration::from_millis(200);
+/// Office、PDF 超過這麼大的一次只讀一個：兩個大檔一起放在記憶體裡要近 1 GB。
+const BIG: u64 = 64 << 20;
 /// 判斷是不是二進位檔看開頭這麼多。
 const HEAD: usize = 8 << 10;
 
@@ -57,6 +60,9 @@ struct Shared<'a> {
     too_large: AtomicU64,
     cloud: AtomicU64,
     unreadable: AtomicU64,
+    no_text: AtomicU64,
+    /// 超過 [`BIG`] 的 Office、PDF 輪流讀。
+    big: Mutex<()>,
 }
 
 impl Shared<'_> {
@@ -102,6 +108,8 @@ pub(crate) fn search(
         too_large: AtomicU64::new(0),
         cloud: AtomicU64::new(0),
         unreadable: AtomicU64::new(0),
+        no_text: AtomicU64::new(0),
+        big: Mutex::new(()),
     };
     let (mut folders, mut skipped) = (0u64, 0u64);
     let mut failed = false;
@@ -176,6 +184,7 @@ pub(crate) fn search(
         too_large: shared.too_large.load(SeqCst),
         cloud: shared.cloud.load(SeqCst),
         unreadable: shared.unreadable.load(SeqCst),
+        no_text: shared.no_text.load(SeqCst),
     }));
     let _ = events.try_send(UnderEvent::Done {
         folders,
@@ -188,12 +197,25 @@ fn take(jobs: &Mutex<Receiver<Entry>>) -> Option<Entry> {
     jobs.lock().ok()?.recv().ok()
 }
 
-/// PDF 與一看就是二進位的副檔名不讀。
+/// 等到輪到自己；不要結果了就回 `None`。
+fn wait_turn(gate: &Mutex<()>, over: impl Fn() -> bool) -> Option<MutexGuard<'_, ()>> {
+    loop {
+        if over() {
+            return None;
+        }
+        match gate.try_lock() {
+            Ok(turn) => return Some(turn),
+            Err(TryLockError::Poisoned(broken)) => return Some(broken.into_inner()),
+            Err(TryLockError::WouldBlock) => thread::sleep(POLL),
+        }
+    }
+}
+
+/// 一看就是二進位的副檔名不讀。
 fn never_text(extension: &str) -> bool {
     matches!(
         extension,
-        "pdf"
-            | "exe"
+        "exe"
             | "dll"
             | "sys"
             | "msi"
@@ -266,7 +288,7 @@ fn never_text(extension: &str) -> bool {
 fn office_kind(file: &Path) -> bool {
     matches!(
         preview::rich_kind(file),
-        Some(RichKind::Word | RichKind::Excel | RichKind::Slides)
+        Some(RichKind::Word | RichKind::Excel | RichKind::Slides | RichKind::Pdf)
     )
 }
 
@@ -381,6 +403,14 @@ impl Office {
         if size > fm_preview::FILE_LIMIT {
             return Shared::count(&shared.too_large);
         }
+        // 拿到的要留到解析完。
+        let _turn = match size > BIG {
+            true => match wait_turn(&shared.big, || shared.over()) {
+                Some(turn) => Some(turn),
+                None => return,
+            },
+            false => None,
+        };
         let mut data = Vec::with_capacity(usize::try_from(size).unwrap_or_default());
         if read_all(shared, &mut file, &mut data, fm_preview::FILE_LIMIT).is_none() {
             return;
@@ -398,6 +428,7 @@ impl Office {
         match self.ask(shared, &entry.location, data) {
             Some(Ok(Some(hit))) => shared.hit(entry, hit),
             Some(Ok(None)) => {}
+            Some(Err(why)) if why == NO_TEXT => Shared::count(&shared.no_text),
             Some(Err(_)) => Shared::count(&shared.unreadable),
             // 不要了。
             None => {}
@@ -434,6 +465,10 @@ impl Office {
             self.worker = None;
             return broken();
         }
+        let patience = match preview::rich_kind(file) {
+            Some(RichKind::Pdf) => PDF_PATIENCE,
+            _ => PATIENCE,
+        };
         let started = Instant::now();
         loop {
             if shared.over() {
@@ -442,7 +477,7 @@ impl Office {
             }
             match worker.answers.recv_timeout(POLL) {
                 Ok(answer) => return Some(answer),
-                Err(RecvTimeoutError::Timeout) if started.elapsed() <= PATIENCE => {}
+                Err(RecvTimeoutError::Timeout) if started.elapsed() <= patience => {}
                 Err(_) => {
                     self.worker = None;
                     return broken();
@@ -524,5 +559,26 @@ impl Drop for Worker {
     fn drop(&mut self) {
         // SAFETY: 只結束自己建的 Job 裡的行程。
         let _ = unsafe { TerminateJobObject(HANDLE(self.job.as_raw_handle()), 1) };
+    }
+}
+
+#[cfg(test)]
+mod big_tests {
+    use super::*;
+
+    #[test]
+    fn big_files_take_turns_and_waiting_can_be_cancelled() {
+        let gate = Mutex::new(());
+        let first = wait_turn(&gate, || false).unwrap();
+        let asked = AtomicUsize::new(0);
+        // 有人拿著：等到不要了就走。
+        assert!(wait_turn(&gate, || asked.fetch_add(1, SeqCst) > 2).is_none());
+        thread::scope(|scope| {
+            let second = scope.spawn(|| wait_turn(&gate, || false).is_some());
+            thread::sleep(POLL * 3);
+            assert!(!second.is_finished());
+            drop(first);
+            assert!(second.join().unwrap());
+        });
     }
 }

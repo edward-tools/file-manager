@@ -8,7 +8,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::columns::ColumnSet;
+
 use crate::api::Location;
+use crate::custom::CustomCommand;
 use crate::group::GroupBy;
 use crate::i18n::Language;
 use crate::listing::Sort;
@@ -90,6 +93,8 @@ pub struct SavedPane {
     pub list: bool,
     #[serde(default)]
     pub group: Option<GroupBy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub columns: Option<ColumnSet>,
 }
 
 impl SavedPane {
@@ -99,6 +104,7 @@ impl SavedPane {
             view: if self.list { ViewMode::List } else { self.view },
             thumb: self.thumb,
             group: self.group,
+            columns: self.columns,
         }
     }
 }
@@ -111,6 +117,8 @@ pub struct ViewPrefs {
     pub thumb: ThumbSize,
     #[serde(default)]
     pub group: Option<GroupBy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub columns: Option<ColumnSet>,
 }
 
 /// 某個資料夾上次的顯示方式。
@@ -274,6 +282,10 @@ pub struct Settings {
     pub recent_off: bool,
     /// 批次改名存起來的常用組合。
     pub rename_presets: Vec<RenamePreset>,
+    /// 右鍵的自訂指令。AI 介面不讀也不寫這一欄。
+    pub custom_commands: Vec<CustomCommand>,
+    /// 功能搜尋框最近用過的，新的在前。
+    pub recent_commands: Vec<String>,
     /// 下載：限速、同時幾個、依類型分資料夾、剪貼簿提示。
     pub downloads: crate::download::DownloadPrefs,
     /// 畫面語言；`None` 是沒選過（跟安裝時選的或 Windows）。
@@ -428,6 +440,25 @@ fn merged_presets(base: &Settings, mine: &Settings, theirs: &Settings) -> Vec<Re
     out
 }
 
+/// 照編號，順序照磁碟上那份：自己改的換在原位、自己刪的拿掉、自己新增的接在後面。
+/// 同一個指令兩邊都改過，留後存的那一個。
+fn merged_commands(base: &Settings, mine: &Settings, theirs: &Settings) -> Vec<CustomCommand> {
+    let find = |list: &[CustomCommand], id| list.iter().position(|c| c.id == id);
+    let (base, mine) = (&base.custom_commands, &mine.custom_commands);
+    let mut out = theirs.custom_commands.clone();
+    out.retain(|c| find(base, c.id).is_none() || find(mine, c.id).is_some());
+    for command in mine {
+        if find(base, command.id).is_some_and(|i| base[i] == *command) {
+            continue;
+        }
+        match find(&out, command.id) {
+            Some(at) => out[at] = command.clone(),
+            None => out.push(command.clone()),
+        }
+    }
+    out
+}
+
 impl Settings {
     /// 同名的蓋掉（位置不變）。已經有 [`PRESETS_MAX`] 個、又是新名稱時不存，回 `false`。
     pub fn save_preset(&mut self, preset: RenamePreset) -> bool {
@@ -489,8 +520,14 @@ impl Settings {
             default_view: merged_default(base, mine, theirs),
             recent_off: pick(&base.recent_off, &mine.recent_off, &theirs.recent_off),
             rename_presets: merged_presets(base, mine, theirs),
+            custom_commands: merged_commands(base, mine, theirs),
             downloads: pick(&base.downloads, &mine.downloads, &theirs.downloads),
             language: pick(&base.language, &mine.language, &theirs.language),
+            recent_commands: pick(
+                &base.recent_commands,
+                &mine.recent_commands,
+                &theirs.recent_commands,
+            ),
         }
     }
 
@@ -833,6 +870,10 @@ impl Store {
             settings.rename_presets = mine.rename_presets.clone();
             missing = true;
         }
+        if written.get("custom_commands").is_none() {
+            settings.custom_commands = mine.custom_commands.clone();
+            missing = true;
+        }
         for (key, which) in [("propose", AiSwitch::Propose), ("fetch", AiSwitch::Fetch)] {
             let there = written.pointer(&format!("/remote/allow/{key}"));
             if there.is_none() {
@@ -1058,6 +1099,7 @@ mod tests {
         let store = Store::new(scratch("views"));
         let pane = |view| SavedPane {
             group: None,
+            columns: None,
             location: SavedLocation::ThisPc,
             sort: Sort::default(),
             view,

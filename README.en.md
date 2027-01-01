@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/edward-tools/file-manager/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/edward-tools/file-manager/actions/workflows/ci.yml)
 
-A home-grown file manager for Windows, written in Rust (the interface uses [GPUI](https://github.com/zed-industries/zed)). The interface is available in English and Traditional Chinese: pick one during setup and change it any time under Help > Language. The portable version asks on first start.
+A home-grown file manager for Windows, written in Rust (the interface uses [GPUI](https://github.com/zed-industries/zed)). The interface is available in English and Traditional Chinese: pick one during setup and change it any time under Help > Settings (Language). The portable version asks on first start.
 
 [繁體中文](README.md)
 
@@ -10,8 +10,10 @@ A home-grown file manager for Windows, written in Rust (the interface uses [GPUI
 
 ## What it does
 
-- **Tabs and dual pane**, drag and drop, undo, file name search across the whole PC; just start typing to jump to a name. Reopen closed tabs, and press Ctrl+P to go anywhere.
-- **Search inside files**: words in text, Word, Excel and PowerPoint files (not PDF).
+- **Tabs and dual pane**, drag and drop, undo, file name search across the whole PC; just start typing to jump to a name. Reopen closed tabs, and press Ctrl+P to go anywhere or Ctrl+Shift+P to find a command. Dual pane can browse in sync.
+- **List columns**: date created, date taken, dimensions and video length, reorder by dragging; Ctrl+wheel changes the view size.
+- **Custom right-click commands**: run your own program or script on the selected files.
+- **Search inside files**: words in text, Word, Excel and PowerPoint and PDF files (PDF results show the page; scanned pages can't be searched).
 - **Tidy up**: batch rename (dates, regular expressions, edit the whole list, presets), find the largest files, a shelf to collect files.
 - **Pause copies and transfers**; copies to the same disk wait their turn.
 - **Folder tree in the navigation pane**: expand disks, pins and network locations.
@@ -128,7 +130,7 @@ For the portable version use the folder you extracted to. For Codex and Antigrav
 2. Check it against the SHA-256 on the release page before installing (see also [How to verify a download](#how-to-verify-a-download)):
 
    ```powershell
-   Get-FileHash -LiteralPath .\file-manager-fm-1.6.0-x64.msi
+   Get-FileHash -LiteralPath .\file-manager-fm-1.7.0-x64.msi
    ```
 
 3. Double-click to install. Windows 10 or 11 (x64), current user only, no administrator rights. The first screen asks for the language; for silent installs use `FMLANG=en` or `FMLANG=zh`.
@@ -141,13 +143,13 @@ See the [user guide](docs/user-guide.html) (download and open in a browser; afte
 
 ## How to verify a download
 
-Starting with 1.4.2, the `.msi` and `-portable.zip` on the Releases page are built from the source in this repository on GitHub's own machines, and come with a build provenance attestation. Install the [GitHub CLI](https://cli.github.com/), sign in with `gh auth login`, then run this in PowerShell from your download folder (replace `1.6.0` with the version you downloaded):
+Starting with 1.4.2, the `.msi` and `-portable.zip` on the Releases page are built from the source in this repository on GitHub's own machines, and come with a build provenance attestation. Install the [GitHub CLI](https://cli.github.com/), sign in with `gh auth login`, then run this in PowerShell from your download folder (replace `1.7.0` with the version you downloaded):
 
 ```powershell
-gh attestation verify .\file-manager-fm-1.6.0-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.6.0 --deny-self-hosted-runners
+gh attestation verify .\file-manager-fm-1.7.0-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.7.0 --deny-self-hosted-runners
 ```
 
-A successful check means this project's release workflow built that exact file from the source at tag `v1.6.0`, and it has not been changed since. If the check fails, do not install it. The four programs inside (`fm.exe`, `fm-ai.exe`, `fm-dl.exe`, `fm-net.exe`) are attested too.
+A successful check means this project's release workflow built that exact file from the source at tag `v1.7.0`, and it has not been changed since. If the check fails, do not install it. The four programs inside (`fm.exe`, `fm-ai.exe`, `fm-dl.exe`, `fm-net.exe`) are attested too.
 
 It proves where the file came from. It does not prove the program is free of problems, and it is not a Windows code signature. Without the GitHub CLI you can compare the SHA-256 with `SHA256SUMS.txt` on the same page (this only shows that the download is not damaged).
 

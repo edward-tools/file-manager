@@ -59,6 +59,14 @@ pub mod device {
 }
 
 pub mod error {
+    pub fn batch_line_break() -> &'static str {
+        "A batch file cannot receive an argument with a line break unchanged, so nothing was run."
+    }
+
+    pub fn command_too_long() -> &'static str {
+        "The command is too long (8,191 characters for batch files, 32,767 otherwise), so nothing was run. Select fewer files."
+    }
+
     pub fn with_code(text: impl std::fmt::Display, code: impl std::fmt::Display) -> String {
         format!("{text} (error {code})")
     }
@@ -77,6 +85,10 @@ pub mod error {
 
     pub fn server_timeout() -> &'static str {
         "Can't connect: the server didn't respond in time."
+    }
+
+    pub fn program_missing(path: impl std::fmt::Display) -> String {
+        format!("File not found: {path}")
     }
 
     pub fn file_not_found() -> &'static str {

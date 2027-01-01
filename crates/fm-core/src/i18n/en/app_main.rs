@@ -36,6 +36,87 @@ pub mod quick {
     }
 }
 
+pub mod palette {
+    pub fn title() -> &'static str {
+        "Commands"
+    }
+    pub fn hint() -> &'static str {
+        "Type to find a command, pinned folder or tab"
+    }
+    pub fn keys() -> &'static str {
+        "Enter to run · Ctrl+Enter opens a tab or folder in a new tab · Esc to cancel"
+    }
+    pub fn kind() -> &'static str {
+        "Command"
+    }
+    pub fn under(menu: &str, item: &str) -> String {
+        format!("{menu}: {item}")
+    }
+    pub fn back() -> &'static str {
+        "Back"
+    }
+    pub fn forward() -> &'static str {
+        "Forward"
+    }
+    pub fn up() -> &'static str {
+        "Up one level"
+    }
+    pub fn refresh() -> &'static str {
+        "Refresh"
+    }
+    pub fn new_tab() -> &'static str {
+        "New tab"
+    }
+    pub fn dual() -> &'static str {
+        "Dual pane"
+    }
+    pub fn new_window() -> &'static str {
+        "New window"
+    }
+    pub fn quick_go() -> &'static str {
+        "Quick go"
+    }
+    pub fn next_tab() -> &'static str {
+        "Next tab"
+    }
+    pub fn previous_tab() -> &'static str {
+        "Previous tab"
+    }
+    pub fn view() -> &'static str {
+        "View"
+    }
+    pub fn thumb_size() -> &'static str {
+        "Thumbnail size"
+    }
+    pub fn search_in() -> &'static str {
+        "Search"
+    }
+    pub fn not_mounted(name: &str) -> String {
+        format!("\"{name}\" is no longer mounted")
+    }
+    pub fn preview() -> &'static str {
+        "Show or hide preview"
+    }
+    pub fn hidden() -> &'static str {
+        "Show or hide hidden files"
+    }
+    pub fn address() -> &'static str {
+        "Type a path"
+    }
+    pub fn filter() -> &'static str {
+        "Filter this list"
+    }
+    pub fn search() -> &'static str {
+        "Search this computer"
+    }
+    pub fn select_all() -> &'static str {
+        "Select all"
+    }
+    pub fn undo() -> &'static str {
+        "Undo"
+    }
+}
+
 pub mod largest {
     pub fn menu() -> &'static str {
         "Find largest files"
@@ -105,5 +186,16 @@ pub mod shelf {
             (n, 0) => format!("Skipped {n} missing item(s)."),
             (m, n) => format!("Skipped {m} missing and {n} unsupported item(s)."),
         }
+    }
+}
+
+/// Space records (AI access window).
+pub mod space_records {
+    pub fn kept(count: usize, size: &str) -> String {
+        let scans = if count == 1 { "scan" } else { "scans" };
+        format!("Space records: {count} {scans} ({size}), folder paths and sizes only")
+    }
+    pub fn clear() -> &'static str {
+        "Clear records"
     }
 }

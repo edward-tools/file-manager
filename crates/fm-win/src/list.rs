@@ -13,7 +13,9 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_channel::{Receiver, Sender};
-use fm_core::api::{Entry, EntryFlags, EntryKind, ErrorKind, FileId, FmError, ListEvent, Location};
+use fm_core::api::{
+    Entry, EntryFlags, EntryKind, ErrorKind, FileId, FmError, ListEvent, Location, NameNow,
+};
 use windows::Win32::Foundation::{
     ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_FILES, HANDLE,
 };
@@ -22,10 +24,10 @@ use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_OFFLINE,
     FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SYSTEM, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_ID_EXTD_DIR_INFO, FILE_LIST_DIRECTORY, FIND_FIRST_EX_LARGE_FETCH, FileIdExtdDirectoryInfo,
-    FindClose, FindExInfoBasic, FindExSearchNameMatch, FindFirstFileExW, FindNextFileW,
-    GetFileInformationByHandleEx, NetShareEnum, SHARE_INFO_1, STYPE_DISKTREE, STYPE_MASK,
-    WIN32_FIND_DATAW,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_EXTD_DIR_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
+    FIND_FIRST_EX_LARGE_FETCH, FileIdExtdDirectoryInfo, FindClose, FindExInfoBasic,
+    FindExSearchNameMatch, FindFirstFileExW, FindNextFileW, GetFileInformationByHandleEx,
+    NetShareEnum, SHARE_INFO_1, STYPE_DISKTREE, STYPE_MASK, WIN32_FIND_DATAW,
 };
 use windows::core::PCWSTR;
 
@@ -306,6 +308,7 @@ fn records(
             reparse_tag: info.ReparsePointTag,
             size: info.EndOfFile as u64,
             ticks: info.LastWriteTime as u64,
+            created: info.CreationTime as u64,
             id: volume
                 .filter(|_| file != [0; 16] && file != [0xFF; 16])
                 .map(|volume| FileId { volume, file }),
@@ -357,6 +360,71 @@ fn by_find(folder: &Path, base: &Path, types: &TypeNames, sink: &Sink) -> Result
     }
 }
 
+/// 監看到有變的幾個名稱現在的樣子。任何一個問不清楚就整批回錯誤，畫面改成整個重列。
+pub(crate) fn stat_names(
+    folder: &Path,
+    names: Vec<OsString>,
+    types: &TypeNames,
+) -> Result<Vec<NameNow>, FmError> {
+    let absolute = path::absolute(folder)
+        .ok_or_else(|| error::new(ErrorKind::Unsupported, fm_core::t!(win::unsupported_path)))?;
+    let (base, verbatim) = (absolute.plain(), absolute.verbatim());
+    names
+        .into_iter()
+        .map(|name| {
+            let file = verbatim.join(&name);
+            let now = stat_one(&file, &name, &base, types)?;
+            Ok((name, now))
+        })
+        .collect()
+}
+
+fn stat_one(
+    file: &Path,
+    asked: &OsStr,
+    base: &Path,
+    types: &TypeNames,
+) -> Result<Option<Entry>, FmError> {
+    let pattern = wide(file);
+    let mut data = WIN32_FIND_DATAW::default();
+    // SAFETY: pattern 以 0 結尾；data 是 FindExInfoBasic 要求的 WIN32_FIND_DATAW。
+    // 名稱來自系統的變更通知，不含萬用字元。
+    let found = unsafe {
+        FindFirstFileExW(
+            PCWSTR(pattern.as_ptr()),
+            FindExInfoBasic,
+            (&raw mut data).cast(),
+            FindExSearchNameMatch,
+            None,
+            Default::default(),
+        )
+    };
+    // 通知有時給 8.3 短檔名；清單裡記的是長檔名，對不上就整個重列。
+    let short = || asked.as_encoded_bytes().contains(&b'~');
+    let unsure = || error::new(ErrorKind::Other, fm_core::t!(win::list::crashed));
+    let _handle = match found {
+        Ok(handle) => FindHandle(handle),
+        Err(failure) if failure.code() == ERROR_FILE_NOT_FOUND.to_hresult() => {
+            return if short() { Err(unsure()) } else { Ok(None) };
+        }
+        Err(failure) => return Err(error::from_windows(&failure)),
+    };
+    let mut found = Found::from(&data);
+    let same = found.name == asked
+        || found.name.to_string_lossy().to_lowercase() == asked.to_string_lossy().to_lowercase();
+    if !same {
+        return Err(unsure());
+    }
+    found.id = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES.0)
+        .share_mode(identity::SHARE_ALL)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
+        .open(file)
+        .ok()
+        .and_then(|opened| identity::id_of(&opened));
+    Ok(entry(found, base, types))
+}
+
 /// 兩種列法共用的一筆原始資料。
 pub(crate) struct Found {
     pub(crate) name: OsString,
@@ -364,6 +432,8 @@ pub(crate) struct Found {
     pub(crate) reparse_tag: u32,
     pub(crate) size: u64,
     pub(crate) ticks: u64,
+    /// 建立時間（FILETIME）；不知道是 0。
+    pub(crate) created: u64,
     pub(crate) id: Option<FileId>,
 }
 
@@ -376,6 +446,8 @@ impl From<&WIN32_FIND_DATAW> for Found {
             size: u64::from(data.nFileSizeHigh) << 32 | u64::from(data.nFileSizeLow),
             ticks: u64::from(data.ftLastWriteTime.dwHighDateTime) << 32
                 | u64::from(data.ftLastWriteTime.dwLowDateTime),
+            created: u64::from(data.ftCreationTime.dwHighDateTime) << 32
+                | u64::from(data.ftCreationTime.dwLowDateTime),
             id: None,
         }
     }
@@ -388,6 +460,7 @@ pub(crate) fn entry(found: Found, base: &Path, types: &TypeNames) -> Option<Entr
         reparse_tag,
         size,
         ticks,
+        created,
         id,
     } = found;
     if name == "." || name == ".." {
@@ -427,6 +500,8 @@ pub(crate) fn entry(found: Found, base: &Path, types: &TypeNames) -> Option<Entr
         id,
         remote: None,
         name,
+        created: system_time(created),
+        media: None,
     })
 }
 
@@ -521,6 +596,8 @@ fn share(server: &str, item: &SHARE_INFO_1, types: &TypeNames) -> Option<Entry> 
         id: None,
         remote: None,
         name,
+        created: None,
+        media: None,
     })
 }
 
@@ -548,6 +625,8 @@ mod tests {
             sort_key: Arc::from([]),
             id: None,
             remote: None,
+            created: None,
+            media: None,
         }
     }
 

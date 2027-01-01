@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::api::{FmError, ListEvent, Location};
+use crate::columns::ColumnSet;
 use crate::group::DateCuts;
 use crate::history::{History, Visit};
 use crate::listing::{Listing, Sort};
@@ -72,6 +73,8 @@ pub struct Pane {
     pub listing: Listing,
     pub view: ViewMode,
     pub thumb: ThumbSize,
+    /// 這個資料夾自己的欄位；`None` 是預設的三欄。
+    pub columns: Option<ColumnSet>,
     pub state: LoadState,
     /// 重新列出時先收在這裡，列完才換上，畫面不閃。
     pending: Option<Vec<crate::api::Entry>>,
@@ -105,6 +108,7 @@ impl Pane {
             listing: Listing::new(sort, show_hidden),
             view: ViewMode::default(),
             thumb: ThumbSize::default(),
+            columns: None,
             state: LoadState::Idle,
             pending: None,
             reveal: Vec::new(),
@@ -117,12 +121,14 @@ impl Pane {
             view: self.view,
             thumb: self.thumb,
             group: self.listing.group_by(),
+            columns: self.columns,
         }
     }
 
     pub fn set_prefs(&mut self, prefs: ViewPrefs) {
         self.view = prefs.view;
         self.thumb = prefs.thumb;
+        self.columns = prefs.columns;
         // 搜尋結果照相關度排，不動它。
         if !self.listing.is_ranked() {
             self.listing.set_sort(prefs.sort);
@@ -329,6 +335,19 @@ impl Pane {
         applied
     }
 
+    /// 列完之後資料夾有變：只更新這幾項。回傳剛選中的那一列（見 `reveal_later`）。
+    pub fn patch(&mut self, changes: Vec<crate::api::NameNow>) -> Option<usize> {
+        self.yield_to_user();
+        self.listing.patch(changes);
+        let ready = !self.reveal.is_empty() && self.listing.has_all(&self.reveal);
+        if !ready {
+            return None;
+        }
+        let row = self.listing.select_paths(&self.reveal);
+        self.reveal.clear();
+        row
+    }
+
     /// 使用者動過選取，晚到的批次就不可以再自動選中任何項目。
     fn yield_to_user(&mut self) {
         if self.listing.take_touched() {
@@ -337,13 +356,16 @@ impl Pane {
     }
 
     fn commit_pending(&mut self) {
-        let Some(pending) = self.pending.take() else {
+        let Some(mut pending) = self.pending.take() else {
             return;
         };
+        self.listing.carry_media(&mut pending);
         let selection = self.listing.selection();
         let filter = self.listing.filter().to_owned();
         let collapsed = self.listing.take_collapsed();
+        let reading = self.listing.reading_state();
         self.listing.reset();
+        self.listing.keep_reading(reading);
         self.listing.keep_collapsed(collapsed);
         self.listing.set_filter(&filter);
         self.listing.append(pending);

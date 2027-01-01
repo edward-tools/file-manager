@@ -41,12 +41,16 @@ pub struct Survey {
     pub recent: Vec<DupFile>,
     /// 名稱與大小都一樣的組數（只是可能重複）。
     pub same_name_size: u64,
+    /// 底下每個資料夾（相對路徑, 檔案數, 大小），都含子資料夾；掃完才有。
+    pub tree: Vec<(PathBuf, u64, u64)>,
 }
 
 #[derive(Default)]
 struct Sum {
     so_far: Survey,
     folders: HashMap<OsString, (u64, u64)>,
+    /// 直接放在每個資料夾裡的。
+    direct: HashMap<PathBuf, (u64, u64)>,
     types: HashMap<OsString, (u64, u64)>,
     names: HashMap<(OsString, u64), u32>,
     largest: Vec<DupFile>,
@@ -93,6 +97,17 @@ impl Sum {
         self.so_far.files += 1;
         self.so_far.bytes += file.size;
         if let Ok(inside) = file.path.strip_prefix(root) {
+            if let Some(parent) = inside.parent().filter(|p| !p.as_os_str().is_empty()) {
+                match self.direct.get_mut(parent) {
+                    Some(sum) => {
+                        sum.0 += 1;
+                        sum.1 += file.size;
+                    }
+                    None => {
+                        self.direct.insert(parent.to_path_buf(), (1, file.size));
+                    }
+                }
+            }
             let mut parts = inside.components();
             if let (Some(first), Some(_)) = (parts.next(), parts.next()) {
                 let sum = self
@@ -117,6 +132,21 @@ impl Sum {
         }
         keep(&mut self.largest, file.clone(), limit, by_size);
         keep(&mut self.recent, file, limit, by_time);
+    }
+
+    /// 每個資料夾加上它子資料夾的。
+    fn tree(&self) -> Vec<(PathBuf, u64, u64)> {
+        let mut all: HashMap<&Path, (u64, u64)> = HashMap::new();
+        for (folder, &(files, bytes)) in &self.direct {
+            for one in folder.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+                let sum = all.entry(one).or_default();
+                sum.0 += files;
+                sum.1 += bytes;
+            }
+        }
+        all.into_iter()
+            .map(|(folder, (files, bytes))| (folder.to_path_buf(), files, bytes))
+            .collect()
     }
 
     fn report(&self, limit: usize) -> Survey {
@@ -182,7 +212,9 @@ fn survey_every(
             }
         },
     )?;
-    Ok(counted(sum.report(limit)))
+    let mut done = sum.report(limit);
+    done.tree = sum.tree();
+    Ok(counted(done))
 }
 
 #[cfg(test)]
@@ -213,6 +245,16 @@ mod tests {
         assert_eq!(found.types[0].name, "bin");
         assert_eq!(found.types[1].files, 2, "副檔名不分大小寫");
         assert_eq!(found.same_name_size, 1);
+        let mut tree = found.tree.clone();
+        tree.sort();
+        assert_eq!(
+            tree,
+            [
+                (PathBuf::from("a"), 2, 110),
+                (PathBuf::from("a").join("deep"), 1, 100),
+                (PathBuf::from("b"), 1, 10),
+            ]
+        );
         assert_eq!(found.largest.len(), 2);
         assert_eq!(found.largest[0].size, 100);
         std::fs::remove_dir_all(&dir).unwrap();

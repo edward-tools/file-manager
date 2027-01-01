@@ -16,6 +16,8 @@ pub struct Tab {
     pub panes: [Pane; 2],
     pub dual: bool,
     pub active: usize,
+    /// 雙欄同步瀏覽；不存檔，開程式一律是關的。
+    pub sync: bool,
 }
 
 impl Tab {
@@ -87,6 +89,7 @@ impl Workspace {
                 self.restore_pane(&saved.panes[RIGHT]),
             ],
             dual: saved.dual,
+            sync: false,
             active: saved.active.min(RIGHT),
         }
     }
@@ -96,6 +99,7 @@ impl Workspace {
         let prefs = saved.prefs();
         pane.view = prefs.view;
         pane.thumb = prefs.thumb;
+        pane.columns = prefs.columns;
         pane.listing.set_group(prefs.group);
         pane.restored();
         pane
@@ -114,6 +118,7 @@ impl Workspace {
                 self.make_pane(location, Sort::default()),
             ],
             dual: false,
+            sync: false,
             active: LEFT,
         }
     }
@@ -238,6 +243,7 @@ impl Workspace {
             Tab {
                 panes,
                 dual,
+                sync: false,
                 active,
             },
         );
@@ -283,6 +289,7 @@ fn saved_tab(tab: &Tab) -> SavedTab {
         thumb: pane.thumb,
         list: pane.view == ViewMode::List,
         group: pane.listing.group_by(),
+        columns: pane.columns,
     };
     SavedTab {
         panes: [save(&tab.panes[LEFT]), save(&tab.panes[RIGHT])],

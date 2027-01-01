@@ -94,7 +94,7 @@ fn is_shortcut(file: &Path) -> bool {
 }
 
 /// 清單順序要變之前記下的位置。
-struct Anchor {
+pub(super) struct Anchor {
     /// 看得到的游標項目。
     cursor: Option<PathBuf>,
     /// 最上面那個項目；捲在最頂端時不用記。
@@ -160,7 +160,7 @@ impl Main {
         (self.active_id(), self.ws.pane().navigation())
     }
 
-    fn anchor(&self, id: u64) -> Option<Anchor> {
+    pub(super) fn anchor(&self, id: u64) -> Option<Anchor> {
         let pane = self.ws.pane_by_id(id)?;
         let ui = self.panes.get(&id)?;
         let per_row = ui.per_row.max(1);
@@ -200,7 +200,7 @@ impl Main {
     }
 
     /// 順序或內容變了之後，讓記下的項目留在畫面上。
-    fn keep_in_view(&self, id: u64, anchor: Anchor) {
+    pub(super) fn keep_in_view(&self, id: u64, anchor: Anchor) {
         let (Some(pane), Some(ui)) = (self.ws.pane_by_id(id), self.panes.get(&id)) else {
             return;
         };
@@ -222,10 +222,24 @@ impl Main {
 
     /// 換了位置之後：畫面狀態歸零、重新監看。
     pub(crate) fn entered(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        // 換了地方就不用再讀原本的照片資料。
+        let location = self.ws.pane_by_id(id).map(|p| p.location.clone());
+        if let Some(ui) = self.panes.get_mut(&id)
+            && ui
+                .media
+                .as_ref()
+                .is_some_and(|m| Some(&m.0) != location.as_ref())
+        {
+            ui.media = None;
+        }
         if let Some(ui) = self.panes.get_mut(&id) {
             ui.scroll = UniformListScrollHandle::new();
             ui.probe = None;
             ui.reload_again = false;
+            // 舊資料夾還沒更新完的不要了。
+            ui.patching = None;
+            ui.changed_names.clear();
+            ui.changed_all = false;
             ui.watched_at = None;
             ui.later = None;
             ui.stale = false;
@@ -278,9 +292,11 @@ impl Main {
         self.leave_search(id, cx);
         self.sync_filter_input(window, cx);
         self.want(&location);
+        let before = self.ws.pane().location.clone();
         self.ws.pane_mut().navigate(location, reveal);
         self.start_load(id, false, cx);
         self.entered(id, window, cx);
+        self.follow_move(id, before, window, cx);
     }
 
     /// 正在看搜尋結果時，「上一頁、下一頁、上一層」只回到原本的資料夾。
@@ -298,11 +314,13 @@ impl Main {
             return;
         }
         let id = self.active_id();
+        let before = self.ws.pane().location.clone();
         if self.ws.pane_mut().go_back() {
             self.want(&self.ws.pane().location.clone());
             self.address_editing = false;
             self.start_load(id, false, cx);
             self.entered(id, window, cx);
+            self.follow_move(id, before, window, cx);
         }
     }
 
@@ -311,11 +329,13 @@ impl Main {
             return;
         }
         let id = self.active_id();
+        let before = self.ws.pane().location.clone();
         if self.ws.pane_mut().go_forward() {
             self.want(&self.ws.pane().location.clone());
             self.address_editing = false;
             self.start_load(id, false, cx);
             self.entered(id, window, cx);
+            self.follow_move(id, before, window, cx);
         }
     }
 
@@ -536,6 +556,7 @@ impl Main {
 
     pub fn toggle_dual(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ws.tab_mut().toggle_dual();
+        self.forget_follow();
         self.show_tab(window, cx);
         self.save_soon(cx);
     }
@@ -615,6 +636,7 @@ impl Main {
         if let Some(anchor) = anchor {
             self.keep_in_view(id, anchor);
         }
+        self.ensure_media(id, cx);
         self.remember_view();
         self.save_soon(cx);
         cx.notify();
@@ -628,6 +650,7 @@ impl Main {
         if let Some(anchor) = anchor {
             self.keep_in_view(id, anchor);
         }
+        self.ensure_media(id, cx);
         self.remember_view();
         self.save_soon(cx);
         cx.notify();
@@ -649,6 +672,7 @@ impl Main {
             ui.scroll = UniformListScrollHandle::new();
             ui.per_row = 1;
         }
+        self.ensure_media(id, cx);
         self.remember_view();
         self.save_soon(cx);
         cx.notify();
@@ -728,6 +752,23 @@ impl Main {
 
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         self.ws.pane_mut().listing.select_all();
+        self.sync_preview(cx);
+        cx.notify();
+    }
+
+    pub fn invert_selection(&mut self, cx: &mut Context<Self>) {
+        self.stop_typing();
+        self.ws.pane_mut().listing.invert_selection();
+        self.sync_preview(cx);
+        cx.notify();
+    }
+
+    pub fn select_same_type(&mut self, cx: &mut Context<Self>) {
+        self.stop_typing();
+        // 這幾種清單的類型欄放的是位置。
+        let id = self.active_id();
+        let places = self.showing_results(id) || self.in_bin(id) || self.in_recent(id);
+        self.ws.pane_mut().listing.select_same_type(places);
         self.sync_preview(cx);
         cx.notify();
     }

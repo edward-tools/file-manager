@@ -186,7 +186,8 @@ fn large_text_and_online_only_files_are_counted_not_read() {
         ContentSkips {
             too_large: 1,
             cloud: 1,
-            unreadable: 0
+            unreadable: 0,
+            no_text: 0
         }
     );
 }
@@ -252,4 +253,80 @@ fn speed() {
         }
     }
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn pdf_text_is_found_with_its_page_in_both_languages() {
+    let root = folder("pdf");
+    // 中英文各 10 份，要找的字放在第 1～3 頁裡的某一頁。
+    let mut wanted = BTreeMap::new();
+    for n in 0..10usize {
+        let page = n % 3;
+        let mut chinese = ["第一頁的說明", "第二頁的說明", "第三頁的說明"].map(String::from);
+        chinese[page] += &format!("\n本週的採購預算編號{n:02}，請確認");
+        let mut english =
+            ["Page one notes", "Page two notes", "Page three notes"].map(String::from);
+        english[page] += &format!("\nThe Quarterly Budget number{n:02} is attached");
+        for (name, pages, is_chinese) in [
+            (format!("中文{n:02}.pdf"), chinese, true),
+            (format!("english{n:02}.pdf"), english, false),
+        ] {
+            let pages: Vec<&str> = pages.iter().map(String::as_str).collect();
+            write(&root, &name, &samples::text_pdf(&pages, is_chinese));
+            wanted.insert(name, page as u32 + 1);
+        }
+    }
+
+    for (word, start, line) in [
+        ("採購預算", "中文", "本週的採購預算編號"),
+        ("quarterly budget", "english", "The Quarterly Budget number"),
+    ] {
+        let ran = search(&root, word);
+        assert_eq!(ran.hits.len(), 10, "{word}: {:?}", names(&ran));
+        assert_eq!(ran.skips, ContentSkips::default());
+        for (name, hit) in &ran.hits {
+            assert!(name.starts_with(start), "{name}");
+            assert_eq!(hit.place, Place::Page(wanted[name]), "{name}");
+            assert!(hit.text.starts_with(line), "{name}: {}", hit.text);
+        }
+    }
+    let ran = search(&root, "編號07");
+    assert_eq!(names(&ran), ["中文07.pdf"]);
+    // 預覽用的那一份樣本（直排、表格、沒內嵌字型）。
+    write(&root, "季報.pdf", &samples::pdf());
+    let ran = search(&root, "回到直式");
+    assert_eq!(ran.hits["季報.pdf"].place, Place::Page(3));
+    let ran = search(&root, "蘋果 三百元");
+    assert_eq!(ran.hits["季報.pdf"].place, Place::Page(1));
+    assert_eq!(search(&root, "直排文字由上往下寫").hits.len(), 1);
+}
+
+#[test]
+fn locked_broken_scanned_and_huge_pdfs_are_counted() {
+    let root = folder("pdf-skips");
+    write(
+        &root,
+        "好的.pdf",
+        &samples::text_pdf(&["needle here"], false),
+    );
+    write(&root, "鎖住.pdf", &samples::locked_pdf());
+    write(&root, "壞的.pdf", b"%PDF-1.7\ngarbage");
+    write(&root, "亂碼.pdf", &[0xA5; 4096]);
+    let whole = samples::text_pdf(&["needle here"], false);
+    write(&root, "截斷.pdf", &whole[..60]);
+    write(&root, "掃描.pdf", &samples::scanned_pdf());
+    let huge = std::fs::File::create(root.join("太大.pdf")).unwrap();
+    huge.set_len((256 << 20) + 1).unwrap();
+
+    let ran = search(&root, "needle");
+    assert_eq!(names(&ran), ["好的.pdf"]);
+    assert_eq!(
+        ran.skips,
+        ContentSkips {
+            too_large: 1,
+            cloud: 0,
+            unreadable: 4,
+            no_text: 1
+        }
+    );
 }

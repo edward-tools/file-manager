@@ -238,3 +238,20 @@ fn stop_reaches_the_runner_once_and_the_panel_says_what_was_not_done(cx: &mut Te
     assert_eq!(states, [StepState::Done, StepState::NotRun]);
     assert!(app.shows("plan-close", 1));
 }
+
+/// 功能搜尋框開著時 AI 的視窗排在後面：選了功能不執行，留著 AI 的視窗。
+#[gpui_kit::test]
+fn a_command_does_not_run_over_a_waiting_ai_window(cx: &mut TestAppContext) {
+    let mut app = open(cx, PROJECT);
+    app.keys("ctrl-shift-p");
+    app.type_text("雙欄");
+    let job = job();
+    let answers = show(&mut app, &job);
+    app.keys("enter");
+    assert!(app.read(|m| matches!(m.files.dialog, Some(Dialog::AiPlan(_)))));
+    assert!(!app.read(|m| m.ws.tab().dual));
+    // 焦點留在 AI 的視窗上：Esc 是回答它。
+    app.advance(1_000);
+    app.keys("escape");
+    assert_eq!(answers.lock().unwrap().len(), 1);
+}

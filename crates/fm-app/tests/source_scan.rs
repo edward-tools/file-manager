@@ -55,7 +55,11 @@ fn no_call_can_change_user_files() {
     let mut hits = Vec::new();
     for file in all_sources() {
         // AI 動作紀錄只寫、只刪設定資料夾裡的 ai-log.jsonl。
-        if file.ends_with("fm-core/src/settings.rs") || file.ends_with("fm-core/src/ai_log.rs") {
+        // 查空間的紀錄只寫、只刪設定資料夾裡的 space 資料夾。
+        if file.ends_with("fm-core/src/settings.rs")
+            || file.ends_with("fm-core/src/ai_log.rs")
+            || file.ends_with("fm-core/src/space_history.rs")
+        {
             continue;
         }
         let text = fs::read_to_string(&file).unwrap();

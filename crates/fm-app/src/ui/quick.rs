@@ -1,4 +1,4 @@
-//! 「快速前往」的視窗。
+//! 「快速前往」與功能搜尋框的視窗。
 
 use std::ops::Range;
 
@@ -10,7 +10,7 @@ use gpui_kit::*;
 use super::overlay::card;
 use super::{icon, line};
 use crate::main_view::Main;
-use crate::main_view::quick::{QuickForm, QuickKind};
+use crate::main_view::quick::{QuickForm, QuickKind, QuickTo};
 use crate::theme::{self, Palette, SMALL};
 
 const ROW: f32 = 34.;
@@ -30,6 +30,10 @@ fn label(kind: QuickKind) -> (IconName, &'static str) {
             fm_core::t!(app_list::chrome::network_places),
         ),
         QuickKind::Drive => (IconName::HardDrive, fm_core::t!(app_main::quick::drive)),
+        QuickKind::Command => (
+            IconName::SquareTerminal,
+            fm_core::t!(app_main::palette::kind),
+        ),
     }
 }
 
@@ -66,7 +70,17 @@ impl Main {
             .h(px(height))
             .into_any_element(),
         };
-        card(fm_core::t!(app_main::quick::title), colors)
+        let (title, keys) = match form.commands {
+            Some(_) => (
+                fm_core::t!(app_main::palette::title),
+                fm_core::t!(app_main::palette::keys),
+            ),
+            None => (
+                fm_core::t!(app_main::quick::title),
+                fm_core::t!(app_main::quick::keys),
+            ),
+        };
+        card(title, colors)
             .w(px(600.))
             .child(Input::new(&form.input))
             .child(list)
@@ -75,7 +89,7 @@ impl Main {
                     .flex_shrink_0()
                     .text_size(px(SMALL))
                     .text_color(colors.muted)
-                    .child(fm_core::t!(app_main::quick::keys)),
+                    .child(keys),
             )
     }
 
@@ -85,11 +99,8 @@ impl Main {
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let picked = match &self.files.dialog {
-            Some(crate::main_view::Dialog::Quick(form)) => form.picked,
-            _ => return Vec::new(),
-        };
         let items = self.quick_items(cx);
+        let picked = self.quick_picked(&items);
         items
             .into_iter()
             .enumerate()
@@ -97,6 +108,11 @@ impl Main {
             .take(range.len())
             .map(|(index, item)| {
                 let (symbol, kind) = label(item.kind);
+                // 功能那幾列右邊寫快速鍵。
+                let kind = match &item.to {
+                    QuickTo::Run(command) => command.keys,
+                    _ => kind,
+                };
                 div()
                     .id(("quick-item", index))
                     .test_support()
@@ -113,7 +129,10 @@ impl Main {
                         m.quick_go(index, event.modifiers().control, w, cx);
                     }))
                     .child(icon(symbol, 16., colors.muted))
-                    .child(line(item.name).max_w(relative(0.5)))
+                    .child(line(item.name).max_w(relative(match item.kind {
+                        QuickKind::Command => 0.75,
+                        _ => 0.5,
+                    })))
                     .child(
                         line(item.detail)
                             .flex_1()

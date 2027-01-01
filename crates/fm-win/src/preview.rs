@@ -254,7 +254,7 @@ fn decode_image(file: &File, max_side: u32) -> Result<Preview, Failure> {
 }
 
 /// EXIF 方向 → WIC 變換。沒有資訊就不動。
-fn orientation(frame: &IWICBitmapFrameDecode) -> WICBitmapTransformOptions {
+pub(crate) fn orientation(frame: &IWICBitmapFrameDecode) -> WICBitmapTransformOptions {
     let none = WICBitmapTransformOptions(0);
     // SAFETY: 查詢字串是靜態的；value 由 WIC 填入、用完以 PropVariantClear 釋放；
     // 只有型別是 VT_UI2 時才讀 uiVal。

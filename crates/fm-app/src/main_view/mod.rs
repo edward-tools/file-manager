@@ -8,6 +8,7 @@ pub mod ai_propose;
 pub mod archive;
 pub mod batch;
 mod companion;
+pub mod custom;
 mod disks;
 pub mod download_url;
 pub mod downloads;
@@ -24,12 +25,14 @@ pub mod language;
 mod loading;
 pub(crate) mod marquee;
 mod mass_rename;
+mod media;
 pub mod menu;
 pub mod net;
 pub mod net_forms;
 pub mod net_work;
 mod netdrive;
 pub mod others;
+pub(crate) mod palette;
 pub mod plan;
 mod plan_check;
 mod plan_known;
@@ -51,10 +54,12 @@ pub mod toolbox;
 pub mod tools;
 pub(crate) mod tree;
 mod type_ahead;
+mod viewing;
 
 use std::cell::Cell;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::future::{Future, poll_fn};
 use std::io;
 use std::path::PathBuf;
@@ -64,7 +69,7 @@ use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
 
-use fm_core::api::{Backend, Place};
+use fm_core::api::{Backend, Location, Place};
 use fm_core::archive::{Archives, Discs};
 use fm_core::pane::ViewMode;
 use fm_core::settings::{Settings, Store, WindowAt, WindowSize};
@@ -106,6 +111,13 @@ pub struct PaneUi {
     pub(crate) watch: Option<Task<()>>,
     /// 網址列打的路徑，確認存在之前清單不換。
     pub(crate) probe: Option<Task<()>>,
+    /// 監看到有變、還沒更新到清單的名稱；`changed_all` 是要整個重列。
+    pub(crate) changed_names: HashSet<OsString>,
+    pub(crate) changed_all: bool,
+    /// 正在重讀那幾個名稱。
+    pub(crate) patching: Option<Task<()>>,
+    /// 正在背景讀哪個資料夾的照片、影片資料；丟掉就停。
+    pub(crate) media: Option<(Location, Task<()>)>,
     /// 列目錄途中又收到變更，列完再來一次。
     pub(crate) reload_again: bool,
     /// 進行中的這一次是因為資料夾變動而重列的。
@@ -141,7 +153,7 @@ pub struct PaneUi {
     pub(crate) keep_scroll: bool,
 }
 
-/// `Resizing::column` 除了詳細檢視的欄（1、2、3），還有左側欄與預覽窗格的分隔處。
+/// `Resizing::column` 除了詳細檢視的欄（1 到 7），還有左側欄與預覽窗格的分隔處。
 pub(crate) const SIDEBAR_EDGE: usize = 10;
 pub(crate) const PREVIEW_EDGE: usize = 11;
 
@@ -271,6 +283,12 @@ pub struct Main {
     /// 設定與紀錄的資料夾；`None` 是這次不存檔。
     pub(crate) config_dir: Option<PathBuf>,
     pub(crate) resizing: Option<Resizing>,
+    /// Ctrl＋滾輪還沒湊滿一格的量。
+    zoom: f32,
+    /// 同步瀏覽：另一欄還要走進哪幾層。
+    follow: Option<viewing::Follow>,
+    /// 同步瀏覽時，帶頭那一欄有幾層是另一欄沒跟進去的。
+    lag: std::collections::HashMap<u64, usize>,
     /// 按在分頁上還沒放開。
     pub(crate) tab_drag: Option<tabs::TabDrag>,
     pub(crate) tab_bounds: tabs::TabBounds,
@@ -550,6 +568,9 @@ impl Main {
             program_dir: help::program_dir(),
             config_dir: options_config_dir,
             resizing: None,
+            zoom: 0.,
+            follow: None,
+            lag: Default::default(),
             tab_drag: None,
             tab_bounds: Rc::default(),
             springs: Default::default(),
@@ -686,6 +707,13 @@ impl Main {
     }
 
     pub(crate) fn show_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 等待中的跳轉只有換了分頁才不走（關背景分頁也會走到這裡）。
+        let visible = self.ws.tab().visible();
+        if let Some(follow) = &self.follow
+            && !visible.iter().any(|p| p.id == follow.pane)
+        {
+            self.drop_follow();
+        }
         self.settle_panes();
         let visible: Vec<u64> = self.ws.tab().visible().iter().map(|p| p.id).collect();
         for id in visible {
@@ -715,6 +743,10 @@ impl Main {
             load: None,
             watch: None,
             probe: None,
+            changed_names: HashSet::new(),
+            changed_all: false,
+            patching: None,
+            media: None,
             reload_again: false,
             paced_load: false,
             watched_at: None,
@@ -1104,30 +1136,56 @@ impl Main {
 
     /// 合併出來、跟畫面上不一樣的（別的視窗改的）套進來。分頁與視窗大小各管各的。
     fn adopt(&mut self, merged: Settings, cx: &mut Context<Self>) {
-        let mut changed = self.settings.pins != merged.pins;
-        self.settings.pins = merged.pins;
-        changed |= self.settings.columns != merged.columns;
-        self.settings.columns = merged.columns;
-        self.settings.folders = merged.folders;
-        self.settings.default_view = merged.default_view;
-        changed |= self.settings.sidebar_width != merged.sidebar_width
-            || self.settings.preview_width != merged.preview_width;
-        self.settings.sidebar_width = merged.sidebar_width;
-        self.settings.preview_width = merged.preview_width;
-        if self.ws.show_hidden() != merged.show_hidden {
-            self.apply_show_hidden(merged.show_hidden, cx);
+        // 逐一列出來：之後多了欄位，這裡沒處理就編不過。
+        let Settings {
+            pins,
+            columns,
+            sidebar_width,
+            preview_width,
+            window: _,
+            tabs: _,
+            active_tab: _,
+            show_hidden,
+            remote,
+            sites: _,
+            folders,
+            default_view,
+            recent_off,
+            rename_presets,
+            custom_commands,
+            recent_commands,
+            downloads,
+            language,
+        } = merged;
+        let mut changed = self.settings.pins != pins;
+        self.settings.pins = pins;
+        changed |= self.settings.columns != columns;
+        self.settings.columns = columns;
+        self.settings.folders = folders;
+        self.settings.default_view = default_view;
+        changed |= self.settings.sidebar_width != sidebar_width
+            || self.settings.preview_width != preview_width;
+        self.settings.sidebar_width = sidebar_width;
+        self.settings.preview_width = preview_width;
+        if self.ws.show_hidden() != show_hidden {
+            self.apply_show_hidden(show_hidden, cx);
             changed = true;
         }
-        self.settings.show_hidden = merged.show_hidden;
-        self.follow_language(merged.language, cx);
-        changed |= self.settings.recent_off != merged.recent_off;
-        self.settings.recent_off = merged.recent_off;
+        self.settings.show_hidden = show_hidden;
+        self.follow_language(language, cx);
+        changed |= self.settings.recent_off != recent_off;
+        self.settings.recent_off = recent_off;
+        changed |= self.settings.rename_presets != rename_presets;
+        self.settings.rename_presets = rename_presets;
+        changed |= self.settings.custom_commands != custom_commands;
+        self.settings.custom_commands = custom_commands;
+        self.settings.recent_commands = recent_commands;
         self.sync_recording();
-        if self.settings.downloads != merged.downloads {
-            self.apply_download_prefs(merged.downloads, cx);
+        if self.settings.downloads != downloads {
+            self.apply_download_prefs(downloads, cx);
         }
-        if self.settings.remote != merged.remote {
-            self.settings.remote = merged.remote;
+        if self.settings.remote != remote {
+            self.settings.remote = remote;
             self.apply_remote(cx);
             changed = true;
         }

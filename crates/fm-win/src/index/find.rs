@@ -63,6 +63,7 @@ fn entry(trees: &[Tree], hit: Hit, types: &TypeNames) -> Option<fm_core::api::En
         reparse_tag: if meta.link { 0x2000_0000 } else { 0 },
         size: meta.size,
         ticks: meta.modified,
+        created: 0,
         id: None,
     };
     list::entry(found, &base, types)

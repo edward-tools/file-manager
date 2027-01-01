@@ -301,6 +301,8 @@ impl Main {
                 flags: EntryFlags::default(),
                 id: None,
                 remote: None,
+                created: None,
+                media: None,
             });
         }
         entries

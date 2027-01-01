@@ -5,6 +5,7 @@ mod activity;
 mod ai_ask;
 mod archive;
 mod chrome;
+mod custom;
 mod dialogs;
 mod downloads;
 mod downloads_more;
@@ -27,6 +28,7 @@ mod tools;
 
 use std::time::Instant;
 
+use fm_core::columns::Column;
 use fm_core::drag::Action;
 use fm_core::settings::Columns;
 use gpui_kit::assets::IconName;
@@ -288,6 +290,7 @@ fn actions(root: Div, cx: &mut Context<Main>) -> Div {
         }))
         .on_action(cx.listener(|m, _: &ReopenTab, w, cx| m.reopen_tab(w, cx)))
         .on_action(cx.listener(|m, _: &QuickGo, w, cx| m.open_quick(w, cx)))
+        .on_action(cx.listener(|m, _: &CommandPalette, w, cx| m.open_palette(w, cx)))
         .on_action(cx.listener(|m, _: &NextTab, w, cx| m.cycle_tab(1, w, cx)))
         .on_action(cx.listener(|m, _: &PreviousTab, w, cx| m.cycle_tab(-1, w, cx)))
         // 有對話框時，整個視窗的快速鍵也不作用，焦點不可以跑到後面。
@@ -301,6 +304,11 @@ fn actions(root: Div, cx: &mut Context<Main>) -> Div {
             if m.files.dialog.is_none() {
                 m.close_menu(w, cx);
                 m.toggle_dual(w, cx);
+            }
+        }))
+        .on_action(cx.listener(|m, _: &ToggleSync, _, cx| {
+            if m.files.dialog.is_none() {
+                m.toggle_sync(cx);
             }
         }))
         .on_action(cx.listener(|m, _: &EditAddress, w, cx| {
@@ -372,6 +380,8 @@ fn actions(root: Div, cx: &mut Context<Main>) -> Div {
         }))
         .on_action(cx.listener(|m, _: &CancelList, w, cx| m.cancel_list(w, cx)))
         .on_action(cx.listener(|m, _: &SelectAll, _, cx| m.select_all(cx)))
+        .on_action(cx.listener(|m, _: &InvertSelection, _, cx| m.invert_selection(cx)))
+        .on_action(cx.listener(|m, _: &SelectSameType, _, cx| m.select_same_type(cx)))
         .on_action(cx.listener(|m, _: &CursorUp, _, cx| m.move_cursor(-m.steps().0, false, cx)))
         .on_action(cx.listener(|m, _: &CursorDown, _, cx| m.move_cursor(m.steps().0, false, cx)))
         .on_action(cx.listener(|m, _: &CursorLeft, _, cx| m.move_sideways(-1, false, cx)))
@@ -482,17 +492,16 @@ impl Main {
             }
             // 把手在欄的左緣：往右拉欄變窄。
             let width = Columns::clamp(resizing.start_width - moved);
-            match resizing.column {
-                1 => m.settings.columns.modified = width,
-                2 => m.settings.columns.kind = width,
-                _ => m.settings.columns.size = width,
-            }
+            m.set_column_width(Column::ALL[resizing.column - 1], width);
             cx.notify();
         }))
         .on_mouse_up(
             MouseButton::Left,
             cx.listener(|m, _, _, cx| {
-                if m.resizing.take().is_some() {
+                if let Some(done) = m.resizing.take() {
+                    if done.column <= Column::ALL.len() {
+                        m.remember_view();
+                    }
                     m.save_soon(cx);
                 }
             }),
@@ -506,6 +515,7 @@ impl Render for Main {
         self.probe.borrow_mut().render_started = Some(started);
         self.leave_folders(cx);
         self.sync_tree(cx);
+        self.follow_step(window, cx);
         self.images.next_frame(window, cx);
         self.forget_typing_elsewhere(window);
         self.rename_new_folder(window, cx);

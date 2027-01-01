@@ -170,6 +170,7 @@ pub(crate) fn hit_text(hit: &ContentHit) -> String {
         Place::Paragraph(number) => fm_core::t!(app_list::search::hit_paragraph(*number, text)),
         Place::Row { name, row, .. } => fm_core::t!(app_list::search::hit_row(name, *row, text)),
         Place::Slide(number) => fm_core::t!(app_list::search::hit_slide(*number, text)),
+        Place::Page(number) => fm_core::t!(app_list::search::hit_page(*number, text)),
     }
 }
 
@@ -997,6 +998,11 @@ fn under_text(under: &Under, total: usize, shown: usize) -> String {
         if skips.unreadable > 0 {
             text.push_str(&fm_core::t!(app_list::search::skipped_unreadable(
                 skips.unreadable
+            )));
+        }
+        if skips.no_text > 0 {
+            text.push_str(&fm_core::t!(app_list::search::skipped_no_text(
+                skips.no_text
             )));
         }
     }

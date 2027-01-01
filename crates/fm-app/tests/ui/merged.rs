@@ -31,6 +31,8 @@ fn found(folder: &str, name: &str) -> Entry {
         flags: EntryFlags::default(),
         id: None,
         remote: None,
+        created: None,
+        media: None,
     }
 }
 

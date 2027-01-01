@@ -1025,3 +1025,178 @@ fn an_ai_cancel_reaches_the_mount_and_the_result_stays_truthful(cx: &mut TestApp
     assert_eq!(run(&mut app, 1, Err(stopped)), JobStatus::Cancelled);
     assert_eq!(run(&mut app, 2, Ok(PathBuf::from(r"E:\"))), JobStatus::Done);
 }
+
+/// 功能搜尋框照掛載狀態列：掛著的列「退出」，不是「掛載」。
+#[gpui_kit::test]
+fn the_palette_offers_eject_for_a_mounted_image(cx: &mut TestAppContext) {
+    let mut app = demo(cx);
+    app.on("安裝光碟.iso", "掛載");
+    app.main
+        .update_in(&mut app.cx, |m, w, cx| m.select_tab(0, w, cx));
+    app.settle();
+    app.click_item("安裝光碟.iso", ClickOptions::new());
+    let offered = |app: &mut App, word: &str| {
+        app.keys("ctrl-shift-p");
+        app.type_text(word);
+        let main = app.main.clone();
+        let found = app
+            .cx
+            .update(|_, cx| !main.read(cx).quick_items(cx).is_empty());
+        app.keys("escape");
+        found
+    };
+    assert!(offered(&mut app, "退出"));
+    assert!(!offered(&mut app, "掛載"));
+}
+
+type Mounted = Result<Option<PathBuf>, fm_core::api::FmError>;
+
+/// `hold` 開著時掛載狀態的查詢先不回，由測試決定什麼時候回、回什麼；掛過哪些記下來。
+#[derive(Clone, Default)]
+struct DiscLog {
+    hold: Arc<std::sync::atomic::AtomicBool>,
+    held: Arc<std::sync::Mutex<Vec<async_channel::Sender<Mounted>>>>,
+    mounts: Arc<std::sync::Mutex<Vec<PathBuf>>>,
+}
+
+impl DiscLog {
+    fn hold(&self) {
+        self.hold.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn answer(&self, app: &mut App, answer: Mounted) {
+        for sender in self.held.lock().unwrap().drain(..) {
+            let _ = sender.try_send(answer.clone());
+        }
+        app.settle();
+    }
+
+    fn mounts(&self) -> usize {
+        self.mounts.lock().unwrap().len()
+    }
+}
+
+struct HeldDisc {
+    demo: fm_app::demo::DemoDiscs,
+    log: DiscLog,
+}
+
+impl fm_core::archive::Discs for HeldDisc {
+    fn mounted(&self, iso: &Path) -> fm_core::api::Reply<Option<PathBuf>> {
+        if !self.log.hold.load(std::sync::atomic::Ordering::SeqCst) {
+            return self.demo.mounted(iso);
+        }
+        let (sender, receiver) = async_channel::bounded(1);
+        self.log.held.lock().unwrap().push(sender);
+        receiver
+    }
+
+    fn mount(&self, iso: &Path) -> fm_core::api::Reply<PathBuf> {
+        self.log.mounts.lock().unwrap().push(iso.to_path_buf());
+        self.demo.mount(iso)
+    }
+
+    fn eject(&self, target: &Path, release: fm_core::archive::Release) -> fm_core::api::Reply<()> {
+        self.demo.eject(target, release)
+    }
+}
+
+fn held_discs(cx: &mut TestAppContext) -> (App, DiscLog) {
+    let log = DiscLog::default();
+    let given = log.clone();
+    let app = open_extra(cx, DEMO_ARCHIVES, None, |fake, options| {
+        options.discs = Some(Arc::new(HeldDisc {
+            demo: fake.discs(),
+            log: given,
+        }));
+    });
+    (app, log)
+}
+
+/// 掛好、回原本的分頁、選著那個 ISO。
+fn mounted_and_selected(app: &mut App) {
+    app.on("安裝光碟.iso", "掛載");
+    app.main
+        .update_in(&mut app.cx, |m, w, cx| m.select_tab(0, w, cx));
+    app.settle();
+    app.click_item("安裝光碟.iso", ClickOptions::new());
+}
+
+fn find_command(app: &mut App, word: &str) {
+    app.keys("ctrl-shift-p");
+    app.type_text(word);
+}
+
+#[gpui_kit::test]
+fn other_commands_on_an_image_do_not_wait_for_the_disc(cx: &mut TestAppContext) {
+    let (mut app, log) = held_discs(cx);
+    app.click_item("安裝光碟.iso", ClickOptions::new());
+    log.hold();
+    find_command(&mut app, "改名");
+    app.keys("enter");
+    assert!(app.read(|m| m.files.rename.is_some()));
+}
+
+#[gpui_kit::test]
+fn a_disc_command_stays_with_the_file_it_was_chosen_for(cx: &mut TestAppContext) {
+    let (mut app, log) = held_discs(cx);
+    app.click_item("安裝光碟.iso", ClickOptions::new());
+    find_command(&mut app, "掛載");
+    log.hold();
+    app.keys("enter");
+    app.click_item("使用中光碟.iso", ClickOptions::new());
+    log.answer(&mut app, Ok(None));
+    assert_eq!(log.mounts(), 0);
+}
+
+#[gpui_kit::test]
+fn open_disc_after_it_was_unmounted_elsewhere_mounts_again(cx: &mut TestAppContext) {
+    let gone = || {
+        Err(fm_core::api::FmError {
+            kind: fm_core::api::ErrorKind::Other,
+            message: "問不到".into(),
+            code: None,
+        })
+    };
+    // 回「沒掛著」與查詢失敗都當沒掛載。
+    for answer in [Ok(None), gone()] {
+        let (mut app, log) = held_discs(cx);
+        mounted_and_selected(&mut app);
+        find_command(&mut app, "開啟光碟");
+        log.hold();
+        app.keys("enter");
+        log.answer(&mut app, answer);
+        assert_eq!(log.mounts(), 2);
+    }
+}
+
+#[gpui_kit::test]
+fn ejecting_what_is_no_longer_mounted_says_so(cx: &mut TestAppContext) {
+    let (mut app, log) = held_discs(cx);
+    mounted_and_selected(&mut app);
+    find_command(&mut app, "退出");
+    log.hold();
+    app.keys("enter");
+    log.answer(&mut app, Ok(None));
+    assert!(app.notice().contains("沒有掛載"), "{}", app.notice());
+}
+
+/// 掛載狀態回來、清單換掉時，反白還在原本那一項。
+#[gpui_kit::test]
+fn the_highlight_stays_when_the_command_list_is_replaced(cx: &mut TestAppContext) {
+    let (mut app, log) = held_discs(cx);
+    mounted_and_selected(&mut app);
+    log.hold();
+    app.keys("ctrl-shift-p");
+    let main = app.main.clone();
+    let at = app.cx.update(|_, cx| {
+        let items = main.read(cx).quick_items(cx);
+        items.iter().position(|i| i.name == "改名").unwrap()
+    });
+    for _ in 0..at {
+        app.keys("down");
+    }
+    log.answer(&mut app, Ok(Some(PathBuf::from(r"E:\"))));
+    app.keys("enter");
+    assert!(app.read(|m| m.files.rename.is_some()));
+}

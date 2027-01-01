@@ -378,7 +378,7 @@ pub mod search {
 
     pub fn skipped_large(count: u64) -> String {
         let files = if count == 1 { "file" } else { "files" };
-        format!("  Skipped {count} {files} over 64 MB")
+        format!("  Skipped {count} large {files} (text over 64 MB, Office and PDF over 256 MB)")
     }
 
     pub fn skipped_cloud(count: u64) -> String {
@@ -388,7 +388,18 @@ pub mod search {
 
     pub fn skipped_unreadable(count: u64) -> String {
         let files = if count == 1 { "file" } else { "files" };
-        format!("  Skipped {count} unreadable {files}")
+        format!(
+            "  Skipped {count} {files} that could not be opened (damaged, password or no access)"
+        )
+    }
+
+    pub fn skipped_no_text(count: u64) -> String {
+        let files = if count == 1 { "PDF" } else { "PDFs" };
+        format!("  {count} {files} without text (scans) not searched")
+    }
+
+    pub fn hit_page(number: u32, text: &str) -> String {
+        format!("Page {number}: {text}")
     }
 
     pub fn hit_line(line: u32, text: &str) -> String {

@@ -124,6 +124,8 @@ pub enum Dialog {
     Pack(Box<PackForm>),
     /// 壓縮檔的內容。
     Browse(Box<BrowseForm>),
+    /// 新增或編輯自訂指令（從設定視窗換過來）。
+    Command(Box<super::custom::CommandForm>),
 }
 
 /// 右鍵選單；內容在打開的那一刻就固定了。
@@ -176,6 +178,8 @@ pub enum Side {
     Help,
     /// 分頁列的某一個分頁。
     Tab(usize),
+    /// 詳細檢視的標題列。
+    Columns,
 }
 
 /// 「中斷連線」的確認視窗。
@@ -208,6 +212,11 @@ pub struct RemoteMenu {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuCommand {
+    /// 標題列右鍵：顯示或隱藏一欄。
+    ShowColumn(fm_core::columns::Column),
+    /// 「選取」子選單。
+    InvertSelection,
+    SelectSameType,
     /// 「說明」選單的四項。
     Manual,
     WhatsNew,
@@ -225,6 +234,8 @@ pub enum MenuCommand {
     ExpandAll,
     /// 「所有資料夾都用這個顯示方式」。
     ViewEverywhere,
+    /// 使用者的自訂指令（它的編號）。
+    Custom(u64),
     /// 側欄：把樹展開到目前的資料夾。
     ExpandToCurrent,
     /// 資源回收筒：放回原位置。
@@ -326,6 +337,8 @@ pub struct Files {
     /// 對話框打斷前使用者在打字的地方。
     pub(crate) typing_in: Option<TypingIn>,
     pub menu: Option<Menu>,
+    /// 功能搜尋框列選單時，選到的 ISO 是不是掛著。
+    pub(crate) palette_mounted: bool,
     pub rename: Option<Rename>,
     /// 改名時按了 Tab：做完接著改這一個（欄、項目）。
     pub(crate) rename_next: Option<(u64, fm_core::ops::Target)>,
@@ -375,6 +388,7 @@ impl Files {
             ai_guard: Default::default(),
             typing_in: None,
             menu: None,
+            palette_mounted: false,
             rename: None,
             rename_next: None,
             rename_box: Rc::default(),
@@ -824,6 +838,27 @@ impl Main {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.build_menu(at, clicked, false, window, cx);
+    }
+
+    /// 按在空白處的那個選單，但不動目前的選取（功能搜尋框用）。
+    pub(crate) fn open_blank_menu(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.build_menu(at, None, true, window, cx);
+    }
+
+    fn build_menu(
+        &mut self,
+        at: Point<Pixels>,
+        clicked: Option<(PathBuf, EntryKind)>,
+        blank: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.files.dialog.is_some() || self.results_stale(self.active_id()) {
             return;
         }
@@ -834,7 +869,7 @@ impl Main {
         let remote = self
             .remote_selection(pane.id)
             .map(|(at, items)| RemoteMenu {
-                items,
+                items: if blank { Vec::new() } else { items },
                 clicked: clicked
                     .as_ref()
                     .and_then(|(path, _)| pane.listing.row_of_path(path))
@@ -850,7 +885,7 @@ impl Main {
             .as_ref()
             .is_some_and(|ops| ops.has_clipboard());
         // 本機分頁選到的項目；遠端與搜尋結果用不到。
-        let chosen: Vec<_> = if remote.is_some() || self.showing_results(pane.id) {
+        let chosen: Vec<_> = if blank || remote.is_some() || self.showing_results(pane.id) {
             Vec::new()
         } else {
             pane.listing
@@ -889,7 +924,10 @@ impl Main {
         let menu = Menu {
             at,
             pane: pane.id,
-            targets: fileops::targets(&pane.listing),
+            targets: match blank {
+                true => Vec::new(),
+                false => fileops::targets(&pane.listing),
+            },
             clicked,
             folder: path::folder(&pane.location).map(Path::to_path_buf),
             other: path::folder(&other.location)
@@ -898,7 +936,10 @@ impl Main {
             dual: tab.dual,
             can_paste,
             results: self.showing_results(pane.id),
-            picked_folders: self.folders_here(false),
+            picked_folders: match blank {
+                true => Vec::new(),
+                false => self.folders_here(false),
+            },
             all_folders: self.folders_here(true),
             remote,
             other_remote,
@@ -939,6 +980,12 @@ impl Main {
         }
         let change = self.can_change_files();
         let some = !menu.targets.is_empty();
+        // 只動選取，搜尋結果、「最近」、遠端、回收筒都可以。
+        if matches!(command, InvertSelection | SelectSameType) {
+            let pane = self.ws.pane_by_id(menu.pane);
+            return command == InvertSelection
+                || pane.is_some_and(|p| p.listing.selected_count() > 0);
+        }
         // 資源回收筒只能還原與永久刪除。
         if self.in_bin(menu.pane) && !command.arranges() {
             return match command {
@@ -1004,12 +1051,16 @@ impl Main {
         }
         match command {
             Download | Manual | WhatsNew | About | Settings | ExpandToCurrent | Restore
-            | EmptyBin | AddToShelf | EditRemote => false,
+            | EmptyBin | AddToShelf | EditRemote | ShowColumn(_) => false,
             DuplicateTab | CloseTab | CloseOtherTabs | CloseTabsRight | ReopenTab => false,
             SortBy(_) | SortDirection(_) | Group(_) | CollapseGroup(_) | ExpandGroup(_)
             | CollapseAll | ExpandAll | ViewEverywhere => true,
             NewFile(_) => change && menu.folder.is_some(),
+            // 出現與否在列清單時就決定了。
+            Custom(_) => shell,
             Open | OpenContaining => menu.clicked.is_some(),
+            // 上面已經回答了。
+            InvertSelection | SelectSameType => true,
             CopyPath => true,
             CalcSize => !menu.picked_folders.is_empty(),
             CalcAllSizes => !menu.all_folders.is_empty(),
@@ -1160,6 +1211,10 @@ impl Main {
             return self.run_side_menu(command, side, window, cx);
         }
         if !command.arranges()
+            && !matches!(
+                command,
+                MenuCommand::InvertSelection | MenuCommand::SelectSameType
+            )
             && let Some(remote) = menu.remote
         {
             return self.run_remote_menu(command, pane, remote, window, cx);
@@ -1174,7 +1229,10 @@ impl Main {
             return;
         }
         match command {
-            MenuCommand::Download | MenuCommand::EditRemote | MenuCommand::RetryOthers => {}
+            MenuCommand::Download
+            | MenuCommand::EditRemote
+            | MenuCommand::ShowColumn(_)
+            | MenuCommand::RetryOthers => {}
             MenuCommand::SortBy(column) => {
                 let descending = self.ws.pane().listing.sort().descending;
                 self.set_order(Sort { column, descending }, cx);
@@ -1184,6 +1242,8 @@ impl Main {
                 self.set_order(Sort { column, descending }, cx);
             }
             MenuCommand::Group(group) => self.set_group(group, cx),
+            MenuCommand::InvertSelection => self.invert_selection(cx),
+            MenuCommand::SelectSameType => self.select_same_type(cx),
             MenuCommand::CollapseGroup(index) => self.set_collapsed(index, true, cx),
             MenuCommand::ExpandGroup(index) => self.set_collapsed(index, false, cx),
             MenuCommand::CollapseAll => self.set_all_collapsed(true, cx),
@@ -1248,6 +1308,7 @@ impl Main {
                     self.run_as_admin(file, cx);
                 }
             }
+            MenuCommand::Custom(id) => self.run_custom(id, &menu, cx),
             MenuCommand::Properties => self.show_properties(menu.described(), cx),
             MenuCommand::CreateShortcut => {
                 let items = menu.targets.into_iter().map(|t| t.path).collect();
@@ -1544,6 +1605,7 @@ impl Main {
                 }
             }
             Some(Dialog::JobAsk(_)) => self.answer_job(false, window, cx),
+            Some(Dialog::Command(_)) => self.back_to_settings(window, cx),
             Some(Dialog::AiConfirm(_)) => self.confirm_ai(false, window, cx),
             Some(Dialog::AiAsk(_)) => self.answer_ai_ask(false, window, cx),
             Some(Dialog::AiPlan(_)) => self.answer_plan(false, window, cx),

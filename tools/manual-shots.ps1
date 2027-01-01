@@ -18,7 +18,7 @@ $words = [ordered]@{
     '預算 2027.xlsx' = 'Budget 2027.xlsx'; 'M1-唯讀版規格.md' = 'M1 read-only spec.md'; '密碼abc' = 'passwordabc'
     '動作測試' = 'Action tests'; '目的地' = 'Destination'; '工具示範' = 'Tools demo'; '左邊' = 'Left'; '右邊' = 'Right'
     '壓縮示範' = 'Archive demo'; '安全示範' = 'Safety demo'; '專案' = 'Projects'; '網站' = 'Storefront'; '相片' = 'Photos'
-    '簡報' = 'Slides'; '提案' = 'Deck'; '報告' = 'report'
+    '縮小圖片' = 'Resize pictures'; '整理這個資料夾' = 'Tidy this folder'; '簡報' = 'Slides'; '提案' = 'Deck'; '報告' = 'report'
 }
 function T([string]$text) {
     if ($en) { foreach ($key in $words.Keys) { $text = $text.Replace($key, $words[$key]) } }
@@ -225,7 +225,7 @@ function New-Config($name, $left, $right, $dual, $view, $shot) {
     if ($shot.preview) { $settings.preview_width = $shot.preview }
     if ($shot.width) { $settings.window.width = $shot.width }
     if ($shot.height) { $settings.window.height = $shot.height }
-    # "ai": true：AI 連線是開著的（四個勾選才看得到）。
+    # "ai": true：打開 AI 連線，顯示可用的權限。
     if ($shot.ai) { $settings.remote = @{ enabled = $true; folders = @() } }
     # "aiFirst": true：清單多一筆 AI 新增、還沒用過的連線，示範模式會跳第一次使用的視窗。
     if ($shot.aiFirst) { $settings.sites = @($settings.sites) + ((New-Site 'ai-first' '報表上傳' 'upload.example') + @{ ai_added = $true }) }
@@ -248,13 +248,33 @@ function New-Config($name, $left, $right, $dual, $view, $shot) {
         $bytes = [Text.Encoding]::UTF8.GetBytes((@{ items = @($items) } | ConvertTo-Json -Depth 6 -Compress))
         [IO.File]::WriteAllBytes((Join-Path $folder 'recent.dat'), [byte[]]($bytes | ForEach-Object { $_ -bxor 0x5A }))
     }
+    # "columns"：左欄看哪些欄位（名稱, 寬度；0 是預設寬）。
+    if ($shot.columns) { $settings.tabs[0].panes[0].columns = @($shot.columns) }
+    # "custom": true：兩個虛構的自訂指令。
+    if ($shot.custom) {
+        $settings.custom_commands = @(
+            @{ id = 1; name = (T '縮小圖片'); program = 'C:\Users\demo\Tools\resize.ps1'; args = @('-Width', '1200', '{files}'); extensions = 'jpg png' }
+            @{ id = 2; name = (T '整理這個資料夾'); program = 'C:\Users\demo\Tools\tidy.bat'; args = @('{folder}'); extensions = '' }
+        )
+    }
+    # "space": true：在 AI 連線視窗顯示三筆示範紀錄與已允許的資料夾。
+    if ($shot.space) {
+        $settings.remote.folders = @($left)
+        $records = Join-Path $folder 'space'
+        New-Item -ItemType Directory -Force $records | Out-Null
+        foreach ($n in 1..3) {
+            @{ folder = $left; at = 1798000000 + $n; files = 120 * $n; size = 48000000 * $n; folders = @() } |
+                ConvertTo-Json -Depth 4 | Set-Content (Join-Path $records "00000000000000$n-1-demo.json") -Encoding utf8NoBOM
+        }
+    }
     $settings | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $folder 'settings.json') -Encoding utf8NoBOM
     $folder
 }
 
 # 步驟：["key",vk,extended] ["ctrl",vk] ["ctrlshift",vk] ["click",x,y] ["right",x,y] ["hover",x,y] ["drag",x1,y1,x2,y2] ["drop",x,y]
 #       ["text",字] ["sleep",秒] ["shot",名稱]
-# 座標是邏輯像素。
+# 座標是邏輯像素。「說明」最後一項是設定，往上一項是關於；編輯指令按第一列右側的「編輯…」。
+# "source"：沿用 shots.ps1 的拍法，輸出時改用這份清單的名稱。
 $shots = (T (Get-Content -Raw (Join-Path $PSScriptRoot 'manual-shots.json'))) | ConvertFrom-Json
 if ($en) {
     foreach ($shot in $shots) {
@@ -267,7 +287,7 @@ if ($en) {
 # 這種圖一定要有 crop，側欄（真的磁碟與資料夾）不可以進圖。
 # 英文的樣本檔由 manual-samples-en.py 產生（舊格式 .doc、.xls、.ppt 沒有英文樣本，英文手冊沒有那三張）。
 $samples = Join-Path $root (T 'target\manual-samples\示範文件')
-$needSamples = @($shots | Where-Object { $_.real -and (-not $Only -or $_.name -in $Only) })
+$needSamples = @($shots | Where-Object { $_.real -and -not $_.noLang -and (-not $Only -or $_.name -in $Only) -and (-not $en -or -not $_.zhOnly) })
 # 英文樣本是從中文那一組換出來的。
 if ($needSamples -and -not (Test-Path (Join-Path $root 'target\manual-samples\示範文件'))) {
     Push-Location $root
@@ -281,21 +301,36 @@ if ($en -and $needSamples -and -not (Test-Path $samples)) {
     if ($LASTEXITCODE -ne 0) { throw 'English sample files were not written' }
 }
 
-$neutral = Join-Path $env:PUBLIC 'FileManagerFm'
-$neutralExisted = Test-Path $neutral
+# 每次用自己的中性資料夾，關於、AI 安裝指令與預覽裡才不會出現開發路徑或登入名稱。
+$neutral = Join-Path ([IO.Path]::GetFullPath($env:PUBLIC)) "FileManagerFm-demo-$PID"
+$neutralCreated = $false
 
 foreach ($shot in $shots) {
     if ($Only -and $shot.name -notin $Only) { continue }
-    if ($en -and $shot.zhOnly) { continue }
+    if (($en -and $shot.zhOnly) -or $shot.source) { continue }
+    if (($shot.real -or $shot.neutral) -and -not $neutralCreated) {
+        New-Item -ItemType Directory -Path $neutral | Out-Null
+        $neutralCreated = $true
+    }
     if ($shot.real -and -not $shot.crop) { throw "$($shot.name): real 的圖一定要有 crop" }
     $view = if ($shot.view) { $shot.view } else { 'Details' }
     $left = $shot.left
     if ($shot.real) {
-        # 預覽窗格會寫出檔案的位置：把示範文件搬到同一個中性的資料夾再開。
-        $left = Join-Path $neutral (T '示範文件')
-        if (-not (Test-Path $left)) {
-            New-Item -ItemType Directory -Force $neutral | Out-Null
-            Copy-Item -Recurse $samples $left
+        if ($shot.noLang) {
+            # 第一次問語言只需要一個空資料夾。
+            $left = Join-Path $neutral 'Welcome'
+            New-Item -ItemType Directory -Path $left | Out-Null
+        } elseif ($shot.samplePdf) {
+            # 搜尋結果把摘錄接在檔名後面；單獨用短檔名的副本。
+            $left = Join-Path $neutral 'PDF'
+            New-Item -ItemType Directory -Path $left | Out-Null
+            Copy-Item -LiteralPath (Join-Path $samples $shot.samplePdf) -Destination (Join-Path $left 'Q2.pdf')
+        } else {
+            # 預覽窗格會寫出位置，把虛構的樣本放在中性路徑。
+            $left = Join-Path $neutral (T '示範文件')
+            if (-not (Test-Path -LiteralPath $left)) {
+                Copy-Item -Recurse -LiteralPath $samples -Destination $left
+            }
         }
     }
     $config = New-Config $shot.name $left $shot.right ([bool]$shot.dual) $view $shot
@@ -307,7 +342,6 @@ foreach ($shot in $shots) {
     # "neutral": true：畫面上會寫出程式與設定的位置，從一個不含任何人名、開發路徑的資料夾開。
     $program = $exe
     if ($shot.neutral) {
-        New-Item -ItemType Directory -Force $neutral | Out-Null
         $program = Join-Path $neutral 'fm.exe'
         if (-not (Test-Path $program)) { Copy-Item $exe $program }
     }
@@ -340,6 +374,7 @@ foreach ($shot in $shots) {
                 'text' { Send-Text $window ([string]$step[1]) }
                 'sleep' { Start-Sleep -Seconds $step[1] }
                 'shot' { Start-Sleep -Milliseconds 800; Save-Window $window $step[1] $shot.crop }
+                default { throw "$($shot.name)：未知的拍圖步驟 $($step[0])" }
             }
         }
         Start-Sleep -Seconds 1
@@ -351,29 +386,30 @@ foreach ($shot in $shots) {
     }
 }
 
-# 只清自己建的資料夾；原本就有的話不動。
-if (-not $neutralExisted -and (Test-Path $neutral)) { Remove-Item -Recurse -Force $neutral }
+# 只清本次新建的中性資料夾。
+if ($neutralCreated) { Remove-Item -LiteralPath $neutral -Recurse -Force }
 
 # 其他的圖沿用 shots.ps1 的步驟與座標（新外觀只在那裡維護一份），截完照說明裡的名稱搬過來。
 # 左邊是說明裡的名稱，右邊是 shots.ps1 的名稱。
 $borrowed = [ordered]@{}
+foreach ($shot in $shots) {
+    if ($shot.source -and (-not $en -or -not $shot.zhOnly)) { $borrowed[$shot.name] = $shot.source }
+}
 foreach ($pair in @(
-    'dual=light-dual', 'thumbs=light-thumbs', 'preview-csv=light-preview-csv', 'preview-image-dark=dark-preview-image',
-    'menu=light-menu', 'conflict=light-conflict', 'rename=light-rename', 'toast=light-toast', 'report=light-report',
-    'blocked=light-blocked', 'offline=light-unreachable', 'dark-main=dark-single',
+    'thumbs=light-thumbs', 'preview-csv=light-preview-csv', 'preview-image-dark=dark-preview-image',
+    'offline=light-unreachable', 'dark-main=dark-single',
     'remote-new=light-remote-new', 'remote-ftp=light-remote-ftp', 'remote-hostkey=light-remote-hostkey',
     'remote-cert=light-remote-cert', 'remote-changed=light-remote-changed', 'remote-password=light-remote-password',
-    'remote-dual=light-remote-dual', 'remote-menu=light-remote-menu', 'remote-drag=light-remote-drag',
-    'remote-progress=light-remote-progress', 'remote-report=light-remote-report',
+    'remote-menu=light-remote-menu', 'remote-progress=light-remote-progress', 'remote-report=light-remote-report',
     'remote-conflict=light-remote-conflict', 'remote-delete=light-remote-delete')) {
     $name, $source = $pair -split '='
     $borrowed[$name] = $source
 }
-# 1.2 新功能的圖：兩邊同名。
-foreach ($name in 'archive-light-menu', 'archive-light-menu-iso', 'archive-light-password', 'archive-light-conflict',
+# 兩份清單同名。
+foreach ($name in 'archive-light-password', 'archive-light-conflict',
     'archive-light-report', 'archive-light-where', 'archive-light-pack', 'archive-light-browse', 'archive-light-mounted',
-    'tools-light-menu', 'tools-light-duplicates', 'tools-light-compare', 'tools-light-diff', 'tools-light-images',
-    'tools-light-encode', 'tools-light-split', 'tools-light-join', 'tools-light-git', 'others-light-menu') {
+    'tools-light-duplicates', 'tools-light-diff', 'tools-light-images',
+    'tools-light-encode', 'tools-light-split', 'tools-light-join', 'tools-light-git') {
     $borrowed[$name] = $name
 }
 # 安全提示的圖（1.5.2）：shots.ps1 裡中英各一份。
@@ -398,6 +434,11 @@ if ($wanted) {
         $changes += @(
             @("Join-Path `$root 'target\shots'", "Join-Path `$root 'target\shots\en'"),
             @('else { @() }', "else { '--lang', 'en' }"),
+            # 英文的第 9 列是可回收的 Will be replaced.txt，第 8 列是 Uncertain.dat。
+            @("name = 'light-toast'; theme = '--light'; left = `$actions; right = `$dest; dual = `$true; steps = { param(`$w) Send-Click `$w `$rowX (Row-Y 6)",
+              "name = 'light-toast'; theme = '--light'; left = `$actions; right = `$dest; dual = `$true; steps = { param(`$w) Send-Click `$w `$rowX (Row-Y 8)"),
+            @('Start-Sleep -Milliseconds 800; Send-Click $w $rowX (Row-Y 2); Send-Key $w 0x2E $true',
+              'Start-Sleep -Milliseconds 800; Send-Click $w $rowX (Row-Y 7); Send-Key $w 0x2E $true'),
             # 壓縮與工具兩個示範資料夾照名稱排序，英文名的順序不一樣，列號要跟著換。
             @('Arc-Menu $w 11; Menu-Keys', 'Arc-Menu $w 16; Menu-Keys'),
             @('& $fold $w; Arc-Menu $w 9 }', '& $fold $w; Arc-Menu $w 7 }'),
@@ -429,5 +470,6 @@ if ($wanted) {
     New-Item -ItemType Directory -Force (Split-Path $script) | Out-Null
     Set-Content $script $text -Encoding utf8BOM
     pwsh -NoProfile -Command "& '$script' -Only $list"
+    if ($LASTEXITCODE -ne 0) { throw "共用拍圖步驟失敗：$Lang" }
     foreach ($name in $wanted) { Copy-Item (Join-Path $shotsOut "$($borrowed[$name]).png") (Join-Path $out "$name.png") -Force }
 }

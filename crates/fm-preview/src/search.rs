@@ -1,4 +1,4 @@
-//! 「搜尋檔案內容」要的 Office 文字。用預覽同一套讀法，但整份看完（預覽只畫一部分），
+//! 「搜尋檔案內容」要的 Office 與 PDF 文字。用預覽同一套讀法，但整份看完（預覽只畫一部分），
 //! 一樣只在工作行程裡呼叫。
 
 use std::path::Path;
@@ -7,7 +7,7 @@ use fm_core::markdown::Block;
 use fm_core::preview::{RichKind, extension, rich_kind};
 use fm_core::search::{ContentHit, Needle, Place};
 
-use crate::{docx, old, pptx, sheet};
+use crate::{docx, old, pdf, pptx, sheet};
 
 /// 第一個符合的地方。`Err` 是讀不懂的原因。
 pub fn find(path: &Path, data: Vec<u8>, needle: &Needle) -> Result<Option<ContentHit>, String> {
@@ -36,6 +36,7 @@ pub fn find(path: &Path, data: Vec<u8>, needle: &Needle) -> Result<Option<Conten
             sheet::find(crate::zipped_excel(&data), data, needle)
         }
         Some(RichKind::Excel) => sheet::find(&extension, data, needle),
+        Some(RichKind::Pdf) => pdf::find(data, needle),
         _ => Ok(None),
     }
 }

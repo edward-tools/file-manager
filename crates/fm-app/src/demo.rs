@@ -25,6 +25,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fm_core::api::*;
+use fm_core::columns::{Media, MediaKind, media_kind};
 use fm_core::markdown;
 use fm_core::preview::{RichKind, extension, rich_kind};
 use fm_core::search::{UnderEvent, UnderQuery};
@@ -86,6 +87,41 @@ impl DemoBackend {
         if let Some(tree) = tree {
             self.world.put(folder, tree, name);
         }
+    }
+
+    /// 模擬外面的程式寫檔、刪檔，監看只回報那幾個名稱（測試用）。`size` 是 `None`：刪掉。
+    pub fn write_outside(&self, folder: &Path, files: &[(&str, Option<u64>)]) {
+        let names: Vec<&str> = files.iter().map(|f| f.0).collect();
+        self.world.change(folder, &names, |entries| {
+            for &(name, size) in files {
+                let found = entries.iter().position(|e| world::same_name(e, name));
+                match (found, size) {
+                    (Some(at), Some(size)) => entries[at].size = Some(size),
+                    (Some(at), None) => {
+                        entries.remove(at);
+                    }
+                    (None, Some(size)) => {
+                        let location = folder.join(name);
+                        entries.push(Entry {
+                            name: name.into(),
+                            display: name.into(),
+                            id: Some(demo_id(&location)),
+                            location,
+                            kind: EntryKind::File,
+                            size: Some(size),
+                            modified: Some(SystemTime::now()),
+                            type_name: "TXT".into(),
+                            flags: EntryFlags::default(),
+                            sort_key: sort_key(name).into(),
+                            remote: None,
+                            created: None,
+                            media: None,
+                        });
+                    }
+                    (None, None) => {}
+                }
+            }
+        });
     }
 
     /// 模擬外面的程式改名（測試用）。
@@ -269,6 +305,10 @@ impl Folder {
             id: matches!(kind, EntryKind::File | EntryKind::Folder)
                 .then(|| demo_id(&self.parent.join(name))),
             remote: None,
+            // 建立得比最後修改早一點。
+            created: matches!(kind, EntryKind::File | EntryKind::Folder)
+                .then(|| time(self.seed) - Duration::from_secs(86_400 * (self.seed % 9 + 1))),
+            media: None,
         });
         self.entries.last_mut().unwrap()
     }
@@ -283,6 +323,35 @@ impl Folder {
         for &(name, size) in files {
             self.push(name, EntryKind::File, Some(size));
         }
+    }
+}
+
+/// 示範用的照片、影片資料，照檔名算，同一個檔每次一樣。
+fn demo_media(file: &Path) -> Media {
+    let seed = file.file_name().map_or(0, |n| {
+        n.to_string_lossy().bytes().map(u64::from).sum::<u64>()
+    });
+    match media_kind(file) {
+        Some(MediaKind::Picture) => {
+            let (w, h) =
+                [(4032, 3024), (3024, 4032), (1920, 1080), (6000, 4000)][seed as usize % 4];
+            let (day, hour) = (1 + seed % 28, 8 + seed % 12);
+            let taken = format!(
+                "2026:{:02}:{day:02} {hour:02}:{:02}:00",
+                1 + seed % 11,
+                seed % 60
+            );
+            Media {
+                taken: Some(taken),
+                dimensions: Some((w, h)),
+                duration: None,
+            }
+        }
+        Some(MediaKind::Video) => Media {
+            duration: Some(Duration::from_secs(12 + seed * 37 % 4000)),
+            ..Media::default()
+        },
+        None => Media::default(),
     }
 }
 
@@ -747,6 +816,26 @@ impl Backend for DemoBackend {
 
     fn watch(&self, folder: &Path) -> Receiver<WatchEvent> {
         self.world.watch(folder)
+    }
+
+    fn media(&self, files: Vec<PathBuf>) -> async_channel::Receiver<(PathBuf, Media)> {
+        let (sender, receiver) = async_channel::unbounded();
+        for file in files {
+            let media = demo_media(&file);
+            let _ = sender.try_send((file, media));
+        }
+        receiver
+    }
+
+    fn stat_names(&self, folder: &Path, names: Vec<std::ffi::OsString>) -> Reply<Vec<NameNow>> {
+        let found = names
+            .into_iter()
+            .map(|name| {
+                let now = self.world.find(&folder.join(&name));
+                (name, now)
+            })
+            .collect();
+        self.reply(0, Ok(found))
     }
 
     fn icon(&self, _: &IconKey, _: u32) -> Reply<Bitmap> {

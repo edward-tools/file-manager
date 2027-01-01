@@ -11,6 +11,7 @@ mod child;
 mod com;
 mod companion;
 mod content;
+mod custom;
 mod devices;
 mod disc;
 mod disk;
@@ -31,6 +32,7 @@ mod link;
 mod link_target;
 mod list;
 mod locale;
+mod media;
 mod meta;
 mod netdrive;
 mod notify;
@@ -60,12 +62,13 @@ mod under;
 mod walk;
 mod watch;
 
+use std::ffi::OsString;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use fm_core::api::{
-    Backend, Bitmap, DiskSpace, Document, DocumentRequest, IconKey, ListEvent, Location,
+    Backend, Bitmap, DiskSpace, Document, DocumentRequest, IconKey, ListEvent, Location, NameNow,
     NewFileType, Place, Preview, Receiver, Reply, WatchEvent,
 };
 use fm_core::search::{UnderEvent, UnderQuery};
@@ -210,6 +213,14 @@ impl Backend for WindowsBackend {
             .start(&key, stuck, move |events| watch::watch(&folder, events))
     }
 
+    fn stat_names(&self, folder: &Path, names: Vec<OsString>) -> Reply<Vec<NameNow>> {
+        let folder = folder.to_path_buf();
+        let types = self.types.clone();
+        self.file_job(&folder.clone(), move |_| {
+            list::stat_names(&folder, names, &types)
+        })
+    }
+
     fn icon(&self, key: &IconKey, pixels: u32) -> Reply<Bitmap> {
         // 會碰磁碟的兩種走有逾時的背景佇列，結果不留在這一層。
         let pixels = pixels.clamp(8, 256);
@@ -278,6 +289,13 @@ impl Backend for WindowsBackend {
 
     fn search_under(&self, query: UnderQuery) -> Receiver<UnderEvent> {
         under::start(self.types.clone(), query, self.preview.program.clone())
+    }
+
+    fn media(
+        &self,
+        files: Vec<std::path::PathBuf>,
+    ) -> async_channel::Receiver<(std::path::PathBuf, fm_core::columns::Media)> {
+        media::start(files)
     }
 
     fn taken_times(&self, files: Vec<std::path::PathBuf>) -> Reply<Vec<Option<String>>> {

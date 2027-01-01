@@ -95,6 +95,9 @@ impl Main {
         if matches!(side, Side::Sidebar) {
             return command == MenuCommand::ExpandToCurrent;
         }
+        if matches!(side, Side::Columns) {
+            return matches!(command, MenuCommand::ShowColumn(_));
+        }
         match command {
             MenuCommand::Open | MenuCommand::NewTab => true,
             MenuCommand::ExpandToCurrent => self.in_tree(side),
@@ -172,6 +175,7 @@ impl Main {
                 self.close_tabs_right(index, window, cx);
             }
             (MenuCommand::ReopenTab, Side::Tab(_)) => self.reopen_tab(window, cx),
+            (MenuCommand::ShowColumn(column), Side::Columns) => self.toggle_column(column, cx),
             (MenuCommand::ExpandToCurrent, Side::Place(from)) => {
                 self.expand_to_current(Some(from), cx);
             }

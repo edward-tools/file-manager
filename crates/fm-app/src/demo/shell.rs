@@ -1,6 +1,7 @@
 //! 假的 `Shell`：什麼都不開、什麼都不改，只記下被要求做什麼。給 `--demo` 與測試用。
 
 use super::words::d;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -15,6 +16,11 @@ pub enum ShellCall {
     Window(PathBuf),
     OpenWith(PathBuf),
     Admin(PathBuf),
+    Custom {
+        program: PathBuf,
+        args: Vec<OsString>,
+        folder: Option<PathBuf>,
+    },
     Properties(Vec<PathBuf>),
     Shortcuts(Vec<PathBuf>),
     Targets,
@@ -106,6 +112,15 @@ impl Shell for DemoShell {
 
     fn open_with(&self, file: &Path) -> Reply<()> {
         self.done(ShellCall::OpenWith(file.into()), ())
+    }
+
+    fn run_custom(&self, program: &Path, args: &[OsString], folder: Option<&Path>) -> Reply<()> {
+        let call = ShellCall::Custom {
+            program: program.into(),
+            args: args.to_vec(),
+            folder: folder.map(Path::to_path_buf),
+        };
+        self.done(call, ())
     }
 
     fn run_as_admin(&self, file: &Path) -> Reply<()> {

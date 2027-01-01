@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>檔案總管 FM 1.6.0 安裝與使用說明</title>
+<title>檔案總管 FM 1.7.0 安裝與使用說明</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath fill='%230d7580' d='M32 48H122L144 24H224Q240 24 240 40V200H16V64Q16 48 32 48Z'/%3E%3Crect x='8' y='76' width='240' height='156' rx='20' fill='%231fb5a8'/%3E%3Crect x='44' y='112' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='112' width='124' height='32' rx='10' fill='%23fff'/%3E%3Crect x='44' y='170' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='170' width='92' height='32' rx='10' fill='%23fff'/%3E%3C/svg%3E">
 <style>
 :root{color-scheme:light dark;--bg:#fdfeff;--side:#f3f6fa;--card:#f7f9fc;--fg:#1b2430;--dim:#56627a;--line:#dfe4ec;--accent:#1f66d8;--soft:#dbe9ff;--warn:#fdf3dd;--warnline:#b36b00;--mark:#d6336c}
@@ -97,11 +97,11 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <div class="layout">
 <nav aria-label="目錄">
 <p class="brand">檔案總管 FM</p>
-<small>版本 1.6.0 安裝與使用說明</small>
+<small>版本 1.7.0 安裝與使用說明</small>
 <input id="q" type="search" placeholder="搜尋說明" aria-label="搜尋說明" autocomplete="off">
 <div id="hits" aria-live="polite"></div>
 <ol>
-<li><a href="#new">這一版更新了什麼（1.6.0）</a></li>
+<li><a href="#new">這一版更新了什麼（1.7.0）</a></li>
 <li><a href="#install">1　安裝、升級、移除</a></li>
 <li class="sub"><a href="#upgrade">升級</a></li>
 <li class="sub"><a href="#portable">免安裝版</a></li>
@@ -162,24 +162,25 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 </nav>
 <main>
 <h1>檔案總管 FM 安裝與使用說明</h1>
-<p class="lead">版本 1.6.0。取代 Windows 檔案總管的檔案管理程式。圖片點一下可以放大。圖裡的檔案、主機與連線都是示範資料。</p>
-<h2 id="new">這一版更新了什麼（1.6.0）</h2>
+<p class="lead">版本 1.7.0。取代 Windows 檔案總管的檔案管理程式。圖片點一下可以放大。圖裡的檔案、主機與連線都是示範資料。</p>
+<h2 id="new">這一版更新了什麼（1.7.0）</h2>
 <ul>
-<li><b>跟工作管理員 TM 互相跳轉：</b>檔案被占用時，可以直接在 TM 看是誰；TM 那邊也能打開檔案總管並選好檔案。<a href="#tm">說明</a></li>
-<li><b>AI 的計畫：</b>好幾步的事列成一張表，你按一次「確定」就做完。<a href="#ai-plan">說明</a></li>
-<li><b>AI 查空間、看資料夾總覽：</b>什麼占掉硬碟，直接問。<a href="#ai-space">說明</a></li>
-<li><b>AI 做的事可以請它復原。</b><a href="#ai-undo">說明</a></li>
-<li><b>兩個現成問法：</b>硬碟滿了、檔案刪不掉。<a href="#ai-prompts">說明</a></li>
-<li><b>AI 紀錄多了欄位：</b>同一件事的動作是一組，工作管理員 TM 1.3 的時間軸也看得到。<a href="#ai-log">說明</a></li>
+<li><b>PDF 裡的字也找得到：</b>搜尋檔案內容會列出第幾頁，點一下跳到那一頁。<a href="#content-search">說明</a></li>
+<li><b>功能搜尋框：</b><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>，打幾個字就找到功能、釘選的資料夾或分頁。<a href="#palette">說明</a></li>
+<li><b>新欄位：</b>建立日期、拍攝日期、圖片尺寸、影片長度，欄位可以拖曳換順序。<a href="#columns">說明</a></li>
+<li><b><kbd>Ctrl</kbd>＋滾輪換檢視大小</b>、<b>反向選取與選取同類型</b>、<b>雙欄同步瀏覽</b>。<a href="#view">檢視</a>、<a href="#select">選取</a>、<a href="#sync">同步瀏覽</a></li>
+<li><b>自訂右鍵指令：</b>用自己的程式或腳本處理選到的檔案。<a href="#custom">說明</a></li>
+<li><b>AI 查空間可以跟上次比</b>，也可以只要幾個欄位。<a href="#ai-space">說明</a></li>
+<li>「說明」選單裡的「語言」改叫「設定」。</li>
 </ul>
 
 <h2 id="install">1　安裝、升級、移除</h2>
 <ol start="0">
 <li><b>先核對檔案。</b>在安裝檔所在的資料夾開 PowerShell，打：
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.6.0-x64.msi | Format-List</pre></div>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.7.0-x64.msi | Format-List</pre></div>
 拿到的是中文檔名的安裝檔，改打這一行：
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\檔案總管FM-1.6.0-x64.msi | Format-List</pre></div>
-畫面的 <code>Hash</code> 要跟 GitHub 發佈頁上 <code>SHA256SUMS.txt</code> 裡 <code>file-manager-fm-1.6.0-x64.msi</code> 那一串一模一樣（大小寫不拘）。中文檔名只是名字不同，比對同一串。不一樣就不要裝。</li>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\檔案總管FM-1.7.0-x64.msi | Format-List</pre></div>
+畫面的 <code>Hash</code> 要跟 GitHub 發佈頁上 <code>SHA256SUMS.txt</code> 裡 <code>file-manager-fm-1.7.0-x64.msi</code> 那一串一模一樣（大小寫不拘）。中文檔名只是名字不同，比對同一串。不一樣就不要裝。</li>
 <li>點兩下那個 <code>.msi</code> 安裝檔。第一個畫面會問要用哪種語言。</li>
 <li>裝完後，開始功能表和桌面會有「檔案總管 FM」。</li>
 </ol>
@@ -199,17 +200,17 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <h4 id="attest">想再確認安裝檔是哪裡編出來的（選做）</h4>
 <p>從 1.4.2 起，發佈頁上的安裝檔與免安裝版是 GitHub 的機器從公開的原始碼編譯的，附有「來源證明」。要核對的話，需要另外裝 GitHub CLI 並登入，指令寫在 GitHub 專案首頁的「怎麼驗證安裝檔」。它只證明檔案從哪裡來，不是 Windows 的數位簽章，上面的警告還是會出現。</p>
 <h3 id="upgrade">升級</h3>
-<p>從舊版直接執行 1.6.0 的安裝檔就好，不用先移除，設定、圖釘、分頁、遠端連線都會留著（只有很早以前裝在 <code>C:\Program Files\FileManagerFm\</code> 的那種要先移除）。檔案總管<b>開著也能裝</b>，不會被強制關掉；<b>全部關掉再開</b>，才會用到新版。裝舊版會被擋下。</p>
+<p>從舊版直接執行 1.7.0 的安裝檔就好，不用先移除，設定、圖釘、分頁、遠端連線都會留著（只有很早以前裝在 <code>C:\Program Files\FileManagerFm\</code> 的那種要先移除）。檔案總管<b>開著也能裝</b>，不會被強制關掉；<b>全部關掉再開</b>，才會用到新版。裝舊版會被擋下。</p>
 <p>升級後如果舊的視窗某一列寫「請重新開啟檔案總管」，把視窗關掉再開就好。要確認是不是新版，按工具列的說明 → <b class="ui">關於</b>。從 1.4.2 以前的版本升級，會問一次要用哪種語言。</p>
 <h3 id="portable">免安裝版</h3>
-<p>把 <code>file-manager-fm-1.6.0-x64-portable.zip</code> 整個解壓縮，執行裡面的 <code>fm.exe</code>，不用安裝。第一次打開會問要用哪種語言。</p>
+<p>把 <code>file-manager-fm-1.7.0-x64-portable.zip</code> 整個解壓縮，執行裡面的 <code>fm.exe</code>，不用安裝。第一次打開會問要用哪種語言。</p>
 <div class="box warn"><b>請放在自己的一個資料夾裡</b>，例如 <code>下載\FM</code>。AI 不能寫進程式所在的資料夾（見<a href="#ai-keepout">AI 不能寫進的位置</a>），所以如果直接把檔案放在「下載」裡，AI 就不能存檔到整個「下載」資料夾。自己的資料夾旁邊也不會混進別處下載的檔案。</div>
 <!--shot:lang-first|標題是語言的小視窗，有跟 Windows 一樣、繁體中文、English 三個選項|免安裝版第一次打開時的詢問。-->
 <h3 id="language">語言</h3>
 <p>介面、使用說明和給 AI 工具看的文字，有繁體中文和英文兩種。</p>
 <ul>
 <li>安裝檔在第一個畫面問。升級時，只有以前沒選過才會問。</li>
-<li>要換語言：按工具列的說明按鈕 → <b class="ui">語言（Language）</b>，在開啟的設定視窗選 <b class="ui">跟 Windows 一樣</b>、<b class="ui">繁體中文</b> 或 <b class="ui">English</b>。馬上生效；AI 工具裡的工具說明在重新連線後更新。</li>
+<li>要換語言：按工具列的說明按鈕 → <b class="ui">設定（Language）</b>，在開啟的設定視窗選 <b class="ui">跟 Windows 一樣</b>、<b class="ui">繁體中文</b> 或 <b class="ui">English</b>。馬上生效；AI 工具裡的工具說明在重新連線後更新。</li>
 <li><b class="ui">跟 Windows 一樣</b>：Windows 是任何一種中文就用繁體中文，其他用英文。</li>
 <li>按 <kbd>F1</kbd> 打開的是目前語言的使用說明。</li>
 </ul>
@@ -269,10 +270,12 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li id="reopen"><b>關錯分頁了</b>：按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>，或在分頁上按右鍵 → <b class="ui">找回剛關掉的分頁</b>。可以一直按，一個一個找回來（最多 20 個，只限這次開程式之後）。遠端分頁找回來後不會自動連線，要自己按一下。</li>
 <li>按 <kbd>F9</kbd> 或工具列的雙欄按鈕，左右各看一個資料夾。上面標藍的那一欄是「目前這欄」。</li>
 <li>雙欄時，右鍵選單多了 <b class="ui">複製到另一欄</b> 與 <b class="ui">搬移到另一欄</b>（另一欄是遠端時叫 <b class="ui">上傳到另一欄</b>）。</li>
+<li id="sync"><b>同步瀏覽</b>：雙欄時工具列多一顆 <b class="ui">同步瀏覽</b> 按鈕，預設關。按下去以後，在一欄進子資料夾或回上一層，另一欄跟著做。名稱完全相同的優先；遠端資料夾大小寫不同算不同。另一欄沒有同名的資料夾時停在原地，並寫「另一邊沒有「名稱」資料夾」；不會幫你建立。跳到別的地方（打路徑、點側欄）不會帶著另一欄走。</li>
 <li>側欄「常用位置」的釘選，滑鼠移上去可以 <b class="ui">往上移</b>、<b class="ui">往下移</b>、<b class="ui">取消釘選</b>。</li>
 </ul>
 <!--shot:tab-menu|分頁上按右鍵出現複製分頁、關閉分頁、關閉其他分頁、關閉右側的分頁、找回剛關掉的分頁|分頁的右鍵選單。-->
 <!--shot:dual|雙欄畫面，左右兩個資料夾並排|雙欄：左右各看一個資料夾。-->
+<!--shot:sync|雙欄且同步瀏覽開著，下方寫另一邊沒有同名的資料夾|右邊沒有同名的子資料夾，所以左邊進去時右邊留在原地。-->
 <ul>
 <li><kbd>Ctrl</kbd>+<kbd>N</kbd> 在目前的資料夾另外開一個視窗（遠端資料夾不行）。</li>
 <li>視窗關掉時的大小與位置會記住，下次開在同一個地方；原本那個螢幕拔掉了，就開在主螢幕中間。</li>
@@ -335,6 +338,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 </div>
 <ul>
 <li>右下角切 <b class="ui">詳細</b>、<b class="ui">精簡</b>（一列比較矮，看得到更多）、<b class="ui">清單</b> 或 <b class="ui">縮圖</b>。縮圖可選 <b class="ui">小</b>、<b class="ui">中</b>、<b class="ui">大</b>。</li>
+<li>按住 <kbd>Ctrl</kbd> 滾滑鼠滾輪（觸控板也可以）換大小：詳細、清單、小縮圖、中縮圖、大縮圖，往上放大、往下縮小。<b class="ui">精簡</b> 算跟詳細同一格。</li>
 <li><b class="ui">清單</b> 只顯示圖示和檔名，由上往下排滿再換下一欄，用左右捲動。上下鍵一個一個走，左右鍵跳到隔壁欄。名稱放不下時，滑鼠停在上面看得到全名。多選可以用<a href="#marquee">滑鼠框選</a>。</li>
 <li>深色或淺色跟著 Windows 的設定。</li>
 <li>側欄的磁碟下面有使用量長條。插拔隨身碟、記憶卡，或掛載 ISO 之後，側欄自己更新，不用按 <kbd>F5</kbd>。網路磁碟一時沒回應時，本機磁碟照常更新，網路那幾項先沿用上次的。</li>
@@ -348,6 +352,14 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li>過濾：按 <kbd>Ctrl</kbd>+<kbd>F</kbd> 打字，清單只留下名字符合的。</li>
 <li>資料夾大小：按右鍵 → <b class="ui">工具 → 計算大小</b> 或 <b class="ui">工具 → 計算這裡所有資料夾的大小</b>。讀不到的部分會寫「至少」。算出來以後，「大小」欄多一條長條，一眼看出誰佔最多。</li>
 </ul>
+<h4 id="columns">欄位</h4>
+<ul>
+<li>在欄位標題上按右鍵，勾要看哪些：<b class="ui">修改日期</b>、<b class="ui">類型</b>、<b class="ui">大小</b>、<b class="ui">建立日期</b>、<b class="ui">拍攝日期</b>、<b class="ui">圖片尺寸</b>、<b class="ui">影片長度</b>。</li>
+<li>按住欄位標題拖到別的欄位上換順序。勾了哪些、順序與寬度，每個資料夾各自記住。</li>
+<li>拍攝日期、圖片尺寸、影片長度要打開檔案讀，在背景做，清單先出來。照這幾欄排序時，讀完之前寫「讀取中」，讀完再重排。</li>
+<li>沒下載的雲端檔案和遠端連線的檔案不讀，顯示「—」。讀不到資料的檔案也是。搜尋結果不讀。</li>
+</ul>
+<!--shot:columns|詳細檢視顯示建立日期、拍攝日期、圖片尺寸和影片長度欄位|詳細檢視可顯示建立日期、拍攝日期、圖片尺寸和影片長度。-->
 <!--shot:list-view|清單檢視：只有圖示與檔名，由上往下排成多欄|「清單」檢視。-->
 <!--shot:thumbs|縮圖檢視，照片以小圖顯示|縮圖檢視。-->
 <!--shot:size-bars|大小欄的數字旁有長短不一的長條|算完資料夾大小之後，長條越長佔越多。-->
@@ -481,13 +493,15 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <h4 id="content-search">找檔案內容</h4>
 <p>範圍選 <b class="ui">檔案內容</b>，打幾個字，程式讀目前資料夾和子資料夾裡的檔案，列出裡面有那些字的。</p>
 <ul>
-<li>可以找：純文字檔（UTF-8、UTF-16、Big5）、Word、Excel、PowerPoint（新舊格式都可以）。<b>PDF 不找</b>；程式、壓縮檔這類不讀。</li>
-<li>空格分開的幾個詞，要出現在<b>同一行</b>才算。不分大小寫。</li>
-<li>結果下面寫在哪裡、那一行寫什麼：文字檔是第幾行、Word 是第幾段、Excel 是哪個工作表第幾列、PowerPoint 是第幾張投影片。開著預覽時點一下結果，文字檔會跳到那一行；Word 的預覽不會跳到那一段。</li>
+<li>可以找：純文字檔（UTF-8、UTF-16、Big5）、Word、Excel、PowerPoint（新舊格式都可以）、<b>PDF</b>；程式、壓縮檔這類不讀。</li>
+<li>PDF 只找裡面的文字。掃描成圖片的 PDF 沒有文字，找不到（不做文字辨識），下方寫有幾個這種的。</li>
+<li>空格分開的幾個詞，要出現在<b>同一行</b>才算。PDF 也會把同一頁相鄰的兩行接起來比對。不分大小寫。</li>
+<li>結果的檔名旁寫在哪裡、那一行寫什麼：文字檔是第幾行、Word 是第幾段、Excel 是哪個工作表第幾列、PowerPoint 是第幾張投影片、PDF 是第幾頁。開著預覽時點一下結果，文字檔會跳到那一行、PDF 跳到那一頁；Word 的預覽不會跳到那一段。</li>
 <li>邊找邊列，隨時可以按 <b class="ui">停止</b>。上方的類型、日期、大小篩選一樣可以用。</li>
-<li>超過 64 MB 的文字檔、超過 256 MB 的 Office 檔、沒下載的雲端檔案、打不開的檔案不找，下方寫略過幾個。</li>
+<li>超過 64 MB 的文字檔、超過 256 MB 的 Office 檔與 PDF、沒下載的雲端檔案、打不開的檔案（壞掉、有密碼）不找，下方寫略過幾個。</li>
 </ul>
-<!--shot:content-search|檔案內容搜尋的結果，每個檔案下面有一行寫找到的位置與那行字|檔案內容的搜尋結果。-->
+<!--shot:content-search|檔案內容搜尋的結果，檔名旁顯示找到的位置與那行字|檔案內容的搜尋結果。-->
+<!--shot:pdf-search|檔案內容搜尋找到 PDF 裡的字，寫第幾頁，右邊預覽跳到那一頁|點到找到的 PDF 時，右邊的預覽會跳到文字所在的那一頁。-->
 <h4>整台電腦</h4>
 <ul>
 <li>第一次用會先掃一遍本機硬碟的檔名。掃的時候就能搜，只是還不完整。</li>
@@ -586,9 +600,28 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <!--shot:blank-sort|空白處右鍵的排序方式子選單：名稱、修改日期、類型、大小、遞增、遞減|排序方式。-->
 <!--shot:blank-new|空白處右鍵的新增子選單：資料夾、文字文件，下面是這台電腦登記的 Word、Excel 等文件類型|新增（下面那幾項看你電腦裝了什麼）。-->
 <!--shot:others-light-menu|顯示其他選項子選單列出其他程式的項目|圖裡是示範用的假項目，你的電腦上看到的是自己裝的程式。-->
+<h4 id="palette">功能搜尋框</h4>
+<p>按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>，打幾個字找功能、釘選的資料夾或開著的分頁。不必記它在哪個選單。</p>
+<ul>
+<li>只列現在用得到的功能，包括欄位開關、檢視、開新視窗和自訂指令，雙欄時還有同步瀏覽，縮圖檢視時可以找縮圖大小；有快速鍵的寫在旁邊，最近用過的排前面。</li>
+<li>中文和英文名稱都找得到；打「語言」也找得到設定。</li>
+<li><kbd>↑</kbd><kbd>↓</kbd> 選，<kbd>Enter</kbd> 執行（跟從選單按一樣，該問的照樣問），分頁與資料夾按 <kbd>Ctrl</kbd>+<kbd>Enter</kbd> 開新分頁，<kbd>Esc</kbd> 取消。</li>
+</ul>
+<!--shot:palette|功能搜尋框打了幾個字，列出符合的功能與快速鍵|打「分頁」就能找到相關功能和快速鍵。-->
+<h4 id="custom">自訂指令（用自己的程式處理選到的檔案）</h4>
+<ul>
+<li>按工具列的說明按鈕 → <b class="ui">設定（Language）</b>，在 <b class="ui">自訂右鍵指令</b> 按 <b class="ui">新增指令…</b>，填名稱、程式、參數與適用的副檔名（空白是全部）。</li>
+<li>參數一行一個。<code>{files}</code> 自己一行：選到的檔案，選幾個就傳幾個參數；<code>{folder}</code>：目前資料夾。不用加引號，檔名裡有空白、<code>&amp;</code>、<code>%</code>、中文都原樣傳給程式，不會變成指令。</li>
+<li>符合的指令出現在右鍵的 <b class="ui">自訂指令</b>。用一般權限執行。搜尋結果、遠端資料夾、資源回收筒沒有。</li>
+<li>程式可以是 <code>.exe</code>、<code>.com</code>，或 <code>.bat</code>、<code>.cmd</code>、<code>.ps1</code> 腳本。<code>.ps1</code> 有裝 PowerShell 7 就用它，沒有就用 Windows 內建的；被這台電腦的執行原則擋下時會顯示原因。批次檔請直接選那個 <code>.bat</code>，不要填 <code>cmd.exe</code>。批次檔裡用 <code>%~1</code> 收檔名。在網路分享上執行批次檔時，它的目前資料夾是 Windows 目錄（跟檔案總管雙擊一樣），傳進去的檔名是完整路徑。</li>
+<li>AI 看不到、不能新增、也不能執行這些指令。</li>
+</ul>
+<!--shot:custom-settings|設定視窗的自訂右鍵指令卡片，列出兩個指令與新增指令按鈕|在設定裡可以新增、編輯或刪除自訂指令。-->
+<!--shot:custom-edit|編輯指令視窗，有名稱、程式、參數與適用的副檔名|編輯指令時，填入要用的程式、參數和副檔名。-->
 <h3 id="select">4.2 選取與框選</h3>
 <ul>
 <li>點一下選一個；<kbd>Ctrl</kbd>+點加選或取消；<kbd>Shift</kbd>+點選一段；<kbd>Ctrl</kbd>+<kbd>A</kbd> 全選。</li>
+<li>先選幾個，按右鍵 → <b class="ui">工具</b> → <b class="ui">反向選取</b>（改選其他的）或 <b class="ui">選取同類型</b>（跟選到的同一種的全選起來；在搜尋結果、資源回收筒和「最近」照副檔名分）。在搜尋結果、資源回收筒和「最近」是右鍵的 <b class="ui">選取</b>。功能搜尋框也找得到。</li>
 </ul>
 <h4 id="marquee">用滑鼠拉框</h4>
 <ul>
@@ -1155,7 +1188,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li>AI 只有在你明確要求時才該取代同名檔；取代掉的舊檔在資源回收筒。</li>
 </ul>
 <p><b class="ui">最近的要求</b> 列出 AI 問過什麼、哪些被擋（最多 50 筆，關掉程式就清掉）。要全部停掉，選 <b class="ui">關閉</b>。</p>
-<!--shot:ai|AI 連線視窗：開關、可以做的勾選、允許的資料夾、動作紀錄按鈕、安裝指令、最近的要求|AI 連線視窗。-->
+<!--shot:ai|AI 連線視窗：開關、可以做的勾選、允許的資料夾、安裝指令、最近的要求與空間紀錄|AI 連線視窗。-->
 <h4 id="ai-keepout">AI 不能寫進的位置</h4>
 <p>就算在允許的資料夾底下，AI 也不能在下面這些地方寫任何東西：</p>
 <ul>
@@ -1259,6 +1292,8 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li><b>資料夾總覽：</b>「幫我看一下下載資料夾裡有什麼。」AI 拿到檔案數、總大小、各類型占多少、最大與最近改過的各 10 個檔、可能重複的組數（只比名稱和大小，要確定請它「找重複檔案」）。資料夾很大時會先回「還沒算完」的部分結果。</li>
 <li>只在雲端、還沒下載的檔案，以及捷徑式連結不算進去，AI 會說略過幾個。</li>
 <li>AI 查目前狀態時，也看得到各磁碟還剩多少空間。</li>
+<li><b>跟上次比：</b>同一個資料夾查過第二次起，AI 看得到哪些子資料夾是新的或變大了。每次都重新掃，不拿舊數字充數。</li>
+<li>為了比較，查空間會在這台電腦的設定資料夾留紀錄：只有資料夾路徑、大小、檔案數與時間，每個資料夾最多 5 筆、合計最多 50 MB。「AI 連線」視窗寫有幾筆，可以按 <b class="ui">清除紀錄</b>。</li>
 </ul>
 <h4 id="ai-undo">復原 AI 做的事</h4>
 <p>「把剛剛整理的那些還原。」AI 列出它自己做、還能復原的本機動作（這次開程式之後、最多 20 件），挑一件後，檔案總管跳視窗問你，按確定才復原。需要勾 <b class="ui">提出改名、搬移、刪除</b>。</p>
@@ -1323,6 +1358,8 @@ omit_skill_descriptions = false</pre></div>
 <tr><td><kbd>Ctrl</kbd>+<kbd>T</kbd>／<kbd>W</kbd></td><td>新分頁／關分頁</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd></td><td>找回剛關掉的分頁</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td><a href="#quick">快速前往</a></td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd></td><td><a href="#palette">功能搜尋框</a></td></tr>
+<tr><td><kbd>Ctrl</kbd>＋滑鼠滾輪</td><td>換檢視大小（<a href="#view">說明</a>）</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Tab</kbd>／<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>下一個／上一個分頁</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>1</kbd>～<kbd>8</kbd>／<kbd>Ctrl</kbd>+<kbd>9</kbd></td><td>跳到第幾個分頁／最後一個分頁</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>N</kbd></td><td>在目前的資料夾開新視窗</td></tr>
@@ -1384,7 +1421,7 @@ omit_skill_descriptions = false</pre></div>
 <li><b>合併分割檔</b>沒有 <code>.sha256</code> 時，沒辦法確認最後面有沒有少片。</li>
 <li><b>Git 狀態</b>只看不改，不看子模組。</li>
 <li><b>整台搜尋</b>只找本機硬碟的檔名，不找內容、不找 NAS，最多列 1000 個。</li>
-<li><b>找檔案內容</b>：多個詞要在同一行；PDF 不找；Word 預覽不會跳到找到的那一段；超過 64 MB 的文字檔、超過 256 MB 的 Office 檔與沒下載的雲端檔案不找。</li>
+<li><b>找檔案內容</b>：多個詞要在同一行，PDF 也比對同一頁相鄰的兩行；Word 預覽不會跳到找到的那一段；超過 64 MB 的文字檔、超過 256 MB 的 Office 檔與 PDF、沒下載的雲端檔案不找。</li>
 <li><b>預覽</b>不支援影音、資料夾；Word、PowerPoint 只顯示內容，版面跟原本程式不一樣；試算表最多 2000 列、30 欄；PowerPoint 95 以前的簡報看不了；網頁不執行指令碼、不連網路。</li>
 <li><b>復原</b>只記這次開程式後最近 20 個動作（AI 不用你確認就做的另外記 20 個，從完成提示復原或請 AI 復原）。</li>
 <li><b>下載</b>（網址下載和遠端下載都一樣）到 FAT32、exFAT 的磁碟不會帶「來自網際網路」標記；FAT32 單一檔案最大 4 GB。</li>
@@ -1510,14 +1547,16 @@ omit_skill_descriptions = false</pre></div>
 </table>
 <h2 id="version">13　版本與授權</h2>
 <ul>
-<li><b>目前版本：1.6.0</b>。在工具列的說明 → <b class="ui">關於</b> 看得到版本，也可以複製版本資訊給協助你的人。</li>
+<li><b>目前版本：1.7.0</b>。在工具列的說明 → <b class="ui">關於</b> 看得到版本，也可以複製版本資訊給協助你的人。</li>
 <li><b>授權：MIT。</b>程式用到的其他套件與它們的授權，在 <b class="ui">關於</b> 視窗可以打開清單，也放在安裝資料夾的 <code>docs</code> 裡。</li>
 <li>沒有自動更新，新版要自己裝。安裝檔還沒有數位簽章，安裝時會有警告。</li>
 </ul>
-<p><kbd>F1</kbd> 直接打開使用說明；最右邊的問號按鈕可以打開使用說明、這一版更新了什麼、關於、語言（Language）。</p>
-<!--shot:help|按下說明按鈕出現使用說明、這一版更新了什麼、關於、語言（Language）|說明按鈕。-->
+<p><kbd>F1</kbd> 直接打開使用說明；最右邊的問號按鈕可以打開使用說明、這一版更新了什麼、關於、設定（Language）。</p>
+<!--shot:help|按下說明按鈕出現使用說明、這一版更新了什麼、關於、設定（Language）|說明按鈕。-->
+<!--shot:about|關於視窗顯示版本 1.7.0、安裝位置、設定與紀錄位置和授權|關於視窗。-->
 <table>
 <tr><th style="white-space:nowrap">版本</th><th>重點</th></tr>
+<tr><td style="white-space:nowrap">1.7.0</td><td>搜尋 PDF 裡的字；功能搜尋框；建立日期、拍攝日期、圖片尺寸、影片長度欄位；Ctrl＋滾輪換檢視大小、反向選取、同步瀏覽；自訂右鍵指令；AI 查空間跟上次比。</td></tr>
 <tr><td style="white-space:nowrap">1.6.0</td><td>跟工作管理員 TM 互相跳轉；AI 的整個計畫一次同意、查空間與總覽、復原 AI 的動作、兩個現成問法、紀錄加共用編號。</td></tr>
 <tr><td style="white-space:nowrap">1.5.2</td><td>安全提示：名稱旁的小標、捷徑的目標與參數、遠端下載的程式加標記、「未加密」「匿名」、AI 上傳提醒、大量改名提示；修正免安裝版旁的假 DLL 可能被載入。</td></tr>
 <tr><td style="white-space:nowrap">1.5.1</td><td>解壓縮、搬移、丟回收筒變快；照日期排序時資料夾和檔案混排；暫停與排隊的顯示、矮視窗的版面改善；圖示指到別台電腦時不自動讀取。</td></tr>

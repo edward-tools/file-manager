@@ -1271,6 +1271,8 @@ fn new_folder(parent: &Path, name: &str, next: &std::sync::atomic::AtomicU64) ->
         sort_key: super::sort_key(name).into(),
         id: Some(id),
         remote: None,
+        created: None,
+        media: None,
     }
 }
 

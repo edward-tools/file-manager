@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>File Manager FM 1.6.0 user guide</title>
+<title>File Manager FM 1.7.0 user guide</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath fill='%230d7580' d='M32 48H122L144 24H224Q240 24 240 40V200H16V64Q16 48 32 48Z'/%3E%3Crect x='8' y='76' width='240' height='156' rx='20' fill='%231fb5a8'/%3E%3Crect x='44' y='112' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='112' width='124' height='32' rx='10' fill='%23fff'/%3E%3Crect x='44' y='170' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='170' width='92' height='32' rx='10' fill='%23fff'/%3E%3C/svg%3E">
 <style>
 :root{color-scheme:light dark;--bg:#fdfeff;--side:#f3f6fa;--card:#f7f9fc;--fg:#1b2430;--dim:#56627a;--line:#dfe4ec;--accent:#1f66d8;--soft:#dbe9ff;--warn:#fdf3dd;--warnline:#b36b00;--mark:#d6336c}
@@ -97,11 +97,11 @@ dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;b
 <div class="layout">
 <nav aria-label="Contents">
 <p class="brand">File Manager FM</p>
-<small>Version 1.6.0 user guide</small>
+<small>Version 1.7.0 user guide</small>
 <input id="q" type="search" placeholder="Search the guide" aria-label="Search the guide" autocomplete="off">
 <div id="hits" aria-live="polite"></div>
 <ol>
-<li><a href="#new">What's new (1.6.0)</a></li>
+<li><a href="#new">What's new (1.7.0)</a></li>
 <li><a href="#install">1&ensp;Install, upgrade, remove</a></li>
 <li class="sub"><a href="#upgrade">Upgrade</a></li>
 <li class="sub"><a href="#portable">Portable version</a></li>
@@ -162,22 +162,23 @@ dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;b
 </nav>
 <main>
 <h1>File Manager FM user guide</h1>
-<p class="lead">Version 1.6.0. A file manager that can take the place of Windows File Explorer. Click a picture to enlarge it. Files, servers and connections in the pictures are sample data.</p>
-<h2 id="new">What's new (1.6.0)</h2>
+<p class="lead">Version 1.7.0. A file manager that can take the place of Windows File Explorer. Click a picture to enlarge it. Files, servers and connections in the pictures are sample data.</p>
+<h2 id="new">What's new (1.7.0)</h2>
 <ul>
-<li><b>Jump between File Manager and Task Manager TM:</b> when a file is in use, see in TM who has it; TM can open File Manager with a file selected. <a href="#tm">Details</a></li>
-<li><b>AI plans:</b> a job with several steps is shown as one table; you press OK once. <a href="#ai-plan">Details</a></li>
-<li><b>AI checks disk space and summarizes folders:</b> just ask what is filling your drive. <a href="#ai-space">Details</a></li>
-<li><b>You can ask AI to undo what it did.</b> <a href="#ai-undo">Details</a></li>
-<li><b>Two ready-made requests:</b> drive full, and a file that won't delete. <a href="#ai-prompts">Details</a></li>
-<li><b>The AI log has new fields:</b> actions of one job are grouped, and the timeline of Task Manager TM 1.3 shows them too. <a href="#ai-log">Details</a></li>
+<li><b>Words inside PDF files can be found:</b> a file contents search shows the page number; click to go to that page. <a href="#content-search">Details</a></li>
+<li><b>Command search:</b> press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> and type to find a command, a pinned folder or a tab. <a href="#palette">Details</a></li>
+<li><b>New columns:</b> date created, date taken, image size and video length; drag columns to reorder them. <a href="#columns">Details</a></li>
+<li><b><kbd>Ctrl</kbd>+mouse wheel changes the view size</b>, <b>invert selection and select the same type</b>, and <b>browse both panes together</b>. <a href="#view">Views</a>, <a href="#select">Selecting</a>, <a href="#sync">Synced browsing</a></li>
+<li><b>Custom right-click commands:</b> run your own program or script on the selected files. <a href="#custom">Details</a></li>
+<li><b>AI can compare disk space with last time</b>, and can ask for just a few fields. <a href="#ai-space">Details</a></li>
+<li>"Language" in the Help menu is now called "Settings".</li>
 </ul>
 
 <h2 id="install">1&ensp;Install, upgrade, remove</h2>
 <ol start="0">
 <li><b>Check the file first.</b> Open PowerShell in the folder that holds the installer and type:
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.6.0-x64.msi | Format-List</pre></div>
-The <code>Hash</code> shown must be exactly the same as the line for <code>file-manager-fm-1.6.0-x64.msi</code> in <code>SHA256SUMS.txt</code> on the GitHub release page (upper or lower case doesn't matter). If it isn't, don't install.</li>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.7.0-x64.msi | Format-List</pre></div>
+The <code>Hash</code> shown must be exactly the same as the line for <code>file-manager-fm-1.7.0-x64.msi</code> in <code>SHA256SUMS.txt</code> on the GitHub release page (upper or lower case doesn't matter). If it isn't, don't install.</li>
 <li>Double-click the <code>.msi</code> file. The first screen asks for the language.</li>
 <li>When it finishes, "File Manager FM" is in the Start menu and on the desktop.</li>
 </ol>
@@ -197,17 +198,17 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <h4 id="attest">Optional: confirm where the installer was built</h4>
 <p>Since 1.4.2, the installer and portable version on the release page are built by GitHub's machines from the public source code and come with a provenance attestation. To check it you need GitHub CLI, installed and signed in; the command is on the project's GitHub page under "How to verify a download". It only proves where the file came from. It isn't a Windows digital signature, so the warnings above still appear.</p>
 <h3 id="upgrade">Upgrade</h3>
-<p>Just run the 1.6.0 installer over the old version; there's no need to remove it first, and your settings, pins, tabs and remote connections are kept (only a very old copy under <code>C:\Program Files\FileManagerFm\</code> has to be removed first). You can install <b>while File Manager FM is open</b>; it isn't forced to close. <b>Close every window and open it again</b> to get the new version. Installing an older version is blocked.</p>
+<p>Just run the 1.7.0 installer over the old version; there's no need to remove it first, and your settings, pins, tabs and remote connections are kept (only a very old copy under <code>C:\Program Files\FileManagerFm\</code> has to be removed first). You can install <b>while File Manager FM is open</b>; it isn't forced to close. <b>Close every window and open it again</b> to get the new version. Installing an older version is blocked.</p>
 <p>If an old window later shows a line asking you to reopen File Manager, close it and open it again. To check the version, select the help button on the toolbar, then <b class="ui">About</b>. Upgrading from 1.4.2 or earlier, you're asked for the language once.</p>
 <h3 id="portable">Portable version</h3>
-<p>Extract the whole <code>file-manager-fm-1.6.0-x64-portable.zip</code> and run <code>fm.exe</code>. Nothing is installed. The first time it starts, it asks which language to use.</p>
+<p>Extract the whole <code>file-manager-fm-1.7.0-x64-portable.zip</code> and run <code>fm.exe</code>. Nothing is installed. The first time it starts, it asks which language to use.</p>
 <div class="box warn"><b>Keep it in a folder of its own,</b> for example <code>Downloads\FM</code>. AI isn't allowed to write into the folder the program is in (see <a href="#ai-keepout">places AI can't write to</a>), so if you put the files straight into <b class="ui">Downloads</b>, AI can't save anything anywhere under Downloads. A folder of its own also keeps other downloaded files away from the program.</div>
 <!--shot:lang-first|A small window titled Language with choices for Same as Windows, Traditional Chinese and English|The question the portable version asks on first start.-->
 <h3 id="language">Language</h3>
 <p>The interface, this guide and the text shown to AI tools come in Traditional Chinese and English.</p>
 <ul>
 <li>The installer asks on its first screen. When upgrading, you're asked only if you haven't chosen before.</li>
-<li>To change it: select the help button on the toolbar, then <b class="ui">Language</b>, and pick in the Settings window that opens: <b class="ui">Same as Windows</b>, <b class="ui">繁體中文</b> or <b class="ui">English</b>. It takes effect right away; tool descriptions in your AI tools update after they reconnect.</li>
+<li>To change it: select the help button on the toolbar, then <b class="ui">Settings (Language)</b>, and pick in the Settings window that opens: <b class="ui">Same as Windows</b>, <b class="ui">繁體中文</b> or <b class="ui">English</b>. It takes effect right away; tool descriptions in your AI tools update after they reconnect.</li>
 <li><b class="ui">Same as Windows</b> uses Traditional Chinese for any Chinese version of Windows, and English otherwise.</li>
 <li><kbd>F1</kbd> opens the user guide in the language you're using.</li>
 </ul>
@@ -267,10 +268,12 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <li id="reopen"><b>Closed the wrong tab?</b> Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>, or right-click a tab and choose <b class="ui">Reopen tab</b>. Keep pressing to get them back one by one (up to 20, only since the program was started). A remote tab comes back without connecting; click to connect.</li>
 <li>Press <kbd>F9</kbd> or the dual pane button to show two folders. The pane marked in blue is the current one.</li>
 <li>With two panes, the right-click menu gains <b class="ui">Copy to other pane</b> and <b class="ui">Move to other pane</b> (<b class="ui">Upload to other pane</b> when the other pane is remote).</li>
+<li id="sync"><b>Synced browsing:</b> in dual pane the toolbar gains a <b class="ui">Browse both panes together</b> button, off by default. With it on, opening a subfolder or going up in one pane does the same in the other. An exact name match comes first; on remote folders a difference in upper or lower case counts as a different name. If the other pane has no folder of that name, it stays where it is and says so; nothing is created. Jumping elsewhere (typing a path, clicking the navigation pane) doesn't move the other pane.</li>
 <li>Point at a pinned folder under Quick access for <b class="ui">Move up</b>, <b class="ui">Move down</b> and <b class="ui">Unpin</b>.</li>
 </ul>
 <!--shot:tab-menu|Right-clicking a tab shows Duplicate tab, Close tab, Close other tabs, Close tabs to the right and Reopen tab|The tab menu.-->
 <!--shot:dual|Two folders shown side by side|Dual pane.-->
+<!--shot:sync|Two panes with synced browsing on; a line says the other side has no folder of that name|The right pane stays put because it has no subfolder with the same name.-->
 <ul>
 <li><kbd>Ctrl</kbd>+<kbd>N</kbd> opens another window in the current folder (not for remote folders).</li>
 <li>The window's size and position are remembered. If that screen has been unplugged, it opens in the middle of the main screen.</li>
@@ -333,6 +336,7 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 </div>
 <ul>
 <li>Switch between <b class="ui">Details</b>, <b class="ui">Compact</b> (shorter rows), <b class="ui">List</b> and <b class="ui">Thumbnails</b> at the bottom right. Thumbnails come in <b class="ui">S</b>, <b class="ui">M</b> and <b class="ui">L</b>.</li>
+<li>Hold <kbd>Ctrl</kbd> and turn the mouse wheel (or use the touchpad) to change the size: Details, List, small, medium and large thumbnails; up is bigger, down smaller. <b class="ui">Compact</b> counts as the same step as Details.</li>
 <li><b class="ui">List</b> shows only icons and names, filling columns from top to bottom and scrolling sideways. Hover to see a name that doesn't fit. You can <a href="#marquee">drag a box</a> to select.</li>
 <li>Light or dark follows the Windows setting.</li>
 <li>Each disk in the navigation pane has a usage bar. The pane updates by itself when you plug in or remove a USB drive or card, or mount an ISO. If a network drive is slow, local disks still update.</li>
@@ -346,6 +350,14 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <li>Filter: press <kbd>Ctrl</kbd>+<kbd>F</kbd> and type; only matching names stay.</li>
 <li>Folder sizes: right-click, then <b class="ui">Tools &gt; Calculate size</b> or <b class="ui">Calculate folder sizes</b>. If part can't be read, the result says "At least". Once calculated, a bar in the Size column shows at a glance which takes the most.</li>
 </ul>
+<h4 id="columns">Columns</h4>
+<ul>
+<li>Right-click a column header and tick what you want to see: <b class="ui">Date modified</b>, <b class="ui">Type</b>, <b class="ui">Size</b>, <b class="ui">Date created</b>, <b class="ui">Date taken</b>, <b class="ui">Dimensions</b> and <b class="ui">Length</b>.</li>
+<li>Drag a header onto another to change the order. Which columns are shown, their order and widths are remembered for each folder.</li>
+<li>Date taken, dimensions and length require opening the files; that happens in the background after the list appears. While sorting by one of them it says "Reading" and re-sorts when done.</li>
+<li>Online-only cloud files that aren't downloaded and files on remote connections aren't read and show "&mdash;", as do files without that information. Search results aren't read.</li>
+</ul>
+<!--shot:columns|Details view with the Date created, Date taken, Dimensions and Length columns|Details view can show the date created, date taken, dimensions and video length.-->
 <!--shot:list-view|List view with icons and names in several columns|List view.-->
 <!--shot:thumbs|Photos shown as thumbnails|Thumbnails.-->
 <!--shot:size-bars|Bars of different lengths next to the sizes in the Size column|After calculating folder sizes, a longer bar means more space.-->
@@ -477,13 +489,15 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <h4 id="content-search">Search file contents</h4>
 <p>Choose the scope <b class="ui">File contents</b> and type some words. The files in the current folder and its subfolders are read, and those containing the words are listed.</p>
 <ul>
-<li>What's searched: plain text (UTF-8, UTF-16, Big5), Word, Excel and PowerPoint (old and new formats). <b>PDF is not searched</b>; programs, archives and the like aren't read.</li>
-<li>Words separated by spaces must all be on the <b>same line</b>. Case is ignored.</li>
-<li>Under each result you see where it is and the line: line number for text, paragraph for Word, sheet and row for Excel, slide for PowerPoint. With the preview open, clicking a text result jumps to that line; the Word preview doesn't jump to the paragraph.</li>
+<li>What's searched: plain text (UTF-8, UTF-16, Big5), Word, Excel and PowerPoint (old and new formats) and <b>PDF</b>; programs, archives and the like aren't read.</li>
+<li>Only the text inside a PDF is searched. A scanned PDF is a picture with no text, so nothing is found in it (there is no text recognition); the line below says how many there were.</li>
+<li>Words separated by spaces must all be on the <b>same line</b>. For PDFs, two adjacent lines on the same page can also match. Case is ignored.</li>
+<li>Next to the file name you see where it is and the line: line number for text, paragraph for Word, sheet and row for Excel, slide for PowerPoint, page for PDF. With the preview open, clicking a text result jumps to that line and a PDF result to that page; the Word preview doesn't jump to the paragraph.</li>
 <li>Results appear as they're found and you can <b class="ui">Stop</b> at any time. The type, date and size filters above work too.</li>
-<li>Text files over 64 MB, Office files over 256 MB, online-only cloud files and files that can't be opened are skipped, and counted below.</li>
+<li>Text files over 64 MB, Office and PDF files over 256 MB, online-only cloud files and files that can't be opened (damaged or password-protected) are skipped, and counted below.</li>
 </ul>
-<!--shot:content-search|Results of a file contents search, each file with a line showing where the words are|File contents search results.-->
+<!--shot:content-search|File contents results with the matching location and text beside each file name|File contents search results.-->
+<!--shot:pdf-search|A PDF content search with page 2 shown in the preview|Select the PDF result to see the matching page in the preview.-->
 <h4>This PC</h4>
 <ul>
 <li>The first time, the file names on local drives are scanned. You can search during the scan, but results are incomplete.</li>
@@ -582,9 +596,28 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <!--shot:blank-sort|Sort by submenu: Name, Date modified, Type, Size, Ascending, Descending|Sort by.-->
 <!--shot:blank-new|New submenu with Folder, Text Document and other document types registered on the PC|New (the lower entries depend on what's installed; they appear in your Windows language).-->
 <!--shot:others-light-menu|Show more options submenu listing items from other programs|The items shown are made-up samples; you'll see your own programs.-->
+<h4 id="palette">Command search</h4>
+<p>Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> and type to find a command, a pinned folder or an open tab, without remembering which menu it is in.</p>
+<ul>
+<li>Only commands you can use right now are listed, including column switches, views, New window and custom commands. In dual pane you can also find Browse both panes together. In thumbnail view you can find thumbnail sizes. Shortcuts are shown; recently used ones come first.</li>
+<li>Both the English and the Chinese names are matched; typing "language" also finds Settings.</li>
+<li><kbd>&uarr;</kbd><kbd>&darr;</kbd> choose, <kbd>Enter</kbd> runs it (the same as from the menu, with the same questions), <kbd>Ctrl</kbd>+<kbd>Enter</kbd> opens a tab or folder in a new tab, <kbd>Esc</kbd> cancels.</li>
+</ul>
+<!--shot:palette|The command search window with a few letters typed, listing matching commands and their shortcuts|Type “tab” to find tab commands and their shortcuts.-->
+<h4 id="custom">Custom commands (run your own program on the selection)</h4>
+<ul>
+<li>Select the help button on the toolbar, then <b class="ui">Settings (Language)</b>. Under <b class="ui">Custom right-click commands</b> choose <b class="ui">New command…</b> and enter a name, the program, its arguments and the file types (empty means all).</li>
+<li>One argument per line. <code>{files}</code> on its own line stands for the selected files, one argument each; <code>{folder}</code> is the current folder. No quotes needed: spaces, <code>&amp;</code>, <code>%</code> and non-Latin names reach the program unchanged and are never read as commands.</li>
+<li>Matching commands appear under <b class="ui">Custom commands</b> in the right-click menu and run with normal permissions. They are not offered in search results, remote folders or the Recycle Bin.</li>
+<li>The program can be an <code>.exe</code> or <code>.com</code>, or a <code>.bat</code>, <code>.cmd</code> or <code>.ps1</code> script. <code>.ps1</code> runs with PowerShell 7 if it is installed, otherwise with the one built into Windows; if this computer's execution policy blocks it, the reason is shown. For a batch file choose the <code>.bat</code> itself, not <code>cmd.exe</code>. Read file names with <code>%~1</code> inside the batch file. When run from a network share, its current folder is the Windows folder (as with a double-click in File Explorer); file names are passed as full paths.</li>
+<li>AI tools cannot see, add or run these commands.</li>
+</ul>
+<!--shot:custom-settings|The Custom right-click commands card in Settings with two commands and the New command button|You can add, edit or remove custom commands in Settings.-->
+<!--shot:custom-edit|The edit command window with name, program, arguments and file types|When you edit a command, you can set its program, arguments and file types.-->
 <h3 id="select">4.2 Selecting</h3>
 <ul>
 <li>Click to select one; <kbd>Ctrl</kbd>+click adds or removes; <kbd>Shift</kbd>+click selects a range; <kbd>Ctrl</kbd>+<kbd>A</kbd> selects all.</li>
+<li>With something selected, right-click, then <b class="ui">Tools</b>, then <b class="ui">Invert selection</b> (select everything else) or <b class="ui">Select same type</b> (everything of the same type as the selection; by file extension in search results, the Recycle Bin and Recent). In search results, the Recycle Bin and Recent, it is <b class="ui">Select</b> in the right-click menu. Command search finds them too.</li>
 </ul>
 <h4 id="marquee">Dragging a box</h4>
 <ul>
@@ -1255,6 +1288,8 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <li><b>Folder summary:</b> "What's in my Downloads folder?" AI gets the file count, total size, size by type, the 10 largest and 10 most recently changed files, and the number of possible duplicate groups (by name and size only; ask it to find duplicates to be sure). For a very large folder it first returns a partial result marked as not finished.</li>
 <li>Online-only files that aren't downloaded, and shortcut-like links, aren't counted; AI says how many were skipped.</li>
 <li>When AI checks the current state it also sees how much space is left on each drive.</li>
+<li><b>Compared with last time:</b> from the second check of a folder, AI sees which subfolders are new or have grown. Every check scans again; old numbers are never reused as current.</li>
+<li>To compare, a disk space check leaves a record in the settings folder on this PC: only folder paths, sizes, file counts and time, at most 5 records per folder and 50 MB in total. The AI access window says how many there are and has <b class="ui">Clear records</b>.</li>
 </ul>
 <h4 id="ai-undo">Undoing what AI did</h4>
 <p>"Put back what you just tidied." AI lists its own local actions that can still be undone (since the program started, up to 20); after you pick one, File Manager asks you, and only OK undoes it. Needs <b class="ui">Propose renames, moves, deletions</b>.</p>
@@ -1319,6 +1354,8 @@ omit_skill_descriptions = false</pre></div>
 <tr><td><kbd>Ctrl</kbd>+<kbd>T</kbd> / <kbd>W</kbd></td><td>New tab / close tab</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd></td><td>Reopen a closed tab</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td><a href="#quick">Go to</a></td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd></td><td><a href="#palette">Command search</a></td></tr>
+<tr><td><kbd>Ctrl</kbd>+mouse wheel</td><td>Change the view size (<a href="#view">details</a>)</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>Next / previous tab</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>1</kbd>&ndash;<kbd>8</kbd> / <kbd>Ctrl</kbd>+<kbd>9</kbd></td><td>Go to tab / last tab</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>N</kbd></td><td>New window at the current folder</td></tr>
@@ -1380,7 +1417,7 @@ omit_skill_descriptions = false</pre></div>
 <li><b>Joining</b> without the <code>.sha256</code> can't detect missing final parts.</li>
 <li><b>Git status</b> is read-only and ignores submodules.</li>
 <li><b>Search this PC</b> covers file names on local drives only, up to 1,000 results.</li>
-<li><b>File contents search</b>: words must be on the same line; PDF isn't searched; the Word preview doesn't jump to the paragraph found; text files over 64 MB, Office files over 256 MB and online-only cloud files aren't searched.</li>
+<li><b>File contents search</b>: words must be on the same line or, in a PDF, on two adjacent lines on the same page. The Word preview doesn't jump to the paragraph found. Text files over 64 MB, Office and PDF files over 256 MB and online-only cloud files aren't searched.</li>
 <li><b>Preview:</b> no video or folders; Word and PowerPoint show content, not the exact layout; spreadsheets up to 2,000 rows by 30 columns; presentations older than PowerPoint 95 can't be shown; web pages run no scripts and use no network.</li>
 <li><b>Undo</b> covers the last 20 actions of this session (what AI does without asking you has its own 20; undo them from the notice or ask AI).</li>
 <li><b>Downloads</b> (web addresses and remote servers alike) to FAT32 or exFAT aren't marked as from the internet; FAT32 files are limited to 4 GB.</li>
@@ -1507,14 +1544,16 @@ omit_skill_descriptions = false</pre></div>
 </table>
 <h2 id="version">13&ensp;Version and license</h2>
 <ul>
-<li><b>Current version: 1.6.0</b>. Help button, then <b class="ui">About</b>, shows it and can copy version info for whoever helps you.</li>
+<li><b>Current version: 1.7.0</b>. Help button, then <b class="ui">About</b>, shows it and can copy version info for whoever helps you.</li>
 <li><b>License: MIT.</b> The other packages used and their licenses are listed from the <b class="ui">About</b> window and in the <code>docs</code> folder of the installation.</li>
 <li>There are no automatic updates; install new versions yourself. The installer isn't digitally signed yet.</li>
 </ul>
-<p><kbd>F1</kbd> opens the user guide directly. The question mark button on the far right opens the user guide, What's new, About and Language.</p>
-<!--shot:help|The help button menu with User guide, What's new, About and Language|The help button.-->
+<p><kbd>F1</kbd> opens the user guide directly. The question mark button on the far right opens the user guide, What's new, About and Settings (Language).</p>
+<!--shot:help|The help button menu with User guide, What's new, About and Settings (Language)|The help button.-->
+<!--shot:about|The About window shows version 1.7.0, the install and settings locations, and the license|The About window.-->
 <table>
 <tr><th style="white-space:nowrap">Version</th><th>Highlights</th></tr>
+<tr><td style="white-space:nowrap">1.7.0</td><td>Search inside PDF files; command search; Date created, Date taken, Dimensions and Length columns; Ctrl+wheel view size, invert selection, synced browsing; custom right-click commands; AI compares disk space with last time.</td></tr>
 <tr><td style="white-space:nowrap">1.6.0</td><td>Jump to and from Task Manager TM; AI plans with one OK, disk space and folder summaries, undoing AI actions, two ready-made requests, shared ids in the log.</td></tr>
 <tr><td style="white-space:nowrap">1.5.2</td><td>Safety notices: marks next to names, shortcut target and arguments, a mark on programs downloaded from servers, "Unsecured" and "Anonymous", AI upload notice, mass rename notice; fixes the portable version possibly loading a fake DLL placed beside it.</td></tr>
 <tr><td style="white-space:nowrap">1.5.1</td><td>Faster extracting, moving and recycling; date sorting mixes folders and files; clearer paused and waiting jobs and a better short-window layout; icons on other computers are no longer fetched.</td></tr>

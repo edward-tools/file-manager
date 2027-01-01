@@ -12,9 +12,9 @@ use gpui_kit::MouseButton;
 use super::*;
 
 const ACTIONS: &str = r"D:\動作測試";
-const DOWNLOADS: &str = r"C:\Users\demo\Downloads";
+pub(super) const DOWNLOADS: &str = r"C:\Users\demo\Downloads";
 
-fn open_shell(cx: &mut TestAppContext, start: &str) -> (App, Arc<DemoShell>) {
+pub(super) fn open_shell(cx: &mut TestAppContext, start: &str) -> (App, Arc<DemoShell>) {
     open_shell_with(cx, fake(), start)
 }
 
@@ -156,6 +156,9 @@ fn a_file_lists_only_what_applies(cx: &mut TestAppContext) {
             "建立捷徑",
             "-",
             "計算這裡所有資料夾的大小",
+            "-",
+            "反向選取",
+            "選取同類型",
         ]
     );
     assert_eq!(
@@ -202,7 +205,10 @@ fn a_folder_has_tab_window_terminal_and_pin(cx: &mut TestAppContext) {
             "建立捷徑",
             "-",
             "計算大小",
-            "計算這裡所有資料夾的大小"
+            "計算這裡所有資料夾的大小",
+            "-",
+            "反向選取",
+            "選取同類型"
         ]
     );
 }

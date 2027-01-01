@@ -69,6 +69,8 @@ fn found(name: &str) -> Entry {
         flags: EntryFlags::default(),
         id: None,
         remote: None,
+        created: None,
+        media: None,
     }
 }
 
@@ -556,6 +558,7 @@ fn content_search_counts_what_it_skipped_and_can_be_stopped(cx: &mut TestAppCont
             too_large: 2,
             cloud: 1,
             unreadable: 0,
+            no_text: 1,
         }),
     );
     app.answer_under(
@@ -567,8 +570,9 @@ fn content_search_counts_what_it_skipped_and_can_be_stopped(cx: &mut TestAppCont
         },
     );
     let text = app.read(|m| m.results_text(m.active_id(), 1).unwrap());
-    assert!(text.contains("略過 2 個超過 64 MB"), "{text}");
+    assert!(text.contains("略過 2 個太大的檔案"), "{text}");
     assert!(text.contains("1 個雲端檔案"), "{text}");
+    assert!(text.contains("1 個 PDF 沒有文字"), "{text}");
     assert!(!app.part("stop-search"));
 }
 
@@ -664,4 +668,27 @@ fn escape_on_a_search_button_goes_to_the_results(cx: &mut TestAppContext) {
     assert!(app.showing_results());
     app.keys("escape");
     assert!(app.showing_results(), "按鈕上的 Esc 不退出搜尋");
+}
+
+#[gpui_kit::test]
+fn select_menu_and_a_late_patch_in_results(cx: &mut TestAppContext) {
+    let (mut app, _) = open_search(cx, PROJECT);
+    app.fake.hold_stat.store(true, Ordering::SeqCst);
+    app.fake
+        .demo
+        .write_outside(Path::new(PROJECT), &[("舊的.txt", Some(1))]);
+    app.settle();
+    app.find("Cargo");
+    let before = app.names();
+    assert!(before.len() > 1, "{before:?}");
+    app.answer_stat();
+    assert_eq!(app.names(), before);
+    super::fixes17::select_from_menu(&mut app, &before[0]);
+}
+
+#[gpui_kit::test]
+fn same_type_in_results_goes_by_extension(cx: &mut TestAppContext) {
+    let (mut app, _) = open_search(cx, PROJECT);
+    app.find("a");
+    super::fixes17::same_type_goes_by_extension(&mut app);
 }

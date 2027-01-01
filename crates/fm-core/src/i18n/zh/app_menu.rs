@@ -13,6 +13,10 @@ pub mod menu {
         "工具"
     }
 
+    pub fn custom() -> &'static str {
+        "自訂指令"
+    }
+
     pub fn send_to() -> &'static str {
         "傳送到"
     }

@@ -7,7 +7,8 @@ use std::thread;
 
 use fm_core::api::Reply;
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, IWICImagingFactory, WICDecodeMetadataCacheOnDemand,
+    CLSID_WICImagingFactory, IWICImagingFactory, IWICMetadataQueryReader,
+    WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PropVariantClear};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
@@ -61,7 +62,16 @@ fn read(file: &Path) -> Option<String> {
             )
             .ok()?;
         let reader = decoder.GetFrame(0).ok()?.GetMetadataQueryReader().ok()?;
-        QUERIES.into_iter().find_map(|query| {
+        taken_of(&reader)
+    }
+}
+
+/// 這張圖的中繼資料裡記的拍攝時間。
+pub(crate) fn taken_of(reader: &IWICMetadataQueryReader) -> Option<String> {
+    QUERIES.into_iter().find_map(|query| {
+        // SAFETY: 查詢字串是靜態的；value 由 WIC 填入、用完以 PropVariantClear 釋放，
+        // 型別是 VT_LPSTR 時才讀 pszVal。
+        unsafe {
             let mut value = PROPVARIANT::default();
             reader.GetMetadataByName(query, &mut value).ok()?;
             let inner = &value.Anonymous.Anonymous;
@@ -70,16 +80,14 @@ fn read(file: &Path) -> Option<String> {
                 .flatten();
             let _ = PropVariantClear(&mut value);
             text
-        })
-    }
+        }
+    })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
+pub(crate) mod fixture {
     /// 8×8 灰階 JPEG，可以帶一個拍攝時間。
-    fn jpeg(taken: Option<&str>) -> Vec<u8> {
+    pub(crate) fn jpeg(taken: Option<&str>) -> Vec<u8> {
         let segment = |marker: u8, body: &[u8]| {
             let mut out = vec![0xFF, marker];
             out.extend((body.len() as u16 + 2).to_be_bytes());
@@ -117,6 +125,12 @@ mod tests {
         out.extend([0x3F, 0xFF, 0xD9]);
         out
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixture::jpeg;
+    use super::*;
 
     #[test]
     fn reads_the_date_taken_and_gives_none_for_the_rest() {

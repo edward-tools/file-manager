@@ -575,6 +575,12 @@ impl Shell for WindowsShell {
         with_messages(move || open_with(&file))
     }
 
+    fn run_custom(&self, program: &Path, args: &[OsString], folder: Option<&Path>) -> Reply<()> {
+        let (program, args) = (program.to_path_buf(), args.to_vec());
+        let folder = folder.map(Path::to_path_buf);
+        reply::on_own_thread(move || crate::custom::run(&program, &args, folder.as_deref()))
+    }
+
     fn run_as_admin(&self, file: &Path) -> Reply<()> {
         let file = file.to_path_buf();
         with_messages(move || run_as_admin(&file))

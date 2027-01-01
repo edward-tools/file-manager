@@ -1,23 +1,89 @@
 //! 列目錄、監看、常用位置。
 
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use fm_core::api::{ErrorKind, FmError, ListEvent, Location, Receiver, WatchEvent};
+use fm_core::api::{ErrorKind, FmError, ListEvent, Location, NameNow, Receiver, WatchEvent};
 use fm_core::format::error_text;
-use fm_core::pane::LoadState;
+use fm_core::pane::{LoadState, Pane};
 use fm_core::path;
 use gpui_kit::*;
 
-use super::Main;
 use super::actions::short;
+use super::{Main, PaneUi};
 
 /// 後面還有批次時，隔一下再處理，避免每批都重排重畫。
 const DRAIN_PAUSE: Duration = Duration::from_millis(30);
+/// 累積到超過這麼多個名稱就整個重列。
+const MAX_NAMES: usize = 256;
 /// 資料夾一直在變（下載中、記錄檔、編譯輸出）時，列完之後隔多久才再列一次。
 const BUSY_GAP: Duration = Duration::from_secs(1);
 fn lost_notice() -> &'static str {
     fm_core::t!(app_list::loading::lost)
+}
+
+/// 兩次監看事件併成一次：看不到了最優先，其次整個重列。
+fn merged(first: WatchEvent, next: WatchEvent) -> WatchEvent {
+    match (first, next) {
+        (WatchEvent::Lost, _) | (_, WatchEvent::Lost) => WatchEvent::Lost,
+        (WatchEvent::Names(mut names), WatchEvent::Names(more)) => {
+            names.extend(more);
+            WatchEvent::Names(names)
+        }
+        _ => WatchEvent::Changed,
+    }
+}
+
+/// 清單換內容之前記下某一列畫在哪裡，換完放回原處。
+struct Mark {
+    /// 那一列的名稱與它離捲動起點多遠（負的是它在畫面中間）。
+    at: Option<(OsString, f32)>,
+}
+
+impl Mark {
+    /// 畫面最上面那一項；在最頂端時不記（新的項目照常出現在上面）。
+    fn top(pane: &Pane, ui: &PaneUi) -> Self {
+        let at = super::groups::top_row(pane, ui)
+            .and_then(|(row, part)| Some((pane.listing.entry(row)?.name.clone(), part)));
+        Self { at }
+    }
+
+    /// 有改名框、而且看得到的話記它那一列，否則記最上面那一列。
+    fn keep(pane: &Pane, ui: &PaneUi, editing: Option<&Path>) -> Self {
+        let held = editing.and_then(|path| {
+            let layout = super::groups::layout_for(pane, ui);
+            let sideways = layout.metrics.sideways;
+            let row = pane.listing.row_of_path(path)?;
+            let part = super::groups::offset(ui, sideways) - layout.span(row)?.0;
+            let shown = if sideways {
+                ui.size.width
+            } else {
+                ui.size.height
+            };
+            let visible = part <= 0. && -part < f32::from(shown);
+            visible.then(|| (pane.listing.entry(row).map(|e| e.name.clone()), part))
+        });
+        match held {
+            Some((Some(name), part)) => Self {
+                at: Some((name, part)),
+            },
+            _ => Self::top(pane, ui),
+        }
+    }
+
+    fn restore(&self, pane: &Pane, ui: &PaneUi) {
+        let Some((name, part)) = &self.at else {
+            return;
+        };
+        let Some(row) = pane.listing.row_of_name(name) else {
+            return;
+        };
+        let layout = super::groups::layout_for(pane, ui);
+        if let Some((start, _)) = layout.span(row) {
+            super::groups::set_offset(ui, layout.metrics.sideways, start + part);
+        }
+    }
 }
 
 /// 列得出來之後要做什麼。
@@ -60,6 +126,17 @@ impl Main {
         // 依日期分組的「今天」照這次列目錄的時間算。
         if let Some(pane) = self.ws.pane_by_id_mut(id) {
             pane.listing.set_date_cuts(super::groups::date_cuts());
+        }
+        // 整個重列就包含了還沒更新的那些。
+        if let Some(ui) = self.panes.get_mut(&id) {
+            ui.changed_names.clear();
+            ui.changed_all = false;
+            ui.patching = None;
+            // 換了地方就不用再讀原本的；同一個資料夾重列讓它讀完。
+            let location = self.ws.pane_by_id(id).map(|p| &p.location);
+            if ui.media.as_ref().is_some_and(|m| Some(&m.0) != location) {
+                ui.media = None;
+            }
         }
         // 前一次還沒回來的遠端清單不要了。
         self.drop_request(id);
@@ -167,6 +244,7 @@ impl Main {
     fn apply_events(&mut self, id: u64, events: Vec<ListEvent>, cx: &mut Context<Self>) -> bool {
         let visible = self.is_visible(id);
         let active = self.ws.pane().id == id;
+        let editing = self.editing_in(id);
         let Some(pane) = self.ws.pane_by_id_mut(id) else {
             return true;
         };
@@ -174,48 +252,16 @@ impl Main {
             return true;
         };
         // 重新列出會整批換掉，先記住畫面最上面那一項。
-        let per_row = ui.per_row.max(1);
         let now = cx.background_executor().now();
-        let view = pane.view;
-        let (item_height, _, offset) = super::actions::scroll_extent(view, pane.thumb, ui);
-        // 最上面那一列只露出一半的話，重列完也維持一半。
-        let shown_part = offset % item_height;
-        let top = (offset > 0.0)
-            .then(|| (offset / item_height) as usize * per_row)
-            .and_then(|row| pane.listing.entry(row))
-            .map(|entry| entry.name.clone());
         let had_rows = !pane.listing.is_empty();
-        let grouped_top = (!pane.listing.groups().is_empty())
-            .then(|| super::groups::top_row(pane, ui))
-            .flatten()
-            .and_then(|(row, part)| Some((pane.listing.entry(row)?.name.clone(), part)));
         let was_grouped = !pane.listing.groups().is_empty();
+        let mark = Mark::keep(pane, ui, editing.as_deref());
 
         let applied = pane.apply(events);
 
-        if applied.finished
-            && was_grouped
-            && let Some((name, part)) = grouped_top
-            && let Some(row) = pane.listing.row_of_name(&name)
-        {
-            let layout = super::groups::layout_for(pane, ui);
-            if let Some((start, _)) = layout.span(row) {
-                super::groups::set_offset(ui, layout.metrics.sideways, start + part);
-            }
-        }
-        if applied.finished
-            && !was_grouped
-            && had_rows
-            && let Some(row) = top.and_then(|name| pane.listing.row_of_name(&name))
-        {
-            let handle = ui.scroll.0.borrow().base_handle.clone();
-            let at = (row / per_row) as f32 * item_height + shown_part;
-            let offset = handle.offset();
-            handle.set_offset(if view == fm_core::pane::ViewMode::List {
-                point(px(-at), offset.y)
-            } else {
-                point(offset.x, px(-at))
-            });
+        // 原本就有分組：換上新清單時照分組的位置放回去；第一次列出不用。
+        if applied.finished && (was_grouped || had_rows) {
+            mark.restore(pane, ui);
         }
         if let Some(row) = applied.revealed
             && !std::mem::take(&mut ui.keep_scroll)
@@ -260,18 +306,96 @@ impl Main {
                 _ => self.forget_names(id),
             }
         }
-        self.find_again(id, applied.finished);
-        if applied.finished {
+        self.listing_changed(id, applied.finished, cx);
+        applied.finished
+    }
+
+    /// 這一欄正在改名的那個檔：清單換內容時讓它留在原來的位置。
+    fn editing_in(&self, id: u64) -> Option<PathBuf> {
+        let renaming = self.files.rename.as_ref().filter(|r| r.pane == id);
+        renaming.map(|r| r.target.path.clone())
+    }
+
+    /// 清單的內容變了（列出一批，或只更新幾項）之後要跟著做的事。
+    fn listing_changed(&mut self, id: u64, finished: bool, cx: &mut Context<Self>) {
+        self.find_again(id, finished);
+        if finished {
             self.fill_sizes(id);
             self.check_jump(id, cx);
             self.finish_select(id);
             self.refresh_git(id, cx);
+            self.ensure_media(id, cx);
         }
-        if active {
+        if self.ws.pane().id == id {
             self.sync_preview(cx);
         }
         cx.notify();
-        applied.finished
+    }
+
+    /// 只重讀有變的那幾個名稱；問不到就整個重列。
+    fn patch(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(folder) = self.folder_of(id) else {
+            return self.start_load(id, true, cx);
+        };
+        let Some(ui) = self.panes.get_mut(&id) else {
+            return;
+        };
+        let names = std::mem::take(&mut ui.changed_names);
+        let asked = self.ws.pane_by_id(id).map(|p| p.navigation());
+        let receiver = self
+            .backend
+            .stat_names(&folder, names.into_iter().collect());
+        let task = cx.spawn(async move |this, cx| {
+            let found = receiver.recv().await;
+            let _ = this.update(cx, |main, cx| {
+                // 回來之前換了地方、開始搜尋：問的是舊清單，丟掉。
+                let now = main.ws.pane_by_id(id).map(|p| p.navigation());
+                if now != asked || !main.patchable(id) {
+                    return main.drop_patch(id, cx);
+                }
+                match found {
+                    Ok(Ok(changes)) => main.apply_patch(id, changes, cx),
+                    _ => main.start_load(id, true, cx),
+                }
+            });
+        });
+        if let Some(ui) = self.panes.get_mut(&id) {
+            ui.patching = Some(task);
+        }
+    }
+
+    fn drop_patch(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(ui) = self.panes.get_mut(&id) else {
+            return;
+        };
+        ui.patching = None;
+        if ui.changed_all || !ui.changed_names.is_empty() {
+            self.reload_paced(id, cx);
+        }
+    }
+
+    fn apply_patch(&mut self, id: u64, changes: Vec<NameNow>, cx: &mut Context<Self>) {
+        let editing = self.editing_in(id);
+        let now = cx.background_executor().now();
+        let (Some(pane), Some(ui)) = (self.ws.pane_by_id_mut(id), self.panes.get_mut(&id)) else {
+            return;
+        };
+        ui.patching = None;
+        let mark = Mark::keep(pane, ui, editing.as_deref());
+        let revealed = pane.patch(changes);
+        mark.restore(pane, ui);
+        if let Some(row) = revealed
+            && !std::mem::take(&mut ui.keep_scroll)
+        {
+            super::actions::reveal(pane, ui, row, ScrollStrategy::Center);
+        }
+        ui.watched_at = Some(now);
+        let again = ui.changed_all || !ui.changed_names.is_empty();
+        self.watch_renames(id, cx);
+        self.listing_changed(id, true, cx);
+        if again {
+            self.reload_paced(id, cx);
+        }
     }
 
     pub(crate) fn start_watch(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -294,11 +418,11 @@ impl Main {
             cx.spawn(async move |this, cx| {
                 while let Ok(mut event) = receiver.recv().await {
                     while let Ok(next) = receiver.try_recv() {
-                        event = next;
+                        event = merged(event, next);
                     }
                     let lost = matches!(event, WatchEvent::Lost);
                     let alive = this
-                        .update(cx, |main, cx| main.folder_changed(id, lost, cx))
+                        .update(cx, |main, cx| main.watched(id, event, cx))
                         .is_ok();
                     if lost || !alive {
                         break;
@@ -313,7 +437,30 @@ impl Main {
         }
     }
 
+    /// 監看送來的事件：知道是哪些名稱就記下來，之後只更新它們。
+    fn watched(&mut self, id: u64, event: WatchEvent, cx: &mut Context<Self>) {
+        let lost = matches!(event, WatchEvent::Lost);
+        match event {
+            WatchEvent::Names(names) => {
+                if let Some(ui) = self.panes.get_mut(&id) {
+                    ui.changed_names.extend(names);
+                    ui.changed_all |= ui.changed_names.len() > MAX_NAMES;
+                }
+                self.changed(id, false, cx);
+            }
+            _ => self.folder_changed(id, lost, cx),
+        }
+    }
+
+    /// 資料夾變了、但不知道是哪些：整個重列。
     pub(crate) fn folder_changed(&mut self, id: u64, lost: bool, cx: &mut Context<Self>) {
+        if let Some(ui) = self.panes.get_mut(&id) {
+            ui.changed_all = true;
+        }
+        self.changed(id, lost, cx);
+    }
+
+    fn changed(&mut self, id: u64, lost: bool, cx: &mut Context<Self>) {
         if let Some(folder) = self.folder_of(id) {
             self.sizes_changed(&folder);
         }
@@ -364,8 +511,8 @@ impl Main {
         let Some(ui) = self.panes.get_mut(&id) else {
             return;
         };
-        // 已經排好下一次了。
-        if ui.later.is_some() {
+        // 已經排好下一次了；正在更新的做完會再回到這裡。
+        if ui.later.is_some() || ui.patching.is_some() {
             return;
         }
         let since = ui.watched_at.map(|at| now.saturating_duration_since(at));
@@ -395,6 +542,7 @@ impl Main {
     fn reload_changed(&mut self, id: u64, cx: &mut Context<Self>) {
         let visible = self.is_visible(id);
         let loading = self.ws.pane_by_id(id).is_some_and(|p| p.is_loading());
+        let patchable = self.patchable(id);
         let Some(ui) = self.panes.get_mut(&id) else {
             return;
         };
@@ -402,10 +550,24 @@ impl Main {
             ui.stale = true;
         } else if loading {
             ui.reload_again = true;
+        } else if !ui.changed_all && !ui.changed_names.is_empty() && patchable {
+            // 正在更新的話，做完會接著更新這一批。
+            if ui.patching.is_none() {
+                self.patch(id, cx);
+            }
         } else {
             ui.paced_load = true;
             self.start_load(id, true, cx);
         }
+    }
+
+    /// 清單現在是一個列完的本機資料夾，可以只更新其中幾項。
+    fn patchable(&self, id: u64) -> bool {
+        !self.finder.results.contains_key(&id)
+            && !self.in_recent(id)
+            && self.ws.pane_by_id(id).is_some_and(|p| {
+                matches!(p.location, Location::Folder(_)) && matches!(p.state, LoadState::Done)
+            })
     }
 
     /// 網址列按 Enter。路徑不存在就說明，停在原地。
@@ -565,10 +727,12 @@ impl Main {
         let Some(pane) = self.ws.pane_by_id_mut(id) else {
             return;
         };
+        let before = pane.location.clone();
         pane.navigate(location, None);
         pane.begin_load(false);
         self.entered(id, window, cx);
         self.consume(id, receiver, vec![first], cx);
+        self.follow_move(id, before, window, cx);
     }
 
     /// 重列常用位置，每個磁碟的容量都重問（啟動、F5）。

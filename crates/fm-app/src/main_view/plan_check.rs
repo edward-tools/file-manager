@@ -78,8 +78,8 @@ pub(super) struct Check {
     pub asked: bool,
     /// 引擎說遠端已經有的。
     pub remote: Vec<String>,
-    /// 前面做完的，實際位置跟表上不一樣。
-    pub strayed: Vec<String>,
+    /// 前面做完的，實際位置跟表上不一樣：（表上的、實際的）。
+    pub strayed: Vec<(String, String)>,
 }
 
 pub(super) struct Checked {

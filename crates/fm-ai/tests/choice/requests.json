@@ -1,0 +1,22 @@
+[
+  {"id": "z01", "lang": "zh", "ask": "我現在開著哪個資料夾？選了什麼？", "expect": ["state"]},
+  {"id": "z02", "lang": "zh", "ask": "D:\\示範\\工作 裡面有哪些東西？", "expect": ["list"]},
+  {"id": "z03", "lang": "zh", "ask": "幫我找檔名有「報價」的檔案放在哪。", "expect": ["search"]},
+  {"id": "z04", "lang": "zh", "ask": "D:\\示範\\下載\\照片.zip 裡面是什麼？先不要解開。", "expect": ["archive_list"]},
+  {"id": "z05", "lang": "zh", "ask": "D:\\示範\\工作 跟 D:\\示範\\備份 這兩個資料夾差在哪？", "expect": ["compare"]},
+  {"id": "z06", "lang": "zh", "ask": "D:\\示範\\下載\\setup.exe 下載得完不完整？我要核對網站上的 SHA-256。", "expect": ["hash"]},
+  {"id": "z07", "lang": "zh", "ask": "D:\\示範\\照片 裡有沒有內容重複、白占空間的檔案？", "expect": ["duplicates"]},
+  {"id": "z08", "lang": "zh", "ask": "D:\\示範\\照片 裡什麼東西最占空間？", "expect": ["space"]},
+  {"id": "z09", "lang": "zh", "ask": "D:\\示範\\工作\\預算.xlsx 刪不掉，是誰開著它？", "expect": ["who_locks"]},
+  {"id": "z10", "lang": "zh", "ask": "把 D:\\示範\\工作\\草稿.txt 改名成 定稿.txt。", "expect": ["propose_rename"]},
+  {"id": "z11", "lang": "zh", "ask": "D:\\示範\\下載\\舊安裝檔.exe 不要了，幫我丟掉。", "expect": ["propose_trash"]},
+  {"id": "z12", "lang": "zh", "ask": "先把 D:\\示範\\工作 的 草稿.txt 改名成 定稿.txt，再搬到 D:\\示範\\備份，兩步一次讓我確認。", "expect": ["propose_plan"]},
+  {"id": "z13", "lang": "zh", "ask": "剛剛你幫我搬的檔案搬錯了，復原。", "expect": ["undo_list", "undo"]},
+  {"id": "z14", "lang": "zh", "ask": "我的伺服器連線「示範站」的 /site 底下有什麼？", "expect": ["remote_list", "remote_sites"]},
+  {"id": "e01", "lang": "en", "ask": "Zip up the folder D:\\示範\\工作 into D:\\示範\\備份\\work.zip.", "expect": ["compress"]},
+  {"id": "e02", "lang": "en", "ask": "Unpack D:\\示範\\下載\\照片.zip into D:\\示範\\照片.", "expect": ["extract"]},
+  {"id": "e03", "lang": "en", "ask": "Download https://example.com/manual.pdf into D:\\示範\\下載.", "expect": ["download_url"]},
+  {"id": "e04", "lang": "en", "ask": "Give me a quick overview of what is in D:\\示範\\工作: how big it is, what kinds of files, what changed lately.", "expect": ["overview"]},
+  {"id": "e05", "lang": "en", "ask": "Make all the pictures in D:\\示範\\照片\\a.jpg and b.jpg half size.", "expect": ["image"]},
+  {"id": "e06", "lang": "en", "ask": "Is there anything uncommitted in the repository at D:\\示範\\程式?", "expect": ["git_status"]}
+]

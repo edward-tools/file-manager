@@ -4,7 +4,7 @@ use std::fs;
 
 use super::*;
 
-const ITEMS: [&str; 4] = ["使用說明", "這一版更新了什麼", "關於", "語言（Language）"];
+const ITEMS: [&str; 4] = ["使用說明", "這一版更新了什麼", "關於", "設定（Language）"];
 
 fn temp(name: &str) -> PathBuf {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);

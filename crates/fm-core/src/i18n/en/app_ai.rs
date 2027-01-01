@@ -905,6 +905,10 @@ pub fn plan_ask_later(step: usize, names: &str) -> String {
     format!("Step {step} will then use \"{names}\" too.")
 }
 
+pub fn plan_ask_later_replaces(step: usize, names: &str) -> String {
+    format!("Step {step} will then also replace \"{names}\".")
+}
+
 pub fn plan_ask_later_off(step: usize) -> String {
     format!("Step {step} will then fail.")
 }

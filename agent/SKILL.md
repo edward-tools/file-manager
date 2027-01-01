@@ -18,7 +18,7 @@ description: 用使用者電腦上的「檔案總管 FM」查看與處理檔案�
 | 看壓縮檔裡有什麼 | `archive_list` | `fm-ai archive-list <壓縮檔> [--offset <數字>]` |
 | SHA-256 | `hash` | `fm-ai hash <檔案>` |
 | 兩個檔案是否相同、文字差異；兩個資料夾差在哪 | `compare` | `fm-ai compare <第一個> <第二個> [--by-content] [--offset <數字>]` |
-| 查空間：什麼佔掉空間 | `space` | `fm-ai space <資料夾> [--limit <數字>]` |
+| 查空間：什麼佔掉空間、比上次多了什麼 | `space` | `fm-ai space <資料夾> [--limit <數字>]` |
 | 資料夾總覽 | `overview` | `fm-ai overview <資料夾>` |
 | 整個計畫一次同意（使用者確認後） | `propose_plan` | `fm-ai propose-plan <步驟JSON>` |
 | AI 做的、還能復原的動作 | `undo_list` | `fm-ai undo-list` |

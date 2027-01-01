@@ -472,6 +472,7 @@ fn restored_tabs_wait_and_disconnect_says_why(cx: &mut TestAppContext) {
     let config = seed("ui-net-restore", sites());
     let mut settings = Settings::default();
     let pane = SavedPane {
+        columns: None,
         group: None,
         location: SavedLocation::Remote {
             site: "a".into(),
@@ -1990,4 +1991,12 @@ fn ai_uploads_are_announced_once_and_when_there_are_many(cx: &mut TestAppContext
     assert_eq!(notices.len(), 1, "{notices:?}");
     assert!(notices[0].1.contains("21"), "{notices:?}");
     assert!(notices[0].1.starts_with("AI 在 "), "{notices:?}");
+}
+
+#[gpui_kit::test]
+fn select_menu_in_a_remote_folder(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.connect("a");
+    let first = net.app.names()[0].clone();
+    super::fixes17::select_from_menu(&mut net.app, &first);
 }

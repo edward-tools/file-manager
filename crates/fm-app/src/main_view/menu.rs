@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use fm_core::api::{EntryKind, Location};
+use fm_core::columns::Column;
 use fm_core::group::GroupBy;
 use fm_core::listing::SortColumn;
 use fm_core::shell::SendTarget;
@@ -72,12 +73,16 @@ pub enum SubMenu {
     Extract,
     Compress,
     Tools,
+    /// 使用者的自訂指令。
+    Custom,
     SendTo,
     CopyPath,
     /// 「排序方式」。
     Sort,
     /// 「分組方式」。
     Group,
+    /// 「選取」。
+    Select,
     /// 「新增」。
     New,
     /// 「顯示其他選項」。
@@ -92,10 +97,12 @@ impl SubMenu {
             Self::Extract => fm_core::t!(app_menu::menu::extract_to),
             Self::Compress => fm_core::t!(app_menu::menu::compress_menu),
             Self::Tools => fm_core::t!(app_menu::menu::tools),
+            Self::Custom => fm_core::t!(app_menu::menu::custom),
             Self::SendTo => fm_core::t!(app_menu::menu::send_to),
             Self::CopyPath => fm_core::t!(app_menu::menu::copy_path_menu),
             Self::Sort => fm_core::t!(app_menu::menu::sort_by),
             Self::Group => fm_core::t!(app_menu::menu::group_by),
+            Self::Select => fm_core::t!(app_view::select::menu),
             Self::New => fm_core::t!(app_menu::menu::new),
             Self::Others => fm_core::t!(app_menu::menu::more_options),
             Self::Nested(_) => "",
@@ -315,7 +322,13 @@ struct Folded {
 }
 
 impl Main {
-    fn row(&self, menu: &Menu, command: MenuCommand, label: &str, keys: &'static str) -> MenuRow {
+    pub(super) fn row(
+        &self,
+        menu: &Menu,
+        command: MenuCommand,
+        label: &str,
+        keys: &'static str,
+    ) -> MenuRow {
         MenuRow {
             id: SharedString::from(label.to_owned()),
             label: SharedString::from(label.to_owned()),
@@ -353,7 +366,11 @@ impl Main {
             return self.side_groups(menu, side);
         }
         if self.in_bin(menu.pane) {
-            return self.bin_groups(menu);
+            let mut groups = self.bin_groups(menu);
+            if menu.clicked.is_some() {
+                groups.push(vec![Self::opener(SubMenu::Select)]);
+            }
+            return groups;
         }
         if menu.results || menu.remote.is_some() {
             let mut groups = self.plain_groups(menu);
@@ -363,6 +380,8 @@ impl Main {
             };
             if blank {
                 groups.insert(0, self.arrange_rows(menu));
+            } else {
+                groups.push(vec![Self::opener(SubMenu::Select)]);
             }
             return groups;
         }
@@ -424,6 +443,9 @@ impl Main {
         );
         if matches!(side, Side::Sidebar) {
             return vec![expand];
+        }
+        if matches!(side, Side::Columns) {
+            return vec![self.column_rows(menu)];
         }
         let mut groups = vec![self.usable(
             menu,
@@ -623,6 +645,9 @@ impl Main {
             if !self.tool_rows(menu, &folded).is_empty() {
                 last.push(Self::opener(SubMenu::Tools));
             }
+            if !self.custom_rows(menu).is_empty() {
+                last.push(Self::opener(SubMenu::Custom));
+            }
             if self.can_ask_others(menu) {
                 last.push(Self::opener(SubMenu::Others));
             }
@@ -788,6 +813,9 @@ impl Main {
         if !self.tool_rows(menu, &folded).is_empty() {
             last.push(Self::opener(SubMenu::Tools));
         }
+        if !self.custom_rows(menu).is_empty() {
+            last.push(Self::opener(SubMenu::Custom));
+        }
         if self.can_send(menu) {
             last.push(Self::opener(SubMenu::SendTo));
         }
@@ -840,11 +868,64 @@ impl Main {
         (drop_empty(groups), folded)
     }
 
+    fn select_rows(&self, menu: &Menu) -> Vec<MenuRow> {
+        self.usable(
+            menu,
+            &[
+                (
+                    MenuCommand::InvertSelection,
+                    fm_core::t!(app_view::select::invert),
+                    "",
+                ),
+                (
+                    MenuCommand::SelectSameType,
+                    fm_core::t!(app_view::select::same_type),
+                    "",
+                ),
+            ],
+        )
+    }
+
     fn can_send(&self, menu: &Menu) -> bool {
         menu.shell && self.can_change_files() && !menu.targets.is_empty()
     }
 
     /// 欄位與方向，目前的那個打點。
+    /// 標題列右鍵：勾哪些欄位。
+    fn column_rows(&self, menu: &Menu) -> Vec<MenuRow> {
+        let shown = self
+            .ws
+            .pane_by_id(menu.pane)
+            .and_then(|p| p.columns)
+            .unwrap_or_default();
+        Column::ALL
+            .into_iter()
+            .map(|column| {
+                let label = self.column_label(menu.pane, column);
+                let mut row = self.row(menu, MenuCommand::ShowColumn(column), label, "");
+                row.art = Some(Art {
+                    icon: None,
+                    checked: shown.is_shown(column),
+                    radio: false,
+                    drawn: None,
+                });
+                row
+            })
+            .collect()
+    }
+
+    pub(crate) fn column_label(&self, pane: u64, column: Column) -> &'static str {
+        match column {
+            Column::Modified => self.modified_label(pane),
+            Column::Kind => self.kind_label(pane, false),
+            Column::Size => fm_core::t!(app_menu::menu::size),
+            Column::Created => fm_core::t!(app_view::columns::created),
+            Column::Taken => fm_core::t!(app_view::columns::taken),
+            Column::Dimensions => fm_core::t!(app_view::columns::dimensions),
+            Column::Duration => fm_core::t!(app_view::columns::duration),
+        }
+    }
+
     fn sort_rows(&self, menu: &Menu) -> Groups {
         use MenuCommand::*;
         let Some(pane) = self.ws.pane_by_id(menu.pane) else {
@@ -867,10 +948,20 @@ impl Main {
             (SortColumn::Kind, self.kind_label(menu.pane, menu.results)),
             (SortColumn::Size, fm_core::t!(app_menu::menu::size)),
         ];
+        let mut columns: Vec<_> = columns.into();
+        // 加出來的欄位（和正在照它排的）也列出來。
+        let added = pane.columns.unwrap_or_default();
+        for column in Column::ALL.into_iter().filter(|c| !c.is_basic()) {
+            let sort = SortColumn::of(column);
+            if added.is_shown(column) && !menu.results || now.column == sort {
+                columns.push((sort, self.column_label(menu.pane, column)));
+            }
+        }
         vec![
             columns
+                .into_iter()
                 .map(|(column, label)| row(SortBy(column), label, now.column == column))
-                .into(),
+                .collect(),
             vec![
                 row(
                     SortDirection(false),
@@ -1022,7 +1113,7 @@ impl Main {
         } else {
             &[]
         };
-        drop_empty(vec![
+        let mut groups = drop_empty(vec![
             folded.tools.clone(),
             self.usable(
                 menu,
@@ -1083,7 +1174,12 @@ impl Main {
                 &[(CreateShortcut, fm_core::t!(app_menu::menu::shortcut), "")],
             ),
             self.usable(menu, sizes),
-        ])
+        ]);
+        // 反向選取、選取同類型對選取的項目才有意義；放在「工具」最後，第一層不用多一列。
+        if !groups.is_empty() && !menu.items.is_empty() {
+            groups.push(self.select_rows(menu));
+        }
+        groups
     }
 
     /// 某個子選單的內容。
@@ -1095,12 +1191,15 @@ impl Main {
         if sub == SubMenu::Group {
             return self.group_rows(menu);
         }
+        if sub == SubMenu::Select {
+            return drop_empty(vec![self.select_rows(menu)]);
+        }
         if menu.results || menu.remote.is_some() {
             return Vec::new();
         }
         let (_, folded) = self.local_menu(menu);
         match sub {
-            SubMenu::Sort | SubMenu::Group => Vec::new(),
+            SubMenu::Sort | SubMenu::Group | SubMenu::Select => Vec::new(),
             SubMenu::New => {
                 let mut rows = self.usable(
                     menu,
@@ -1130,6 +1229,7 @@ impl Main {
             SubMenu::Extract => drop_empty(vec![self.extract_rows(menu)]),
             SubMenu::Compress => drop_empty(vec![folded.compress]),
             SubMenu::Tools => self.tool_rows(menu, &folded),
+            SubMenu::Custom => drop_empty(vec![self.custom_rows(menu)]),
             SubMenu::CopyPath => drop_empty(vec![self.usable(
                 menu,
                 &[

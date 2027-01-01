@@ -3,6 +3,7 @@
 //! 規則跟 `api` 一樣：方法立刻返回，結果從 `Receiver` 送回來。
 //! 路徑一律整個當參數傳，不組成命令字串。
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::api::{FmError, Receiver, Reply};
@@ -45,6 +46,8 @@ pub trait Shell: Send + Sync + 'static {
     fn open_window(&self, folder: &Path, beside: Option<(f32, f32)>) -> Reply<()>;
     /// Windows 的「選擇應用程式」。
     fn open_with(&self, file: &Path) -> Reply<()>;
+    /// 使用者的自訂指令：參數一個一個交給程式，一般權限。
+    fn run_custom(&self, program: &Path, args: &[OsString], folder: Option<&Path>) -> Reply<()>;
     /// Windows 自己跳 UAC 確認。
     fn run_as_admin(&self, file: &Path) -> Reply<()>;
     /// Windows 的「內容」視窗。多個項目要在同一個資料夾。

@@ -167,7 +167,7 @@ pub fn run(
     backend.shutdown();
 }
 
-/// 系統現在的透明效果與高對比。`FM_LOOK=opaque|contrast` 是測試用的：只影響這個程式。
+/// 系統現在的透明效果與高對比。`FM_LOOK=opaque|contrast` 是檢查畫面用的：只影響這個程式。
 fn current_effects() -> theme::Effects {
     let look = fm_win::system_look();
     let forced = std::env::var("FM_LOOK").unwrap_or_default();

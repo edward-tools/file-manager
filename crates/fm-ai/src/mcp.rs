@@ -13,6 +13,7 @@ use fm_core::remote::{
 };
 use serde_json::{Value, json};
 
+use crate::fields;
 use crate::tools::{Effect, TOOLS, Tool};
 
 /// 一則訊息的上限；超過的整行丟掉。
@@ -180,7 +181,7 @@ fn waits(line: &[u8]) -> bool {
     message["method"] == "tools/call"
         && message.get("id").is_some()
         && message["params"]["name"] == "job"
-        && parse(&message["params"]).is_ok_and(|(ask, _)| ask.waits().is_some())
+        && parse(&message["params"]).is_ok_and(|call| call.ask.waits().is_some())
 }
 
 /// `notifications/cancelled` 取消的要求編號。
@@ -370,6 +371,9 @@ fn may_be_off() -> &'static str {
 fn tool(spec: &Tool) -> Value {
     let mut properties = (spec.properties)();
     properties["task"] = json!({"type": "string", "description": t!(ai::task_desc)});
+    if fields::takes(spec.name) {
+        properties["fields"] = json!({"type": "array", "items": {"type": "string"}, "description": t!(ai::fields_desc)});
+    }
     // `job` 本身不歸任何開關。
     let off = if spec.name == "job" { "" } else { may_be_off() };
     json!({
@@ -396,8 +400,15 @@ fn tools() -> Vec<Value> {
 
 type CallError = (i64, &'static str);
 
+/// 一次工具呼叫的內容。
+struct Parsed {
+    ask: Ask,
+    task: Option<String>,
+    fields: Vec<String>,
+}
+
 /// 工具參數轉成 `Ask`；多的、少的、型別不對的都不收。
-fn parse(params: &Value) -> Result<(Ask, Option<String>), CallError> {
+fn parse(params: &Value) -> Result<Parsed, CallError> {
     let name = params.get("name").and_then(Value::as_str);
     let name = name.ok_or((INVALID_PARAMS, t!(ai::missing_tool_name)))?;
     if !TOOLS.iter().any(|tool| tool.name == name) {
@@ -418,11 +429,18 @@ fn parse(params: &Value) -> Result<(Ask, Option<String>), CallError> {
         Some(Value::String(task)) if fm_core::ai_log::valid_task(&task) => Some(task),
         Some(_) => return Err((INVALID_PARAMS, t!(win_ai::bad_task))),
     };
+    let fields = match request.remove("fields") {
+        None => Vec::new(),
+        Some(list) if fields::takes(name) => {
+            serde_json::from_value(list).map_err(|_| (INVALID_PARAMS, t!(ai::bad_arguments)))?
+        }
+        Some(_) => return Err((INVALID_PARAMS, t!(ai::bad_arguments))),
+    };
     if request.insert("cmd".into(), name.into()).is_some() {
         return Err((INVALID_PARAMS, t!(ai::bad_arguments)));
     }
     serde_json::from_value(Value::Object(request))
-        .map(|ask| (ask, task))
+        .map(|ask| Parsed { ask, task, fields })
         .map_err(|_| (INVALID_PARAMS, t!(ai::bad_arguments)))
 }
 
@@ -430,11 +448,31 @@ fn call(
     params: &Value,
     ask: &mut impl FnMut(&Ask, Option<&str>) -> Answer,
 ) -> Result<Value, CallError> {
-    let (request, task) = parse(params)?;
-    let mut answer = ask(&request, task.as_deref());
+    let Parsed {
+        ask: request,
+        task,
+        fields,
+    } = parse(params)?;
+    let tool = params["name"].as_str().unwrap_or_default();
+    let refused = |why| Answer::error(Refusal::BadRequest, why);
+    // 欄位寫錯在問檔案總管之前就回。
+    let mut answer = match fields::check(tool, &fields) {
+        Ok(()) => ask(&request, task.as_deref()),
+        Err(why) => refused(why),
+    };
     shorten(&mut answer);
-    let is_error = matches!(answer, Answer::Error { .. });
-    let text = serde_json::to_string(&answer).unwrap_or_default();
+    let mut is_error = matches!(answer, Answer::Error { .. });
+    let mut text = serde_json::to_string(&answer).unwrap_or_default();
+    if !fields.is_empty() && !is_error {
+        let mut value = serde_json::to_value(&answer).unwrap_or_default();
+        text = match fields::apply(tool, &mut value, &fields) {
+            Ok(()) => value.to_string(),
+            Err(why) => {
+                is_error = true;
+                serde_json::to_string(&refused(why)).unwrap_or_default()
+            }
+        };
+    }
     Ok(json!({"content": [{"type": "text", "text": text}], "isError": is_error}))
 }
 
@@ -456,8 +494,15 @@ fn shorten(answer: &mut Answer) {
         Answer::Remote(page) => shorten_remote(page),
         Answer::Transferred(done) | Answer::Changed(done) => shorten_transferred(done),
         Answer::Space(space) => {
-            fit(&mut space.folders, MCP_CHARS / 2 - 1_000);
-            fit(&mut space.largest, MCP_CHARS / 2 - 1_000);
+            let each = match &mut space.since_last {
+                Some(since) => {
+                    fit(&mut since.grown, MCP_CHARS / 3 - 500);
+                    MCP_CHARS / 3 - 500
+                }
+                None => MCP_CHARS / 2 - 1_000,
+            };
+            fit(&mut space.folders, each);
+            fit(&mut space.largest, each);
         }
         Answer::Undone(undone) => {
             fit(&mut undone.done, MCP_CHARS / 2 - 1_000);
@@ -838,7 +883,7 @@ mod tests {
                 assert!(!schema["description"].as_str().unwrap().is_empty());
             }
             let all = json!({"name": spec.name, "arguments": arguments});
-            let (ask, _) = parse(&all).unwrap_or_else(|e| panic!("{}: {e:?}", spec.name));
+            let Parsed { ask, .. } = parse(&all).unwrap_or_else(|e| panic!("{}: {e:?}", spec.name));
             let back = serde_json::to_value(&ask).unwrap();
             assert_eq!(back["cmd"], spec.name);
             // 參數表跟要求的欄位一模一樣，沒有少列。

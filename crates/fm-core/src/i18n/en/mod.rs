@@ -11,6 +11,7 @@ pub mod app_menu;
 pub mod app_remote;
 pub mod app_settings;
 pub mod app_tools;
+pub mod app_view;
 pub mod archive;
 pub mod core;
 pub mod core_ai;

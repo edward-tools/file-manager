@@ -1,4 +1,4 @@
-# File Manager FM 1.6.0: notes for IT
+# File Manager FM 1.7.0: notes for IT
 
 For your IT and security team. Only verified facts are stated; what is still open is listed at the end. There is one edition, offered as an installer and as a portable ZIP.
 
@@ -21,7 +21,7 @@ Also included: documents for the user (`docs\`: `使用說明.html` in Chinese, 
 |---|---|---|
 | `--archive-worker` | Lists, extracts and creates archives. Archives are untrusted data, so this is separate from the window | One per operation, ends when done (short-lived processes in logs). If the main program is gone or a cancel doesn't stop it, it is killed after at most 20 more seconds |
 | `--preview-worker` | Previews PDF, Office and web files, kept separate for the same reason | One per preview, ends after drawing; ended with its children on switching files, closing the preview or after 10 seconds (many short-lived processes in logs) |
-| `--search-worker` | Parses Word, Excel and PowerPoint files during a file contents search; separate because files are untrusted, with a memory limit | Up to two at once; replaced when a file takes over 10 seconds or after 200 files; ends when the search stops |
+| `--search-worker` | Parses Word, Excel, PowerPoint and PDF files during a file contents search; separate because files are untrusted, with a memory limit | Up to two at once; replaced when a file takes over 10 seconds (30 for PDF) or after 200 files; ends when the search stops |
 | `--shell-menu-worker` | Right-click "Show more options": loads **other programs'** published context menu extensions | After 60 seconds idle; after running an item it stays at least 30 more seconds and until that program's window closes |
 | `--new-window` | The user chose "open in new window" or pressed `Ctrl+N` | When the user closes the window |
 
@@ -51,7 +51,7 @@ Also included: documents for the user (`docs\`: `使用說明.html` in Chinese, 
 | Silent removal | `msiexec /x file-manager-fm-<version>-x64.msi /qn` |
 | Extract to look inside | `msiexec /a file-manager-fm-<version>-x64.msi TARGETDIR=C:\temp /qn` |
 
-**Interface language**: add the property `FMLANG` to a silent install, for example `msiexec /i file-manager-fm-<version>-x64.msi /qn FMLANG=en` (`en` English, `zh` Traditional Chinese). Without it, an earlier choice is kept; with none, the Windows display language decides (any Chinese gives Traditional Chinese, otherwise English). An interactive first install asks on its first screen. Users can change it later under Help > Language in the program.
+**Interface language**: add the property `FMLANG` to a silent install, for example `msiexec /i file-manager-fm-<version>-x64.msi /qn FMLANG=en` (`en` English, `zh` Traditional Chinese). Without it, an earlier choice is kept; with none, the Windows display language decides (any Chinese gives Traditional Chinese, otherwise English). An interactive first install asks on its first screen. Users can change it later under Help > Settings (Language) in the program.
 
 - Upgrade by installing the new version over the old; downgrades are blocked.
 - Since 1.3.0 you can upgrade while the program is open: old executables are moved aside before the new ones are copied, open programs aren't closed and there is no automatic restart (`MSIRESTARTMANAGERCONTROL=DisableShutdown`, `REBOOT=ReallySuppress`). The new version is in place when setup finishes; users get it after closing all old windows, which may until then ask them to reopen the program.
@@ -74,6 +74,7 @@ No automatic updates and no usage data sent back. FTPS certificates are checked 
 
 | Behavior | Notes |
 |---|---|
+| Custom right-click commands | Programs or scripts (`.exe`, `.com`, `.bat`, `.cmd`, `.ps1`) the user enters under Settings, started only when the user picks them from the right-click menu, with normal permissions (also when the program itself runs as administrator). File names are only arguments. `.bat` and `.cmd` go through `cmd.exe` (arguments escaped as the Rust standard library does for batch files); `.ps1` runs with PowerShell 7 (`%ProgramFiles%\PowerShell\7\pwsh.exe`) if installed, otherwise the built-in `powershell.exe`, always with `-NoProfile -File`; the execution policy is neither changed nor bypassed, and the reason is shown if it blocks a script. None are defined by default; the AI interface cannot see, add or run them For a batch file run from a network share, the current folder of `cmd.exe` is the Windows folder (as with a double-click in File Explorer); the files are passed as full paths. |
 | Reads folders, files, icons, thumbnails | Only what the user browses to, with the user's rights. Programs (exe) and shortcuts show their own icons |
 | Icons that point to another computer | While browsing a folder: for shortcuts (`.lnk`), `.url` files and custom folder icons (`desktop.ini`) whose icon or target is on another computer, nothing is read and a plain icon is shown. A shortcut stored on that same server, network drives with a drive letter and servers currently connected under Network locations are read as usual. Opening something yourself is unchanged |
 | Sending to the Recycle Bin | Up to 50 items are handed to Windows at a time and the operation log is written after each batch; if the program crashes midway, up to 50 entries can be missing from the log (look for the files in the Recycle Bin) |
@@ -86,7 +87,7 @@ No automatic updates and no usage data sent back. FTPS certificates are checked 
 | Drag and drop with other programs | Standard Windows OLE drag and drop. Out: only items from local and network folders and search results, as file paths; copy is suggested, move (with Shift, if the target accepts) is performed by the target (search results and Recent offer copy only). In or paste: file lists, and content that isn't a file yet such as mail attachments; the latter (and sources in temporary folders) are first written to `%TEMP%\.fm-extract-…` and then copied normally. When dragging with Shift from a temporary folder, originals are recycled (never permanently deleted) after the copy is verified; those that can't be are left and reported. There is no switch to turn drag and drop off. Not yet tested with mouse dragging into mail programs or browsers |
 | Subfolder search, path autocomplete | Lists directories (name, attributes, size, date) when used; reads no contents; doesn't follow junctions or symlinks; builds no index. Local and `\\server\share` only |
 | "Recent" list | **On by default**: the last 50 files opened and 50 folders visited (including network and remote paths), in `recent.dat`, encrypted with the current user's DPAPI (in theory readable by other programs run as that user). `fm-ai.exe` doesn't return it. The user can stop recording or clear it (with confirmation); no company-wide setting |
-| Per-folder view settings | Only folders whose view, sorting or grouping the user changed: path and values in `settings.json` (up to 500, **not encrypted**). Unaffected by Recent |
+| Per-folder view settings | Only folders whose view, sorting or grouping the user changed: path and values in `settings.json` (up to 500, **not encrypted**); from 1.7.0 also which columns are shown, their order and widths. Unaffected by Recent |
 | Map network drive | The `+` in the navigation pane opens Windows' own dialog (`WNetConnectionDialog`); the program doesn't see or keep the credentials |
 | Disconnect network drive | When the user chooses it (`WNetCancelConnection2`) |
 | Eject USB devices and memory cards | When the user chooses "Eject", without administrator rights. Ordinary USB devices are removed through Windows (`CM_Request_Device_EjectW`); a card in a reader is locked, dismounted and ejected (`\\.\X:`, `FSCTL_LOCK_VOLUME`, `FSCTL_DISMOUNT_VOLUME`, `IOCTL_STORAGE_EJECT_MEDIA`). The device behind a drive letter is queried to decide (`SetupDi…`, `IOCTL_STORAGE_QUERY_PROPERTY`, `IOCTL_STORAGE_GET_DEVICE_NUMBER`). Not fully tested with physical devices |
@@ -116,8 +117,10 @@ No automatic updates and no usage data sent back. FTPS certificates are checked 
 | AI writing into Startup folders asks first | The Startup folders of the current user and all users (and below): any AI action that writes files there opens a window listing files and location and warning they run at sign-in; default Cancel, written only on "Allow once", asked every time; the real location is checked again before writing; a download there uses only the file name shown in the window and writes nothing if that name is taken; without administrator rights the all users' folder fails (no elevation). Moving or renaming that folder or a parent, or extracting elsewhere items that would land in it, is refused outright (1.4.3 refused all writes) |
 | Accident protection on AI prompts | Clicks and keys in the first 0.8 seconds don't count (counted only while the window is in front); 1 second between prompts |
 | AI proposals and download requests | `propose_rename`, `propose_move`, `propose_trash`, `download_url`: nothing is done directly; a window lists every item (for downloads the address, host, file name and folder), the default button is Cancel and only OK runs it; at most 500 items; no answer in ten minutes counts as no. Deletion goes to the Recycle Bin only. Download addresses can't carry a user name or password |
+| AI disk space records | From 1.7.0. One file per check in `space\`: folder path, size and file count of each subfolder, and the time (no file names or contents, **not encrypted**), used to compare next time. At most 5 records per folder and 50 MB in total; can be cleared in the AI access window |
 | AI activity log | `ai-log.jsonl`, one line each: time, tool, target, result, whether the user confirmed. No passwords, key paths, file contents or error messages; for downloads only host, file name and destination, never the query string. Oldest entries are dropped past 1 MB. The user can open or clear it in the AI access window. From 1.6.0 five more fields: `at_ms` (Unix milliseconds), `task` (an id the AI gives, 1-40 letters, digits, `-`, `_`, used only for grouping) and `undone` (on an undo entry, the time of the entry undone), `undone_plan` and `undone_step` (when only one step of a plan is undone: the time of the plan's entry and the step number). **Task Manager TM 1.3.0 or later reads this file read-only** and lists it on its timeline (tool name, target path or host, result, time); TM doesn't change, clear or upload this file; TM's incident evidence also copies the entries within 2 minutes either side of the incident. After "Clear log" in FM they no longer show on TM's timeline; entries already saved as evidence must be cleared in TM |
-| File contents search | When the user picks the "File contents" scope, reads text and Office files in the current folder and below (not text files over 64 MB, Office files over 256 MB, binaries, online-only cloud files or PDF); builds no index and writes no file |
+| Date taken, Dimensions and Length columns (1.7.0) | When the user ticks these columns or sorts by them, `fm.exe` reads file metadata in the background with built-in Windows components (WIC and the property system, which may load property handlers installed on the PC); images are not decoded; online-only cloud files and remote connections are not read; nothing is written |
+| File contents search | When the user picks the "File contents" scope, reads text, Office and PDF files in the current folder and below (not text files over 64 MB, Office or PDF files over 256 MB, binaries or online-only cloud files); Office and PDF files are parsed in the `--search-worker` process, only their embedded text, with no text recognition; builds no index and writes no file |
 | Date taken for batch rename | Reads EXIF of the selected photos when the user adds the date taken |
 | Shelf | Locations only, in `shelf.dat` (encrypted like "Recent"); discarded when all windows are closed |
 | "Edit" on remote files | Downloads a copy into `edit\` in the settings folder (current user only) and opens it with the default program (scripts in Notepad; programs aren't offered); it goes back only when the user presses Upload. Unchanged copies are deleted on exit |
@@ -177,6 +180,7 @@ Its own data is in `%LOCALAPPDATA%\FileManagerFm\`:
 | `recent.dat`, `recent.lock` (brief `recent.dat.<n>.tmp`) | "Recent" list, DPAPI encrypted; "Clear" deletes `recent.dat` |
 | `shelf.dat`, `shelf.lock`, `shelf.alive` | Shelf (DPAPI encrypted) |
 | `edit\` | Copies and records of remote files being edited (no passwords) |
+| `space\` | 1.7.0. AI disk space records, see above |
 | `ai-log.jsonl` | AI activity log (1 MB cap); read read-only by Task Manager TM 1.3.0 or later |
 | `own-changes\` | From 1.5.2. One small file per window listing the folders it is changing or has just changed (about 65 seconds), so other windows don't report its renames as suspicious. Contains folder paths; removed once that window has nothing in progress or just finished (about a minute after its last action) and when the program closes normally; anything left by a crash or power cut is cleared at the next start or when another window reads the folder |
 | `journal\` | Operation log (used to clean up unfinished temporary items) |
@@ -249,13 +253,13 @@ All other writes are results the user (or an AI tool with "AI access") asked for
 
 Each release comes with `SHA256SUMS.txt`: SHA-256 of the installer and the portable ZIP. The files are currently **not signed**, so Windows may show "Unknown publisher". Check what you receive:
 
-`Get-FileHash -LiteralPath .\file-manager-fm-1.6.0-x64.msi | Format-List`
+`Get-FileHash -LiteralPath .\file-manager-fm-1.7.0-x64.msi | Format-List`
 
 The reference is `SHA256SUMS.txt` on the GitHub release page.
 
 Since 1.4.2 the installer and portable version on the GitHub release page are built by GitHub's machines from the public source and carry a build provenance attestation. With GitHub CLI installed and signed in (the four executables can be checked the same way):
 
-`gh attestation verify .\file-manager-fm-1.6.0-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.6.0 --deny-self-hosted-runners`
+`gh attestation verify .\file-manager-fm-1.7.0-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.7.0 --deny-self-hosted-runners`
 
 It proves where the file came from. It isn't a digital signature and doesn't show the program is free of problems.
 

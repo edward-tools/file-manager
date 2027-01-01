@@ -8,7 +8,7 @@ pub fn title() -> &'static str {
 
 /// 「說明」選單裡開設定視窗的那一項。
 pub fn menu_item() -> &'static str {
-    "Language"
+    "Settings (Language)"
 }
 
 pub fn language() -> &'static str {
@@ -39,7 +39,7 @@ pub fn ask_title() -> &'static str {
 }
 
 pub fn ask_body() -> &'static str {
-    "請選擇畫面語言。之後可以在「說明」選單的「語言（Language）」改。\n\
+    "請選擇畫面語言。之後可以在「說明」選單的「設定（Language）」改。\n\
      Choose a display language. You can change it later from the Help menu."
 }
 
@@ -123,4 +123,94 @@ pub fn see_licenses() -> &'static str {
 
 pub fn copy_version() -> &'static str {
     "Copy version info"
+}
+
+// 自訂右鍵指令
+
+pub fn commands() -> &'static str {
+    "Custom right-click commands"
+}
+
+pub fn commands_note() -> &'static str {
+    "They appear under \"Custom commands\" in the right-click menu and run with normal permissions. You can choose .exe, .com, .bat, .cmd or .ps1 files; .ps1 runs with PowerShell 7 if it is installed, otherwise with the one built into Windows; if this computer's execution policy blocks it, the reason is shown. AI tools cannot see, add or run them."
+}
+
+pub fn command_add() -> &'static str {
+    "New command…"
+}
+
+pub fn command_edit() -> &'static str {
+    "Edit…"
+}
+
+pub fn command_remove() -> &'static str {
+    "Remove"
+}
+
+pub fn command_new_title() -> &'static str {
+    "New command"
+}
+
+pub fn command_edit_title() -> &'static str {
+    "Edit command"
+}
+
+pub fn command_name() -> &'static str {
+    "Name"
+}
+
+pub fn command_program() -> &'static str {
+    "Program"
+}
+
+pub fn browse() -> &'static str {
+    "Browse…"
+}
+
+pub fn command_args() -> &'static str {
+    "Arguments (one per line)"
+}
+
+pub fn command_args_note() -> &'static str {
+    r"{files} on its own line: the selected files, one argument each. {folder}: the current folder. No quotes needed; each line reaches the program exactly as written."
+}
+
+pub fn command_extensions() -> &'static str {
+    "File types (empty means all; e.g. jpg png)"
+}
+
+pub fn command_any_type() -> &'static str {
+    "All"
+}
+
+pub fn save() -> &'static str {
+    "Save"
+}
+
+pub fn cancel() -> &'static str {
+    "Cancel"
+}
+
+pub fn command_no_name() -> &'static str {
+    "Enter a name."
+}
+
+pub fn command_relative() -> &'static str {
+    "Enter the full path of the program, for example C:\\Tools\\app.exe."
+}
+
+pub fn command_cmd() -> &'static str {
+    "cmd.exe cannot be used: what follows it is read as commands. For a batch file, choose the .bat itself."
+}
+
+pub fn command_not_program() -> &'static str {
+    "Only .exe, .com, .bat, .cmd and .ps1 work. For other scripts, enter the interpreter and put the script path on the first argument line."
+}
+
+pub fn command_powershell() -> &'static str {
+    r"With PowerShell use -File: put {files} and {folder} after -File and the script path, otherwise file names are read as code."
+}
+
+pub fn command_files_alone() -> &'static str {
+    r"{files} must be on its own line."
 }

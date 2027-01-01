@@ -24,70 +24,105 @@ MANUALS = {
     "zh": ("manual-template.html", "安裝與使用說明.html", SHOTS, "放大圖片"),
     "en": ("manual-template-en.html", "user-guide.html", SHOTS / "en", "Enlarge picture"),
 }
+DEMO_LOCAL = r"C:\Users\demo\AppData\Local"
+DEMO_INSTALL = DEMO_LOCAL + r"\Programs\FileManagerFm"
+SCREEN_TEXT = (27, 36, 48)
 
 
 def patch_ai(image, lang):
-    """AI 視窗的指令框寫的是截圖時開程式的資料夾，換成一般安裝位置。座標以 1393 寬的圖為準；英文的說明文字多幾行，框低 36。"""
-    k = image.width / 1393
+    """把截圖的 MCP 指令換成一般安裝位置，保留指令框內的兩行排版。"""
     draw = ImageDraw.Draw(image)
-    dy = 36 if lang == "en" else 0
-    background = image.getpixel((int(1030 * k), int((508 + dy) * k)))  # 指令框裡的空白處
-    draw.rectangle((int(352 * k), int((495 + dy) * k), int(1040 * k), int((522 + dy) * k)), fill=background)
-    font = ImageFont.truetype("C:/Windows/Fonts/consola.ttf", round(14 * k))
-    line = 'claude mcp add --scope user fm -- "C:\\Users\\demo\\AppData\\Local\\Programs\\FileManagerFm\\fm-ai.exe" mcp'
-    size = font.size
-    while size > 8 and draw.textlength(line, font=font) > 680 * k:
-        size -= 1
-        font = ImageFont.truetype("C:/Windows/Fonts/consola.ttf", size)
-    draw.text((int(358 * k), int((508 + dy) * k)), line, font=font, fill=(32, 34, 38), anchor="lm")
+    top = {"zh": 476, "en": 554}[lang]
+    background = image.getpixel((1030, top + 20))
+    draw.rectangle((355, top, 1035, top + 41), fill=background)
+    font = ImageFont.truetype("C:/Windows/Fonts/consola.ttf", 15)
+    prefix = 'claude mcp add --scope user fm -- "' + DEMO_LOCAL + "\\Programs\\"
+    draw.text((359, top + 4), prefix, font=font, fill=SCREEN_TEXT, anchor="lt")
+    draw.text((359, top + 26), 'FileManagerFm\\fm-ai.exe" mcp', font=font, fill=SCREEN_TEXT, anchor="lt")
 
 
-# 預覽的圖本來就是裁好的一塊（拍的是虛構的樣本檔），不再裁框。
+# 這些圖只拍視窗的一部分，或已經另外裁過。
 CROPPED = {
     "preview-pdf", "preview-pdf-dark", "preview-pdf-locked", "preview-docx", "preview-doc",
     "preview-xlsx", "preview-xls", "preview-pptx", "preview-ppt", "preview-md",
     "preview-csv-real", "preview-txt", "preview-html", "preview-html-src", "preview-fake",
-    "installer-language", "lang-first",
+    "installer-language", "lang-first", "pdf-search",
     "tm-holders", "tm-report", "ai-plan", "ai-plan-run", "ai-plan-ask", "ai-plan-stopped",
 }
 
 
 def patch_about(image, lang):
     """關於視窗寫的是截圖時的資料夾與作者名字：換成一般安裝位置，名字那行拿掉。"""
-    k = image.width / 1393
     draw = ImageDraw.Draw(image)
-    fill = image.getpixel((int(990 * k), int(450 * k)))
-    draw.rectangle((int(450 * k), int(388 * k), int(990 * k), int(496 * k)), fill=fill)
-    font = ImageFont.truetype("C:/Windows/Fonts/msjh.ttc", round(16.5 * k))
-    labels = {
-        "zh": ("安裝位置：", "設定與紀錄：", "授權：MIT"),
-        "en": ("Install location: ", "Settings and records: ", "License: MIT"),
+    settings = DEMO_LOCAL + r"\FileManagerFm"
+    font = ImageFont.truetype("C:/Windows/Fonts/msjh.ttc", 16, index=1)
+    if lang == "zh":
+        top = 394
+        lines = ((394, "安裝位置：" + DEMO_INSTALL), (421, "設定與紀錄：" + settings), (448, "授權：MIT"))
+    else:
+        top = 384
+        lines = (
+            (384, "Install location: " + DEMO_LOCAL + "\\Programs\\"),
+            (406, "FileManagerFm"),
+            (433, "Settings and records: " + settings),
+            (460, "License: MIT"),
+        )
+    draw.rectangle((454, top - 3, 1009, 500), fill=image.getpixel((1008, top)))
+    for y, line in lines:
+        draw.text((455, y), line, font=font, fill=SCREEN_TEXT, anchor="lt")
+
+
+def patch_pdf_search(image, lang):
+    """重拍前沿用舊圖，把操作列和預覽裡的暫存路徑換成示範資料夾。"""
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.truetype("C:/Windows/Fonts/msjh.ttc", 15, index=1)
+    folder, filename = {
+        "zh": ("示範文件", "季報.pdf"),
+        "en": ("Sample documents", "Quarterly report.pdf"),
     }[lang]
-    lines = [
-        labels[0] + "%LOCALAPPDATA%\\Programs\\FileManagerFm",
-        labels[1] + "%LOCALAPPDATA%\\FileManagerFm",
-        labels[2],
-    ]
-    for index, line in enumerate(lines):
-        draw.text((int(454 * k), int((401 + 27 * index) * k)), line, font=font, fill=(32, 34, 38), anchor="lm")
+    path = "C:\\Users\\Public\\" + folder
+    if lang == "zh":
+        crumb = image.crop((589, 13, 678, 42))
+        draw.rectangle((343, 13, 678, 41), fill=image.getpixel((690, 25)))
+        image.paste(crumb, (344, 13))
+    draw.rectangle((231, 150, 459, 175), fill=image.getpixel((455, 170)))
+    draw.text((232, 155), "…\\" + folder, font=font, fill=(86, 98, 122), anchor="lt")
+    background = image.getpixel((1301, 122))
+    draw.rectangle((822 if lang == "en" else 840, 112, 1293, 135), fill=background)
+    draw.rectangle((840, 198, 1293, 245 if lang == "en" else 229), fill=background)
+    draw.text((1290, 116), path, font=font, fill=SCREEN_TEXT, anchor="rt")
+    draw.text((1290, 207 if lang == "zh" else 214), path + "\\" + filename, font=font, fill=SCREEN_TEXT, anchor="rt")
 
 
-def data_uri(lang, name):
+def image_source(lang, name):
     shots = MANUALS[lang][2]
-    source = shots / f"{name}.png"
     if name == "installer-language":
-        source = IMAGES / f"{name}.png"
-    image = Image.open(source).convert("RGB")
+        return IMAGES / f"{name}.png"
+    return shots / f"{name}.png"
+
+
+def prepare_image(source, lang, name):
+    with Image.open(source) as original:
+        image = original.convert("RGB")
+        # 從舊手冊取出的圖已裁框、降色。
+        if original.info.get("manual-embedded") == "1":
+            return image
     if name == "ai":
         patch_ai(image, lang)
-    if name == "about":
+    elif name == "about":
         patch_about(image, lang)
+    elif name == "pdf-search" and image.width == 1315:
+        patch_pdf_search(image, lang)
     if name not in CROPPED:
         # 左右與底下各裁掉視窗外的框（隨螢幕縮放比例不同）。
         edge = round(12 * image.width / 1949) if image.width < 1949 else 12
         image = image.crop((edge, 0, image.width - edge, image.height - edge))
     # 降到 256 色再無損壓：介面截圖看不出差別，檔案小兩成。
-    image = image.quantize(256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).convert("RGB")
+    return image.quantize(256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).convert("RGB")
+
+
+def data_uri(lang, name):
+    image = prepare_image(image_source(lang, name), lang, name)
     buffer = io.BytesIO()
     image.save(buffer, "WEBP", lossless=True, quality=100, method=6)
     encoded = base64.b64encode(buffer.getvalue()).decode("ascii")

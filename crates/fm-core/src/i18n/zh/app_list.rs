@@ -359,7 +359,7 @@ pub mod search {
     }
 
     pub fn skipped_large(count: u64) -> String {
-        format!("　略過 {count} 個超過 64 MB 的檔案")
+        format!("　略過 {count} 個太大的檔案（文字檔 64 MB、Office 與 PDF 256 MB）")
     }
 
     pub fn skipped_cloud(count: u64) -> String {
@@ -367,7 +367,15 @@ pub mod search {
     }
 
     pub fn skipped_unreadable(count: u64) -> String {
-        format!("　{count} 個檔案讀不到，已略過")
+        format!("　略過 {count} 個打不開的檔案（壞掉、有密碼或讀不到）")
+    }
+
+    pub fn skipped_no_text(count: u64) -> String {
+        format!("　{count} 個 PDF 沒有文字（例如掃描的圖片），找不到裡面的字")
+    }
+
+    pub fn hit_page(number: u32, text: &str) -> String {
+        format!("第 {number} 頁：{text}")
     }
 
     pub fn hit_line(line: u32, text: &str) -> String {

@@ -12,6 +12,7 @@ use std::time::SystemTime;
 
 pub use async_channel::Receiver;
 
+use crate::columns::Media;
 use crate::net::{RemotePath, RemoteTarget};
 use crate::search::{UnderEvent, UnderQuery};
 
@@ -63,6 +64,10 @@ pub struct Entry {
     /// 資料夾與未知為 None。
     pub size: Option<u64>,
     pub modified: Option<SystemTime>,
+    /// 建立時間；遠端與不提供的位置是 `None`。
+    pub created: Option<SystemTime>,
+    /// 照片、影片的資料，背景讀到才有（見 `Backend::media`）。
+    pub media: Option<Box<Media>>,
     /// 類型說明，例如「文字文件」。同副檔名共用同一份字串。
     pub type_name: Arc<str>,
     pub flags: EntryFlags,
@@ -97,10 +102,15 @@ pub enum ListEvent {
     Failed(FmError),
 }
 
+/// 一個名稱現在的樣子（`Backend::stat_names`）。
+pub type NameNow = (OsString, Option<Entry>);
+
 /// 資料夾內容有變，畫面應重新列出。後端要合併短時間內的多次變化。
 #[derive(Clone, Debug)]
 pub enum WatchEvent {
     Changed,
+    /// 只有這些名稱（資料夾裡的檔名）有變，可以只更新它們。
+    Names(Vec<OsString>),
     /// 資料夾不見了或監看中斷，不會再有通知。
     Lost,
 }
@@ -275,6 +285,11 @@ pub type Reply<T> = Receiver<Result<T, FmError>>;
 pub trait Backend: Send + Sync + 'static {
     fn list(&self, location: &Location) -> Receiver<ListEvent>;
     fn watch(&self, folder: &Path) -> Receiver<WatchEvent>;
+    /// 重讀資料夾裡這幾個名稱現在的樣子；已經不在的是 `None`。
+    /// 沒實作的後端丟掉通道，畫面就整個重列。
+    fn stat_names(&self, _folder: &Path, _names: Vec<OsString>) -> Reply<Vec<NameNow>> {
+        async_channel::bounded(1).1
+    }
     fn icon(&self, key: &IconKey, pixels: u32) -> Reply<Bitmap>;
     fn thumbnail(&self, file: &Path, pixels: u32) -> Reply<Bitmap>;
     /// 依副檔名與內容決定種類；不支援回 `Unsupported`。圖片縮到長邊 `max_pixels` 以內。
@@ -342,6 +357,11 @@ pub trait Backend: Send + Sync + 'static {
     /// 在資料夾和子資料夾裡找名稱，邊找邊送；丟掉 `Receiver` 就停。
     /// 沒實作的後端丟掉通道。
     fn search_under(&self, _query: UnderQuery) -> Receiver<UnderEvent> {
+        async_channel::bounded(1).1
+    }
+    /// 照片、影片的拍攝時間、尺寸、長度，一個檔讀完送一個；沒下載的雲端檔案不讀。
+    /// 丟掉 `Receiver` 就停。沒實作的後端丟掉通道。
+    fn media(&self, _files: Vec<PathBuf>) -> Receiver<(PathBuf, Media)> {
         async_channel::bounded(1).1
     }
     /// 照片的拍攝時間（EXIF 的 `YYYY:MM:DD HH:MM:SS`），跟 `files` 一一對應；沒有的、

@@ -5,6 +5,9 @@ use std::path::Path;
 use std::rc::Rc;
 
 use fm_core::api::{Entry, EntryKind, ErrorKind, IconKey};
+use fm_core::columns::{
+    Column, ColumnSet, MediaKind, dimensions_text, duration_text, media_kind, taken_text,
+};
 use fm_core::drag::DropPlace;
 use fm_core::format::{error_text, size_text};
 use fm_core::listing::{Listing, SortColumn};
@@ -30,7 +33,7 @@ use crate::images::ImageKey;
 use crate::keys::{EDITING, LIST};
 use crate::main_view::drag::OnRelease;
 use crate::main_view::spring::{Spring, spring_zone};
-use crate::main_view::{Main, Resizing, local_time_text};
+use crate::main_view::{Main, Resizing, Side, local_time_text};
 use crate::theme::{self, Palette, SMALL, TEXT, UI_FONT};
 
 const HEADER_HEIGHT: f32 = 32.;
@@ -97,14 +100,83 @@ fn wants_thumbnail(entry: &Entry) -> bool {
         )
 }
 
-/// 詳細檢視這次顯示哪些欄、各多寬（0＝藏起來）。
-#[derive(Clone, Copy)]
+/// 詳細檢視這次顯示哪些欄、照什麼順序、各多寬（放不下的不在裡面）。
+#[derive(Clone, Copy, Default)]
 struct Widths {
-    /// 搜尋結果：`kind` 欄放位置（所在資料夾）。
+    /// 搜尋結果：`Kind` 欄放位置（所在資料夾）。
     results: bool,
-    modified: f32,
-    kind: f32,
-    size: f32,
+    cells: [Option<(Column, f32)>; 7],
+}
+
+impl Widths {
+    fn iter(&self) -> impl Iterator<Item = (Column, f32)> + '_ {
+        self.cells.iter().filter_map(|c| *c)
+    }
+
+    fn total(&self) -> f32 {
+        self.iter().map(|c| c.1).sum()
+    }
+
+    fn has(&self, column: Column) -> bool {
+        self.iter().any(|c| c.0 == column)
+    }
+}
+
+/// 拖著標題換欄位順序時跟著滑鼠的字。
+#[derive(Clone)]
+struct DragColumn(Column, SharedString);
+
+impl Render for DragColumn {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = theme::palette(cx);
+        div()
+            .px(px(8.))
+            .py(px(3.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(colors.accent)
+            .bg(colors.chrome)
+            .text_size(px(SMALL))
+            .child(self.1.clone())
+    }
+}
+
+/// 一格要寫的字；讀不到、不適用的照欄位決定寫「—」或空白。
+fn cell_text(entry: &Entry, column: Column) -> String {
+    let remote = entry.remote.is_some() || fm_core::site::is_key(&entry.location);
+    let unknown = || "—".to_owned();
+    match column {
+        Column::Modified => entry.modified.map(local_time_text).unwrap_or_default(),
+        Column::Kind => entry.type_name.to_string(),
+        Column::Size => entry.size.map(size_text).unwrap_or_default(),
+        Column::Created => match entry.created {
+            Some(at) => local_time_text(at),
+            None if remote => unknown(),
+            None => String::new(),
+        },
+        Column::Taken | Column::Dimensions | Column::Duration => {
+            let wanted = match column {
+                Column::Duration => MediaKind::Video,
+                _ => MediaKind::Picture,
+            };
+            if entry.kind != EntryKind::File || media_kind(Path::new(&entry.name)) != Some(wanted) {
+                return String::new();
+            }
+            if remote || entry.flags.cloud_only {
+                return unknown();
+            }
+            // 還沒讀到的先空著。
+            let Some(media) = &entry.media else {
+                return String::new();
+            };
+            match column {
+                Column::Taken => media.taken.as_deref().map(taken_text),
+                Column::Dimensions => media.dimensions.map(dimensions_text),
+                _ => media.duration.map(duration_text),
+            }
+            .unwrap_or_else(unknown)
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -113,6 +185,29 @@ struct Look {
     index: usize,
     active: bool,
     colors: Palette,
+}
+
+/// 看不見的一層：Ctrl＋滾輪換檢視大小，清單不捲動。
+fn zoom_wheel(index: usize, main: Entity<Main>) -> impl IntoElement {
+    canvas(
+        |area, window, _| window.insert_hitbox(area, HitboxBehavior::Normal),
+        move |_, hitbox, window, _| {
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture
+                    || !event.modifiers.control
+                    || !hitbox.should_handle_scroll(window)
+                {
+                    return;
+                }
+                cx.stop_propagation();
+                main.update(cx, |main, cx| {
+                    main.zoom_scroll(index, event.delta, window, cx);
+                });
+            });
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
 /// 看不見的一層：清單有焦點時向系統登記可以打字。
@@ -144,6 +239,24 @@ fn composing_note(text: &str, colors: Palette) -> Deferred {
         .child(SharedString::from(fm_core::t!(app_list::pane::find_name(
             text
         ))));
+    deferred(note.test_support())
+}
+
+/// 照拍攝日期、尺寸、長度排序時，讀完之前寫在右下角。
+fn reading_note(colors: Palette) -> Deferred {
+    let note = div()
+        .id("reading-note")
+        .absolute()
+        .right(px(20.))
+        .bottom(px(8.))
+        .px(px(8.))
+        .py(px(3.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(colors.accent)
+        .bg(colors.chrome)
+        .text_size(px(SMALL))
+        .child(fm_core::t!(app_view::columns::reading));
     deferred(note.test_support())
 }
 
@@ -252,6 +365,7 @@ impl Main {
             .key_context(if renaming { EDITING } else { LIST })
             .track_focus(&focus.clone().tab_stop(list_stop))
             .relative()
+            .child(zoom_wheel(index, cx.entity()))
             .children(zone)
             .flex_1()
             .min_w_0()
@@ -382,6 +496,9 @@ impl Main {
         }
 
         let pane = &self.ws.tab().panes[index];
+        if pane.listing.is_reading() && pane.listing.sort().column.is_media() {
+            column = column.child(reading_note(look.colors));
+        }
         // 整組都收合時沒有任何一列，但還是有東西可看。
         if pane.listing.is_empty() && pane.listing.groups().is_empty() {
             return column.child(self.empty_state(look, cx));
@@ -548,7 +665,6 @@ impl Main {
     }
 
     fn widths(&self, pane: u64) -> Widths {
-        let columns = self.settings.columns;
         let available = self
             .panes
             .get(&pane)
@@ -556,27 +672,71 @@ impl Main {
         if self.showing_results(pane) {
             return self.result_widths(available);
         }
-        let size = if available >= NAME_MIN + columns.size {
-            columns.size
-        } else {
-            0.
-        };
-        let modified = if available >= NAME_MIN + columns.size + columns.modified {
-            columns.modified
-        } else {
-            0.
-        };
-        let kind = if available >= NAME_MIN + columns.size + columns.modified + columns.kind {
-            columns.kind
-        } else {
-            0.
-        };
-        Widths {
-            results: false,
-            modified,
-            kind,
-            size,
+        let set = self.column_set(pane);
+        // 放不下時留下的順序：大小、加出來的欄、日期、類型。
+        let added = set.shown().filter(|c| !c.is_basic());
+        let order = [Column::Size]
+            .into_iter()
+            .chain(added)
+            .chain([Column::Modified, Column::Kind])
+            .filter(|&c| set.is_shown(c));
+        let mut used = NAME_MIN;
+        let mut fits = Vec::new();
+        for column in order {
+            used += self.column_width(&set, column);
+            if available < used {
+                break;
+            }
+            fits.push(column);
         }
+        let mut widths = Widths::default();
+        let shown = set.shown().filter(|c| fits.contains(c));
+        for (slot, column) in widths.cells.iter_mut().zip(shown) {
+            *slot = Some((column, self.column_width(&set, column)));
+        }
+        widths
+    }
+
+    pub(crate) fn column_set(&self, pane: u64) -> ColumnSet {
+        let pane = self.ws.pane_by_id(pane);
+        pane.and_then(|p| p.columns).unwrap_or_default()
+    }
+
+    /// 這個資料夾調過的寬度；沒有就用共用的（原本三欄）或預設。
+    fn column_width(&self, set: &ColumnSet, column: Column) -> f32 {
+        let global = self.settings.columns;
+        set.width(column)
+            .map(Columns::clamp)
+            .unwrap_or(match column {
+                Column::Modified => global.modified,
+                Column::Kind => global.kind,
+                Column::Size => global.size,
+                _ => column.default_width(),
+            })
+    }
+
+    /// 調一欄的寬度：記在這個資料夾；原本三欄也讓沒記過的資料夾跟著。
+    pub(crate) fn set_column_width(&mut self, column: Column, width: f32) {
+        match column {
+            Column::Modified => self.settings.columns.modified = width,
+            Column::Kind => self.settings.columns.kind = width,
+            Column::Size => self.settings.columns.size = width,
+            _ => {}
+        }
+        let id = self.active_id();
+        if self.showing_results(id) {
+            return;
+        }
+        let mut set = self.column_set(id);
+        // 其他看得到的欄一起記下現在的寬度。
+        for other in Column::ALL {
+            if set.is_shown(other) && set.width(other).is_none() {
+                let now = self.column_width(&set, other);
+                set.set_width(other, now);
+            }
+        }
+        set.set_width(column, width);
+        self.ws.pane_mut().columns = Some(set);
     }
 
     /// 搜尋結果裡「在哪裡」比日期重要：先藏日期。
@@ -590,12 +750,21 @@ impl Main {
         let kind = (spare * 0.5)
             .clamp(FOLDER_MIN, FOLDER_MAX)
             .min(spare - NAME_MIN);
-        Widths {
+        let kind = if kind >= 100. { kind } else { 0. };
+        let mut widths = Widths {
             results: true,
-            modified,
-            kind: if kind >= 100. { kind } else { 0. },
-            size,
+            ..Widths::default()
+        };
+        let cells = [
+            (Column::Kind, kind),
+            (Column::Modified, modified),
+            (Column::Size, size),
+        ];
+        let shown = cells.into_iter().filter(|c| c.1 > 0.);
+        for (slot, cell) in widths.cells.iter_mut().zip(shown) {
+            *slot = Some(cell);
         }
+        widths
     }
 
     /// 量清單區的大小：欄要藏哪些、縮圖一列幾格都靠它。
@@ -670,11 +839,11 @@ impl Main {
     }
 
     fn header(&self, look: Look, widths: Widths, cx: &mut Context<Self>) -> Div {
-        let time_label = self.modified_label(look.pane);
         let Look { index, colors, .. } = look;
         let listing = &self.ws.tab().panes[index].listing;
         // 照相關度排的時候沒有箭頭。
         let sort = (!listing.is_ranked()).then(|| listing.sort());
+        let results = widths.results;
         let mut header = div()
             .h(px(HEADER_HEIGHT))
             .flex_shrink_0()
@@ -683,33 +852,31 @@ impl Main {
             .pr(px(SCROLLBAR + 1.))
             .text_size(px(SMALL))
             .text_color(colors.muted);
-        let mut columns = [
-            (1, SortColumn::Modified, time_label, Some(widths.modified)),
-            (
-                2,
-                SortColumn::Kind,
-                fm_core::t!(app_list::pane::kind),
-                Some(widths.kind),
-            ),
-        ];
-        if widths.results {
-            let place = self.kind_label(look.pane, true);
-            columns = [(2, SortColumn::Kind, place, Some(widths.kind)), columns[0]];
+        if !results {
+            header = header.on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|m, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    m.open_side_menu(event.position, Side::Columns, window, cx);
+                }),
+            );
         }
-        let name = (0, SortColumn::Name, fm_core::t!(app_list::pane::name), None);
-        let size = (
-            3,
-            SortColumn::Size,
-            fm_core::t!(app_list::pane::size),
-            Some(widths.size),
-        );
-        let columns = [name, columns[0], columns[1], size];
-        for (position, column, label, width) in columns {
-            if width == Some(0.) {
-                continue;
-            }
+        let name = (None, fm_core::t!(app_list::pane::name), None);
+        let cells = widths.iter().map(|(column, width)| {
+            let label = match column {
+                Column::Kind if results => self.kind_label(look.pane, true),
+                Column::Kind => fm_core::t!(app_list::pane::kind),
+                Column::Size => fm_core::t!(app_list::pane::size),
+                _ => self.column_label(look.pane, column),
+            };
+            (Some(column), label, Some(width))
+        });
+        for (id, label, width) in [name].into_iter().chain(cells) {
+            let position = id.map_or(0, |c| c as usize + 1);
+            let column = id.map_or(SortColumn::Name, SortColumn::of);
             // 位置欄的寬度是自動的，沒有把手。
-            let resizable = !(widths.results && column == SortColumn::Kind);
+            let resizable = !(results && column == SortColumn::Kind);
             let arrow = sort.filter(|s| s.column == column).map(|sort| {
                 let name = if sort.descending {
                     IconName::ChevronDown
@@ -733,6 +900,16 @@ impl Main {
                 .on_click(cx.listener(move |m, _, _, cx| m.sort_by(column, cx)))
                 .child(line(label))
                 .children(arrow);
+            // 拖著標題放到另一欄上：換順序。
+            if let Some(id) = id.filter(|_| !results) {
+                cell = cell
+                    .on_drag(DragColumn(id, label.into()), |value, _, _, cx| {
+                        cx.new(|_| value.clone())
+                    })
+                    .on_drop(cx.listener(move |m, value: &DragColumn, _, cx| {
+                        m.drag_column(value.0, id, cx);
+                    }));
+            }
             cell = match width {
                 None => cell.flex_1().min_w_0(),
                 Some(width) => cell
@@ -760,12 +937,11 @@ impl Main {
                                         m.resizing = None;
                                         return m.fit_column(look.index, position, window, cx);
                                     }
-                                    let columns = m.settings.columns;
-                                    let start_width = match position {
-                                        1 => columns.modified,
-                                        2 => columns.kind,
-                                        _ => columns.size,
-                                    };
+                                    let widths = m.widths(look.pane);
+                                    let start_width = widths
+                                        .iter()
+                                        .find(|c| c.0 as usize + 1 == position)
+                                        .map_or(0., |c| c.1);
                                     m.resizing = Some(Resizing {
                                         column: position,
                                         start_x: event.position.x,
@@ -790,16 +966,14 @@ impl Main {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let results = self.widths(self.ws.tab().panes[index].id).results;
+        let pane = self.ws.tab().panes[index].id;
+        let results = self.widths(pane).results;
+        let column = Column::ALL[position - 1];
         let listing = &self.ws.tab().panes[index].listing;
         let mut texts: Vec<SharedString> = (0..listing.len())
             .filter_map(|row| listing.entry(row))
-            .filter_map(|entry| match position {
-                1 => entry.modified.map(|at| local_time_text(at).into()),
-                2 if !results => Some(SharedString::from(entry.type_name.to_string())),
-                3 => entry.size.map(|size| size_text(size).into()),
-                _ => None,
-            })
+            .filter(|_| !(results && column == Column::Kind))
+            .map(|entry| cell_text(entry, column).into())
             .collect();
         // 量寬度很花時間：只量字最多的那一些。
         texts.sort_by_key(|t| std::cmp::Reverse(t.chars().count()));
@@ -810,18 +984,11 @@ impl Main {
             .map(|t| text_width(t, SMALL, window))
             .fold(0., f32::max);
         // 欄名與排序箭頭也要放得下。
-        let label = match position {
-            1 => fm_core::t!(app_list::pane::date_modified),
-            2 => fm_core::t!(app_list::pane::kind),
-            _ => fm_core::t!(app_list::pane::size),
-        };
+        let label = self.column_label(pane, column);
         let header = text_width(label, SMALL, window) + 16.;
         let width = Columns::clamp(widest.max(header).ceil() + 20.);
-        match position {
-            1 => self.settings.columns.modified = width,
-            2 => self.settings.columns.kind = width,
-            _ => self.settings.columns.size = width,
-        }
+        self.set_column_width(column, width);
+        self.remember_view();
         self.save_soon(cx);
         cx.notify();
     }
@@ -1111,7 +1278,7 @@ impl Main {
             // 名稱欄是項目本身；日期、類型、大小欄是空白處。
             ViewMode::Details | ViewMode::Compact => {
                 let widths = self.widths(pane);
-                x < rect.right - widths.modified - widths.kind - widths.size
+                x < rect.right - widths.total()
             }
             ViewMode::Thumbnails => {
                 let half = found.thumb.pixels() as f32 / 2. + 4.;
@@ -1169,7 +1336,8 @@ impl Main {
         let row_height = theme::row_height(view);
         let icon_size = if view == ViewMode::Compact { 16. } else { 20. };
         // 算過資料夾大小才畫比例條；以清單裡最大的那一項當滿格。
-        let largest = (widths.size > 0.)
+        let largest = widths
+            .has(Column::Size)
             .then(|| self.bar_scale(look.index))
             .flatten();
         let mut rows = Vec::with_capacity(range.len());
@@ -1237,25 +1405,17 @@ impl Main {
                 .when(dim, |this| this.opacity(0.55))
                 .when(cut, |this| this.opacity(0.45))
                 .child(name);
-            let date = (widths.modified > 0.).then(|| {
-                let text = entry.modified.map(local_time_text).unwrap_or_default();
-                meta(widths.modified, text)
-            });
-            let kind = (widths.kind > 0.).then(|| {
-                let text = entry.type_name.to_string();
-                if widths.results {
+            for (column, width) in widths.iter() {
+                if column != Column::Size {
+                    let text = cell_text(&entry, column);
                     // 路徑太長時省略中間，最後面的資料夾最能分辨。
-                    meta(widths.kind, fit_middle(&text, widths.kind - 16.))
-                } else {
-                    meta(widths.kind, text)
+                    let text = match widths.results && column == Column::Kind {
+                        true => fit_middle(&text, width - 16.),
+                        false => text,
+                    };
+                    content = content.child(meta(width, text));
+                    continue;
                 }
-            });
-            content = if widths.results {
-                content.children(kind).children(date)
-            } else {
-                content.children(date).children(kind)
-            };
-            if widths.size > 0. {
                 let measured = self.sizes.measured.get(&entry.location);
                 let text = match measured {
                     Some(measured) => measured.text(),
@@ -1264,7 +1424,7 @@ impl Main {
                 let stale = measured.is_some_and(|m| m.stale);
                 let bytes = measured.map(|m| m.size.bytes).or(entry.size);
                 let bar = largest.zip(bytes).filter(|&(_, b)| b > 0).map(|(max, b)| {
-                    let width = (widths.size - 16.) * (b as f32 / max as f32).min(1.);
+                    let width = (width - 16.) * (b as f32 / max as f32).min(1.);
                     div()
                         .id(("size-bar", row as u64))
                         .absolute()
@@ -1284,7 +1444,7 @@ impl Main {
                         .items_center()
                         .flex_shrink_0()
                         .when(stale, |this| this.opacity(0.45))
-                        .child(meta(widths.size, text).text_right())
+                        .child(meta(width, text).text_right())
                         .children(bar),
                 );
             }
@@ -1765,4 +1925,55 @@ fn text_width(text: &str, size: f32, window: &Window) -> f32 {
         None,
     );
     f32::from(shaped.width)
+}
+
+#[cfg(test)]
+mod cell_tests {
+    use std::path::PathBuf;
+
+    use fm_core::api::EntryFlags;
+    use fm_core::columns::Media;
+
+    use fm_core::api::{Entry, EntryKind};
+    use fm_core::columns::Column;
+
+    use super::cell_text;
+
+    fn file(name: &str, cloud_only: bool, media: Option<Media>) -> Entry {
+        Entry {
+            name: name.into(),
+            display: name.into(),
+            location: PathBuf::from(r"D:\x").join(name),
+            kind: EntryKind::File,
+            size: Some(1),
+            modified: None,
+            created: None,
+            media: media.map(Box::new),
+            type_name: "".into(),
+            flags: EntryFlags {
+                cloud_only,
+                ..EntryFlags::default()
+            },
+            sort_key: Vec::new().into(),
+            id: None,
+            remote: None,
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_read_shows_a_dash() {
+        use Column::*;
+        let text = |entry: &Entry| [Taken, Dimensions, Duration].map(|c| cell_text(entry, c));
+        // 沒下載的雲端檔案。
+        assert_eq!(text(&file("a.jpg", true, None)), ["—", "—", ""]);
+        assert_eq!(text(&file("a.mp4", true, None)), ["", "", "—"]);
+        // 還沒讀到、不適用的空著；讀了但沒記的寫「—」。
+        assert_eq!(text(&file("a.jpg", false, None)), ["", "", ""]);
+        assert_eq!(text(&file("a.txt", false, None)), ["", "", ""]);
+        let read = Media {
+            dimensions: Some((8, 6)),
+            ..Media::default()
+        };
+        assert_eq!(text(&file("a.jpg", false, Some(read))), ["—", "8 × 6", ""]);
+    }
 }

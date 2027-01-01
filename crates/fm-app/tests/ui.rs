@@ -32,8 +32,12 @@ mod batch;
 mod bin;
 #[path = "ui/busy.rs"]
 mod busy;
+#[path = "ui/columns.rs"]
+mod columns;
 #[path = "ui/companion.rs"]
 mod companion;
+#[path = "ui/custom.rs"]
+mod custom;
 #[path = "ui/downloads.rs"]
 mod downloads;
 #[path = "ui/downloads_more.rs"]
@@ -46,10 +50,14 @@ mod external;
 mod files;
 #[path = "ui/fixb.rs"]
 mod fixb;
+#[path = "ui/fixes17.rs"]
+mod fixes17;
 #[path = "ui/groups.rs"]
 mod groups;
 #[path = "ui/help.rs"]
 mod help;
+#[path = "ui/incremental.rs"]
+mod incremental;
 #[path = "ui/marquee.rs"]
 mod marquee;
 #[path = "ui/mass_rename.rs"]
@@ -62,6 +70,8 @@ mod merged;
 mod narrow;
 #[path = "ui/others.rs"]
 mod others;
+#[path = "ui/palette.rs"]
+mod palette;
 #[path = "ui/plan.rs"]
 mod plan;
 #[path = "ui/polish.rs"]
@@ -96,6 +106,8 @@ mod toolbox;
 mod tree;
 #[path = "ui/type_ahead.rs"]
 mod type_ahead;
+#[path = "ui/viewing.rs"]
+mod viewing;
 #[path = "ui/windows.rs"]
 mod windows;
 
@@ -126,6 +138,18 @@ struct Fake {
     fail_once: Mutex<HashSet<PathBuf>>,
     /// 下一次監看它會立刻中斷。
     lose_watch: Mutex<HashSet<PathBuf>>,
+    /// 只重讀過哪些名稱。
+    statted: Mutex<Vec<Vec<std::ffi::OsString>>>,
+    /// 後端問不出單一名稱（畫面要改成整個重列）。
+    cannot_stat: AtomicBool,
+    /// 只重讀的回覆由測試自己送。
+    hold_stat: AtomicBool,
+    held_stat: Mutex<Option<Waiting<Vec<NameNow>>>>,
+    /// 要過哪些檔的照片資料。
+    media_reads: Mutex<Vec<Vec<PathBuf>>>,
+    /// 照片資料先不給，由測試自己送。
+    hold_media: AtomicBool,
+    media_held: Mutex<Option<async_channel::Sender<(PathBuf, fm_core::columns::Media)>>>,
     /// 資源回收筒裡多出來的（模擬別的程式剛丟的）。
     bin_more: Mutex<Vec<Entry>>,
     /// 資源回收筒有一部分讀不到。
@@ -288,6 +312,30 @@ impl Backend for Fake {
             return receiver;
         }
         self.demo.watch(folder)
+    }
+    fn media(&self, files: Vec<PathBuf>) -> Receiver<(PathBuf, fm_core::columns::Media)> {
+        self.media_reads.lock().unwrap().push(files.clone());
+        if !self.hold_media.load(Ordering::SeqCst) {
+            return self.demo.media(files);
+        }
+        let (sender, receiver) = async_channel::unbounded();
+        *self.media_held.lock().unwrap() = Some(sender);
+        receiver
+    }
+
+    fn stat_names(&self, folder: &Path, names: Vec<std::ffi::OsString>) -> Reply<Vec<NameNow>> {
+        if self.cannot_stat.load(Ordering::SeqCst) {
+            return async_channel::bounded(1).1;
+        }
+        self.statted.lock().unwrap().push(names.clone());
+        let reply = self.demo.stat_names(folder, names);
+        if !self.hold_stat.load(Ordering::SeqCst) {
+            return reply;
+        }
+        let (sender, receiver) = async_channel::unbounded();
+        let found = reply.try_recv().unwrap().unwrap();
+        *self.held_stat.lock().unwrap() = Some((sender, found));
+        receiver
     }
     fn icon(&self, key: &IconKey, pixels: u32) -> Reply<Bitmap> {
         self.icons.lock().unwrap().push(key.clone());

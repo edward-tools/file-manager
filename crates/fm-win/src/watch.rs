@@ -2,7 +2,9 @@
 //!
 //! 目錄 handle 允許別人讀、寫、刪除，所以監看中的資料夾仍可改名、刪除。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -36,6 +38,8 @@ const TICK_MS: u32 = 50;
 const CANCEL_WAIT_MS: u32 = 2000;
 /// 每台伺服器同時最多幾條監看執行緒（卡在開資料夾的也算）。
 const PER_SERVER: usize = 32;
+/// 一次有變的名稱超過這麼多就整個重列。
+const MAX_NAMES: usize = 256;
 /// 網路磁碟的緩衝區上限是 64 KB。
 const BUFFER_WORDS: usize = 16 * 1024;
 
@@ -212,8 +216,14 @@ impl<'a> Pending<'a> {
         outcome
     }
 
-    /// 不等待地回收結果。`None` 表示還沒完成。
-    fn finish(&mut self) -> Option<Issue> {
+    /// 剛完成的那一次通知了哪些名稱；`None`：不知道（位元組是 0 就是放不下）。
+    fn names(&self, bytes: u32) -> Option<Vec<OsString>> {
+        let data: &[u32] = &self.buffer;
+        names_in(data, (bytes as usize).min(data.len() * 4))
+    }
+
+    /// 不等待地回收結果與位元組數。`None` 表示還沒完成。
+    fn finish(&mut self) -> Option<(Issue, u32)> {
         let mut bytes = 0u32;
         // SAFETY: overlapped 是目前這一次讀取。
         match unsafe { GetOverlappedResult(self.directory.0, &*self.overlapped, &mut bytes, false) }
@@ -221,7 +231,7 @@ impl<'a> Pending<'a> {
             Err(failure) if failure.code() == ERROR_IO_INCOMPLETE.to_hresult() => None,
             result => {
                 self.active = false;
-                Some(issue_outcome(result))
+                Some((issue_outcome(result), bytes))
             }
         }
     }
@@ -257,6 +267,69 @@ impl Drop for Pending<'_> {
     }
 }
 
+/// `FILE_NOTIFY_INFORMATION` 的紀錄鏈：下一筆位移、動作、名稱位元組數、名稱（UTF-16）。
+fn names_in(data: &[u32], length: usize) -> Option<Vec<OsString>> {
+    let mut names = Vec::new();
+    let mut at = 0usize;
+    loop {
+        let head = data.get(at / 4..at / 4 + 3)?;
+        let (next, bytes) = (head[0] as usize, head[2] as usize);
+        if at + 12 + bytes > length {
+            return None;
+        }
+        let wide: Vec<u16> = (0..bytes / 2)
+            .map(|i| {
+                let word = data[(at + 12) / 4 + i / 2];
+                (word >> (16 * (i % 2))) as u16
+            })
+            .collect();
+        names.push(OsString::from_wide(&wide));
+        match next {
+            0 => return Some(names),
+            next => at += next,
+        }
+    }
+}
+
+/// 累積中的變化。
+#[derive(Default)]
+struct Changes {
+    /// 第一個還沒送出的變化是什麼時候。
+    since: Option<Instant>,
+    names: HashSet<OsString>,
+    /// 不知道改了什麼（漏掉通知或太多）。
+    all: bool,
+}
+
+impl Changes {
+    fn add(&mut self, names: Option<Vec<OsString>>) {
+        self.since.get_or_insert_with(Instant::now);
+        match names {
+            Some(names) if !self.all => {
+                self.names.extend(names);
+                if self.names.len() > MAX_NAMES {
+                    self.everything();
+                }
+            }
+            _ => self.everything(),
+        }
+    }
+
+    fn everything(&mut self) {
+        self.since.get_or_insert_with(Instant::now);
+        self.all = true;
+        self.names = HashSet::new();
+    }
+
+    fn take(&mut self) -> WatchEvent {
+        let done = std::mem::take(self);
+        match done.all {
+            true => WatchEvent::Changed,
+            false => WatchEvent::Names(done.names.into_iter().collect()),
+        }
+    }
+}
+
 /// 回傳 `None` 表示監看中斷（要送 `Lost`）；`Some` 表示呼叫端不要了。
 pub(crate) fn watch(folder: &Path, events: &Sender<WatchEvent>) -> Option<()> {
     let directory = open_directory(folder)?;
@@ -264,37 +337,33 @@ pub(crate) fn watch(folder: &Path, events: &Sender<WatchEvent>) -> Option<()> {
     // SAFETY: 自動重設、初始未觸發、不具名的事件。
     let event = Handle(unsafe { CreateEventW(None, false, false, PCWSTR::null()) }.ok()?);
     let mut pending = Pending::new(&directory, &event);
-    let mut changed: Option<Instant> = None;
+    let mut changed = Changes::default();
     let mut checked = Instant::now();
     while !events.is_closed() {
         if !pending.active {
             match step(pending.issue(), false) {
                 Step::Wait => {}
-                Step::Changed => {
-                    changed.get_or_insert_with(Instant::now);
-                }
+                Step::Changed => changed.everything(),
                 // 不支援通知的位置：直接結束，不佔著資料夾與名額，手動重新整理照常。
                 Step::Stop { lost } => return (!lost).then_some(()),
             }
         }
         // SAFETY: event 有效。沒有送出中的讀取時，這裡就是重送前的間隔。
         if unsafe { WaitForSingleObject(event.0, TICK_MS) } == WAIT_OBJECT_0
-            && let Some(issue) = pending.finish()
+            && let Some((issue, bytes)) = pending.finish()
         {
             match step(issue, true) {
                 Step::Wait => {}
                 Step::Changed => {
-                    changed.get_or_insert_with(Instant::now);
+                    let done = issue == Issue::Waiting;
+                    changed.add(done.then(|| pending.names(bytes)).flatten());
                 }
                 Step::Stop { lost } => return (!lost).then_some(()),
             }
         }
-        if changed.is_some_and(|since| since.elapsed() >= MERGE) {
-            changed = None;
-            // 上一則還沒被取走就不用再放一則。
-            if events.is_empty() {
-                let _ = events.try_send(WatchEvent::Changed);
-            }
+        // 上一則還沒被取走就先累積著，名稱不會漏。
+        if changed.since.is_some_and(|since| since.elapsed() >= MERGE) && events.is_empty() {
+            let _ = events.try_send(changed.take());
         }
         // 資料夾自己被改名不會有通知，定期比對實際路徑。
         if checked.elapsed() >= Duration::from_millis(500) {
@@ -357,6 +426,51 @@ mod tests {
     }
 
     const WAIT: Duration = Duration::from_secs(5);
+
+    /// 一筆通知紀錄：下一筆位移、動作、名稱位元組數、名稱。
+    fn record(name: &str, last: bool) -> Vec<u32> {
+        let wide: Vec<u16> = name.encode_utf16().collect();
+        let words = 3 + wide.len().div_ceil(2);
+        let next = if last { 0 } else { words as u32 * 4 };
+        let mut out = vec![next, 1, wide.len() as u32 * 2];
+        out.resize(words, 0);
+        for (i, unit) in wide.iter().enumerate() {
+            out[3 + i / 2] |= u32::from(*unit) << (16 * (i % 2));
+        }
+        out
+    }
+
+    #[test]
+    fn notification_records_give_the_names() {
+        let data: Vec<u32> = [record("a.txt", false), record("報告 2.pdf", true)].concat();
+        let names = names_in(&data, data.len() * 4).unwrap();
+        assert_eq!(names, ["a.txt", "報告 2.pdf"]);
+        // 位元組是 0（放不下）或被切掉：不知道改了什麼。
+        assert_eq!(names_in(&data, 0), None);
+        assert_eq!(names_in(&data, 14), None);
+    }
+
+    #[test]
+    fn too_many_or_unknown_names_mean_everything_changed() {
+        let many = |from: usize, n: usize| {
+            Some(
+                (from..from + n)
+                    .map(|i| OsString::from(i.to_string()))
+                    .collect(),
+            )
+        };
+        let mut changes = Changes::default();
+        changes.add(many(0, MAX_NAMES));
+        assert!(matches!(changes.take(), WatchEvent::Names(n) if n.len() == MAX_NAMES));
+        changes.add(many(0, 200));
+        changes.add(many(100, 200));
+        assert!(matches!(changes.take(), WatchEvent::Changed));
+        changes.add(many(0, 1));
+        changes.add(None);
+        changes.add(many(5, 1));
+        assert!(matches!(changes.take(), WatchEvent::Changed));
+        assert!(changes.since.is_none());
+    }
 
     #[test]
     fn stuck_or_full_server_gets_lost_without_a_thread() {

@@ -71,7 +71,7 @@ pub(super) struct PlanExec {
     /// 遠端已經有的（還沒問的）。
     remote: Vec<String>,
     /// 做完的裡面，實際位置跟表上不一樣的（還沒問的）。
-    strayed: Vec<String>,
+    strayed: Vec<(String, String)>,
     /// 換了名稱之後，先看遠端有沒有人用；都沒有才拿這個問使用者。
     probe: Option<Checked>,
 }
@@ -1072,11 +1072,11 @@ impl Main {
         // 實際位置跟表上不一樣：後面還有要做的就先停下來問；沒有了就不算照表做完。
         let odd = strayed(kind, exec.step(), job);
         if result.ok && !odd.is_empty() {
-            let lines = odd.iter().map(|(a, b)| plan_words::strayed(a, b));
-            exec.strayed.extend(lines);
+            exec.strayed.extend(odd.iter().cloned());
             if !exec.table.steps[exec.at + 1..].iter().any(StepTable::on) {
                 result.ok = false;
                 let lines = std::mem::take(&mut exec.strayed);
+                let lines = lines.iter().map(|(a, b)| plan_words::strayed(a, b));
                 let named = odd.into_iter().zip(lines);
                 let failed = named.map(|((name, _), reason)| Problem { name, reason });
                 result.failed.extend(failed);

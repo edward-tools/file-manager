@@ -280,6 +280,7 @@ impl Dialog {
             Dialog::Where(form) => Some(form.place.clone()),
             Dialog::Pack(form) => Some(form.name.clone()),
             Dialog::Tool(tool) => tool.first_input(),
+            Dialog::Command(form) => Some(form.name.clone()),
             Dialog::Quick(form) => Some(form.input.clone()),
             Dialog::Browse(form) => match form.state {
                 BrowseState::Password { .. } => Some(form.secret.clone()),

@@ -491,6 +491,7 @@ impl Main {
             .children((!self.ai.discs.is_empty()).then(|| self.ai_discs(colors)))
             .child(self.ai_command(colors, cx))
             .child(self.ai_log(colors, cx))
+            .children(self.ai_space_records(colors, cx))
             .child(
                 buttons().child(
                     button(
@@ -503,6 +504,45 @@ impl Main {
                     .test_support(),
                 ),
             )
+    }
+
+    /// AI 查空間留下的紀錄：有才顯示，可以清掉。
+    fn ai_space_records(&self, colors: Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let dir = self.config_dir.clone()?;
+        let (count, bytes) = fm_core::space_history::summary(&dir);
+        (count > 0).then(|| {
+            let text = fm_core::t!(app_main::space_records::kept(
+                count,
+                &fm_core::format::size_text(bytes)
+            ));
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .id("space-records")
+                        .flex_1()
+                        .child(note(text, colors))
+                        .test_support(),
+                )
+                .child(
+                    text_button(
+                        "space-records-clear",
+                        fm_core::t!(app_main::space_records::clear),
+                        false,
+                        colors,
+                    )
+                    .h(px(24.))
+                    .px(px(10.))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        fm_core::space_history::clear(&dir);
+                        cx.notify();
+                    }))
+                    .test_support(),
+                )
+        })
     }
 
     /// 打開之後可以再分別關掉的四類。

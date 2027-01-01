@@ -161,7 +161,7 @@ fn nothing_can_be_opened_renamed_copied_or_pasted_there(cx: &mut TestAppContext)
             .map(|row| row.label.to_string())
             .collect::<Vec<_>>()
     });
-    assert_eq!(usable, ["還原", "永久刪除", "清空資源回收筒"]);
+    assert_eq!(usable, ["還原", "永久刪除", "清空資源回收筒", "選取"]);
     let all = app.menu();
     for greyed in ["開啟", "剪下", "複製", "改名"] {
         assert!(all.iter().any(|label| label == greyed), "{greyed} 要列出來");

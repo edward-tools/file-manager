@@ -608,6 +608,20 @@ impl Main {
                 .test_support()
                 .on_click(cx.listener(|m, _, w, cx| m.toggle_dual(w, cx))),
             )
+            .when(self.ws.tab().dual, |this| {
+                this.child(
+                    icon_button(
+                        "sync",
+                        IconName::Link2,
+                        fm_core::t!(app_view::sync::button),
+                        true,
+                        self.ws.tab().sync,
+                        colors,
+                    )
+                    .test_support()
+                    .on_click(cx.listener(|m, _, _, cx| m.toggle_sync(cx))),
+                )
+            })
             .when(self.can_download(), |this| {
                 this.child(
                     icon_button(

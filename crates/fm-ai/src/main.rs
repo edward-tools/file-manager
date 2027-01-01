@@ -32,14 +32,14 @@ mod cli {
     use fm_ai::client::{self, Client};
     use fm_ai::{docs, language};
     use fm_core::i18n;
-    use fm_core::remote::{Answer, Ask, RenameItem};
+    use fm_core::remote::{Answer, Ask, Refusal, RenameItem};
 
     /// 測試用（只有偵錯版看）：改連別的本機管道。只收 `\\.\pipe\` 開頭的名稱。
     const PIPE_VARIABLE: &str = "FM_AI_PIPE";
 
     #[derive(Debug)]
     enum Command {
-        Ask(Ask, Option<String>),
+        Ask(Ask, Option<String>, Vec<String>),
         Mcp,
         /// 直接印出的文字，不用連檔案總管。
         Text(&'static str),
@@ -56,6 +56,16 @@ mod cli {
             task = Some((*value).to_owned());
             args.drain(at..=at + 1);
             if args.contains(&"--task") {
+                return None;
+            }
+        }
+        // 清單類的指令可以帶 `--fields a,b`。
+        let mut fields = Vec::new();
+        if let Some(at) = args.iter().position(|a| *a == "--fields") {
+            let value = args.get(at + 1)?;
+            fields = value.split(',').map(str::to_owned).collect();
+            args.drain(at..=at + 1);
+            if args.contains(&"--fields") {
                 return None;
             }
         }
@@ -366,7 +376,16 @@ mod cli {
             }
             _ => return None,
         };
-        Some(Command::Ask(ask, task))
+        if !fields.is_empty() && !fm_ai::fields::takes(&tool_of(&ask)) {
+            return None;
+        }
+        Some(Command::Ask(ask, task, fields))
+    }
+
+    /// 這個要求的工具名稱（`cmd`）。
+    fn tool_of(ask: &Ask) -> String {
+        let value = serde_json::to_value(ask).unwrap_or_default();
+        value["cmd"].as_str().unwrap_or_default().to_owned()
     }
 
     /// 位置參數、`--replace` 有沒有給、`valued` 那個選項的值。不認得的 `--` 選項不收。
@@ -459,7 +478,25 @@ mod cli {
         };
         match command {
             Command::Text(text) => write(text),
-            Command::Ask(ask, task) => print(&client.ask_task(&ask, task.as_deref())),
+            Command::Ask(ask, task, fields) => {
+                if fields.is_empty() {
+                    return print(&client.ask_task(&ask, task.as_deref()));
+                }
+                let tool = tool_of(&ask);
+                let refused = |why| Answer::error(Refusal::BadRequest, why);
+                if let Err(why) = fm_ai::fields::check(&tool, &fields) {
+                    return print(&refused(why));
+                }
+                let answer = client.ask_task(&ask, task.as_deref());
+                if matches!(answer, Answer::Error { .. }) {
+                    return print(&answer);
+                }
+                let mut value = serde_json::to_value(&answer).unwrap_or_default();
+                match fm_ai::fields::apply(&tool, &mut value, &fields) {
+                    Ok(()) => write(&value.to_string()),
+                    Err(why) => print(&refused(why)),
+                }
+            }
             Command::Mcp => {
                 let input = BufReader::new(io::stdin().lock());
                 // 要等一陣子的另外開一條連線問，不擋住別的。
@@ -562,7 +599,7 @@ mod cli {
         #[test]
         fn flags_of_the_tool_commands() {
             let ask = |line: &[&str]| match parsed(line) {
-                Some(Command::Ask(ask, _)) => ask,
+                Some(Command::Ask(ask, _, _)) => ask,
                 other => panic!("{line:?} {other:?}"),
             };
             assert_eq!(
@@ -614,7 +651,7 @@ mod cli {
         fn remote_add_takes_direct() {
             for (flag, expected) in [(&["--direct"][..], true), (&[][..], false)] {
                 let line = [&["remote-add", "x", "--host", "h", "--user", "u"][..], flag].concat();
-                let Some(Command::Ask(Ask::RemoteAdd { direct, .. }, _)) = parsed(&line) else {
+                let Some(Command::Ask(Ask::RemoteAdd { direct, .. }, _, _)) = parsed(&line) else {
                     panic!("{line:?}");
                 };
                 assert_eq!(direct, expected);
@@ -624,7 +661,7 @@ mod cli {
         #[test]
         fn flags_of_the_new_commands() {
             let ask = |line: &[&str]| match parsed(line) {
-                Some(Command::Ask(ask, _)) => ask,
+                Some(Command::Ask(ask, _, _)) => ask,
                 other => panic!("{line:?} {other:?}"),
             };
             assert_eq!(
@@ -676,7 +713,7 @@ mod cli {
             assert!(parsed(&["job", "7", "--wait-seconds", "51"]).is_none());
             assert!(matches!(
                 parsed(&["--task", "a-1", "state"]),
-                Some(Command::Ask(Ask::State, Some(task))) if task == "a-1"
+                Some(Command::Ask(Ask::State, Some(task), _)) if task == "a-1"
             ));
             assert!(parsed(&["state", "--task", "a b"]).is_none());
             for bad in [
@@ -695,11 +732,11 @@ mod cli {
         fn only_the_listed_commands_exist() {
             assert!(matches!(
                 parsed(&["state"]),
-                Some(Command::Ask(Ask::State, None))
+                Some(Command::Ask(Ask::State, None, _))
             ));
             assert!(matches!(
                 parsed(&["search", "a b", "--under", r"D:\x"]),
-                Some(Command::Ask(Ask::Search { under: Some(_), .. }, _))
+                Some(Command::Ask(Ask::Search { under: Some(_), .. }, _, _))
             ));
             for bad in [
                 &["delete", "x"][..],

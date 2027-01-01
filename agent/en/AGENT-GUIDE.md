@@ -122,6 +122,7 @@ The examples below leave out the path and just write `fm-ai`. The install locati
 
 - Output is one line of UTF-8 JSON. Set the encoding as above before PowerShell reads the output, or non-ASCII text may be garbled.
 - Use full paths. Don't end folder paths with a backslash; drive roots are the exception and must be written like `E:\` (pass the `drive` from `mount` back exactly as is; writing only `E:` is treated as out of range).
+- When you only need a few fields: tools that return lists take `fields` (command line `--fields path,size`); each row carries only those, while `total`, `partial` and the like stay. For `state`, `fields` picks the parts to return (e.g. `drives`). Use the names found in the reply; a wrong one returns `bad_request` with the valid names. When the result comes through `job`, pass it to `job` too.
 
 ## state
 
@@ -318,6 +319,7 @@ fm-ai overview 'D:\work'
 ```
 
 - `space.folders` are the direct subfolders (size and file count include everything inside), `space.largest` the largest files. Large folders return `job.id`.
+- From the second check of a folder, `space.since_last` compares with the last one: when it was (`at`), the total size then (`size_before`), and `grown[]`, the folders that are new or bigger (`path`, `size`, `size_before`). Absent the first time. Every check scans again; the old record is only used for comparison. At most 5 records per folder and 50 MB in total are kept and the user can clear them; after that the next check has no `since_last`.
 - `overview.complete` false means it is not finished and the numbers are what has been counted so far; call `job` with `overview.job` for the full result.
 - `overview.same_name_size_groups` compares name and size only; confirm with `duplicates`.
 

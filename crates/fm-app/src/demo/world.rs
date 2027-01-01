@@ -124,6 +124,8 @@ fn samples() -> Vec<Binned> {
                 flags: EntryFlags::default(),
                 id: Some(demo_id(&original)),
                 remote: None,
+                created: None,
+                media: None,
             };
             Binned {
                 key: index as u64 + 1,
@@ -159,6 +161,19 @@ impl World {
         for (watched, sender) in self.watchers.lock().unwrap().iter() {
             if watched == folder {
                 let _ = sender.try_send(WatchEvent::Changed);
+            }
+        }
+    }
+
+    /// 改這個資料夾的內容，監看只回報有變的名稱。
+    pub fn change(&self, folder: &Path, names: &[&str], with: impl FnOnce(&mut Vec<Entry>)) {
+        let mut entries = self.entries(folder).unwrap_or_default();
+        with(&mut entries);
+        self.set(folder, Some(entries));
+        let names: Vec<_> = names.iter().map(std::ffi::OsString::from).collect();
+        for (watched, sender) in self.watchers.lock().unwrap().iter() {
+            if watched == folder {
+                let _ = sender.try_send(WatchEvent::Names(names.clone()));
             }
         }
     }

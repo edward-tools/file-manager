@@ -780,3 +780,72 @@ pub fn write_html(folder: &Path, name: &str, data: &[u8]) {
     std::fs::write(folder.join("pic.png"), png()).unwrap();
     std::fs::write(folder.join(name), data).unwrap();
 }
+
+// ---- 搜尋內容用的 PDF ----
+
+/// 每一段是一頁，一行一行由上往下。中文字型不內嵌（UTF-16 編號），西文用內建的 Helvetica。
+pub fn text_pdf(pages: &[&str], chinese: bool) -> Vec<u8> {
+    let font = if chinese {
+        "<< /Type /Font /Subtype /Type0 /BaseFont /MingLiU /Encoding /UniCNS-UTF16-H \
+         /DescendantFonts [4 0 R] >>"
+    } else {
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+    };
+    let kids: String = (0..pages.len())
+        .map(|n| format!("{} 0 R ", 5 + n * 2))
+        .collect();
+    let mut objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        format!("<< /Type /Pages /Kids [{kids}] /Count {} >>", pages.len()).into_bytes(),
+        font.as_bytes().to_vec(),
+        b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /MingLiU /CIDSystemInfo \
+          << /Registry (Adobe) /Ordering (CNS1) /Supplement 0 >> /DW 1000 >>"
+            .to_vec(),
+    ];
+    for (n, page) in pages.iter().enumerate() {
+        let content: String = page
+            .lines()
+            .enumerate()
+            .map(|(row, line)| {
+                let y = 760 - row * 24;
+                match chinese {
+                    true => words("F1", 14, 60, y as u32, line),
+                    false => format!("BT /F1 14 Tf 60 {y} Td ({line}) Tj ET\n"),
+                }
+            })
+            .collect();
+        objects.push(
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] \
+                 /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>",
+                6 + n * 2
+            )
+            .into_bytes(),
+        );
+        objects.push(stream(content.as_bytes()));
+    }
+    pdf_file(&objects, "")
+}
+
+/// 只有一張圖、沒有任何文字（掃描檔）。
+pub fn scanned_pdf() -> Vec<u8> {
+    let pixels = [0u8, 255, 255, 0];
+    let mut image =
+        b"<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray \
+        /BitsPerComponent 8 /Length 4 >>\nstream\n"
+            .to_vec();
+    image.extend(pixels);
+    image.extend(b"\nendstream");
+    pdf_file(
+        &[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] \
+              /Resources << /XObject << /Im 4 0 R >> >> /Contents 5 0 R >>"
+                .to_vec(),
+            image,
+            stream(b"q 500 0 0 700 40 60 cm /Im Do Q"),
+        ],
+        "",
+    )
+}

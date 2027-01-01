@@ -2,6 +2,35 @@
 
 [繁體中文](CHANGELOG.md)
 
+## 1.7.0 (2027-01-01)
+
+**Finding things**
+
+- File contents search now finds words inside PDF files: it shows the page number, and with the preview open a click goes to that page (on the development PC, a 300-page PDF takes about 0.45 s). Scanned PDFs are pictures with no text, so nothing is found in them; the screen says how many there were.
+- Command search (Ctrl+Shift+P): type to find a command, a pinned folder or a tab, with shortcuts shown.
+
+**The file list**
+
+- New columns: date created, date taken, dimensions and video length; drag to reorder, remembered per folder. Cloud files that aren't downloaded and remote files aren't read (on the development PC, 1,000 photos take about 0.35 s).
+- Ctrl+mouse wheel changes the view size: details, list, thumbnails from small to large.
+- Invert selection and select the same type.
+- Synced browsing in dual pane: open a subfolder or go up in one pane and the other follows (off by default; nothing is created).
+- When only a few files in a folder change, only those are updated instead of reading the whole folder again (about 8% less processor time).
+
+**Custom right-click commands**
+
+- Run your own program or script (`.exe`, `.com`, `.bat`, `.cmd`, `.ps1`) on the selected files; add them in Settings. File names are passed as they are, with normal privileges. AI cannot see, add or run them.
+
+**For AI**
+
+- Disk space can be compared with last time: which folders are new or bigger. The record holds only folder paths, sizes, file counts and time, and can be cleared in the AI access window (on the development PC, 100,000 files take about 1 s).
+- AI can ask for just a few fields.
+- The tool descriptions AI reads are shorter: 36% in Chinese, 46% in English.
+
+**Other**
+
+- "Language" in the Help menu is now called "Settings".
+
 ## 1.6.0 (2027-01-01)
 
 **Works with Task Manager TM** (needs TM 1.3.0 or later; without it nothing looks different)

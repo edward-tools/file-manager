@@ -260,6 +260,28 @@ pub struct SizedFolder {
     pub size: u64,
 }
 
+/// 比上次新增或變大的資料夾。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct GrownFolder {
+    pub path: String,
+    pub size: u64,
+    /// 上次的大小；上次沒有這個資料夾就沒有。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_before: Option<u64>,
+}
+
+/// 跟上次查同一個資料夾比。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SinceLast {
+    /// 上次查的時間（Unix 秒）。
+    pub at: i64,
+    pub files_before: u64,
+    pub size_before: u64,
+    /// 新增與變大的，多最多的在前。
+    pub grown: Vec<GrownFolder>,
+    pub grown_total: u64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SpaceInfo {
     pub folder: String,
@@ -275,6 +297,9 @@ pub struct SpaceInfo {
     pub cloud_only: u64,
     /// 捷徑式連結、沒算的。
     pub links: u64,
+    /// 以前查過才有。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_last: Option<SinceLast>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -44,10 +44,17 @@ fn add_change_rename_delete_within_a_second() {
         settle(&events);
         let start = Instant::now();
         step();
-        assert!(
-            matches!(next(&events, SECOND), Some(WatchEvent::Changed)),
-            "{name}沒有通知"
-        );
+        // 通知帶著有變的名稱；改名是舊名加新名。
+        let Some(WatchEvent::Names(mut names)) = next(&events, SECOND) else {
+            panic!("{name}沒有通知");
+        };
+        names.sort();
+        let want: &[&str] = match name {
+            "改名" => &["a", "b"],
+            "刪除" => &["b"],
+            _ => &["a"],
+        };
+        assert_eq!(names, want, "{name}");
         println!("{name}：{:?}", start.elapsed());
     }
 }
@@ -61,8 +68,27 @@ fn many_changes_are_merged() {
         fs::write(dir.path().join(i.to_string()), b"").unwrap();
     }
     thread::sleep(Duration::from_millis(600));
-    // 沒人收的時候只留一則。
+    // 沒人收的時候只留一則，後來的名稱併在下一則，一個都不漏。
     assert_eq!(events.len(), 1);
+    let mut seen = std::collections::HashSet::new();
+    while let Some(WatchEvent::Names(names)) = next(&events, SECOND) {
+        seen.extend(names);
+        if seen.len() == 200 {
+            break;
+        }
+    }
+    assert_eq!(seen.len(), 200);
+    // 超過 256 個名稱：改成整個重列。
+    settle(&events);
+    for i in 0..300 {
+        fs::write(dir.path().join(format!("x{i}")), b"").unwrap();
+    }
+    thread::sleep(Duration::from_millis(600));
+    let mut all = next(&events, SECOND);
+    while let Some(WatchEvent::Names(_)) = all {
+        all = next(&events, SECOND);
+    }
+    assert!(matches!(all, Some(WatchEvent::Changed)), "{all:?}");
 }
 
 #[test]
@@ -83,7 +109,7 @@ fn watched_folder_can_be_renamed_and_deleted() {
         loop {
             match next(&events, Duration::from_secs(2)) {
                 Some(WatchEvent::Lost) => break,
-                Some(WatchEvent::Changed) => {}
+                Some(WatchEvent::Changed | WatchEvent::Names(_)) => {}
                 None => panic!("沒有 Lost（delete={delete}）"),
             }
         }

@@ -13,6 +13,10 @@ pub mod menu {
         "Tools"
     }
 
+    pub fn custom() -> &'static str {
+        "Custom commands"
+    }
+
     pub fn send_to() -> &'static str {
         "Send to"
     }

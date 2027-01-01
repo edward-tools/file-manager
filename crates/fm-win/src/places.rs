@@ -53,6 +53,8 @@ pub(crate) fn list_drives(sink: &Sink) -> Result<(), FmError> {
             modified: None,
             type_name: drive_type_name(drive.kind).into(),
             flags: EntryFlags::default(),
+            created: None,
+            media: None,
         };
         if !sink.push(entry) {
             break;

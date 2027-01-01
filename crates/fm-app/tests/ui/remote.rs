@@ -189,3 +189,19 @@ fn four_switches_show_when_on_and_are_saved(cx: &mut TestAppContext) {
     let (saved, _) = Store::new(&config).load().unwrap();
     assert!(!saved.remote.allow.upload && saved.remote.allow.create);
 }
+
+#[gpui_kit::test]
+fn space_records_are_shown_and_can_be_cleared(cx: &mut TestAppContext) {
+    let config = config("ui-space-records");
+    let scan = fm_core::space_history::Scan {
+        folder: r"D:\資料 data".into(),
+        ..Default::default()
+    };
+    fm_core::space_history::keep(&config, &scan).unwrap();
+    let (mut app, _remote) = open_remote(cx, Some(config.clone()));
+    app.click("ai-button");
+    assert!(app.has("space-records"));
+    app.click("space-records-clear");
+    assert!(!app.has("space-records"));
+    assert_eq!(fm_core::space_history::summary(&config).0, 0);
+}

@@ -13,6 +13,7 @@ mod locale;
 pub mod client;
 pub mod docs;
 pub mod explorer;
+pub mod fields;
 pub mod language;
 pub mod mcp;
 pub mod tools;

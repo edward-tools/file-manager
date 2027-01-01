@@ -117,6 +117,8 @@ pub fn entry(site: &str, item: &RemoteEntry, index: usize) -> Entry {
                 modified: item.modified.filter(|_| !item.approximate_time),
             })
         }),
+        created: None,
+        media: None,
     }
 }
 

@@ -1,15 +1,18 @@
 //! 一個資料夾的項目：排序、過濾、隱藏檔與選取。
 
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::hash_map::Entry as Slot;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{self, AtomicU64};
 
 use serde::{Deserialize, Serialize};
 
-use crate::api::{Entry, EntryKind};
+use crate::api::{Entry, EntryKind, NameNow};
+use crate::columns::{Column, Media};
 use crate::group::{self, DateCuts, GroupBy};
+use crate::site;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SortColumn {
@@ -18,12 +21,69 @@ pub enum SortColumn {
     Modified,
     Kind,
     Size,
+    Created,
+    Taken,
+    Dimensions,
+    Duration,
+}
+
+impl SortColumn {
+    pub fn of(column: Column) -> Self {
+        match column {
+            Column::Modified => Self::Modified,
+            Column::Kind => Self::Kind,
+            Column::Size => Self::Size,
+            Column::Created => Self::Created,
+            Column::Taken => Self::Taken,
+            Column::Dimensions => Self::Dimensions,
+            Column::Duration => Self::Duration,
+        }
+    }
+
+    /// 要在背景讀完才排得出來的。
+    pub fn is_media(self) -> bool {
+        matches!(self, Self::Taken | Self::Dimensions | Self::Duration)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "SavedSort", into = "SavedSort")]
 pub struct Sort {
     pub column: SortColumn,
     pub descending: bool,
+}
+
+/// 設定檔裡的排序。舊版認不得新的欄位名稱，整份設定會讀不進去：
+/// 新欄位另外記在 `extra`，`column` 給舊版看的是名稱。
+#[derive(Serialize, Deserialize)]
+struct SavedSort {
+    column: SortColumn,
+    descending: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    extra: Option<SortColumn>,
+}
+
+impl From<SavedSort> for Sort {
+    fn from(saved: SavedSort) -> Self {
+        Self {
+            column: saved.extra.unwrap_or(saved.column),
+            descending: saved.descending,
+        }
+    }
+}
+
+impl From<Sort> for SavedSort {
+    fn from(sort: Sort) -> Self {
+        let new = matches!(
+            sort.column,
+            SortColumn::Created | SortColumn::Taken | SortColumn::Dimensions | SortColumn::Duration
+        );
+        Self {
+            column: if new { SortColumn::Name } else { sort.column },
+            descending: sort.descending,
+            extra: new.then_some(sort.column),
+        }
+    }
 }
 
 impl Sort {
@@ -89,6 +149,11 @@ pub struct Listing {
     /// 收合的組（照代號記）。
     collapsed: BTreeSet<GroupKey>,
     groups: Vec<Group>,
+    /// 照片資料還在讀，讀完再排。
+    reading: bool,
+    /// 第一次讀（還什麼都沒有）：照那些欄位排的先照名稱。
+    by_name: bool,
+    media_at: usize,
 }
 
 /// 0 是空清單。
@@ -126,6 +191,8 @@ pub struct Selection {
     names: HashSet<OsString>,
     cursor: Option<OsString>,
     anchor: Option<OsString>,
+    /// 記住的時候清單裡就有、跟記住的名稱不分大小寫相同的：重列後它們不是改名來的。
+    others: HashSet<OsString>,
 }
 
 impl Listing {
@@ -239,6 +306,107 @@ impl Listing {
         }
     }
 
+    /// 只換掉有變的幾項，不重列：`changes` 是名稱與它現在的樣子（`None`：不在了）。
+    /// 原本就有的就地換（選取、游標跟著），新的加在後面，不在的拿掉。
+    pub fn patch(&mut self, changes: Vec<NameNow>) {
+        let mut touched: HashSet<OsString> = HashSet::with_capacity(changes.len());
+        let mut fresh: Vec<Entry> = Vec::with_capacity(changes.len());
+        let mut at: HashMap<OsString, usize> = HashMap::new();
+        for (asked, now) in changes {
+            touched.insert(asked);
+            let Some(entry) = now else {
+                continue;
+            };
+            // 同一個檔可能用兩個名稱問到（只改大小寫）。
+            match at.entry(entry.name.clone()) {
+                Slot::Occupied(slot) => fresh[*slot.get()] = entry,
+                Slot::Vacant(slot) => {
+                    slot.insert(fresh.len());
+                    fresh.push(entry);
+                }
+            }
+        }
+        let mut fresh: Vec<Option<Entry>> = fresh.into_iter().map(Some).collect();
+        let mut gone = vec![false; self.entries.len()];
+        let mut missing = Vec::new();
+        for (id, entry) in self.entries.iter_mut().enumerate() {
+            if let Some(&found) = at.get(&entry.name)
+                && let Some(mut now) = fresh[found].take()
+            {
+                keep_media(&mut now, entry);
+                *entry = now;
+            } else if touched.contains(&entry.name) {
+                missing.push(id);
+            }
+        }
+        // 舊名稱不在了、但有只差大小寫的新名稱（原本沒有的）：是同一個檔，就地換。
+        // 遠端分大小寫，不這樣認。
+        let mut removed = false;
+        if !missing.is_empty() {
+            let folded: HashMap<String, usize> = fresh
+                .iter()
+                .enumerate()
+                .filter_map(|(at, entry)| Some((lowercase(&entry.as_ref()?.name), at)))
+                .collect();
+            for id in missing {
+                let entry = &mut self.entries[id];
+                let found = folded
+                    .get(&lowercase(&entry.name))
+                    .filter(|_| !site::is_key(&entry.location));
+                if let Some(mut now) = found.and_then(|&at| fresh[at].take()) {
+                    keep_media(&mut now, entry);
+                    *entry = now;
+                } else {
+                    gone[id] = true;
+                    removed = true;
+                }
+            }
+        }
+        // 名稱可能換了大小寫，顯示與過濾用的跟著重建。
+        self.lower = Lowered::default();
+        for entry in &self.entries {
+            self.lower.push(&entry.display);
+        }
+        if removed {
+            self.drop_entries(&gone);
+        }
+        let start = self.entries.len();
+        self.entries.extend(fresh.into_iter().flatten());
+        for id in start..self.entries.len() {
+            self.lower.push(&self.entries[id].display);
+        }
+        self.rebuild();
+        self.recount();
+    }
+
+    /// 拿掉標記的項目，其他人的編號（選取、游標）跟著往前移。
+    fn drop_entries(&mut self, gone: &[bool]) {
+        const NONE: u32 = u32::MAX;
+        let mut next = 0;
+        let to: Vec<u32> = gone
+            .iter()
+            .map(|&gone| {
+                if gone {
+                    NONE
+                } else {
+                    next += 1;
+                    next - 1
+                }
+            })
+            .collect();
+        let moved = |id: u32| Some(to[id as usize]).filter(|&id| id != NONE);
+        self.selected = self.selected.iter().filter_map(|&id| moved(id)).collect();
+        self.cursor = self.cursor.and_then(moved);
+        self.anchor = self.anchor.and_then(moved);
+        let mut keep = gone.iter().map(|gone| !gone);
+        self.entries.retain(|_| keep.next() == Some(true));
+        // 分組與看得到的列都由呼叫端重建。
+        self.lower = Lowered::default();
+        for entry in &self.entries {
+            self.lower.push(&entry.display);
+        }
+    }
+
     /// 列完了：把逐批累加時多要的容量還回去（十萬項可省好幾 MB）。
     pub fn shrink(&mut self) {
         self.entries.shrink_to_fit();
@@ -260,7 +428,7 @@ impl Listing {
             // 照相關度（收到的順序）：取消分組後排回來。
             None if self.ranked => self.rows.sort_unstable(),
             None => {
-                let (entries, sort) = (&self.entries, self.sort);
+                let (entries, sort) = (&self.entries, self.effective_sort());
                 self.rows
                     .sort_by(|&a, &b| compare(&entries[a as usize], &entries[b as usize], sort));
             }
@@ -270,7 +438,8 @@ impl Listing {
     /// 收合的放回來、照「組、欄位」排好，再把收合的組拿出畫面。
     fn regroup(&mut self, by: GroupBy) {
         self.ungroup();
-        let (entries, sort, cuts) = (&self.entries, self.sort, &self.cuts);
+        let sort = self.effective_sort();
+        let (entries, cuts) = (&self.entries, &self.cuts);
         let ranked = self.ranked;
         let key = |id: u32| group::key(&entries[id as usize], by, cuts);
         // 排序欄就是分組欄時，組的順序跟著遞增遞減；否則照固定順序。
@@ -313,6 +482,78 @@ impl Listing {
             }
             self.groups.push(group);
             at = end;
+        }
+    }
+
+    fn effective_sort(&self) -> Sort {
+        match self.reading && self.by_name && self.sort.column.is_media() {
+            // 方向照舊：還沒有資料時，這就是畫面上原本的順序。
+            true => Sort {
+                column: SortColumn::Name,
+                ..self.sort
+            },
+            false => self.sort,
+        }
+    }
+
+    /// 背景正在讀照片資料（`false`：讀完了，照那些欄位排的這時重排）。
+    pub fn set_reading(&mut self, reading: bool) {
+        if self.reading == reading {
+            return;
+        }
+        self.reading = reading;
+        self.by_name = reading && self.entries.iter().all(|e| e.media.is_none());
+        if self.sort.column.is_media() {
+            self.stale = true;
+            self.refresh();
+        }
+    }
+
+    /// 重新列出同一個資料夾時，「讀取中」要接著算。
+    pub(crate) fn reading_state(&self) -> (bool, bool) {
+        (self.reading, self.by_name)
+    }
+
+    pub(crate) fn keep_reading(&mut self, (reading, by_name): (bool, bool)) {
+        self.reading = reading;
+        self.by_name = by_name;
+    }
+
+    pub fn is_reading(&self) -> bool {
+        self.reading
+    }
+
+    /// 填入讀到的照片資料；順序等 `set_reading(false)` 才動。
+    /// 讀的順序就是清單原本的順序，從上次的位置往下找，不用每次掃整份。
+    pub fn set_media(&mut self, read: Vec<(PathBuf, Media)>) {
+        let count = self.entries.len();
+        for (path, media) in read {
+            for step in 0..count {
+                let at = (self.media_at + step) % count;
+                if self.entries[at].location == path {
+                    self.entries[at].media = Some(Box::new(media));
+                    self.media_at = at + 1;
+                    break;
+                }
+            }
+        }
+    }
+
+    /// 重新列出同一個資料夾：時間與大小沒變的檔，讀過的照片資料直接搬過來。
+    pub(crate) fn carry_media(&self, fresh: &mut [Entry]) {
+        let known: HashMap<&OsStr, &Entry> = self
+            .entries
+            .iter()
+            .filter(|e| e.media.is_some())
+            .map(|e| (e.name.as_os_str(), e))
+            .collect();
+        if known.is_empty() {
+            return;
+        }
+        for entry in fresh {
+            if let Some(old) = known.get(entry.name.as_os_str()) {
+                keep_media(entry, old);
+            }
         }
     }
 
@@ -657,6 +898,50 @@ impl Listing {
         self.recount();
     }
 
+    /// 反向選取：看得到的列裡，選著的放掉、沒選的選起來。
+    pub fn invert_selection(&mut self) {
+        self.touch();
+        self.selected = self
+            .rows
+            .iter()
+            .copied()
+            .filter(|id| !self.selected.contains(id))
+            .collect();
+        self.recount();
+    }
+
+    /// 選取同類型：跟選著的任何一項同類型的都選起來。
+    /// `by_extension`：類型欄借去放位置的清單（搜尋結果、回收筒、最近）照副檔名認。
+    pub fn select_same_type(&mut self, by_extension: bool) {
+        let key = |e: &Entry| {
+            let file = e.kind == EntryKind::File;
+            let kind = match by_extension {
+                false => e.type_name.to_string(),
+                true if !file => String::new(),
+                true => Path::new(&e.name)
+                    .extension()
+                    .map_or_else(String::new, lowercase),
+            };
+            (file, kind)
+        };
+        let wanted: HashSet<_> = self
+            .selected
+            .iter()
+            .map(|&id| key(&self.entries[id as usize]))
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        self.touch();
+        self.selected = self
+            .rows
+            .iter()
+            .copied()
+            .filter(|&id| wanted.contains(&key(&self.entries[id as usize])))
+            .collect();
+        self.recount();
+    }
+
     pub fn clear_selection(&mut self) {
         self.touch();
         self.deselect();
@@ -773,18 +1058,50 @@ impl Listing {
 
     pub fn selection(&self) -> Selection {
         let name = |id: &u32| self.entries[*id as usize].name.clone();
-        Selection {
+        let mut selection = Selection {
             names: self.selected.iter().map(name).collect(),
             cursor: self.cursor.as_ref().map(name),
             anchor: self.anchor.as_ref().map(name),
+            others: HashSet::new(),
+        };
+        let kept = || {
+            let marks = selection.cursor.iter().chain(&selection.anchor);
+            selection.names.iter().chain(marks)
+        };
+        let folded: HashSet<String> = kept().map(|name| lowercase(name)).collect();
+        if !folded.is_empty() {
+            selection.others = self
+                .all_names()
+                .filter(|name| folded.contains(&lowercase(name)))
+                .cloned()
+                .collect();
         }
+        selection
     }
 
     /// 依檔名把選取找回來。
     pub fn restore(&mut self, selection: &Selection) {
         self.deselect();
+        // 名稱一樣的找不到時，認新出現、只差大小寫的（改名只改大小寫）；遠端不認。
+        let here: HashSet<&OsStr> = self.entries.iter().map(|e| e.name.as_os_str()).collect();
+        let renamed: HashMap<String, &OsString> = selection
+            .names
+            .iter()
+            .chain(&selection.cursor)
+            .chain(&selection.anchor)
+            .filter(|name| !here.contains(name.as_os_str()))
+            .map(|name| (lowercase(name), name))
+            .collect();
         for &id in &self.rows {
-            let name = &self.entries[id as usize].name;
+            let entry = &self.entries[id as usize];
+            let mut name = &entry.name;
+            if !renamed.is_empty()
+                && !selection.others.contains(name)
+                && !site::is_key(&entry.location)
+                && let Some(old) = renamed.get(&lowercase(name))
+            {
+                name = old;
+            }
             if selection.names.contains(name) {
                 self.selected.insert(id);
             }
@@ -796,6 +1113,16 @@ impl Listing {
             }
         }
         self.recount();
+    }
+}
+
+fn lowercase(name: &OsStr) -> String {
+    name.to_string_lossy().to_lowercase()
+}
+
+fn keep_media(now: &mut Entry, old: &Entry) {
+    if now.media.is_none() && now.modified == old.modified && now.size == old.size {
+        now.media = old.media.clone();
     }
 }
 
@@ -820,7 +1147,7 @@ fn compare(a: &Entry, b: &Entry, sort: Sort) -> Ordering {
             .then_with(|| a.name.cmp(&b.name))
     };
     let containers_first = match sort.column {
-        SortColumn::Modified => Ordering::Equal,
+        SortColumn::Modified | SortColumn::Created => Ordering::Equal,
         _ => is_container(b.kind).cmp(&is_container(a.kind)),
     };
     containers_first.then_with(|| {
@@ -829,6 +1156,22 @@ fn compare(a: &Entry, b: &Entry, sort: Sort) -> Ordering {
             SortColumn::Modified => a.modified.cmp(&b.modified).then_with(by_name),
             SortColumn::Kind => a.type_name.cmp(&b.type_name).then_with(by_name),
             SortColumn::Size => a.size.cmp(&b.size).then_with(by_name),
+            SortColumn::Created => a.created.cmp(&b.created).then_with(by_name),
+            SortColumn::Taken => {
+                let taken = |e: &Entry| e.media.as_ref().and_then(|m| m.taken.clone());
+                taken(a).cmp(&taken(b)).then_with(by_name)
+            }
+            SortColumn::Dimensions => {
+                let pixels = |e: &Entry| {
+                    let size = e.media.as_ref().and_then(|m| m.dimensions);
+                    size.map(|(w, h)| u64::from(w) * u64::from(h))
+                };
+                pixels(a).cmp(&pixels(b)).then_with(by_name)
+            }
+            SortColumn::Duration => {
+                let length = |e: &Entry| e.media.as_ref().and_then(|m| m.duration);
+                length(a).cmp(&length(b)).then_with(by_name)
+            }
         };
         if sort.descending {
             order.reverse()
@@ -925,6 +1268,8 @@ pub(crate) mod tests {
             sort_key: name.to_lowercase().into_bytes().into(),
             id: None,
             remote: None,
+            created: None,
+            media: None,
         }
     }
 
@@ -1112,5 +1457,295 @@ mod ranked_tests {
         let keep = [PathBuf::from(r"C:\另一個\同名")].into();
         listing.select_frame(&keep, &[], false);
         assert_eq!(listing.selected_paths(), [PathBuf::from(r"C:\另一個\同名")]);
+    }
+
+    fn change(name: &str, size: Option<u64>) -> NameNow {
+        let now = size.map(|size| entry(name, EntryKind::File, size));
+        (name.into(), now)
+    }
+
+    #[test]
+    fn patch_keeps_selection_cursor_filter_and_sort() {
+        let mut list = Listing::new(
+            Sort {
+                column: SortColumn::Size,
+                descending: false,
+            },
+            false,
+        );
+        list.append(
+            [("a.txt", 1), ("b.txt", 2), ("c.txt", 3), ("d.log", 4)]
+                .map(|(name, size)| entry(name, EntryKind::File, size))
+                .into(),
+        );
+        list.refresh();
+        list.set_filter("txt");
+        list.click(1);
+        list.toggle(2);
+        assert_eq!(names(&list), ["a.txt", "b.txt", "c.txt"]);
+        let before = list.epoch();
+
+        // a 不見了、b 變大、多一個 e；沒問到的不動。
+        list.patch(vec![
+            change("a.txt", None),
+            change("b.txt", Some(9)),
+            change("e.txt", Some(0)),
+            change("gone-already", None),
+        ]);
+        assert_eq!(names(&list), ["e.txt", "c.txt", "b.txt"]);
+        assert_eq!(list.epoch(), before);
+        let selected: Vec<_> = list
+            .selected_entries()
+            .map(|e| e.display.to_string())
+            .collect();
+        assert_eq!(selected, ["c.txt", "b.txt"]);
+        assert_eq!(list.cursor_entry().unwrap().display.as_ref(), "c.txt");
+        assert_eq!(list.selected_size(), 12);
+        assert_eq!(list.total(), 4);
+        list.set_filter("");
+        assert_eq!(names(&list), ["e.txt", "c.txt", "d.log", "b.txt"]);
+    }
+
+    #[test]
+    fn patch_follows_a_case_only_rename_and_drops_the_selected_one() {
+        let mut list = Listing::new(Sort::default(), false);
+        list.append(
+            ["keep", "old.txt"]
+                .map(|name| entry(name, EntryKind::File, 1))
+                .into(),
+        );
+        list.refresh();
+        list.click(1);
+        // 兩個名稱問到的是同一個檔。
+        let renamed = entry("Old.txt", EntryKind::File, 1);
+        list.patch(vec![
+            ("old.txt".into(), Some(renamed.clone())),
+            ("Old.txt".into(), Some(renamed)),
+        ]);
+        assert_eq!(names(&list), ["keep", "Old.txt"]);
+        list.click(1);
+        list.patch(vec![change("Old.txt", None)]);
+        assert_eq!(names(&list), ["keep"]);
+        assert_eq!((list.selected_count(), list.cursor_row()), (0, None));
+        assert_eq!(list.selected_size(), 0);
+    }
+
+    #[test]
+    fn new_sort_columns_stay_readable_by_older_versions() {
+        let sort = Sort {
+            column: SortColumn::Taken,
+            descending: true,
+        };
+        let json = serde_json::to_string(&sort).unwrap();
+        assert_eq!(
+            json,
+            r#"{"column":"Name","descending":true,"extra":"Taken"}"#
+        );
+        assert_eq!(serde_json::from_str::<Sort>(&json).unwrap(), sort);
+        // 原本的欄位寫法不變。
+        let old = r#"{"column":"Size","descending":false}"#;
+        let size: Sort = serde_json::from_str(old).unwrap();
+        assert_eq!(size.column, SortColumn::Size);
+        assert_eq!(serde_json::to_string(&size).unwrap(), old);
+    }
+
+    #[test]
+    fn invert_and_same_type_work_on_what_is_shown() {
+        let mut list = Listing::new(Sort::default(), false);
+        let typed = |name: &str, kind| {
+            let mut e = entry(name, kind, 1);
+            e.type_name = std::sync::Arc::from(name.rsplit('.').next().unwrap());
+            e
+        };
+        list.append(
+            ["a.txt", "b.log", "c.txt", "d.log", "e.txt"]
+                .map(|name| typed(name, EntryKind::File))
+                .into(),
+        );
+        list.refresh();
+        let selected = |list: &Listing| {
+            list.selected_entries()
+                .map(|e| e.display.to_string())
+                .collect::<Vec<_>>()
+        };
+        // 沒選東西時選同類型不做事。
+        list.select_same_type(false);
+        assert_eq!(list.selected_count(), 0);
+        list.click(0);
+        list.select_same_type(false);
+        assert_eq!(selected(&list), ["a.txt", "c.txt", "e.txt"]);
+        list.invert_selection();
+        assert_eq!(selected(&list), ["b.log", "d.log"]);
+        assert_eq!(list.selected_size(), 2);
+        list.set_filter("txt");
+        list.invert_selection();
+        assert_eq!(selected(&list), ["a.txt", "c.txt", "e.txt"]);
+    }
+}
+#[cfg(test)]
+mod rename_tests {
+    use super::tests::entry;
+    use super::*;
+
+    fn selected(listing: &Listing) -> Vec<OsString> {
+        listing.selected_entries().map(|e| e.name.clone()).collect()
+    }
+
+    #[test]
+    fn changing_only_the_case_keeps_the_selection() {
+        let mut listing = Listing::new(Sort::default(), false);
+        listing.append(vec![
+            entry("a.txt", EntryKind::File, 1),
+            entry("b.txt", EntryKind::File, 1),
+        ]);
+        listing.refresh();
+        listing.click(0);
+        let renamed = entry("A.txt", EntryKind::File, 1);
+        listing.patch(vec![
+            ("a.txt".into(), Some(renamed.clone())),
+            ("A.txt".into(), Some(renamed.clone())),
+        ]);
+        assert_eq!(listing.len(), 2);
+        assert_eq!(selected(&listing), [OsString::from("A.txt")]);
+        // 舊名稱回報成不在了也一樣。
+        listing.patch(vec![
+            ("A.txt".into(), None),
+            ("a.TXT".into(), Some(entry("a.TXT", EntryKind::File, 1))),
+        ]);
+        assert_eq!(selected(&listing), [OsString::from("a.TXT")]);
+        // 整個重列也一樣。
+        let before = listing.selection();
+        listing.reset();
+        listing.append(vec![renamed, entry("b.txt", EntryKind::File, 1)]);
+        listing.refresh();
+        listing.restore(&before);
+        assert_eq!(selected(&listing), [OsString::from("A.txt")]);
+        assert_eq!(listing.cursor_entry().unwrap().name, "A.txt");
+    }
+
+    #[test]
+    fn a_name_that_was_already_there_is_not_taken_for_a_rename() {
+        for remote in [false, true] {
+            let item = |name: &str| {
+                let mut entry = entry(name, EntryKind::File, 1);
+                if remote {
+                    entry.location = format!("|\u{1}site\u{4}/{name}").into();
+                    assert!(crate::site::is_key(&entry.location));
+                    assert!(crate::site::is_key(&entry.location));
+                }
+                entry
+            };
+            let mut listing = Listing::new(Sort::default(), false);
+            listing.append(vec![item("Readme.txt"), item("readme.txt")]);
+            listing.refresh();
+            let row = listing.row_of_name(OsStr::new("Readme.txt")).unwrap();
+            // 選中的那個刪掉了：整個重列。
+            listing.click(row);
+            let before = listing.selection();
+            listing.reset();
+            listing.append(vec![item("readme.txt")]);
+            listing.refresh();
+            listing.restore(&before);
+            assert!(selected(&listing).is_empty(), "重列 remote={remote}");
+            assert!(listing.cursor_entry().is_none());
+            // 部分更新也一樣。
+            listing.append(vec![item("Readme.txt")]);
+            listing.refresh();
+            listing.click(listing.row_of_name(OsStr::new("Readme.txt")).unwrap());
+            listing.patch(vec![("Readme.txt".into(), None)]);
+            assert!(selected(&listing).is_empty(), "部分更新 remote={remote}");
+        }
+    }
+
+    /// 只差大小寫的兩個檔，刪掉一個後重列：另一個不可以被當成它改名。
+    #[test]
+    fn a_deleted_twin_is_not_taken_for_a_rename() {
+        for (kept, deleted) in [("A.txt", "a.txt"), ("a.txt", "A.txt")] {
+            let item = |name: &str| entry(name, EntryKind::File, 1);
+            let row =
+                |listing: &Listing, name: &str| listing.row_of_name(OsStr::new(name)).unwrap();
+            let relisted = |steps: &[(bool, &str)]| {
+                let mut listing = Listing::new(Sort::default(), false);
+                listing.append(vec![item("a.txt"), item("A.txt")]);
+                listing.refresh();
+                for &(toggle, name) in steps {
+                    let at = row(&listing, name);
+                    match toggle {
+                        true => listing.toggle(at),
+                        false => listing.click(at),
+                    }
+                }
+                let before = listing.selection();
+                listing.reset();
+                listing.append(vec![item(kept)]);
+                listing.refresh();
+                listing.restore(&before);
+                let cursor = listing.cursor_entry().map(|e| e.name.clone());
+                (selected(&listing), cursor)
+            };
+            let only = OsString::from(kept);
+            // 兩個都選著，游標在刪掉的那個：不可以換到另一個身上。
+            let (chosen, cursor) = relisted(&[(false, kept), (true, deleted)]);
+            assert_eq!((chosen, cursor), (vec![only.clone()], None), "{deleted}");
+            // 游標在留下的那個：照樣在。
+            let (chosen, cursor) = relisted(&[(false, deleted), (true, kept)]);
+            assert_eq!(
+                (chosen, cursor),
+                (vec![only.clone()], Some(only.clone())),
+                "{deleted}"
+            );
+            // 只選著刪掉的那個、游標在另一個：另一個不可以被選到。
+            let (chosen, cursor) = relisted(&[(false, deleted), (true, kept), (true, kept)]);
+            assert_eq!((chosen, cursor), (Vec::new(), Some(only)), "{deleted}");
+        }
+    }
+
+    #[test]
+    fn remote_names_are_never_folded() {
+        let item = |name: &str| {
+            let mut entry = entry(name, EntryKind::File, 1);
+            entry.location = format!("|\u{1}site\u{4}/{name}").into();
+            assert!(crate::site::is_key(&entry.location));
+            entry
+        };
+        let mut listing = Listing::new(Sort::default(), false);
+        listing.append(vec![item("Readme.txt")]);
+        listing.refresh();
+        listing.click(0);
+        let before = listing.selection();
+        listing.patch(vec![
+            ("Readme.txt".into(), None),
+            ("readme.txt".into(), Some(item("readme.txt"))),
+        ]);
+        assert!(selected(&listing).is_empty(), "部分更新");
+        listing.reset();
+        listing.append(vec![item("readme.txt")]);
+        listing.refresh();
+        listing.restore(&before);
+        assert!(selected(&listing).is_empty(), "重列");
+    }
+
+    #[test]
+    fn the_first_photo_keeps_a_descending_order() {
+        let sort = Sort {
+            column: SortColumn::Taken,
+            descending: true,
+        };
+        let mut listing = Listing::new(sort, false);
+        listing.append(vec![
+            entry("a.txt", EntryKind::File, 1),
+            entry("b.txt", EntryKind::File, 1),
+        ]);
+        listing.refresh();
+        let names = |l: &Listing| -> Vec<OsString> {
+            (0..l.len())
+                .map(|r| l.entry(r).unwrap().name.clone())
+                .collect()
+        };
+        assert_eq!(names(&listing), ["b.txt", "a.txt"]);
+        listing.append(vec![entry("c.jpg", EntryKind::File, 1)]);
+        listing.set_reading(true);
+        listing.refresh();
+        assert_eq!(names(&listing), ["c.jpg", "b.txt", "a.txt"]);
     }
 }

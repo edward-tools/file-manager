@@ -59,6 +59,14 @@ pub mod device {
 }
 
 pub mod error {
+    pub fn batch_line_break() -> &'static str {
+        "批次檔沒辦法原樣收到含換行的參數，沒有執行。"
+    }
+
+    pub fn command_too_long() -> &'static str {
+        "命令太長（批次檔最多 8191 字，其他最多 32767），沒有執行。少選幾個檔再試。"
+    }
+
     pub fn with_code(text: impl std::fmt::Display, code: impl std::fmt::Display) -> String {
         format!("{text}（錯誤 {code}）")
     }
@@ -77,6 +85,10 @@ pub mod error {
 
     pub fn server_timeout() -> &'static str {
         "伺服器超過時間沒有回應，連不上。"
+    }
+
+    pub fn program_missing(path: impl std::fmt::Display) -> String {
+        format!("找不到檔案：{path}")
     }
 
     pub fn file_not_found() -> &'static str {

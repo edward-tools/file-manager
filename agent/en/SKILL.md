@@ -18,7 +18,7 @@ The look-only tools (`state`, `list`, `search`, `archive_list`, `hash`, `compare
 | See what's in an archive | `archive_list` | `fm-ai archive-list <archive> [--offset <number>]` |
 | SHA-256 | `hash` | `fm-ai hash <file>` |
 | Whether two files are the same, text differences; how two folders differ | `compare` | `fm-ai compare <first> <second> [--by-content] [--offset <number>]` |
-| What takes up space | `space` | `fm-ai space <folder> [--limit <number>]` |
+| What takes up space, and what grew since last time | `space` | `fm-ai space <folder> [--limit <number>]` |
 | Folder summary | `overview` | `fm-ai overview <folder>` |
 | One approval for a whole plan (user confirms) | `propose_plan` | `fm-ai propose-plan <steps-json>` |
 | AI actions that can be undone | `undo_list` | `fm-ai undo-list` |

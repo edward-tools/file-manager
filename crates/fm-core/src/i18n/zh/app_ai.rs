@@ -868,6 +868,10 @@ pub fn plan_ask_later(step: usize, names: &str) -> String {
     format!("後面第 {step} 步也會跟著改用「{names}」。")
 }
 
+pub fn plan_ask_later_replaces(step: usize, names: &str) -> String {
+    format!("後面第 {step} 步因此會多取代「{names}」。")
+}
+
 pub fn plan_ask_later_off(step: usize) -> String {
     format!("後面第 {step} 步會因此做不成。")
 }
