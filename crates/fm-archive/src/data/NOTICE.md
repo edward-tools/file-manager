@@ -29,6 +29,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ### OpenCC 字表（簡轉繁、台灣異體字）
 
 Open Chinese Convert，https://github.com/BYVoid/OpenCC ，Apache License 2.0
-（全文在同一個資料夾的 `LICENSE-Apache-2.0`）。Copyright © OpenCC contributors。
+（全文見 https://www.apache.org/licenses/LICENSE-2.0 ，原始碼裡附在 `LICENSE-Apache-2.0`）。Copyright © OpenCC contributors。
 字表取自 crate `opencc-jieba-rs` 0.9.1（MIT，內附 OpenCC 字表並保留其授權）。
 這裡只用來把字頻表的字換成繁體再排序。
