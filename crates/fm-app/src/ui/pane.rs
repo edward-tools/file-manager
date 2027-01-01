@@ -23,6 +23,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+mod drives;
 mod grouped;
 
 use super::activity::see_who;
@@ -106,6 +107,8 @@ struct Widths {
     /// 搜尋結果：`Kind` 欄放位置（所在資料夾）。
     results: bool,
     cells: [Option<(Column, f32)>; 7],
+    /// 「本機」頁：欄位是另外一組。
+    drives: Option<drives::DriveWidths>,
 }
 
 impl Widths {
@@ -672,6 +675,12 @@ impl Main {
         if self.showing_results(pane) {
             return self.result_widths(available);
         }
+        if let Some(drives) = self.drive_widths(pane, available) {
+            return Widths {
+                drives: Some(drives),
+                ..Widths::default()
+            };
+        }
         let set = self.column_set(pane);
         // 放不下時留下的順序：大小、加出來的欄、日期、類型。
         let added = set.shown().filter(|c| !c.is_basic());
@@ -852,7 +861,7 @@ impl Main {
             .pr(px(SCROLLBAR + 1.))
             .text_size(px(SMALL))
             .text_color(colors.muted);
-        if !results {
+        if !results && widths.drives.is_none() {
             header = header.on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|m, event: &MouseDownEvent, window, cx| {
@@ -872,11 +881,19 @@ impl Main {
             };
             (Some(column), label, Some(width))
         });
-        for (id, label, width) in [name].into_iter().chain(cells) {
+        let fixed = [name].into_iter().chain(cells).map(|(id, label, width)| {
             let position = id.map_or(0, |c| c as usize + 1);
             let column = id.map_or(SortColumn::Name, SortColumn::of);
             // 位置欄的寬度是自動的，沒有把手。
             let resizable = !(results && column == SortColumn::Kind);
+            (id, position, column, label, width, resizable)
+        });
+        let of_drives = widths.drives.into_iter().flat_map(|d| d.columns());
+        let of_drives = of_drives.enumerate().map(|(at, (column, width))| {
+            let label = drives::column_title(column);
+            (None, at + 1, column, label, Some(width), false)
+        });
+        for (id, position, column, label, width, resizable) in fixed.chain(of_drives) {
             let arrow = sort.filter(|s| s.column == column).map(|sort| {
                 let name = if sort.descending {
                     IconName::ChevronDown
@@ -1405,6 +1422,9 @@ impl Main {
                 .when(dim, |this| this.opacity(0.55))
                 .when(cut, |this| this.opacity(0.45))
                 .child(name);
+            if let Some(drives) = widths.drives {
+                content = content.children(self.drive_cells(look, &entry, drives));
+            }
             for (column, width) in widths.iter() {
                 if column != Column::Size {
                     let text = cell_text(&entry, column);
@@ -1949,6 +1969,7 @@ mod cell_tests {
             modified: None,
             created: None,
             media: media.map(Box::new),
+            drive: None,
             type_name: "".into(),
             flags: EntryFlags {
                 cloud_only,

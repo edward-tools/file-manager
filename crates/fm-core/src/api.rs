@@ -13,6 +13,7 @@ use std::time::SystemTime;
 pub use async_channel::Receiver;
 
 use crate::columns::Media;
+use crate::drive::{DriveFacts, DriveInfo, Health};
 use crate::net::{RemotePath, RemoteTarget};
 use crate::search::{UnderEvent, UnderQuery};
 
@@ -68,6 +69,8 @@ pub struct Entry {
     pub created: Option<SystemTime>,
     /// 照片、影片的資料，背景讀到才有（見 `Backend::media`）。
     pub media: Option<Box<Media>>,
+    /// 磁碟的空間與硬體資訊：只有「本機」清單的磁碟，背景查到才有。
+    pub drive: Option<Box<DriveFacts>>,
     /// 類型說明，例如「文字文件」。同副檔名共用同一份字串。
     pub type_name: Arc<str>,
     pub flags: EntryFlags,
@@ -335,6 +338,15 @@ pub trait Backend: Send + Sync + 'static {
     fn places(&self, reread: u32) -> Reply<Vec<Place>>;
     /// 磁碟用量。沒實作的後端丟掉通道，畫面就不畫用量條。
     fn disk_space(&self, _root: &Path) -> Reply<DiskSpace> {
+        async_channel::bounded(1).1
+    }
+    /// 磁碟的格式與實體硬碟。另開執行緒問，一顆卡住不影響別顆；休眠中的硬碟不叫醒。
+    /// 沒實作的後端丟掉通道，畫面就空著。
+    fn drive_info(&self, _root: &Path) -> Reply<DriveInfo> {
+        async_channel::bounded(1).1
+    }
+    /// 這幾顆實體硬碟的健康狀態，跟 `disks` 一一對應。沒實作的後端丟掉通道。
+    fn drive_health(&self, _disks: Vec<u32>) -> Reply<Vec<Health>> {
         async_channel::bounded(1).1
     }
     /// 磁碟清單可能變了（插拔、掛載、網路磁碟）就送一次；連續多次可以只剩一次。

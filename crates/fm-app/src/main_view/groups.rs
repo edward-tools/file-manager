@@ -165,7 +165,7 @@ impl Main {
     /// 「所有資料夾都用這個顯示方式」。
     pub(crate) fn use_view_everywhere(&mut self, cx: &mut Context<Self>) {
         self.stop_typing();
-        let prefs = self.ws.pane().prefs();
+        let prefs = self.ws.pane().prefs().for_folders();
         self.settings.use_view_everywhere(prefs);
         // 開著的其他資料夾欄也一起換。
         let open: Vec<u64> = self

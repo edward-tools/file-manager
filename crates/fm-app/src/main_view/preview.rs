@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use fm_core::api::{
-    Document, DocumentBody, DocumentRequest, Entry, EntryKind, ErrorKind, FmError, Preview,
-    no_web_view,
+    Document, DocumentBody, DocumentRequest, Entry, EntryKind, ErrorKind, FmError, Location,
+    Preview, no_web_view,
 };
 use fm_core::markdown::{self, Block};
 use fm_core::preview::{self, Actual, Line, RichKind, TextLayout};
@@ -17,6 +17,7 @@ use fm_core::{format, path, risky};
 use gpui_kit::*;
 
 use super::Main;
+use super::drive_preview::DriveHealth;
 use crate::images::render_image;
 
 /// 捷徑預覽上方的提醒。
@@ -68,6 +69,8 @@ pub enum PreviewBody {
     Page(Arc<RenderImage>),
     /// 不能預覽的原因；檔案資訊一直都在。
     Info(SharedString),
+    /// 「本機」頁選到的磁碟：只有資訊列。
+    Drive,
 }
 
 /// PDF、Office、網頁多出來的狀態。
@@ -115,6 +118,8 @@ pub struct PreviewState {
     /// 純文字與程式碼的原文：（內容, 折行用的欄數, 讀的時候就截掉了）。
     source: Option<(String, usize, bool)>,
     pub doc: Option<DocView>,
+    /// 磁碟預覽問過的健康狀態。
+    pub(super) health: DriveHealth,
     _task: Option<Task<()>>,
 }
 
@@ -239,13 +244,17 @@ impl Main {
             return;
         }
         self.drop_preview(cx);
+        let drive = entry.kind == EntryKind::Drive && self.ws.pane().location == Location::ThisPc;
         // 投影片、工作表、PDF 直接翻到符合的那一張（頁）。
         let page = match &mark {
             Some(Place::Slide(number) | Place::Page(number)) => number.saturating_sub(1),
             Some(Place::Row { sheet, .. }) => *sheet,
             _ => 0,
         };
-        let (body, task) = self.request_preview(&entry, cx);
+        let (body, task) = match drive {
+            true => (PreviewBody::Drive, None),
+            false => self.request_preview(&entry, cx),
+        };
         let doc = matches!(body, PreviewBody::Loading)
             .then(|| preview::rich_kind(&entry.location))
             .flatten()
@@ -270,7 +279,7 @@ impl Main {
             size: entry.size,
             name: risky::reveal_bidi(&entry.display).into_owned().into(),
             hidden_characters: risky::has_bidi_control(&entry.display),
-            facts: facts(&entry),
+            facts: if drive { Vec::new() } else { facts(&entry) },
             body,
             shortcut: None,
             note: None,
@@ -280,8 +289,12 @@ impl Main {
             mark,
             source: None,
             doc,
+            health: DriveHealth::default(),
             _task: task,
         });
+        if drive {
+            self.refresh_drive_preview(cx);
+        }
         cx.notify();
     }
 

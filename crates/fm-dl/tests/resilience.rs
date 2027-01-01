@@ -1,4 +1,4 @@
-//! 1.4.0「下載：先修問題」D2、D7、D8 的情境。伺服器只綁 127.0.0.1。
+//! 登入頁、睡醒後斷網、磁碟空間不夠的下載情境。伺服器只綁 127.0.0.1。
 #![cfg(windows)]
 
 mod common;
@@ -47,7 +47,7 @@ fn page(body: usize) -> Site {
     site
 }
 
-/// D2：登入頁不可以默默存成檔案。
+/// 登入頁不可以默默存成檔案。
 #[test]
 fn a_web_page_instead_of_a_file_is_asked_about() {
     let server = Server::start(page(1000));
@@ -242,7 +242,7 @@ fn waiting_for_network(item: &Item) -> bool {
     matches!(item.state, ItemState::Waiting { offline: true, .. })
 }
 
-/// D7：睡醒後網路過一陣子才回來，下載自己接著做完。
+/// 睡醒後網路過一陣子才回來，下載自己接著做完。
 #[test]
 fn a_download_waits_for_the_network_to_come_back() {
     for connections in [1, 4] {
@@ -338,7 +338,7 @@ fn a_closed_port_counts_as_offline() {
     assert!(error.offline && !error.fatal, "{}", error.message);
 }
 
-/// D8：非稀疏的暫存檔已經占到很後面，續傳只需要還沒配置的空間。
+/// 非稀疏的暫存檔已經占到很後面，續傳只需要還沒配置的空間。
 #[test]
 fn resuming_on_a_full_disk_counts_space_already_taken() {
     let data = payload(2 << 20);
@@ -370,7 +370,7 @@ fn resuming_on_a_full_disk_counts_space_already_taken() {
     assert_eq!(item.state, ItemState::Done, "{item:?}");
 }
 
-/// D8：兩個下載各自放得下、加起來放不下：暫停並保留進度，有空間後都能做完。
+/// 兩個下載各自放得下、加起來放不下：暫停並保留進度，有空間後都能做完。
 #[test]
 fn two_downloads_filling_the_disk_pause_and_finish_later() {
     let data = payload(1 << 20);
@@ -409,7 +409,7 @@ fn two_downloads_filling_the_disk_pause_and_finish_later() {
     }
 }
 
-/// D8：下載中是稀疏檔（跳著寫不用先補零），完成的檔不是。
+/// 下載中是稀疏檔（跳著寫不用先補零），完成的檔不是。
 #[test]
 fn segmented_downloads_are_sparse_only_while_running() {
     const SPARSE: u32 = 0x200;

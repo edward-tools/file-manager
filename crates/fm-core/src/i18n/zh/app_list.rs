@@ -1357,6 +1357,96 @@ pub mod shortcut {
     }
 }
 
+pub mod drive {
+    pub fn usage() -> &'static str {
+        "使用比例"
+    }
+
+    pub fn free_total() -> &'static str {
+        "可用／總共"
+    }
+
+    pub fn format() -> &'static str {
+        "格式"
+    }
+
+    pub fn disk() -> &'static str {
+        "硬碟"
+    }
+
+    pub fn space(free: &str, total: &str) -> String {
+        format!("{free}／{total}")
+    }
+
+    pub fn free_of(free: &str, total: &str) -> String {
+        format!("可用 {free}，共 {total}")
+    }
+
+    pub fn model_and_kind(model: &str, kind: &str) -> String {
+        format!("{model}，{kind}")
+    }
+
+    pub fn and() -> &'static str {
+        "；"
+    }
+
+    pub fn network() -> &'static str {
+        "網路磁碟"
+    }
+
+    pub fn hdd() -> &'static str {
+        "傳統硬碟"
+    }
+
+    pub fn spaces() -> &'static str {
+        "儲存空間"
+    }
+
+    pub fn model() -> &'static str {
+        "型號"
+    }
+
+    pub fn bus() -> &'static str {
+        "接法"
+    }
+
+    pub fn capacity() -> &'static str {
+        "實際容量"
+    }
+
+    pub fn others() -> &'static str {
+        "同一顆上的其他磁碟"
+    }
+
+    pub fn none() -> &'static str {
+        "無"
+    }
+
+    pub fn health() -> &'static str {
+        "健康狀態"
+    }
+
+    pub fn healthy() -> &'static str {
+        "正常"
+    }
+
+    pub fn warning() -> &'static str {
+        "需要注意"
+    }
+
+    pub fn unreadable() -> &'static str {
+        "讀不到"
+    }
+
+    pub fn reading() -> &'static str {
+        "讀取中…"
+    }
+
+    pub fn nth(n: usize, count: usize) -> String {
+        format!("{n}／{count}")
+    }
+}
+
 pub mod preview {
     pub fn folded() -> &'static str {
         "拉寬看預覽"

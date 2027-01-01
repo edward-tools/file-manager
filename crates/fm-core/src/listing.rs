@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::{Entry, EntryKind, NameNow};
 use crate::columns::{Column, Media};
+use crate::drive::{DriveFacts, known_first, used_fraction};
 use crate::group::{self, DateCuts, GroupBy};
 use crate::site;
 
@@ -25,6 +26,11 @@ pub enum SortColumn {
     Taken,
     Dimensions,
     Duration,
+    /// 以下只有「本機」頁：使用比例、可用／總共、格式、硬碟。
+    Usage,
+    Space,
+    Format,
+    Disk,
 }
 
 impl SortColumn {
@@ -38,6 +44,11 @@ impl SortColumn {
             Column::Dimensions => Self::Dimensions,
             Column::Duration => Self::Duration,
         }
+    }
+
+    /// 只有「本機」頁有的欄。
+    pub fn is_drive(self) -> bool {
+        matches!(self, Self::Usage | Self::Space | Self::Format | Self::Disk)
     }
 
     /// 要在背景讀完才排得出來的。
@@ -61,12 +72,15 @@ struct SavedSort {
     descending: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     extra: Option<SortColumn>,
+    /// 「本機」頁的欄：再分開記，上一版讀到也不會認不得。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    drive: Option<SortColumn>,
 }
 
 impl From<SavedSort> for Sort {
     fn from(saved: SavedSort) -> Self {
         Self {
-            column: saved.extra.unwrap_or(saved.column),
+            column: saved.drive.or(saved.extra).unwrap_or(saved.column),
             descending: saved.descending,
         }
     }
@@ -79,9 +93,14 @@ impl From<Sort> for SavedSort {
             SortColumn::Created | SortColumn::Taken | SortColumn::Dimensions | SortColumn::Duration
         );
         Self {
-            column: if new { SortColumn::Name } else { sort.column },
+            column: if new || sort.column.is_drive() {
+                SortColumn::Name
+            } else {
+                sort.column
+            },
             descending: sort.descending,
             extra: new.then_some(sort.column),
+            drive: sort.column.is_drive().then_some(sort.column),
         }
     }
 }
@@ -537,6 +556,23 @@ impl Listing {
                 }
             }
         }
+    }
+
+    /// 「本機」頁背景查到的磁碟資訊填進清單；照那些欄排的這時重排。回傳有沒有變。
+    pub fn set_drives(&mut self, facts: impl Fn(&Path) -> Option<DriveFacts>) -> bool {
+        let mut changed = false;
+        for entry in &mut self.entries {
+            let found = facts(&entry.location).map(Box::new);
+            if entry.drive != found {
+                entry.drive = found;
+                changed = true;
+            }
+        }
+        if changed && self.sort.column.is_drive() {
+            self.stale = true;
+            self.refresh();
+        }
+        changed
     }
 
     /// 重新列出同一個資料夾：時間與大小沒變的檔，讀過的照片資料直接搬過來。
@@ -1150,6 +1186,9 @@ fn compare(a: &Entry, b: &Entry, sort: Sort) -> Ordering {
         SortColumn::Modified | SortColumn::Created => Ordering::Equal,
         _ => is_container(b.kind).cmp(&is_container(a.kind)),
     };
+    if sort.column.is_drive() {
+        return compare_drives(a, b, sort).then_with(by_name);
+    }
     containers_first.then_with(|| {
         let order = match sort.column {
             SortColumn::Name => by_name(),
@@ -1172,6 +1211,9 @@ fn compare(a: &Entry, b: &Entry, sort: Sort) -> Ordering {
                 let length = |e: &Entry| e.media.as_ref().and_then(|m| m.duration);
                 length(a).cmp(&length(b)).then_with(by_name)
             }
+            SortColumn::Usage | SortColumn::Space | SortColumn::Format | SortColumn::Disk => {
+                by_name()
+            }
         };
         if sort.descending {
             order.reverse()
@@ -1179,6 +1221,29 @@ fn compare(a: &Entry, b: &Entry, sort: Sort) -> Ordering {
             order
         }
     })
+}
+
+/// 「本機」頁的欄；讀不到的排最後。
+fn compare_drives(a: &Entry, b: &Entry, sort: Sort) -> Ordering {
+    let down = sort.descending;
+    let space = |e: &Entry| e.drive.as_ref().and_then(|d| d.space);
+    match sort.column {
+        SortColumn::Usage => known_first(space(a), space(b), down, |a, b| {
+            used_fraction(*a).total_cmp(&used_fraction(*b))
+        }),
+        SortColumn::Space => known_first(space(a), space(b), down, |a, b| {
+            (a.free, a.total).cmp(&(b.free, b.total))
+        }),
+        SortColumn::Format => {
+            let format = |e: &Entry| Some(e.drive.as_ref()?.format()?.to_lowercase());
+            known_first(format(a), format(b), down, |a, b| a.cmp(b))
+        }
+        SortColumn::Disk => {
+            let disk = |e: &Entry| Some(e.drive.as_ref()?.disk_text(&e.type_name)?.to_lowercase());
+            known_first(disk(a), disk(b), down, |a, b| a.cmp(b))
+        }
+        _ => Ordering::Equal,
+    }
 }
 
 #[cfg(test)]
@@ -1189,7 +1254,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::api::EntryFlags;
 
-    /// 大量貼上後自動選取的前後量測（1.4a）：舊做法逐個找，新做法建一次表。
+    /// 大量貼上後自動選取的前後量測：舊做法逐個找，新做法建一次表。
     /// `cargo test --release -p fm-core paste_reveal -- --ignored --nocapture`
     #[test]
     #[ignore = "量測用"]
@@ -1270,6 +1335,7 @@ pub(crate) mod tests {
             remote: None,
             created: None,
             media: None,
+            drive: None,
         }
     }
 

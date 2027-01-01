@@ -286,7 +286,15 @@ impl Main {
             let row = side_row(group.clone(), selected, colors);
             let label: SharedString = found.name.clone().into();
             let (marks, taken) = site_marks(found, room, selected, colors, window);
-            let (row, name) = side_label(row, label, room - taken, selected, group.clone(), window);
+            let (row, name) = side_label(
+                row,
+                label,
+                room - taken,
+                selected,
+                group.clone(),
+                window,
+                None,
+            );
             rows.push((
                 Some(SideRow::Site(open.clone())),
                 row.on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())

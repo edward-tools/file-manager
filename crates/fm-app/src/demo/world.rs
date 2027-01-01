@@ -126,6 +126,7 @@ fn samples() -> Vec<Binned> {
                 remote: None,
                 created: None,
                 media: None,
+                drive: None,
             };
             Binned {
                 key: index as u64 + 1,

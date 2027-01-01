@@ -1,4 +1,4 @@
-//! 1.4.0「下載：先修問題」D3～D8 的情境。伺服器只綁 127.0.0.1。
+//! 下載時檔名與轉址的情境。伺服器只綁 127.0.0.1。
 #![cfg(windows)]
 
 mod common;
@@ -16,7 +16,7 @@ fn fetch(server: &Server, folder: &Folder, path: &str) -> (Harness, Item) {
     (engine, item)
 }
 
-/// D3：伺服器把 UTF-8 位元組直接放在 `Location`。
+/// 伺服器把 UTF-8 位元組直接放在 `Location`。
 #[test]
 fn a_redirect_with_chinese_characters_is_encoded_once() {
     let data = payload(1000);
@@ -53,7 +53,7 @@ fn saved_as(disposition: &[u8]) -> String {
     item.name
 }
 
-/// D4：「中文功」的 Big5；「功」的第二個位元組就是反斜線。
+/// 「中文功」的 Big5；「功」的第二個位元組就是反斜線。
 const BIG5: &[u8] = b"\xa4\xa4\xa4\xe5\xa5\x5c";
 
 #[test]
@@ -84,7 +84,7 @@ fn a_big5_address_gives_a_readable_name() {
     assert_eq!(item.name, "中文.zip", "{item:?}");
 }
 
-/// D5：網址與標頭都沒有檔名。
+/// 網址與標頭都沒有檔名。
 #[test]
 fn a_nameless_download_gets_an_extension_from_its_type() {
     for (kind, expected) in [

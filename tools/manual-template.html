@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>檔案總管 FM 1.7.0 安裝與使用說明</title>
+<title>檔案總管 FM 1.7.1 安裝與使用說明</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath fill='%230d7580' d='M32 48H122L144 24H224Q240 24 240 40V200H16V64Q16 48 32 48Z'/%3E%3Crect x='8' y='76' width='240' height='156' rx='20' fill='%231fb5a8'/%3E%3Crect x='44' y='112' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='112' width='124' height='32' rx='10' fill='%23fff'/%3E%3Crect x='44' y='170' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='170' width='92' height='32' rx='10' fill='%23fff'/%3E%3C/svg%3E">
 <style>
 :root{color-scheme:light dark;--bg:#fdfeff;--side:#f3f6fa;--card:#f7f9fc;--fg:#1b2430;--dim:#56627a;--line:#dfe4ec;--accent:#1f66d8;--soft:#dbe9ff;--warn:#fdf3dd;--warnline:#b36b00;--mark:#d6336c}
@@ -97,11 +97,11 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <div class="layout">
 <nav aria-label="目錄">
 <p class="brand">檔案總管 FM</p>
-<small>版本 1.7.0 安裝與使用說明</small>
+<small>版本 1.7.1 安裝與使用說明</small>
 <input id="q" type="search" placeholder="搜尋說明" aria-label="搜尋說明" autocomplete="off">
 <div id="hits" aria-live="polite"></div>
 <ol>
-<li><a href="#new">這一版更新了什麼（1.7.0）</a></li>
+<li><a href="#new">這一版更新了什麼（1.7.1）</a></li>
 <li><a href="#install">1　安裝、升級、移除</a></li>
 <li class="sub"><a href="#upgrade">升級</a></li>
 <li class="sub"><a href="#portable">免安裝版</a></li>
@@ -162,25 +162,21 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 </nav>
 <main>
 <h1>檔案總管 FM 安裝與使用說明</h1>
-<p class="lead">版本 1.7.0。取代 Windows 檔案總管的檔案管理程式。圖片點一下可以放大。圖裡的檔案、主機與連線都是示範資料。</p>
-<h2 id="new">這一版更新了什麼（1.7.0）</h2>
+<p class="lead">版本 1.7.1。取代 Windows 檔案總管的檔案管理程式。圖片點一下可以放大。圖裡的檔案、主機與連線都是示範資料。</p>
+<h2 id="new">這一版更新了什麼（1.7.1）</h2>
 <ul>
-<li><b>PDF 裡的字也找得到：</b>搜尋檔案內容會列出第幾頁，點一下跳到那一頁。<a href="#content-search">說明</a></li>
-<li><b>功能搜尋框：</b><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>，打幾個字就找到功能、釘選的資料夾或分頁。<a href="#palette">說明</a></li>
-<li><b>新欄位：</b>建立日期、拍攝日期、圖片尺寸、影片長度，欄位可以拖曳換順序。<a href="#columns">說明</a></li>
-<li><b><kbd>Ctrl</kbd>＋滾輪換檢視大小</b>、<b>反向選取與選取同類型</b>、<b>雙欄同步瀏覽</b>。<a href="#view">檢視</a>、<a href="#select">選取</a>、<a href="#sync">同步瀏覽</a></li>
-<li><b>自訂右鍵指令：</b>用自己的程式或腳本處理選到的檔案。<a href="#custom">說明</a></li>
-<li><b>AI 查空間可以跟上次比</b>，也可以只要幾個欄位。<a href="#ai-space">說明</a></li>
-<li>「說明」選單裡的「語言」改叫「設定」。</li>
+<li><b>「本機」頁看得到磁碟的空間與硬體：</b>使用比例、可用／總共、格式、硬碟型號；按空白鍵看接法、容量與健康狀態。<a href="#drives">說明</a></li>
+<li><b>側欄的磁碟：</b>滑鼠停上去顯示剩多少。</li>
+<li><b>從遠端抓的壓縮檔與光碟映像</b>也加「來自網際網路」標記，解出來的檔案跟著有。<a href="#safety-download">說明</a></li>
 </ul>
 
 <h2 id="install">1　安裝、升級、移除</h2>
 <ol start="0">
 <li><b>先核對檔案。</b>在安裝檔所在的資料夾開 PowerShell，打：
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.7.0-x64.msi | Format-List</pre></div>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.7.1-x64.msi | Format-List</pre></div>
 拿到的是中文檔名的安裝檔，改打這一行：
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\檔案總管FM-1.7.0-x64.msi | Format-List</pre></div>
-畫面的 <code>Hash</code> 要跟 GitHub 發佈頁上 <code>SHA256SUMS.txt</code> 裡 <code>file-manager-fm-1.7.0-x64.msi</code> 那一串一模一樣（大小寫不拘）。中文檔名只是名字不同，比對同一串。不一樣就不要裝。</li>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\檔案總管FM-1.7.1-x64.msi | Format-List</pre></div>
+畫面的 <code>Hash</code> 要跟 GitHub 發佈頁上 <code>SHA256SUMS.txt</code> 裡 <code>file-manager-fm-1.7.1-x64.msi</code> 那一串一模一樣（大小寫不拘）。中文檔名只是名字不同，比對同一串。不一樣就不要裝。</li>
 <li>點兩下那個 <code>.msi</code> 安裝檔。第一個畫面會問要用哪種語言。</li>
 <li>裝完後，開始功能表和桌面會有「檔案總管 FM」。</li>
 </ol>
@@ -200,10 +196,10 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <h4 id="attest">想再確認安裝檔是哪裡編出來的（選做）</h4>
 <p>從 1.4.2 起，發佈頁上的安裝檔與免安裝版是 GitHub 的機器從公開的原始碼編譯的，附有「來源證明」。要核對的話，需要另外裝 GitHub CLI 並登入，指令寫在 GitHub 專案首頁的「怎麼驗證安裝檔」。它只證明檔案從哪裡來，不是 Windows 的數位簽章，上面的警告還是會出現。</p>
 <h3 id="upgrade">升級</h3>
-<p>從舊版直接執行 1.7.0 的安裝檔就好，不用先移除，設定、圖釘、分頁、遠端連線都會留著（只有很早以前裝在 <code>C:\Program Files\FileManagerFm\</code> 的那種要先移除）。檔案總管<b>開著也能裝</b>，不會被強制關掉；<b>全部關掉再開</b>，才會用到新版。裝舊版會被擋下。</p>
+<p>從舊版直接執行 1.7.1 的安裝檔就好，不用先移除，設定、圖釘、分頁、遠端連線都會留著（只有很早以前裝在 <code>C:\Program Files\FileManagerFm\</code> 的那種要先移除）。檔案總管<b>開著也能裝</b>，不會被強制關掉；<b>全部關掉再開</b>，才會用到新版。裝舊版會被擋下。</p>
 <p>升級後如果舊的視窗某一列寫「請重新開啟檔案總管」，把視窗關掉再開就好。要確認是不是新版，按工具列的說明 → <b class="ui">關於</b>。從 1.4.2 以前的版本升級，會問一次要用哪種語言。</p>
 <h3 id="portable">免安裝版</h3>
-<p>把 <code>file-manager-fm-1.7.0-x64-portable.zip</code> 整個解壓縮，執行裡面的 <code>fm.exe</code>，不用安裝。第一次打開會問要用哪種語言。</p>
+<p>把 <code>file-manager-fm-1.7.1-x64-portable.zip</code> 整個解壓縮，執行裡面的 <code>fm.exe</code>，不用安裝。第一次打開會問要用哪種語言。</p>
 <div class="box warn"><b>請放在自己的一個資料夾裡</b>，例如 <code>下載\FM</code>。AI 不能寫進程式所在的資料夾（見<a href="#ai-keepout">AI 不能寫進的位置</a>），所以如果直接把檔案放在「下載」裡，AI 就不能存檔到整個「下載」資料夾。自己的資料夾旁邊也不會混進別處下載的檔案。</div>
 <!--shot:lang-first|標題是語言的小視窗，有跟 Windows 一樣、繁體中文、English 三個選項|免安裝版第一次打開時的詢問。-->
 <h3 id="language">語言</h3>
@@ -341,7 +337,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li>按住 <kbd>Ctrl</kbd> 滾滑鼠滾輪（觸控板也可以）換大小：詳細、清單、小縮圖、中縮圖、大縮圖，往上放大、往下縮小。<b class="ui">精簡</b> 算跟詳細同一格。</li>
 <li><b class="ui">清單</b> 只顯示圖示和檔名，由上往下排滿再換下一欄，用左右捲動。上下鍵一個一個走，左右鍵跳到隔壁欄。名稱放不下時，滑鼠停在上面看得到全名。多選可以用<a href="#marquee">滑鼠框選</a>。</li>
 <li>深色或淺色跟著 Windows 的設定。</li>
-<li>側欄的磁碟下面有使用量長條。插拔隨身碟、記憶卡，或掛載 ISO 之後，側欄自己更新，不用按 <kbd>F5</kbd>。網路磁碟一時沒回應時，本機磁碟照常更新，網路那幾項先沿用上次的。</li>
+<li>側欄的磁碟下面有使用量長條，滑鼠停上去顯示可用與總共多少。插拔隨身碟、記憶卡，或掛載 ISO 之後，側欄自己更新，不用按 <kbd>F5</kbd>。網路磁碟一時沒回應時，本機磁碟照常更新，網路那幾項先沿用上次的。</li>
 <li>視窗很窄時：分頁列可以左右捲動；雙欄加預覽放不下時，預覽先收起來，寬度夠了自己回來。收起時按<kbd>空白鍵</kbd>只會提示「拉寬看預覽」。</li>
 <li>視窗很矮時：下方的面板（檔案動作、傳輸、下載）收成一行，按 <b class="ui">展開</b> 打開，一次開一個。</li>
 <li>點欄位標題 <b class="ui">名稱</b>、<b class="ui">修改日期</b>、<b class="ui">類型</b>、<b class="ui">大小</b> 排序，再點一次反過來（搜尋結果與「最近」沒有「類型」欄，換成 <b class="ui">位置</b>；排序與分組選單也一樣列「位置」）。欄寬可以拖；<b>點兩下</b>欄與欄中間的線，欄寬調成剛好放得下內容。</li>
@@ -363,6 +359,13 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <!--shot:list-view|清單檢視：只有圖示與檔名，由上往下排成多欄|「清單」檢視。-->
 <!--shot:thumbs|縮圖檢視，照片以小圖顯示|縮圖檢視。-->
 <!--shot:size-bars|大小欄的數字旁有長短不一的長條|算完資料夾大小之後，長條越長佔越多。-->
+<h4 id="drives">磁碟的空間與硬體</h4>
+<p>在「本機」頁用詳細檢視，欄位是 <b class="ui">名稱</b>、<b class="ui">使用比例</b>、<b class="ui">可用／總共</b>、<b class="ui">格式</b>、<b class="ui">硬碟</b>，點標題可以排序；讀不到的空著、排在最後。視窗窄的時候先收起「硬碟」，再收「格式」。</p>
+<ul>
+<li>選一顆磁碟按 <kbd>空白鍵</kbd>：型號、類型（SSD 或傳統硬碟）、接法、實際容量、同一顆上的其他磁碟代號，以及 Windows 回報的健康狀態。不顯示序號；溫度請用工作管理員看。</li>
+<li>網路磁碟只寫「網路磁碟」，不查對方的硬體。休眠中的硬碟不會為了查資訊叫醒。</li>
+</ul>
+<!--shot:this-pc|「本機」頁列出每顆磁碟的使用比例、可用與總共、格式和硬碟型號，右邊預覽寫著 D 槽的硬體與健康狀態|「本機」頁，右邊是選到那顆磁碟的資訊。-->
 <h4 id="typeahead">打字跳到檔名</h4>
 <p>點一下檔案清單後直接打字，游標跳到名稱<b>開頭</b>是那幾個字的項目（不分大小寫）。程式也支援用注音等輸入法打中文：還沒組好的字會顯示在清單左下角，組好了才去找（這部分還沒用真的注音輸入法操作過）。</p>
 <ul>
@@ -535,10 +538,11 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <p><b>看到時：</b>不是你自己做的捷徑就不要點兩下打開。公司或軟體做的捷徑也可能符合，不確定就問給你的人。</p>
 <!--shot:safety-shortcut|捷徑的預覽列出目標與參數，並寫著注意|按空白鍵看捷徑寫了什麼。-->
 
-<h4 id="safety-download">從遠端抓的程式會加標記</h4>
-<p>用遠端連線（SFTP、FTPS、FTP）下載的<b>程式、指令檔、安裝檔和捷徑</b>（<code>.exe</code>、<code>.msi</code>、<code>.bat</code>、<code>.cmd</code>、<code>.ps1</code>、<code>.vbs</code>、<code>.js</code>、<code>.reg</code>、<code>.lnk</code> 等），存好時加上「來自網際網路」標記，讓 Windows 與防毒知道它是從外面來的。照最後存成的檔名判斷。</p>
+<h4 id="safety-download">從遠端抓的程式和壓縮檔會加標記</h4>
+<p>用遠端連線（SFTP、FTPS、FTP）下載的<b>程式、指令檔、安裝檔和捷徑</b>（<code>.exe</code>、<code>.msi</code>、<code>.bat</code>、<code>.cmd</code>、<code>.ps1</code>、<code>.vbs</code>、<code>.js</code>、<code>.reg</code>、<code>.lnk</code> 等），以及<b>壓縮檔與光碟、磁碟映像</b>（<code>.zip</code>、<code>.7z</code>、<code>.rar</code>、<code>.tar</code>、<code>.gz</code>、<code>.xz</code>、<code>.zst</code>、<code>.iso</code>、<code>.img</code>、<code>.vhd</code>、<code>.vhdx</code> 等，含分割檔每一份），存好時加上「來自網際網路」標記，讓 Windows 與防毒知道它是從外面來的。照最後存成的檔名判斷。</p>
 <ul>
-<li><b>不加的：</b>文件、圖片、壓縮檔。從遠端抓的壓縮檔沒有標記，<b>解出來的程式也不會有</b>，打開前自己確認來源。</li>
+<li>用檔案總管解開這種壓縮檔，解出來的檔案沿用標記。</li>
+<li><b>不加的：</b>文件、圖片、影音等其他檔案。已經在電腦裡的舊檔不會補加。</li>
 <li>遠端檔案「編輯」用的暫存副本不加。</li>
 <li>FAT32、exFAT 的隨身碟或記憶卡存不了標記：照樣下載完成，不會另外提醒。</li>
 </ul>
@@ -884,7 +888,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li>下面會顯示進度，可以取消。解完可以按 <b class="ui">復原</b>。</li>
 <li>遇到同名：<b class="ui">略過</b>、<b class="ui">兩個都留</b>、<b class="ui">取代</b>。取代時舊檔進資源回收筒；資料夾是合併，只換同名檔。</li>
 <li>取代到一半按取消：已經取代的保持新的（可以復原），還沒做到的不動。結果會寫取代了幾個、幾個沒有取代。</li>
-<li>網路下載的壓縮檔，解出來的檔案仍然標記「來自網際網路」。從遠端連線抓的壓縮檔本身沒有標記，解出來的也沒有。</li>
+<li>網路下載的壓縮檔，解出來的檔案仍然標記「來自網際網路」。從遠端連線抓的壓縮檔也有標記，解出來的檔案跟著有。</li>
 <li>解開後超過 1 GB 而且超過壓縮檔的 100 倍，或超過 10 萬個項目，會先問 <b class="ui">要繼續解壓縮嗎？</b></li>
 <li>名稱有問題（例如想跳出目的資料夾）或連結類的項目不解，會列出原因。</li>
 <li>遠端主機上的壓縮檔要先下載再解。</li>
@@ -1438,7 +1442,7 @@ omit_skill_descriptions = false</pre></div>
 <li>FTP 的檔案清單格式看不懂的行只顯示、不能操作，含這種項目的資料夾不能整個刪。比較舊的 FTP 伺服器（不支援 <code>MLSD</code>），顯示的時間只是大概。</li>
 <li>不支援舊的不安全加密（SSH 的 SHA-1、CBC、DSA；TLS 1.0／1.1）。</li>
 <li>名稱解不出來的檔案只顯示、不能操作（可改 <b class="ui">檔名編碼</b>）。</li>
-<li>從遠端下載的程式和指令檔會加「來自網際網路」標記；文件、圖片、壓縮檔不會，從遠端抓的壓縮檔解出來的程式也不會有標記，打開前自己確認來源。<a href="#safety-download">說明</a></li>
+<li>從遠端下載的程式、指令檔、壓縮檔與光碟映像會加「來自網際網路」標記；文件、圖片等不會。<a href="#safety-download">說明</a></li>
 <li>遠端檔案改完不會自動傳回（要按「上傳」）；沒有改權限、限速、同步、掛成磁碟機。</li>
 </ul>
 <h2 id="trouble">12　遇到問題</h2>
@@ -1547,15 +1551,16 @@ omit_skill_descriptions = false</pre></div>
 </table>
 <h2 id="version">13　版本與授權</h2>
 <ul>
-<li><b>目前版本：1.7.0</b>。在工具列的說明 → <b class="ui">關於</b> 看得到版本，也可以複製版本資訊給協助你的人。</li>
+<li><b>目前版本：1.7.1</b>。在工具列的說明 → <b class="ui">關於</b> 看得到版本，也可以複製版本資訊給協助你的人。</li>
 <li><b>授權：MIT。</b>程式用到的其他套件與它們的授權，在 <b class="ui">關於</b> 視窗可以打開清單，也放在安裝資料夾的 <code>docs</code> 裡。</li>
 <li>沒有自動更新，新版要自己裝。安裝檔還沒有數位簽章，安裝時會有警告。</li>
 </ul>
 <p><kbd>F1</kbd> 直接打開使用說明；最右邊的問號按鈕可以打開使用說明、這一版更新了什麼、關於、設定（Language）。</p>
 <!--shot:help|按下說明按鈕出現使用說明、這一版更新了什麼、關於、設定（Language）|說明按鈕。-->
-<!--shot:about|關於視窗顯示版本 1.7.0、安裝位置、設定與紀錄位置和授權|關於視窗。-->
+<!--shot:about|關於視窗顯示版本 1.7.1、安裝位置、設定與紀錄位置和授權|關於視窗。-->
 <table>
 <tr><th style="white-space:nowrap">版本</th><th>重點</th></tr>
+<tr><td style="white-space:nowrap">1.7.1</td><td>「本機」頁看得到使用比例、可用空間、格式與硬碟；磁碟預覽與側欄剩餘空間；遠端抓的壓縮檔與映像加「來自網際網路」標記。</td></tr>
 <tr><td style="white-space:nowrap">1.7.0</td><td>搜尋 PDF 裡的字；功能搜尋框；建立日期、拍攝日期、圖片尺寸、影片長度欄位；Ctrl＋滾輪換檢視大小、反向選取、同步瀏覽；自訂右鍵指令；AI 查空間跟上次比。</td></tr>
 <tr><td style="white-space:nowrap">1.6.0</td><td>跟工作管理員 TM 互相跳轉；AI 的整個計畫一次同意、查空間與總覽、復原 AI 的動作、兩個現成問法、紀錄加共用編號。</td></tr>
 <tr><td style="white-space:nowrap">1.5.2</td><td>安全提示：名稱旁的小標、捷徑的目標與參數、遠端下載的程式加標記、「未加密」「匿名」、AI 上傳提醒、大量改名提示；修正免安裝版旁的假 DLL 可能被載入。</td></tr>

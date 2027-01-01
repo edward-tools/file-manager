@@ -20,6 +20,7 @@ pub mod columns;
 pub mod custom;
 pub mod download;
 pub mod drag;
+pub mod drive;
 pub mod edit;
 pub mod external;
 pub mod fileops;

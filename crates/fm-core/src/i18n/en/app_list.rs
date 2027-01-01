@@ -1436,6 +1436,96 @@ pub mod shortcut {
     }
 }
 
+pub mod drive {
+    pub fn usage() -> &'static str {
+        "Used"
+    }
+
+    pub fn free_total() -> &'static str {
+        "Free / total"
+    }
+
+    pub fn format() -> &'static str {
+        "Format"
+    }
+
+    pub fn disk() -> &'static str {
+        "Disk"
+    }
+
+    pub fn space(free: &str, total: &str) -> String {
+        format!("{free} / {total}")
+    }
+
+    pub fn free_of(free: &str, total: &str) -> String {
+        format!("{free} free of {total}")
+    }
+
+    pub fn model_and_kind(model: &str, kind: &str) -> String {
+        format!("{model}, {kind}")
+    }
+
+    pub fn and() -> &'static str {
+        "; "
+    }
+
+    pub fn network() -> &'static str {
+        "Network drive"
+    }
+
+    pub fn hdd() -> &'static str {
+        "HDD"
+    }
+
+    pub fn spaces() -> &'static str {
+        "Storage Spaces"
+    }
+
+    pub fn model() -> &'static str {
+        "Model"
+    }
+
+    pub fn bus() -> &'static str {
+        "Connection"
+    }
+
+    pub fn capacity() -> &'static str {
+        "Capacity"
+    }
+
+    pub fn others() -> &'static str {
+        "Other drives on it"
+    }
+
+    pub fn none() -> &'static str {
+        "None"
+    }
+
+    pub fn health() -> &'static str {
+        "Health"
+    }
+
+    pub fn healthy() -> &'static str {
+        "Healthy"
+    }
+
+    pub fn warning() -> &'static str {
+        "Needs attention"
+    }
+
+    pub fn unreadable() -> &'static str {
+        "Unavailable"
+    }
+
+    pub fn reading() -> &'static str {
+        "Reading…"
+    }
+
+    pub fn nth(n: usize, count: usize) -> String {
+        format!("{n} of {count}")
+    }
+}
+
 pub mod preview {
     pub fn folded() -> &'static str {
         "Widen the window to see the preview"

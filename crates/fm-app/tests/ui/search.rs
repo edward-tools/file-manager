@@ -71,6 +71,7 @@ fn found(name: &str) -> Entry {
         remote: None,
         created: None,
         media: None,
+        drive: None,
     }
 }
 

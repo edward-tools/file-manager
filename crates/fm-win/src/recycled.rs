@@ -214,6 +214,7 @@ fn entry(item: PathBuf, info: Info, types: &TypeNames) -> Option<Entry> {
         name,
         created: None,
         media: None,
+        drive: None,
     })
 }
 

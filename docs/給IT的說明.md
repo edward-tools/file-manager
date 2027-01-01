@@ -1,4 +1,4 @@
-# 檔案總管 FM（自製）1.7.0：給 IT 的說明
+# 檔案總管 FM（自製）1.7.1：給 IT 的說明
 
 給公司 IT／資安看的。只寫查證過的事；還不知道的列在最後。只有一個版本，有安裝檔與免安裝版兩種。
 
@@ -93,6 +93,7 @@ Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（
 | 連線網路磁碟機 | 使用者按側欄的「＋」時，叫出 Windows 自己的「連線網路磁碟機」視窗（`WNetConnectionDialog`）。磁碟代號、路徑、帳號密碼都在那個視窗裡，程式不經手、不記 |
 | 中斷網路磁碟 | 使用者在側欄按「中斷連線」時做（`WNetCancelConnection2`） |
 | 退出 USB 裝置與記憶卡 | 使用者按「退出」時做，不需要系統管理員。一般 USB 裝置請 Windows 移除那個裝置（`CM_Request_Device_EjectW`）；讀卡機裡的一張卡，開該磁碟區（`\\.\X:`）鎖住、卸下、退出媒體（`FSCTL_LOCK_VOLUME`、`FSCTL_DISMOUNT_VOLUME`、`IOCTL_STORAGE_EJECT_MEDIA`）。為了判斷能不能退出，會查磁碟代號背後是哪一顆裝置（`SetupDi…`、`IOCTL_STORAGE_QUERY_PROPERTY`、`IOCTL_STORAGE_GET_DEVICE_NUMBER`）。這條路徑沒有用實體裝置完整測過 |
+| 磁碟資訊（1.7.1） | 打開「本機」時，用一般權限、只讀：查磁碟格式（`GetVolumeInformationW`）、磁碟代號在哪一顆實體硬碟（`\\.\X:` 與 `\\.\PhysicalDriveN` 以存取權 0 開啟，`IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`、`IOCTL_STORAGE_QUERY_PROPERTY`、`IOCTL_DISK_GET_DRIVE_GEOMETRY_EX`）。預覽窗格開著並選到磁碟時，才用 WMI 讀 `ROOT\Microsoft\Windows\Storage` 的 `MSFT_PhysicalDisk` 健康狀態。不讀序號、不寫任何東西，網路磁碟不查硬體 |
 | 讀捷徑指向哪裡 | 使用者開啟 `.lnk` 時，用 Windows 的 `IShellLink` 讀目標；目標不在原位時請 Windows 找一下（`Resolve`，不顯示畫面、不改寫捷徑），最多等幾秒。指向 `\\伺服器` 的捷徑會連到那台 |
 | 「新增」選單的文件類型 | 第一次打開選單時，只讀登錄檔（`ShellNew`）得知這台電腦登記的類型；範本只讀本機路徑、64 MB 以內 |
 | 開啟檔案 | 交給 Windows 用預設程式開（`ShellExecuteEx`） |
@@ -105,7 +106,7 @@ Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（
 | Git 狀態 | 只讀 `.git`，不執行 git 與任何 hook |
 | 讀寫剪貼簿 | 使用者按複製、剪下、貼上時（下載提示見下面）；貼上時剪貼簿裡是郵件附件這類內容，也照上面「互相拖檔案」的做法寫出來 |
 | 記住密碼 | 只有遠端連線、使用者勾「記住密碼」才存進 Windows 認證管理員（名稱 `FileManagerFm:net:…`）。壓縮檔密碼不存 |
-| 下載的來源標記 | 下載完成的檔案加 `Zone.Identifier` 資料流（只記到主機名稱）。目的磁碟存不了資料流（FAT32、exFAT）時照樣完成下載、不帶標記，該筆下載的說明會寫。1.5.2 起，遠端連線（SFTP、FTPS、FTP）下載的程式、指令檔、安裝檔與捷徑（依最後存成的副檔名）也加標記，只寫 `ZoneId=3`，不寫主機、帳號與路徑；文件、圖片、壓縮檔與遠端檔案「編輯」的暫存副本不加；存不了資料流的磁碟照樣存檔、不另外提醒 |
+| 下載的來源標記 | 下載完成的檔案加 `Zone.Identifier` 資料流（只記到主機名稱）。目的磁碟存不了資料流（FAT32、exFAT）時照樣完成下載、不帶標記，該筆下載的說明會寫。1.5.2 起，遠端連線（SFTP、FTPS、FTP）下載的程式、指令檔、安裝檔與捷徑（依最後存成的副檔名）也加標記，1.7.1 起壓縮檔與光碟、磁碟映像（含分割檔）也加；只寫 `ZoneId=3`，不寫主機、帳號與路徑；文件、圖片等其他檔案與遠端檔案「編輯」的暫存副本不加；存不了資料流的磁碟照樣存檔、不另外提醒 |
 | 安全提示（1.5.2） | 只提示，不擋不刪、沒有設定開關：名稱旁標出偽裝成文件的程式與捷徑、左右反轉字元；捷徑預覽列出目標與參數（只讀捷徑檔，不連線）；FTP 與匿名連線標「未加密」「匿名」；壓縮檔項目想寫到目的地外時多一句提醒；正在看的本機資料夾有大量檔名變成陌生副檔名時顯示一列提示（轉成常見格式不算；只比對清單上的檔名，不讀內容、不送出任何東西） |
 | 讀 SSH 的檔案與 ssh-agent | `fm-net.exe` 唯讀 `%USERPROFILE%\.ssh\known_hosts`（只用來告訴使用者這把主機金鑰以前看過）；連線設定選金鑰檔時讀使用者指定的那個檔；選「ssh-agent」登入時連 Windows 的 `\\.\pipe\openssh-ssh-agent` |
 | 列舉行程 | `fm-ai.exe` 連不到檔案總管的管道時，才列一次行程清單，找同一個使用者的 `fm.exe`，用來回答「沒開」還是「AI 連線沒打開」。只讀行程名稱與擁有者。1.6.0 起 `fm.exe` 另外為了找工作管理員 TM 列一次行程（見下一列） |
@@ -253,15 +254,15 @@ Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（
 
 每次發佈附 `SHA256SUMS.txt`：安裝檔與免安裝版的 SHA-256。目前**沒有簽章**，Windows 可能顯示「不明的發行者」。收到檔案先核對：
 
-`Get-FileHash -LiteralPath .\file-manager-fm-1.7.0-x64.msi | Format-List`
+`Get-FileHash -LiteralPath .\file-manager-fm-1.7.1-x64.msi | Format-List`
 
-中文檔名的安裝檔改用 `Get-FileHash -LiteralPath .\檔案總管FM-1.7.0-x64.msi | Format-List`。
+中文檔名的安裝檔改用 `Get-FileHash -LiteralPath .\檔案總管FM-1.7.1-x64.msi | Format-List`。
 
 比對的依據是 GitHub 發佈頁的 `SHA256SUMS.txt`（裡面的檔名是 `file-manager-fm-<版本>-x64.msi`）；中文檔名的 `檔案總管FM-<版本>-x64.msi` 只是名字不同，比對同一串。
 
 1.4.2 起，GitHub 發佈頁上的安裝檔與免安裝版是 GitHub 的機器從公開的原始碼編譯的，附有來源證明（build provenance attestation）。裝好 GitHub CLI 並登入後可以核對（四個執行檔也可以同樣核對）：
 
-`gh attestation verify .\file-manager-fm-1.7.0-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.7.0 --deny-self-hosted-runners`
+`gh attestation verify .\file-manager-fm-1.7.1-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.7.0 --deny-self-hosted-runners`
 
 它證明檔案從哪裡來，不是數位簽章，也不代表程式沒有問題。
 

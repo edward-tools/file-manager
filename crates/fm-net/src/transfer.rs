@@ -15,7 +15,7 @@ use fm_core::net::{
     WorkProgress, ai_text, check_server, left_partial, original_gone, starts_uploaded_but,
     uploaded_but, valid_name,
 };
-use fm_core::risky::is_program_or_script;
+use fm_core::risky::{is_archive_or_image, is_program_or_script};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -376,7 +376,7 @@ impl Job {
             .as_ref()
             .is_some_and(|folder| dest.starts_with(folder));
         let name = dest.file_name().unwrap_or_default().to_string_lossy();
-        !copy && is_program_or_script(&name)
+        !copy && (is_program_or_script(&name) || is_archive_or_image(&name))
     }
 
     fn direction(&self) -> &'static str {

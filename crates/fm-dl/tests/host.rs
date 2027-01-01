@@ -444,7 +444,7 @@ fn kill(pid: u32) {
     }
 }
 
-/// A5：下載中、核對中引擎意外結束，畫面要拿到可以「繼續」的狀態，按了做得完。
+/// 下載中、核對中引擎意外結束，畫面要拿到可以「繼續」的狀態，按了做得完。
 #[test]
 fn a_dead_engine_leaves_its_downloads_resumable() {
     for checking in [false, true] {
@@ -496,7 +496,7 @@ fn a_dead_engine_leaves_its_downloads_resumable() {
     }
 }
 
-/// A5：正常關閉不送「已暫停」；完成的不受引擎結束影響。
+/// 正常關閉不送「已暫停」；完成的不受引擎結束影響。
 #[test]
 fn a_normal_shut_down_reports_nothing_more() {
     let server = Server::start(Site::new(payload(1 << 20)));

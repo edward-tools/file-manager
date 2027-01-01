@@ -33,6 +33,7 @@ fn found(folder: &str, name: &str) -> Entry {
         remote: None,
         created: None,
         media: None,
+        drive: None,
     }
 }
 

@@ -121,6 +121,16 @@ pub struct ViewPrefs {
     pub columns: Option<ColumnSet>,
 }
 
+impl ViewPrefs {
+    /// 給資料夾用：「本機」頁才有的排序欄換回名稱。
+    pub fn for_folders(mut self) -> Self {
+        if self.sort.column.is_drive() {
+            self.sort = Sort::default();
+        }
+        self
+    }
+}
+
 /// 某個資料夾上次的顯示方式。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FolderView {
@@ -542,7 +552,7 @@ impl Settings {
     }
 
     pub fn default_prefs(&self) -> ViewPrefs {
-        self.default_view.unwrap_or_default()
+        self.default_view.unwrap_or_default().for_folders()
     }
 
     pub fn folder_view(&self, location: &SavedLocation) -> Option<ViewPrefs> {
@@ -552,7 +562,7 @@ impl Settings {
 
     /// 目前的顯示方式套到所有資料夾：設成預設，個別紀錄清掉。
     pub fn use_view_everywhere(&mut self, prefs: ViewPrefs) {
-        self.default_view = Some(prefs);
+        self.default_view = Some(prefs.for_folders());
         self.folders.clear();
     }
 

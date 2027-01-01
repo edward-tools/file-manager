@@ -10,6 +10,7 @@ use fm_app::main_view::PreviewBody;
 use fm_app::theme::ROW_HEIGHT;
 use fm_app::{Main, Options, ThemeChoice};
 use fm_core::api::*;
+use fm_core::drive::{DriveInfo, Health};
 use fm_core::listing::{Listing, Sort, SortColumn};
 use fm_core::markdown::Block;
 use fm_core::pane::{LoadState, ViewMode};
@@ -44,6 +45,8 @@ mod downloads;
 mod downloads_more;
 #[path = "ui/drag.rs"]
 mod drag;
+#[path = "ui/drives.rs"]
+mod drives;
 #[path = "ui/external.rs"]
 mod external;
 #[path = "ui/files.rs"]
@@ -166,6 +169,16 @@ struct Fake {
     rereads: Mutex<Vec<u32>>,
     hold_disks: Mutex<HashSet<PathBuf>>,
     held_disks: Mutex<Vec<Waiting<DiskSpace>>>,
+    /// 這些磁碟的格式與硬體資訊一直不回。
+    hold_info: Mutex<HashSet<PathBuf>>,
+    held_info: Mutex<Vec<Sent<DriveInfo>>>,
+    /// 問過哪幾顆硬碟的健康狀態。
+    health_asked: Mutex<Vec<Vec<u32>>>,
+    /// 這些磁碟的硬碟休眠了：只回編號。
+    sleeping: Mutex<HashSet<PathBuf>>,
+    /// 健康狀態先不回，由測試放行。
+    hold_health: std::sync::atomic::AtomicBool,
+    held_health: Mutex<Vec<Sent<Vec<Health>>>>,
     /// 要過哪些圖示。
     icons: Mutex<Vec<IconKey>>,
     /// 回的縮圖很大張（邊長），用來撐滿快取。
@@ -437,6 +450,37 @@ impl Backend for Fake {
             return receiver;
         }
         self.demo.disk_space(root)
+    }
+    fn drive_info(&self, root: &Path) -> Reply<DriveInfo> {
+        if self.hold_info.lock().unwrap().contains(root) {
+            let (sender, receiver) = async_channel::unbounded();
+            self.held_info.lock().unwrap().push(sender);
+            return receiver;
+        }
+        if self.sleeping.lock().unwrap().contains(root) {
+            let mut info = self.demo.drive_info(root).recv_blocking().unwrap().unwrap();
+            info.format = None;
+            for disk in &mut info.disks {
+                *disk = fm_core::drive::PhysicalDisk {
+                    number: disk.number,
+                    asleep: true,
+                    ..Default::default()
+                };
+            }
+            let (sender, receiver) = async_channel::unbounded();
+            sender.try_send(Ok(info)).unwrap();
+            return receiver;
+        }
+        self.demo.drive_info(root)
+    }
+    fn drive_health(&self, disks: Vec<u32>) -> Reply<Vec<Health>> {
+        self.health_asked.lock().unwrap().push(disks.clone());
+        if self.hold_health.load(std::sync::atomic::Ordering::Relaxed) {
+            let (sender, receiver) = async_channel::unbounded();
+            self.held_health.lock().unwrap().push(sender);
+            return receiver;
+        }
+        self.demo.drive_health(disks)
     }
     /// `Z:` 與 `Y:` 都對應到同一個共用。
     fn mapped_target(&self, root: &Path) -> Option<PathBuf> {

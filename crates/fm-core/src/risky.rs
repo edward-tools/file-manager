@@ -123,6 +123,34 @@ pub fn is_program_or_script(name: &str) -> bool {
     split_extension(name).is_some_and(|(_, ext)| listed(PROGRAM_OR_SCRIPT, ext))
 }
 
+/// 裡面可能包著程式的檔：看得懂的壓縮檔與光碟、磁碟映像。只用在下載時加標記。
+const ARCHIVE_OR_IMAGE: &[&str] = &[
+    "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst",
+    "iso", "img", "vhd", "vhdx",
+];
+
+/// 壓縮檔或映像，含分割檔的每一份（`.7z.001`、`.z01`、`.r00`）。
+pub fn is_archive_or_image(name: &str) -> bool {
+    let Some((rest, last)) = split_extension(name) else {
+        return false;
+    };
+    if listed(ARCHIVE_OR_IMAGE, last) {
+        return true;
+    }
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    // ZIP、RAR 的分割檔：`.z01`、`.r00`。
+    if let Some(number) = last.strip_prefix(['z', 'Z', 'r', 'R'])
+        && number.len() >= 2
+        && digits(number)
+    {
+        return true;
+    }
+    // 切成 `.001`、`.002`：看前面那個副檔名。
+    last.len() == 3
+        && digits(last)
+        && split_extension(rest).is_some_and(|(_, ext)| listed(ARCHIVE_OR_IMAGE, ext))
+}
+
 /// 名稱看起來像文件、圖片，其實不是。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Disguise {
@@ -227,6 +255,42 @@ pub fn shortcut_warnings(target: Option<&str>, arguments: &str) -> Vec<ShortcutW
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archives_and_images_are_marked_on_download_but_get_no_tag() {
+        for name in [
+            "a.zip",
+            "a.7z",
+            "a.RAR",
+            "a.tar.gz",
+            "a.tzst",
+            "a.iso",
+            "a.img",
+            "a.vhd",
+            "a.vhdx",
+            "a.part2.rar",
+            "a.7z.001",
+            "a.zip.002",
+            "a.tar.xz.003",
+            "a.z01",
+            "a.r00",
+        ] {
+            assert!(is_archive_or_image(name), "{name}");
+            assert!(!is_program_or_script(name), "{name}");
+        }
+        for name in [
+            "a.docx",
+            "a.jpg",
+            "a.mp4.001",
+            "a.001",
+            "a.z",
+            "a.rs",
+            "zip",
+        ] {
+            assert!(!is_archive_or_image(name), "{name}");
+        }
+        assert_eq!(disguise("照片.jpg.zip"), None);
+    }
 
     #[test]
     fn programs_and_scripts() {

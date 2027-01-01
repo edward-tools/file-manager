@@ -26,6 +26,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fm_core::api::*;
 use fm_core::columns::{Media, MediaKind, media_kind};
+use fm_core::drive::{Bus, DriveInfo, Health, PhysicalDisk};
 use fm_core::markdown;
 use fm_core::preview::{RichKind, extension, rich_kind};
 use fm_core::search::{UnderEvent, UnderQuery};
@@ -116,6 +117,7 @@ impl DemoBackend {
                             remote: None,
                             created: None,
                             media: None,
+                            drive: None,
                         });
                     }
                     (None, None) => {}
@@ -309,6 +311,7 @@ impl Folder {
             created: matches!(kind, EntryKind::File | EntryKind::Folder)
                 .then(|| time(self.seed) - Duration::from_secs(86_400 * (self.seed % 9 + 1))),
             media: None,
+            drive: None,
         });
         self.entries.last_mut().unwrap()
     }
@@ -1078,6 +1081,7 @@ impl Backend for DemoBackend {
         let space = match root.to_str() {
             Some(r"C:\") => Some((931, 354)),
             Some(r"D:\") => Some((1863, 172)),
+            Some(r"Z:\") => Some((3726, 1420)),
             _ => None,
         };
         if let Some((total, free)) = space {
@@ -1087,6 +1091,42 @@ impl Backend for DemoBackend {
             }));
         }
         receiver
+    }
+
+    fn drive_info(&self, root: &Path) -> Reply<DriveInfo> {
+        let disk = |number, model: &str, bus, solid, gib: u64| DriveInfo {
+            network: false,
+            unreadable: false,
+            format: Some("NTFS".into()),
+            disks: vec![PhysicalDisk {
+                number,
+                model: model.into(),
+                bus,
+                solid_state: Some(solid),
+                capacity: Some(gib << 30),
+                asleep: false,
+            }],
+        };
+        let info = match root.to_str() {
+            Some(r"C:\") => disk(0, "Demo NVMe 1TB", Bus::Nvme, true, 932),
+            Some(r"D:\") => disk(1, "Demo HDD 2TB", Bus::Sata, false, 1863),
+            Some(r"Z:\") => DriveInfo {
+                network: true,
+                format: Some("NTFS".into()),
+                disks: Vec::new(),
+                unreadable: false,
+            },
+            // 掛上去的光碟。
+            _ => DriveInfo {
+                format: Some("UDF".into()),
+                ..DriveInfo::default()
+            },
+        };
+        self.reply(0, Ok(info))
+    }
+
+    fn drive_health(&self, disks: Vec<u32>) -> Reply<Vec<Health>> {
+        self.reply(0, Ok(vec![Health::Normal; disks.len()]))
     }
 
     fn places(&self, _reread: u32) -> Reply<Vec<Place>> {

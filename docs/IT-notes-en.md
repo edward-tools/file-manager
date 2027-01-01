@@ -1,4 +1,4 @@
-# File Manager FM 1.7.0: notes for IT
+# File Manager FM 1.7.1: notes for IT
 
 For your IT and security team. Only verified facts are stated; what is still open is listed at the end. There is one edition, offered as an installer and as a portable ZIP.
 
@@ -90,6 +90,7 @@ No automatic updates and no usage data sent back. FTPS certificates are checked 
 | Per-folder view settings | Only folders whose view, sorting or grouping the user changed: path and values in `settings.json` (up to 500, **not encrypted**); from 1.7.0 also which columns are shown, their order and widths. Unaffected by Recent |
 | Map network drive | The `+` in the navigation pane opens Windows' own dialog (`WNetConnectionDialog`); the program doesn't see or keep the credentials |
 | Disconnect network drive | When the user chooses it (`WNetCancelConnection2`) |
+| Drive details (1.7.1) | On This PC, read-only and without administrator rights: the file system (`GetVolumeInformationW`) and which physical disk holds a drive letter (`\\.\X:` and `\\.\PhysicalDriveN` opened with access 0, `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`, `IOCTL_STORAGE_QUERY_PROPERTY`, `IOCTL_DISK_GET_DRIVE_GEOMETRY_EX`). Only while the preview pane shows a drive, its health is read over WMI (`MSFT_PhysicalDisk` in `ROOT\Microsoft\Windows\Storage`). No serial numbers are read, nothing is written, and network drives' hardware isn't queried |
 | Eject USB devices and memory cards | When the user chooses "Eject", without administrator rights. Ordinary USB devices are removed through Windows (`CM_Request_Device_EjectW`); a card in a reader is locked, dismounted and ejected (`\\.\X:`, `FSCTL_LOCK_VOLUME`, `FSCTL_DISMOUNT_VOLUME`, `IOCTL_STORAGE_EJECT_MEDIA`). The device behind a drive letter is queried to decide (`SetupDi…`, `IOCTL_STORAGE_QUERY_PROPERTY`, `IOCTL_STORAGE_GET_DEVICE_NUMBER`). Not fully tested with physical devices |
 | Reads shortcut targets | When the user opens a `.lnk`, via `IShellLink`; asks Windows to find a moved target (`Resolve`, no UI, shortcut not rewritten), waiting a few seconds at most. A shortcut to `\\server` connects to that server |
 | "New" menu document types | Reads the registry (`ShellNew`) when the menu is first opened; templates only from local paths, up to 64 MB |
@@ -103,7 +104,7 @@ No automatic updates and no usage data sent back. FTPS certificates are checked 
 | Git status | Reads `.git` only; runs no git or hooks |
 | Clipboard | When the user copies, cuts or pastes (see the download hint below); pasting mail attachment content writes it out as above |
 | Remembers passwords | Only for remote connections with "Remember password", in Windows Credential Manager (`FileManagerFm:net:…`). Archive passwords aren't saved |
-| Marks downloads | Adds the `Zone.Identifier` stream (host name only). On drives without streams (FAT32, exFAT) the download completes without it and says so. From 1.5.2, programs, scripts, installers and shortcuts (by the final extension) downloaded over remote connections (SFTP, FTPS, FTP) are marked too, with `ZoneId=3` only (no host, account or path); documents, pictures, archives and the temporary copies used to edit remote files aren't; on drives without streams they are saved without it and without a notice |
+| Marks downloads | Adds the `Zone.Identifier` stream (host name only). On drives without streams (FAT32, exFAT) the download completes without it and says so. From 1.5.2, programs, scripts, installers and shortcuts (by the final extension) downloaded over remote connections (SFTP, FTPS, FTP) are marked too, and from 1.7.1 so are archives and disc or disk images (including split parts), with `ZoneId=3` only (no host, account or path); other files such as documents and pictures, and the temporary copies used to edit remote files, aren't; on drives without streams they are saved without it and without a notice |
 | Safety notices (1.5.2) | Notices only; nothing is blocked or deleted and there is no setting: marks on programs and shortcuts posing as documents and on order-reversing characters; the shortcut preview lists target and arguments (reads the shortcut file only, no connection); FTP and anonymous connections are marked "Unsecured" and "Anonymous"; one extra sentence when an archive item tries to write outside the destination; a notice when many file names in the local folder in view change to an unfamiliar extension (conversions to common formats don't count; compares listed names only; reads no contents and sends nothing) |
 | Reads SSH files and ssh-agent | `fm-net.exe` reads `%USERPROFILE%\.ssh\known_hosts` read-only (only to say a host key has been seen); reads a key file the user selects; for "ssh-agent" sign-in connects to `\\.\pipe\openssh-ssh-agent` |
 | Lists processes | Only when `fm-ai.exe` can't reach the pipe: it looks once for the same user's `fm.exe`, to tell "not open" from "AI access off". Reads names and owners only. From 1.6.0 `fm.exe` also lists processes to find Task Manager TM (next row) |
@@ -253,13 +254,13 @@ All other writes are results the user (or an AI tool with "AI access") asked for
 
 Each release comes with `SHA256SUMS.txt`: SHA-256 of the installer and the portable ZIP. The files are currently **not signed**, so Windows may show "Unknown publisher". Check what you receive:
 
-`Get-FileHash -LiteralPath .\file-manager-fm-1.7.0-x64.msi | Format-List`
+`Get-FileHash -LiteralPath .\file-manager-fm-1.7.1-x64.msi | Format-List`
 
 The reference is `SHA256SUMS.txt` on the GitHub release page.
 
 Since 1.4.2 the installer and portable version on the GitHub release page are built by GitHub's machines from the public source and carry a build provenance attestation. With GitHub CLI installed and signed in (the four executables can be checked the same way):
 
-`gh attestation verify .\file-manager-fm-1.7.0-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.7.0 --deny-self-hosted-runners`
+`gh attestation verify .\file-manager-fm-1.7.1-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.7.0 --deny-self-hosted-runners`
 
 It proves where the file came from. It isn't a digital signature and doesn't show the program is free of problems.
 

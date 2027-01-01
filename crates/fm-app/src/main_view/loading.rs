@@ -326,6 +326,7 @@ impl Main {
             self.refresh_git(id, cx);
             self.ensure_media(id, cx);
         }
+        self.this_pc_listed(id, finished, cx);
         if self.ws.pane().id == id {
             self.sync_preview(cx);
         }

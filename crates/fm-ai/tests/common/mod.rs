@@ -54,6 +54,7 @@ fn entry(path: &Path) -> Entry {
         remote: None,
         created: None,
         media: None,
+        drive: None,
     }
 }
 

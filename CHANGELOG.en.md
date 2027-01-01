@@ -2,6 +2,13 @@
 
 [繁體中文](CHANGELOG.md)
 
+## 1.7.1 (2027-01-01)
+
+- This PC (Details view) now shows how full each drive is, free and total space, format and disk model; every column sorts.
+- Select a drive on This PC and press Space: model, SSD or HDD, connection, capacity, other drive letters on the same disk, and the health Windows reports.
+- Hover over a drive in the sidebar to see free and total space.
+- Archives and disc or disk images downloaded from a server (SFTP, FTPS, FTP) are marked as from the internet, and so is what you extract from them. A notice only; nothing is blocked.
+
 ## 1.7.0 (2027-01-01)
 
 **Finding things**

@@ -502,6 +502,7 @@ pub(crate) fn entry(found: Found, base: &Path, types: &TypeNames) -> Option<Entr
         name,
         created: system_time(created),
         media: None,
+        drive: None,
     })
 }
 
@@ -598,6 +599,7 @@ fn share(server: &str, item: &SHARE_INFO_1, types: &TypeNames) -> Option<Entry> 
         name,
         created: None,
         media: None,
+        drive: None,
     })
 }
 
@@ -627,6 +629,7 @@ mod tests {
             remote: None,
             created: None,
             media: None,
+            drive: None,
         }
     }
 

@@ -267,6 +267,7 @@ mod tests {
             remote: None,
             created: None,
             media: None,
+            drive: None,
         }
     }
 

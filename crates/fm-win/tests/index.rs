@@ -364,7 +364,7 @@ fn a_dropped_query_and_a_missing_root_do_no_harm() {
     }
 }
 
-/// A4：只改名就關掉，快照裡要是新名字。
+/// 只改名就關掉，快照裡要是新名字。
 #[test]
 fn a_rename_alone_is_saved() {
     let sandbox = Sandbox::new("index-rename-only");

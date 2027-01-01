@@ -30,7 +30,7 @@ fn no_leftovers(folder: &Path) {
     }
 }
 
-// ---- A1 ----
+// ---- 每種格式解得回來 ----
 
 #[test]
 fn every_format_round_trips_with_names_times_and_empty_folders() {
@@ -182,7 +182,7 @@ fn udf_250_says_to_mount_it() {
     assert!(failure.message.contains("掛載"), "{}", failure.message);
 }
 
-// ---- A2 ----
+// ---- 智慧解壓要不要多建資料夾 ----
 
 #[test]
 fn smart_extraction_adds_a_folder_only_for_many_items() {
@@ -235,7 +235,7 @@ fn selected_entries_drop_the_folder_being_looked_at() {
     assert_eq!(got, [PathBuf::from("b"), PathBuf::from("b\\c")]);
 }
 
-// ---- A3 ----
+// ---- 密碼 ----
 
 #[test]
 fn passwords_right_wrong_and_cancelled() {
@@ -272,7 +272,7 @@ fn passwords_right_wrong_and_cancelled() {
     }
 }
 
-// ---- A4、A12 ----
+// ---- 同名處理與復原 ----
 
 #[test]
 fn same_names_skip_replace_keep_both_and_undo() {
@@ -345,7 +345,7 @@ fn undo_sends_what_was_new_to_the_bin() {
     );
 }
 
-// ---- A5 ----
+// ---- 停下來的情況 ----
 
 fn stopped(outcome: &Outcome) -> String {
     let notes = outcome.notes.join("／");
@@ -448,7 +448,7 @@ fn wait_for_question(job: &fm_core::ops::Job) -> Need {
     }
 }
 
-// ---- A5 取消、A7 中途發現、A10 ----
+// ---- 取消、中途發現高壓縮率、工作行程被結束 ----
 
 #[test]
 fn an_unannounced_bomb_asks_and_can_be_cancelled_or_killed() {
@@ -481,7 +481,7 @@ fn an_unannounced_bomb_asks_and_can_be_cancelled_or_killed() {
     assert!(outcome.cancelled, "{outcome:?}");
     assert!(snapshot(&target).is_empty());
 
-    // A10：工作行程被結束。
+    // 工作行程被結束。
     let (job, pid) = start();
     let status = Command::new("taskkill")
         .args(["/F", "/PID", &pid.to_string()])
@@ -529,7 +529,7 @@ fn running(pid: u32) -> bool {
     String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
 }
 
-// ---- A6 ----
+// ---- 不可以寫到目的地外面 ----
 
 /// 整個沙盒（含目的地外面）只能在目的地裡多東西。
 fn only_adds_inside(sandbox: &Sandbox, target: &Path, work: impl FnOnce() -> Outcome) -> Outcome {
@@ -755,7 +755,7 @@ fn an_existing_junction_in_the_destination_is_not_followed() {
     fs::remove_dir(&link).unwrap();
 }
 
-// ---- A7 宣告的高壓縮率與宣告造假 ----
+// ---- 宣告的高壓縮率與宣告造假 ----
 
 #[test]
 fn a_declared_bomb_asks_first_and_a_lying_one_stops() {
@@ -796,7 +796,7 @@ fn a_declared_bomb_asks_first_and_a_lying_one_stops() {
     assert!(snapshot(&target).is_empty());
 }
 
-// ---- A8 ----
+// ---- 「來自網際網路」標記 ----
 
 #[test]
 fn the_internet_mark_follows_the_archive() {
@@ -825,7 +825,7 @@ fn the_internet_mark_follows_the_archive() {
     }
 }
 
-// ---- A9 ----
+// ---- 舊編碼的檔名 ----
 
 /// 名稱是指定位元組、沒有 UTF-8 旗標的 ZIP。
 fn legacy_zip(path: &Path, names: &[&[u8]]) {
@@ -898,7 +898,7 @@ fn big5_names_are_guessed_and_can_be_changed() {
     }
 }
 
-// ---- A11 ----
+// ---- 超過 260 字的路徑 ----
 
 #[test]
 fn paths_longer_than_260_characters() {

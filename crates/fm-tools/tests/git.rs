@@ -1,4 +1,4 @@
-//! E5：Git 狀態。樣本儲存庫用 `gix` 自己建，不需要 `git.exe`。
+//! Git 狀態。樣本儲存庫用 `gix` 自己建，不需要 `git.exe`。
 
 mod common;
 

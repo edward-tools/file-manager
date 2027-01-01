@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fm_core::api::{DiskSpace, Location};
+use fm_core::drive::{DriveFacts, DriveInfo};
 use gpui_kit::*;
 
 use super::Main;
@@ -25,6 +26,10 @@ pub(crate) struct Disks {
     /// 值是「問的期間磁碟換過了」：舊答案不收，回來後再問一次。
     asking: HashMap<PathBuf, bool>,
     asked_at: HashMap<PathBuf, Instant>,
+    /// 「本機」列到的磁碟：格式與實體硬碟。
+    info: HashMap<PathBuf, DriveInfo>,
+    /// 同 `asking`。
+    asking_info: HashMap<PathBuf, bool>,
 }
 
 /// 路徑所在的磁碟代號根目錄（`C:\`）。
@@ -80,11 +85,104 @@ impl Main {
         let before = self.disks.known.len();
         self.disks.known.retain(|root, _| listed.contains(root));
         self.disks.asked_at.retain(|root, _| listed.contains(root));
-        for (root, stale) in &mut self.disks.asking {
+        self.disks.info.retain(|root, _| listed.contains(root));
+        let asking = self.disks.asking.iter_mut();
+        for (root, stale) in asking.chain(self.disks.asking_info.iter_mut()) {
             *stale |= !listed.contains(root);
         }
         if self.disks.known.len() != before {
+            self.drives_updated(cx);
+        }
+    }
+
+    /// 清單上這個磁碟要寫的事；什麼都還不知道是 `None`。
+    fn drive_facts(disks: &Disks, location: &Path) -> Option<DriveFacts> {
+        let root = drive_root(location)?;
+        let space = disks.known.get(&root).copied();
+        let info = disks.info.get(&root).cloned();
+        (space.is_some() || info.is_some()).then_some(DriveFacts { space, info })
+    }
+
+    /// 查到的填進「本機」清單。
+    fn apply_drive_facts(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(pane) = self.ws.pane_by_id(id) else {
+            return;
+        };
+        if pane.location != Location::ThisPc {
+            return;
+        }
+        let anchor = pane.listing.sort().column.is_drive();
+        let anchor = anchor.then(|| self.anchor(id)).flatten();
+        let disks = &self.disks;
+        let Some(pane) = self.ws.pane_by_id_mut(id) else {
+            return;
+        };
+        let changed = pane
+            .listing
+            .set_drives(|location| Self::drive_facts(disks, location));
+        if changed {
+            if let Some(anchor) = anchor {
+                self.keep_in_view(id, anchor);
+            }
             cx.notify();
+        }
+    }
+
+    /// 空間或硬體資訊有變：清單與預覽跟著換。
+    fn drives_updated(&mut self, cx: &mut Context<Self>) {
+        let panes: Vec<u64> = self.panes.keys().copied().collect();
+        for id in panes {
+            self.apply_drive_facts(id, cx);
+        }
+        self.refresh_drive_preview(cx);
+        cx.notify();
+    }
+
+    /// 「本機」列完：填已知的，格式與硬碟在背景重查（舊的先留著）。
+    pub(crate) fn this_pc_listed(&mut self, id: u64, finished: bool, cx: &mut Context<Self>) {
+        let Some(pane) = self.ws.pane_by_id(id) else {
+            return;
+        };
+        if pane.location != Location::ThisPc {
+            return;
+        }
+        if finished {
+            let roots = pane.listing.all_entries().iter();
+            let roots: Vec<PathBuf> = roots.filter_map(|e| drive_root(&e.location)).collect();
+            self.ask_drive_info(roots, cx);
+        }
+        self.apply_drive_facts(id, cx);
+    }
+
+    /// 每個磁碟各問各的，一個沒回應不影響別的；還沒回來的不重複問。
+    fn ask_drive_info(&mut self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
+        for root in roots {
+            if self.disks.asking_info.contains_key(&root) {
+                continue;
+            }
+            self.disks.asking_info.insert(root.clone(), false);
+            let receiver = self.backend.drive_info(&root);
+            cx.spawn(async move |this, cx| {
+                let result = receiver.recv().await;
+                let _ = this.update(cx, |main, cx| {
+                    if main.disks.asking_info.remove(&root) == Some(true) {
+                        // 問的期間磁碟換過了：重問。
+                        main.ask_drive_info(vec![root], cx);
+                        return;
+                    }
+                    let changed = match result.ok().and_then(Result::ok) {
+                        Some(info) => {
+                            let info = info.keeping(main.disks.info.get(&root));
+                            main.disks.info.insert(root, info.clone()) != Some(info)
+                        }
+                        None => main.disks.info.remove(&root).is_some(),
+                    };
+                    if changed {
+                        main.drives_updated(cx);
+                    }
+                });
+            })
+            .detach();
         }
     }
 
@@ -125,7 +223,7 @@ impl Main {
                         None => main.disks.known.remove(&asked).is_some(),
                     };
                     if changed {
-                        cx.notify();
+                        main.drives_updated(cx);
                     }
                 });
             })
@@ -138,7 +236,7 @@ impl Main {
                         if main.disks.asking.contains_key(&root)
                             && main.disks.known.remove(&root).is_some()
                         {
-                            cx.notify();
+                            main.drives_updated(cx);
                         }
                     });
                 })
@@ -204,14 +302,23 @@ impl Main {
         let now: Vec<PathBuf> = listed.into_iter().map(|(root, _)| root).collect();
         let before: Vec<PathBuf> = before.iter().map(|(root, _)| root.clone()).collect();
         self.forget_disks(&now, cx);
+        // 硬碟可能換過：健康結果重查，路上的舊答案不收。
+        self.health_query.forget();
+        if let Some(preview) = self.preview.as_mut() {
+            preview.health = Default::default();
+        }
         for root in &changed {
             self.disks.known.remove(root);
             self.disks.asked_at.remove(root);
+            self.disks.info.remove(root);
             if let Some(stale) = self.disks.asking.get_mut(root) {
                 *stale = true;
             }
+            if let Some(stale) = self.disks.asking_info.get_mut(root) {
+                *stale = true;
+            }
         }
-        cx.notify();
+        self.drives_updated(cx);
         self.ask_disks(changed, cx);
 
         let gone = |path: &Path| {

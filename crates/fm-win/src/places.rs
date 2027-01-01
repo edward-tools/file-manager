@@ -55,6 +55,7 @@ pub(crate) fn list_drives(sink: &Sink) -> Result<(), FmError> {
             flags: EntryFlags::default(),
             created: None,
             media: None,
+            drive: None,
         };
         if !sink.push(entry) {
             break;

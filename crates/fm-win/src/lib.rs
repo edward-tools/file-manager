@@ -16,6 +16,7 @@ mod devices;
 mod disc;
 mod disk;
 mod downloads;
+mod drive;
 mod eject;
 mod eject_card;
 mod error;
@@ -71,6 +72,7 @@ use fm_core::api::{
     Backend, Bitmap, DiskSpace, Document, DocumentRequest, IconKey, ListEvent, Location, NameNow,
     NewFileType, Place, Preview, Receiver, Reply, WatchEvent,
 };
+use fm_core::drive::{DriveInfo, Health};
 use fm_core::search::{UnderEvent, UnderQuery};
 
 pub use crate::appearance::{LookWatcher, SystemLook, system_look, watch_look};
@@ -332,6 +334,14 @@ impl Backend for WindowsBackend {
 
     fn disk_space(&self, root: &Path) -> Reply<DiskSpace> {
         disk::start(root.to_path_buf())
+    }
+
+    fn drive_info(&self, root: &Path) -> Reply<DriveInfo> {
+        drive::start(root.to_path_buf())
+    }
+
+    fn drive_health(&self, disks: Vec<u32>) -> Reply<Vec<Health>> {
+        drive::health(disks)
     }
 
     fn drive_changes(&self) -> Receiver<u32> {

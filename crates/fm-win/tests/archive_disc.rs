@@ -64,7 +64,7 @@ fn mount_stays_and_eject_refuses_while_in_use() {
     let _guard = Ejected(image.clone());
     assert_eq!(ready(discs.mounted(&image)).unwrap(), None);
 
-    // C2：掛它的行程結束後光碟還在。
+    // 掛它的行程結束後光碟還在。
     let status = Command::new(std::env::current_exe().unwrap())
         .args(["child_mounts_and_exits", "--exact"])
         .env(CHILD, &image)
@@ -80,7 +80,7 @@ fn mount_stays_and_eject_refuses_while_in_use() {
         .find(|p| p.location == Location::Folder(root.clone()));
     assert_eq!(place.expect("常用位置要列出光碟").kind, PlaceKind::Disc);
 
-    // C1：內容正確（這份是 UDF 2.50，直接解開讀不了、掛載讀得到）。
+    // 內容正確（這份是 UDF 2.50，直接解開讀不了、掛載讀得到）。
     for file in [
         "a.txt",
         "資料夾\\深一層\\random.bin",
@@ -89,7 +89,7 @@ fn mount_stays_and_eject_refuses_while_in_use() {
         assert!(fs::read(root.join(file)).unwrap() == fs::read(source.join(file)).unwrap());
     }
 
-    // C3：重複掛載回原本那個。
+    // 重複掛載回原本那個。
     let started = std::time::Instant::now();
     assert_eq!(ready(discs.mount(&image)).unwrap(), root);
     println!("再掛一次 {:?}", started.elapsed());

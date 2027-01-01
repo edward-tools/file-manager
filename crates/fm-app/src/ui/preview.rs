@@ -514,7 +514,26 @@ impl Main {
                 .child(content)
                 .into_any_element()
         };
+        // 磁碟沒有內容可看：資訊列從最上面寫起。
+        let drive = matches!(state.body, PreviewBody::Drive);
+        let (facts, mut listed) = match drive {
+            true => (Vec::new(), facts.collect()),
+            false => (facts.collect::<Vec<_>>(), Vec::new()),
+        };
         let (body, scrollbar) = match &state.body {
+            PreviewBody::Drive => (
+                div()
+                    .id("preview-drive")
+                    .test_support()
+                    .size_full()
+                    .overflow_y_scroll()
+                    .px(px(16.))
+                    .py(px(8.))
+                    .text_size(px(SMALL))
+                    .children(std::mem::take(&mut listed))
+                    .into_any_element(),
+                false,
+            ),
             PreviewBody::Loading => (
                 centered(fm_core::t!(app_list::preview::loading).into_any_element()),
                 false,

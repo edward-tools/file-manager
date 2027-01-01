@@ -43,7 +43,7 @@ fn request(items: &[&Path], into: &Path, name: &str, format: PackFormat, level: 
     })
 }
 
-// ---- B1、B7 ----
+// ---- 別的程式讀得出我們壓的檔，來源不變 ----
 
 #[test]
 fn other_programs_read_what_we_make_and_sources_are_untouched() {
@@ -179,7 +179,7 @@ fn several_items_keep_their_names_and_duplicates_are_numbered() {
     assert!(made.join("m (2).zip").is_file());
 }
 
-// ---- B2 ----
+// ---- 密碼 ----
 
 #[test]
 fn passwords_work_here_and_elsewhere() {
@@ -260,7 +260,7 @@ fn passwords_work_here_and_elsewhere() {
     }
 }
 
-// ---- B3 ----
+// ---- 取消與磁碟滿 ----
 
 #[test]
 fn cancel_and_full_disk_leave_nothing() {
@@ -317,7 +317,7 @@ fn failed(outcome: &Outcome) -> String {
         .join("\n")
 }
 
-// ---- B4 ----
+// ---- 被鎖住的檔 ----
 
 #[test]
 fn a_locked_file_is_reported_and_the_rest_is_packed() {
@@ -347,7 +347,7 @@ fn a_locked_file_is_reported_and_the_rest_is_packed() {
     }
 }
 
-// ---- B5 ----
+// ---- 超過 65535 個項目 ----
 
 #[test]
 fn more_than_65535_entries() {
@@ -396,7 +396,7 @@ fn more_than_65535_entries() {
 
 // 超過 4 GB 的壓縮在 `archive_extract.rs` 的 `a_file_over_4_gb_round_trips`。
 
-// ---- B6 ----
+// ---- 輸出放在來源裡面 ----
 
 #[test]
 fn an_output_inside_the_source_does_not_contain_itself() {

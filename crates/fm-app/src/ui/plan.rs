@@ -1,4 +1,4 @@
-//! AI 的整個計畫（1.6 Q3）：勾選用的視窗與做的時候的進度面板。
+//! AI 的整個計畫：勾選用的視窗與做的時候的進度面板。
 //! 樣子照 AI 提議搬移的視窗與檔案工作的結果面板。
 
 use fm_core::ai_plan::{PlanKind, PlanStep, StepState};

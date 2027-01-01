@@ -57,7 +57,7 @@ fn run(sandbox: &Sandbox, plan: Plan) -> Outcome {
     finish(sandbox.ops.start(plan, Vec::new()))
 }
 
-/// A1：排在前面的工作先把回收筒填滿，後一件停在丟進去之前；再做一次會先問。
+/// 排在前面的工作先把回收筒填滿，後一件停在丟進去之前；再做一次會先問。
 #[test]
 fn a_bin_filled_by_the_job_before_stops_the_next_one() {
     let _alone = one_at_a_time();
@@ -83,7 +83,7 @@ fn a_bin_filled_by_the_job_before_stops_the_next_one() {
     assert!(!exists(&second));
 }
 
-/// A1：同一件裡剛丟進去的不可以再算一次。
+/// 同一件裡剛丟進去的不可以再算一次。
 #[test]
 fn what_this_job_already_binned_is_not_counted_twice() {
     let _alone = one_at_a_time();
@@ -97,7 +97,7 @@ fn what_this_job_already_binned_is_not_counted_twice() {
     all_done(&run(&sandbox, plan));
 }
 
-/// A1：兩顆磁碟各算各的。
+/// 兩顆磁碟各算各的。
 #[test]
 fn each_volume_is_counted_on_its_own() {
     let _alone = one_at_a_time();
@@ -112,7 +112,7 @@ fn each_volume_is_counted_on_its_own() {
     all_done(&run(&sandbox, plan));
 }
 
-/// A1：「取代」與「復原」也一樣：沒提醒過就停在丟進去之前。
+/// 「取代」與「復原」也一樣：沒提醒過就停在丟進去之前。
 #[test]
 fn replace_and_undo_stop_too_when_nobody_was_told() {
     let _alone = one_at_a_time();
@@ -154,7 +154,7 @@ fn upper(path: &Path) -> PathBuf {
     PathBuf::from(path.display().to_string().to_uppercase())
 }
 
-/// A2：網址列打的大小寫跟磁碟上不一樣，取代之後復原得回來。
+/// 網址列打的大小寫跟磁碟上不一樣，取代之後復原得回來。
 #[test]
 fn replacing_through_another_spelling_can_be_undone() {
     for moving in [false, true] {
@@ -185,7 +185,7 @@ fn replacing_through_another_spelling_can_be_undone() {
     }
 }
 
-/// A2：跨磁碟搬移用另一種寫法，復原不誤報失敗。
+/// 跨磁碟搬移用另一種寫法，復原不誤報失敗。
 #[test]
 fn moving_across_through_another_spelling_can_be_undone() {
     let sandbox = Sandbox::new("a2-move");
@@ -287,7 +287,7 @@ fn assert_restored(half: &HalfMoved) {
     assert!(!exists(&half.sandbox.other.join("tree")));
 }
 
-/// A3：子資料夾已經被搬空刪掉，復原時補建，清單與內容跟原來一樣（含空資料夾）。
+/// 子資料夾已經被搬空刪掉，復原時補建，清單與內容跟原來一樣（含空資料夾）。
 #[test]
 fn a_half_moved_folder_comes_back_whole() {
     let half = half_moved("a3-whole");
@@ -297,7 +297,7 @@ fn a_half_moved_folder_comes_back_whole() {
     assert_restored(&half);
 }
 
-/// A3：使用者後來把來源資料夾改名或搬走：不可以重建一個，把檔案拆到兩處。
+/// 使用者後來把來源資料夾改名或搬走：不可以重建一個，把檔案拆到兩處。
 #[test]
 fn a_source_folder_renamed_afterwards_moves_nothing() {
     let half = half_moved("a3-renamed");
@@ -318,7 +318,7 @@ fn a_source_folder_renamed_afterwards_moves_nothing() {
     assert_restored(&half);
 }
 
-/// A3：目的地後來多了別的檔案，這次搬走的空資料夾照樣回來，別人的檔案不動。
+/// 目的地後來多了別的檔案，這次搬走的空資料夾照樣回來，別人的檔案不動。
 #[test]
 fn empty_folders_come_back_even_if_the_destination_gained_files() {
     let half = half_moved("a3-added");
@@ -332,7 +332,7 @@ fn empty_folders_come_back_even_if_the_destination_gained_files() {
     assert!(!exists(&half.tree.join("added-empty")));
 }
 
-/// A3：最上層換成別的、中間是檔案或連結、要放回的位置有東西：整筆拒絕，零搬移。
+/// 最上層換成別的、中間是檔案或連結、要放回的位置有東西：整筆拒絕，零搬移。
 #[test]
 fn a_replaced_or_blocked_source_moves_nothing() {
     let half = half_moved("a3-refuse");
@@ -383,7 +383,7 @@ fn a_replaced_or_blocked_source_moves_nothing() {
     assert_restored(&half);
 }
 
-/// A3：做到一半失敗，剩下的還能再復原。
+/// 做到一半失敗，剩下的還能再復原。
 #[test]
 fn a_partly_failed_undo_can_be_tried_again() {
     use std::os::windows::fs::OpenOptionsExt;

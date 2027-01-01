@@ -119,6 +119,7 @@ pub fn entry(site: &str, item: &RemoteEntry, index: usize) -> Entry {
         }),
         created: None,
         media: None,
+        drive: None,
     }
 }
 

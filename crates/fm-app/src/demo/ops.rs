@@ -1273,6 +1273,7 @@ fn new_folder(parent: &Path, name: &str, next: &std::sync::atomic::AtomicU64) ->
         remote: None,
         created: None,
         media: None,
+        drive: None,
     }
 }
 

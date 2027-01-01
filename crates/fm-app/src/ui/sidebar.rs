@@ -69,7 +69,8 @@ struct SideView<'a> {
     show_hidden: bool,
 }
 
-/// 側欄的名稱；放不下就讓整列停上去時顯示完整名稱。
+/// 側欄的名稱；放不下就讓整列停上去時顯示完整名稱。`more` 是停上去一定要顯示的一行
+/// （磁碟的剩餘空間）。
 pub(super) fn side_label(
     row: Stateful<Div>,
     label: SharedString,
@@ -77,22 +78,27 @@ pub(super) fn side_label(
     selected: bool,
     id: SharedString,
     window: &Window,
+    more: Option<SharedString>,
 ) -> (Stateful<Div>, AnyElement) {
-    if !cut_off(&label, room, selected, window) {
+    let cut = cut_off(&label, room, selected, window);
+    let lines: Vec<SharedString> = cut.then(|| label.clone()).into_iter().chain(more).collect();
+    if lines.is_empty() {
         return (row, line(label).flex_1().into_any_element());
     }
-    let tip = label.clone();
     let row = row.tooltip(move |window, cx| {
-        let tip = tip.clone();
+        let lines = lines.clone();
         Tooltip::element(move |_, _| {
             div()
                 .id("side-tip")
-                .aria_label(tip.clone())
-                .child(tip.clone())
+                .aria_label(SharedString::from(lines.join("\n")))
+                .children(lines.iter().map(|l| div().child(l.clone())))
                 .test_support()
         })
         .build(window, cx)
     });
+    if !cut {
+        return (row, line(label).flex_1().into_any_element());
+    }
     let name = line(label)
         .flex_1()
         .id(SharedString::from(format!("cut-{id}")))
@@ -274,7 +280,14 @@ impl Main {
         let row = side_row(id.clone(), selected, colors);
         // 磁碟那一列右邊還有用量百分比。
         let room = view.width - SIDE_ROW_REST - indent - if used.is_some() { 34. } else { 0. };
-        let (row, name) = side_label(row, label, room, selected, id.clone(), view.window);
+        let free = disk.map(|d| {
+            let text = fm_core::t!(app_list::drive::free_of(
+                &fm_core::format::size_text(d.free),
+                &fm_core::format::size_text(d.total)
+            ));
+            SharedString::from(text)
+        });
+        let (row, name) = side_label(row, label, room, selected, id.clone(), view.window, free);
         let side = location.clone();
         row
             // 按一下不把鍵盤焦點帶到側欄。
@@ -656,13 +669,18 @@ impl Main {
     }
 }
 
-/// 磁碟那一列：名稱、用了多少。
-fn disk_bar(name: AnyElement, used: f32, colors: Palette) -> AnyElement {
-    let fill = if used >= 0.9 {
+/// 用量長條的顏色：快滿了換色。
+pub(super) fn usage_color(used: f32, colors: Palette) -> Hsla {
+    if used >= 0.9 {
         colors.full
     } else {
         colors.accent
-    };
+    }
+}
+
+/// 磁碟那一列：名稱、用了多少。
+fn disk_bar(name: AnyElement, used: f32, colors: Palette) -> AnyElement {
+    let fill = usage_color(used, colors);
     div()
         .flex_1()
         .min_w_0()

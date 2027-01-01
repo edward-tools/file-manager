@@ -28,6 +28,7 @@ fn kind_of_body(app: &mut App) -> &'static str {
         PreviewBody::Image(_) => "image",
         PreviewBody::Page(_) => "page",
         PreviewBody::Info(_) => "info",
+        PreviewBody::Drive => "drive",
     })
 }
 

@@ -14,6 +14,7 @@ pub mod download_url;
 pub mod downloads;
 pub mod downloads_more;
 pub(crate) mod drag;
+mod drive_preview;
 pub mod edit;
 mod external;
 mod files;
@@ -212,6 +213,7 @@ pub struct Main {
     save_waiters: Vec<async_channel::Sender<()>>,
     settings_closing: bool,
     sync_task: Option<Task<()>>,
+    health_query: drive_preview::HealthQuery,
     pub panes: HashMap<u64, PaneUi>,
     renames: mass_rename::Renames,
     pub places: Vec<Place>,
@@ -524,6 +526,7 @@ impl Main {
             save_waiters: Vec::new(),
             settings_closing: false,
             sync_task: None,
+            health_query: Default::default(),
             panes: HashMap::new(),
             renames: Default::default(),
             places: Vec::new(),

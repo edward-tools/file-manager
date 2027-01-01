@@ -1434,11 +1434,21 @@ fn unix_seconds(path: &std::path::Path) -> u64 {
 }
 
 #[tokio::test]
-async fn downloaded_programs_and_scripts_are_marked_and_keep_the_server_time() {
+async fn downloaded_programs_archives_and_images_are_marked_and_keep_the_server_time() {
     let mut rig = Rig::new();
     rig.server.folder("/home/d");
-    let marked = ["setup.exe", "run.PS1", "page.url"];
-    let plain = ["a.docx", "a.zip", "a.jpg", "readme"];
+    let marked = [
+        "setup.exe",
+        "run.PS1",
+        "page.url",
+        "a.zip",
+        "a.7z",
+        "a.iso",
+        "a.VHDX",
+        "b.7z.001",
+        "b.z01",
+    ];
+    let plain = ["a.docx", "a.jpg", "a.mp4", "a.mp4.001", "readme"];
     for name in marked.iter().chain(&plain) {
         rig.server.file(&format!("/home/d/{name}"), b"new");
     }
