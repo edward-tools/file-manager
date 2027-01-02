@@ -123,6 +123,11 @@ fn quote_batch(argument: &OsStr, line: &mut Vec<u16>) {
 }
 
 fn batch_line(script: &Path, arguments: &[OsString]) -> Result<Vec<u16>, Refused> {
+    batch_line_then(script, arguments, "")
+}
+
+/// `then` 接在程式與參數後面，交給 `cmd` 解讀。
+fn batch_line_then(script: &Path, arguments: &[OsString], then: &str) -> Result<Vec<u16>, Refused> {
     let mut line: Vec<u16> = "cmd.exe /e:ON /v:OFF /d /c \"\"".encode_utf16().collect();
     // 腳本路徑一定包引號；裡面的 `%` 用同一招（`std` 沒處理腳本路徑的 `%`）。
     for unit in script.as_os_str().encode_wide() {
@@ -140,6 +145,7 @@ fn batch_line(script: &Path, arguments: &[OsString]) -> Result<Vec<u16>, Refused
         line.push(u16::from(b' '));
         quote_batch(argument, &mut line);
     }
+    line.extend(then.encode_utf16());
     line.extend([u16::from(b'"'), 0]);
     Ok(line)
 }
@@ -360,6 +366,22 @@ fn start(
     Ok(())
 }
 
+/// `ssh` 自己連不上、登入失敗時結束碼是 255：視窗停住讓人看訊息。其他照樣關掉。
+fn pause_line(program: &Path, arguments: &[OsString]) -> Result<Vec<u16>, Refused> {
+    batch_line_then(program, arguments, " & if errorlevel 255 pause")
+}
+
+/// 在新的命令列視窗跑 `ssh`（沒有 Windows 終端機時）。
+pub(crate) fn run_ssh_in_console(program: &Path, arguments: &[OsString]) -> Result<(), FmError> {
+    let line = pause_line(program, arguments)
+        .map_err(|_| error::new(ErrorKind::Other, fm_core::t!(win::error::command_too_long)))?;
+    let launch = Launch {
+        application: system32("cmd.exe"),
+        line,
+    };
+    start(&launch, None, false, CREATE_NEW_CONSOLE).map_err(|e| error::from_io(&e))
+}
+
 pub(crate) fn run(
     program: &Path,
     arguments: &[OsString],
@@ -438,6 +460,75 @@ fn main() {
             assert!(Instant::now() < until, "程式沒有寫出參數");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// 沒有 Windows 終端機時的那一行：`cmd` 傳給程式的參數原樣。視窗不開出來。
+    #[test]
+    fn the_console_line_passes_ssh_arguments_through() {
+        let temp = tempfile::tempdir().unwrap();
+        let program = printer(temp.path());
+        let out = temp.path().join("got.txt");
+        let args: Vec<OsString> = [
+            r"C:\keys\我的 key & it's;100% %PATH%",
+            r#"帳號 "a" ^|<>"#,
+            r"sh -c 'cd '\''/a b/中文 it;s & x'\'' 2>/dev/null; exec ${SHELL:-sh} -l'",
+            "--",
+        ]
+        .iter()
+        .map(Into::into)
+        .collect();
+        let mut all = vec![OsString::from(&out)];
+        all.extend(args.clone());
+        let line = pause_line(&program, &all).unwrap();
+        assert!(hidden(&line).wait().unwrap().success());
+        let text = read(&out);
+        let got: Vec<&str> = text.lines().take(args.len()).collect();
+        assert_eq!(
+            got,
+            args.iter().map(|a| a.to_str().unwrap()).collect::<Vec<_>>()
+        );
+    }
+
+    /// 同一行在看不到的主控台跑；輸入接著管子，`pause` 才會真的等。
+    fn hidden(line: &[u16]) -> std::process::Child {
+        use std::os::windows::process::CommandExt;
+        let line = String::from_utf16(&line[..line.len() - 1]).unwrap();
+        std::process::Command::new(system32("cmd.exe"))
+            .raw_arg(line.strip_prefix("cmd.exe ").unwrap())
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    /// 真的 `ssh.exe`：連不上（255）時停住，正常結束就關。
+    #[test]
+    fn the_console_stays_only_when_ssh_itself_failed() {
+        let ssh = system32(r"OpenSSH\ssh.exe");
+        if !ssh.is_file() {
+            return;
+        }
+        let run = |args: &[&str]| {
+            let args: Vec<OsString> = args.iter().map(Into::into).collect();
+            hidden(&pause_line(&ssh, &args).unwrap())
+        };
+        assert!(run(&["-V"]).wait().unwrap().success());
+        let mut failed = run(&[
+            "-F",
+            "NUL",
+            "-o",
+            "BatchMode=yes",
+            "-p",
+            "1",
+            "--",
+            "127.0.0.1",
+        ]);
+        std::thread::sleep(Duration::from_secs(10));
+        let still = failed.try_wait().unwrap();
+        let _ = failed.kill();
+        let _ = failed.wait();
+        assert_eq!(still, None, "失敗的訊息要留在視窗上");
     }
 
     /// 檔名常見的刁鑽字，加上引號、反斜線。

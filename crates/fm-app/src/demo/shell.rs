@@ -13,6 +13,7 @@ use fm_core::shell::{HashEvent, Holder, SendTarget, Shell};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShellCall {
     Terminal(PathBuf),
+    Ssh(Vec<OsString>),
     Window(PathBuf),
     OpenWith(PathBuf),
     Admin(PathBuf),
@@ -104,6 +105,10 @@ impl DemoShell {
 impl Shell for DemoShell {
     fn open_terminal(&self, folder: &Path) -> Reply<()> {
         self.done(ShellCall::Terminal(folder.into()), ())
+    }
+
+    fn open_ssh(&self, args: Vec<OsString>) -> Reply<()> {
+        self.done(ShellCall::Ssh(args), ())
     }
 
     fn open_window(&self, folder: &Path, _: Option<(f32, f32)>) -> Reply<()> {

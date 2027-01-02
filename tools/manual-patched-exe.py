@@ -136,6 +136,20 @@ def main():
     assert text.count(old) == 1, "demo/services.rs changed"
     services.write_text(text.replace(old, HOOK) + ASK, encoding="utf-8", newline="\n")
 
+    # 遠端預覽的示範內容原本是一直重複的路徑，截圖換成看得懂的字。
+    servers = SRC / "crates" / "fm-app" / "src" / "demo" / "servers.rs"
+    text = servers.read_text(encoding="utf-8").replace("\r\n", "\n")
+    old = '                let line = format!("{path}\\n");\n'
+    assert text.count(old) == 1, "demo/servers.rs changed"
+    servers.write_text(
+        text.replace(
+            old,
+            '                let line = d("家裡 NAS 使用說明\\n\\n備份：每天 03:00 自動執行，放在「備份」資料夾。\\n照片：手機的相片會自動傳到「照片」。\\n文件：合約與報價單，請不要直接改檔名。\\n\\n有問題請寫在同一層的 readme.txt。\\n", "About this NAS\\n\\nBackups: every day at 3:00, in the Backup folder.\\nPhotos: phone pictures are uploaded automatically.\\nDocuments: contracts and quotes, please do not rename them.\\n").to_owned();\n',
+        ).replace(".cycle()\n                    .take(size.min(limit).min(2000) as usize)", ".take(2000)"),
+        encoding="utf-8",
+        newline="\n",
+    )
+
     # 示範的本機路徑在磁碟上不存在，上傳前「位置沒被換掉」的核對會擋下，截圖時跳過。
     ai_net = SRC / "crates" / "fm-app" / "src" / "main_view" / "ai_net" / "mod.rs"
     text = ai_net.read_text(encoding="utf-8").replace("\r\n", "\n")

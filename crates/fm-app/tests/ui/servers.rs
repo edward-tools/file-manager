@@ -1,10 +1,10 @@
 //! 遠端連線的畫面。假的引擎是 `DemoServers`，不連任何地方。
 
-use fm_app::demo::{DemoDownloads, DemoRemote, DemoServers};
+use fm_app::demo::{DemoDownloads, DemoRemote, DemoServers, DemoShell, ShellCall};
 use std::sync::atomic::Ordering::SeqCst;
 
 use fm_app::main_view::net_work::NetDialog;
-use fm_app::main_view::{Dialog, MenuCommand};
+use fm_app::main_view::{Dialog, MenuCommand, PreviewBody};
 use fm_core::net::*;
 use fm_core::pane::ThumbSize;
 use fm_core::settings::{SavedLocation, SavedPane, SavedTab, Settings};
@@ -1999,4 +1999,193 @@ fn select_menu_in_a_remote_folder(cx: &mut TestAppContext) {
     net.connect("a");
     let first = net.app.names()[0].clone();
     super::fixes17::select_from_menu(&mut net.app, &first);
+}
+
+/// 預覽窗格裡寫的字；不是說明文字就回種類。
+fn shown(net: &mut Net) -> String {
+    net.app.read(|m| match m.preview.as_ref().map(|p| &p.body) {
+        Some(PreviewBody::Info(text)) => text.to_string(),
+        Some(PreviewBody::Lines { .. }) => "lines".into(),
+        Some(PreviewBody::Table(_)) => "table".into(),
+        Some(PreviewBody::Image(_)) => "image".into(),
+        Some(PreviewBody::Loading) => "loading".into(),
+        _ => "none".into(),
+    })
+}
+
+/// FM 自己把本機檔案上傳到目前的遠端資料夾（同名的覆蓋）。
+fn upload(net: &mut Net, name: &str, data: &[u8]) {
+    let from = folder("up");
+    std::fs::create_dir_all(&from).unwrap();
+    let file = from.join(name);
+    std::fs::write(&file, data).unwrap();
+    net.app.main.update(&mut net.app.cx, |m, cx| {
+        let (at, into) = m.remote_folder(m.ws.pane().id).unwrap();
+        m.upload(vec![file], at, into, cx);
+    });
+    wait(net, 500);
+    // 同名會問：取代。
+    if !net.no_dialog() {
+        net.app.click("all-replace");
+        net.app.click("dialog-continue");
+        wait(net, 500);
+    }
+}
+
+/// 分段走：停留的計時器跑完才排得到解碼的延遲。
+fn wait(net: &mut Net, millis: u64) {
+    for _ in 0..millis / 100 {
+        net.app
+            .cx
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        net.app.settle();
+    }
+}
+
+fn reads(net: &Net) -> Vec<(String, u64)> {
+    net.servers
+        .commands()
+        .into_iter()
+        .filter_map(|c| match c {
+            Command::Preview { path, limit, .. } => Some((path.to_string(), limit)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn remote_pictures_and_text_preview_after_a_short_stay(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.servers
+        .add("a", "/home/demo/大圖.jpg", 25 * 1024 * 1024);
+    net.servers
+        .add("a", "/home/demo/超大.jpg", 300 * 1024 * 1024);
+    net.connect("a");
+    net.pick("Readme.txt");
+    net.app.keys("space");
+    wait(&mut net, 100);
+    assert_eq!(reads(&net), [], "還沒停夠久");
+    // 停夠久之前換檔：前一個不抓。
+    net.pick("readme.txt");
+    wait(&mut net, 500);
+    assert_eq!(reads(&net), [("/home/demo/readme.txt".into(), 256 * 1024)]);
+    assert_eq!(shown(&mut net), "lines");
+    // 剛看過的不重抓。
+    net.pick("Readme.txt");
+    wait(&mut net, 500);
+    net.pick("readme.txt");
+    wait(&mut net, 500);
+    assert_eq!(reads(&net).len(), 2);
+    assert_eq!(shown(&mut net), "lines");
+    net.pick("報告.pdf");
+    wait(&mut net, 500);
+    assert!(shown(&mut net).contains("沒有預覽"), "{}", shown(&mut net));
+    net.pick("大圖.jpg");
+    wait(&mut net, 500);
+    assert!(shown(&mut net).contains("25"), "{}", shown(&mut net));
+    assert_eq!(reads(&net).len(), 2);
+    net.app.cx.update(|w, cx| w.click("preview-fetch", cx));
+    net.app.settle();
+    wait(&mut net, 500);
+    assert_eq!(
+        reads(&net)[2],
+        ("/home/demo/大圖.jpg".into(), 256 * 1024 * 1024)
+    );
+    assert_eq!(shown(&mut net), "image");
+    // 按過「抓來看」的大圖：別的檔上傳完、重新列出後照樣留著，不重抓。
+    let fetched = reads(&net).len();
+    upload(&mut net, "同名.txt", b"x");
+    assert_eq!(reads(&net).len(), fetched);
+    assert_eq!(shown(&mut net), "image");
+    // 大小變了：直接重抓，不退回按鈕。
+    net.servers
+        .add("a", "/home/demo/大圖.jpg", 26 * 1024 * 1024);
+    upload(&mut net, "同名.txt", b"x");
+    assert_eq!(reads(&net).len(), fetched + 1);
+    assert_eq!(reads(&net)[fetched].1, 256 * 1024 * 1024);
+    assert_eq!(shown(&mut net), "image");
+    // FM 覆寫目前看的檔：清單上的大小、時間一樣也重抓。
+    net.pick("同名.txt");
+    wait(&mut net, 500);
+    let before = reads(&net).len();
+    upload(&mut net, "同名.txt", b"x");
+    assert_eq!(reads(&net).len(), before + 1);
+    assert_eq!(shown(&mut net), "lines");
+    // 重新整理後記著的作廢：剛看過的也重抓。
+    net.pick("readme.txt");
+    wait(&mut net, 500);
+    let before = reads(&net).len();
+    net.app.keys("f5");
+    wait(&mut net, 500);
+    assert_eq!(reads(&net).len(), before + 1);
+    assert_eq!(shown(&mut net), "lines");
+    net.pick("超大.jpg");
+    wait(&mut net, 500);
+    assert!(shown(&mut net).contains("下載後看"), "{}", shown(&mut net));
+    assert!(!net.app.has("preview-fetch"));
+}
+
+#[gpui_kit::test]
+fn open_in_terminal_on_a_server_passes_no_password(cx: &mut TestAppContext) {
+    let servers = Arc::new(DemoServers::new(true));
+    let shell = Arc::new(DemoShell::default());
+    let (backend, given) = (servers.clone(), shell.clone());
+    let app = open_extra(cx, PROJECT, None, move |_, options| {
+        options.servers = Some(backend);
+        options.shell = Some(given);
+    });
+    let mut net = Net { app, servers };
+    net.app
+        .main
+        .update(&mut net.app.cx, |m, _| m.settings.sites = sites());
+    net.connect("a");
+    net.app.right_click_item("文件");
+    net.app.settle();
+    net.app.click("在終端機開啟");
+    let calls = shell.calls();
+    let [ShellCall::Ssh(args)] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    let args: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
+    assert_eq!(
+        args[..7],
+        ["-p", "22", "-l", "demo", "-t", "--", "open.example"]
+    );
+    assert!(
+        args[7].starts_with(r"sh -c 'cd '\''/home/demo/文件'"),
+        "{}",
+        args[7]
+    );
+}
+
+#[gpui_kit::test]
+fn a_putty_key_is_not_passed_to_ssh(cx: &mut TestAppContext) {
+    let key = folder("ppk");
+    std::fs::create_dir_all(&key).unwrap();
+    let key = key.join("k.ppk");
+    std::fs::write(&key, "PuTTY-User-Key-File-3: ssh-ed25519\n").unwrap();
+    let servers = Arc::new(DemoServers::new(true));
+    let shell = Arc::new(DemoShell::default());
+    let (backend, given) = (servers.clone(), shell.clone());
+    let app = open_extra(cx, PROJECT, None, move |_, options| {
+        options.servers = Some(backend);
+        options.shell = Some(given);
+    });
+    let mut net = Net { app, servers };
+    let mut list = sites();
+    list[0].login = Login::Key(key);
+    net.app
+        .main
+        .update(&mut net.app.cx, |m, _| m.settings.sites = list);
+    net.connect("a");
+    net.app.right_click_item("文件");
+    net.app.settle();
+    net.app.click("在終端機開啟");
+    let calls = shell.calls();
+    let [ShellCall::Ssh(args)] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    assert!(!args.iter().any(|a| a == "-i"), "{args:?}");
+    assert!(net.app.notice().contains("PPK"), "{}", net.app.notice());
 }

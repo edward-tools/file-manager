@@ -870,6 +870,30 @@ impl Backend for DemoBackend {
         }
     }
 
+    fn preview_bytes(
+        &self,
+        name: &Path,
+        data: Vec<u8>,
+        truncated: bool,
+        max_pixels: u32,
+    ) -> Reply<Preview> {
+        if fm_core::preview::remote(name) == Some(fm_core::preview::Remote::Image) {
+            return self.reply(
+                0,
+                Ok(Preview::Image {
+                    bitmap: picture(1, max_pixels.min(96), 64),
+                    original: (4032, 2688),
+                }),
+            );
+        }
+        let found = Ok(Preview::Text {
+            text: String::from_utf8_lossy(&data).into_owned(),
+            encoding: "UTF-8",
+            truncated,
+        });
+        self.reply(0, found)
+    }
+
     fn preview(&self, file: &Path, max_pixels: u32) -> Reply<Preview> {
         let text = |text: String, encoding, truncated| {
             Ok(Preview::Text {

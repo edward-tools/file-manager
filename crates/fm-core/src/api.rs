@@ -297,6 +297,16 @@ pub trait Backend: Send + Sync + 'static {
     fn thumbnail(&self, file: &Path, pixels: u32) -> Reply<Bitmap>;
     /// 依副檔名與內容決定種類；不支援回 `Unsupported`。圖片縮到長邊 `max_pixels` 以內。
     fn preview(&self, file: &Path, max_pixels: u32) -> Reply<Preview>;
+    /// 記憶體裡的圖片或文字（遠端抓下來的開頭）。`name` 只看副檔名；`truncated` 是後面還有。
+    fn preview_bytes(
+        &self,
+        _name: &Path,
+        _data: Vec<u8>,
+        _truncated: bool,
+        _max_pixels: u32,
+    ) -> Reply<Preview> {
+        async_channel::bounded(1).1
+    }
     /// PDF、Office、網頁（種類見 `preview::rich_kind`）。沒實作的後端丟掉通道。
     fn document(&self, _file: &Path, _request: DocumentRequest) -> Reply<Document> {
         async_channel::bounded(1).1

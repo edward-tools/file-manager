@@ -9,9 +9,11 @@ use fm_core::api::{EntryKind, Location};
 use fm_core::columns::Column;
 use fm_core::group::GroupBy;
 use fm_core::listing::SortColumn;
+use fm_core::net::{Protocol, RemoteKind, RemotePath};
 use fm_core::shell::SendTarget;
 use gpui_kit::*;
 
+use super::files::RemoteMenu;
 use super::others::{Art, Level, Others};
 use super::toolbox::ToolItem;
 use super::{Main, Menu, MenuCommand, Side};
@@ -572,6 +574,12 @@ impl Main {
         if editable {
             first.push((EditRemote, fm_core::t!(app_menu::menu::edit), ""));
         }
+        // 只有 SFTP 有終端機可連；位置跟本機選單一樣。
+        let terminal = self.ssh_place(menu.pane, remote).is_some();
+        let terminal_row = (Terminal, fm_core::t!(app_menu::menu::terminal), "");
+        if terminal && !remote.items.is_empty() {
+            first.push(terminal_row);
+        }
         let mut groups = build(&[
             &first[..],
             &[
@@ -597,20 +605,24 @@ impl Main {
                 (AddToShelf, fm_core::t!(app_main::shelf::add), ""),
             ]]));
         }
+        let mut change = vec![
+            (Rename, fm_core::t!(app_menu::menu::rename), "F2"),
+            (
+                Recycle,
+                fm_core::t!(app_menu::menu::delete_forever),
+                "Delete",
+            ),
+            (
+                NewFolder,
+                fm_core::t!(app_menu::menu::new_folder),
+                "Ctrl+Shift+N",
+            ),
+        ];
+        if terminal && remote.items.is_empty() {
+            change.push(terminal_row);
+        }
         groups.extend(build(&[
-            &[
-                (Rename, fm_core::t!(app_menu::menu::rename), "F2"),
-                (
-                    Recycle,
-                    fm_core::t!(app_menu::menu::delete_forever),
-                    "Delete",
-                ),
-                (
-                    NewFolder,
-                    fm_core::t!(app_menu::menu::new_folder),
-                    "Ctrl+Shift+N",
-                ),
-            ],
+            &change[..],
             &[(
                 CopyPath,
                 fm_core::t!(app_menu::menu::copy_path),
@@ -618,6 +630,19 @@ impl Main {
             )],
         ]));
         groups
+    }
+
+    /// 遠端分頁「在終端機開啟」的對象：SFTP 的單一資料夾，或空白處的目前資料夾。
+    pub(crate) fn ssh_place(&self, pane: u64, remote: &RemoteMenu) -> Option<(String, RemotePath)> {
+        let (site, folder) = self.remote_folder(pane)?;
+        if self.site(&site)?.protocol != Protocol::Sftp {
+            return None;
+        }
+        match &remote.items[..] {
+            [] => Some((site, folder)),
+            [item] if item.kind == RemoteKind::Folder => Some((site, item.path.clone())),
+            _ => None,
+        }
     }
 
     fn local_menu(&self, menu: &Menu) -> (Groups, Folded) {

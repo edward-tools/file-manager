@@ -33,7 +33,7 @@ pub(crate) fn preview_width(window: f32) -> f32 {
 }
 
 /// 圖片預覽的最大邊長。
-const IMAGE_PIXELS: u32 = 1200;
+pub(super) const IMAGE_PIXELS: u32 = 1200;
 fn folded_notice() -> &'static str {
     fm_core::t!(app_list::preview::folded)
 }
@@ -101,8 +101,8 @@ pub struct PreviewState {
     pub path: PathBuf,
     /// 文字的內容跟副檔名不一樣時，照這個排版。
     layout: Option<TextLayout>,
-    modified: Option<SystemTime>,
-    size: Option<u64>,
+    pub(super) modified: Option<SystemTime>,
+    pub(super) size: Option<u64>,
     pub name: SharedString,
     /// 名稱藏了左右反轉字元（`name` 已換成代號）。
     pub hidden_characters: bool,
@@ -120,7 +120,9 @@ pub struct PreviewState {
     pub doc: Option<DocView>,
     /// 磁碟預覽問過的健康狀態。
     pub(super) health: DriveHealth,
-    _task: Option<Task<()>>,
+    /// 遠端檔案才有。
+    pub remote: Option<super::remote_preview::RemoteFetch>,
+    pub(super) _task: Option<Task<()>>,
 }
 
 pub(crate) fn local_time_text(time: SystemTime) -> String {
@@ -201,6 +203,7 @@ impl Main {
         };
         // 先取消還在做的，再請後端放掉它留著的檔案內容。
         state._task = None;
+        self.cancel_remote_fetch(state.remote.take());
         self.backend.close_document();
         drop_images(state.body, cx);
         if let Some(doc) = state.doc {
@@ -251,11 +254,14 @@ impl Main {
             Some(Place::Row { sheet, .. }) => *sheet,
             _ => 0,
         };
+        let remote = !drive && fm_core::site::is_key(&entry.location);
         let (body, task) = match drive {
             true => (PreviewBody::Drive, None),
+            // 下面 `start_remote_preview` 決定。
+            false if remote => (PreviewBody::Loading, None),
             false => self.request_preview(&entry, cx),
         };
-        let doc = matches!(body, PreviewBody::Loading)
+        let doc = (!remote && matches!(body, PreviewBody::Loading))
             .then(|| preview::rich_kind(&entry.location))
             .flatten()
             .map(|kind| DocView {
@@ -290,10 +296,14 @@ impl Main {
             source: None,
             doc,
             health: DriveHealth::default(),
+            remote: None,
             _task: task,
         });
         if drive {
             self.refresh_drive_preview(cx);
+        }
+        if remote {
+            self.start_remote_preview(&entry, cx);
         }
         cx.notify();
     }
@@ -303,12 +313,6 @@ impl Main {
         entry: &Entry,
         cx: &mut Context<Self>,
     ) -> (PreviewBody, Option<Task<()>>) {
-        if fm_core::site::is_key(&entry.location) {
-            return (
-                PreviewBody::Info(fm_core::t!(app_list::preview::no_remote).into()),
-                None,
-            );
-        }
         if entry.kind != EntryKind::File {
             return (
                 PreviewBody::Info(fm_core::t!(app_list::preview::no_folder).into()),
@@ -569,7 +573,7 @@ impl Main {
         cx.notify();
     }
 
-    fn finish_preview(
+    pub(super) fn finish_preview(
         &mut self,
         file: &std::path::Path,
         result: Result<Preview, FmError>,

@@ -25,7 +25,7 @@ A home-grown file manager for Windows, written in Rust (the interface uses [GPUI
 - **Map network drive** with Windows' own dialog, and **eject** USB drives and memory cards.
 - **Preview**: pictures, text, Markdown, CSV, PDF, Word, Excel, PowerPoint (including old .doc, .xls, .ppt) and web pages, without Office.
 - **Safety notices**: programs and shortcuts posing as documents, where a shortcut points, unencrypted and anonymous connections, bulk uploads by AI, many files renamed at once. They only inform, block nothing and don't replace antivirus.
-- **Remote connections**: SFTP, FTPS, FTP, with automatic type detection; interrupted transfers resume (except on servers that block renaming). Edit a remote file directly, then press Upload to send it back.
+- **Remote connections**: SFTP, FTPS, FTP, with automatic type detection; interrupted transfers resume (except on servers that block renaming). Edit a remote file directly, then press Upload to send it back. Preview remote pictures and text directly, and open a terminal in an SFTP folder.
 - **Downloads** with multiple connections, pause and resume, scheduling, extracting when done, speed limit, many addresses at once, and a cookie for files behind a sign-in.
 - **Archives** (extract and compress) and ISO mounting.
 - **Tools**: find duplicates, compare folders and text, convert images and text encodings, split and join, Git status, what's using a file.

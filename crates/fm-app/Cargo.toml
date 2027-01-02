@@ -14,6 +14,7 @@ name = "fm"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.22"
 # 拖放要拿視窗代號。
 raw-window-handle = "0.6"
 async-channel = "2"

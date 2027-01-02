@@ -7,8 +7,10 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use fm_core::net::{
-    Answer, Command, Event, FailKind, ItemReport, ItemState, Question, RemotePath, Site,
+    Answer, Command, Event, FailKind, ItemReport, ItemState, Protocol, Question, RemotePath, Site,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
@@ -20,7 +22,7 @@ use crate::plan::{self, Plan};
 use crate::pool::{Host, lock, retry};
 use crate::resume::Resume;
 use crate::run;
-use crate::session::{Connect, Fail, Result};
+use crate::session::{Connect, Fail, Result, Session};
 
 /// 沒事做這麼久就回報 `Event::Idle`。沒勾記住密碼的人重開要再打一次，所以不要太短。
 pub const IDLE_AFTER: Duration = Duration::from_secs(10 * 60);
@@ -318,6 +320,27 @@ impl Engine {
                     }
                 });
             }
+            Command::Preview {
+                id,
+                site,
+                path,
+                limit,
+            } => {
+                let name = site.clone();
+                self.spawn(id, &name, |shared, cancel, _| async move {
+                    let work = async {
+                        let host = shared.host(&site)?;
+                        preview(&shared, &host, id, &path, limit).await
+                    };
+                    let result = tokio::select! {
+                        result = work => result,
+                        () = cancel.cancelled() => Err(Fail::cancelled()),
+                    };
+                    if let Err(fail) = result {
+                        failed(&shared, id, fail);
+                    }
+                });
+            }
             Command::Prepare {
                 id,
                 site,
@@ -452,6 +475,90 @@ fn failed(shared: &Shared, id: u64, fail: Fail) {
         kind: fail.kind,
         message: fail.message,
     });
+}
+
+/// 預覽一次送這麼多。
+const PREVIEW_CHUNK: usize = 256 * 1024;
+
+async fn preview(
+    shared: &Shared,
+    host: &Arc<Host>,
+    id: u64,
+    path: &RemotePath,
+    limit: u64,
+) -> Result<()> {
+    let mut held = host.preview.lock().await;
+    let mut again = true;
+    loop {
+        // 先拿出來：取消或出錯時這條線就丟掉。
+        let (mut session, reused) = match held.take() {
+            Some(session) => (session, true),
+            None => (host.preview_line(shared).await?, false),
+        };
+        let mut sent = false;
+        match send_head(shared, session.as_mut(), id, path, limit, &mut sent).await {
+            Ok(more) => {
+                // 只讀了開頭的 FTP 控制連線狀態不乾淨，不能再用；SFTP 只是關掉那個檔。
+                if !more || host.site().protocol == Protocol::Sftp {
+                    *held = Some(session);
+                }
+                shared.send(Event::Previewed { id, more });
+                return Ok(());
+            }
+            // 放著的那一條被伺服器收掉了：換一條再一次。
+            Err(fail) if fail.lost && reused && again && !sent => again = false,
+            Err(fail) => return Err(fail),
+        }
+    }
+}
+
+/// 從頭讀、分段送出，最多 `limit`；回傳後面是不是還有。
+async fn send_head(
+    shared: &Shared,
+    session: &mut dyn Session,
+    id: u64,
+    path: &RemotePath,
+    limit: u64,
+    sent: &mut bool,
+) -> Result<bool> {
+    let mut reader = session.reader(path, 0).await?;
+    let mut left = limit;
+    let mut buffer = vec![0; PREVIEW_CHUNK];
+    let mut filled = 0;
+    let more = loop {
+        // 多讀 1 位元組才知道後面還有沒有。
+        let want = (buffer.len() - filled) as u64;
+        let want = want.min(left.saturating_add(1)) as usize;
+        let got = reader.read(&mut buffer[filled..filled + want]).await?;
+        if got == 0 {
+            break false;
+        }
+        let keep = (got as u64).min(left) as usize;
+        filled += keep;
+        left -= keep as u64;
+        if keep < got {
+            break true;
+        }
+        if filled == buffer.len() {
+            *sent = true;
+            shared.send(Event::PreviewData {
+                id,
+                data: BASE64.encode(&buffer),
+            });
+            filled = 0;
+        }
+    };
+    if filled > 0 {
+        *sent = true;
+        shared.send(Event::PreviewData {
+            id,
+            data: BASE64.encode(&buffer[..filled]),
+        });
+    }
+    if !more {
+        reader.finish().await?;
+    }
+    Ok(more)
 }
 
 async fn list(shared: &Shared, host: &Arc<Host>, id: u64, path: Option<RemotePath>) -> Result<()> {

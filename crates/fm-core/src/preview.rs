@@ -31,6 +31,48 @@ pub fn text_layout(path: &Path) -> TextLayout {
     }
 }
 
+/// 圖片解碼認得的副檔名。
+pub const IMAGES: &[&str] = &[
+    "png", "jpg", "jpeg", "jpe", "jfif", "gif", "bmp", "dib", "tif", "tiff", "ico", "webp", "heic",
+    "heif", "avif", "jxr", "wdp",
+];
+
+/// 遠端不抓的：文件、影音、壓縮檔與其他不是給人當文字看的。
+const NOT_REMOTE: &[&str] = &[
+    "exe", "dll", "sys", "msi", "msix", "lnk", "bin", "dat", "so", "o", "a", "lib", "obj", "pdb",
+    "class", "pyc", "jar", "apk", "deb", "rpm", "dmg", "cab", "zip", "7z", "rar", "gz", "tgz",
+    "tar", "xz", "bz2", "zst", "iso", "img", "wim", "vhd", "vhdx", "vmdk", "qcow2", "raw", "pdf",
+    "doc", "docx", "docm", "dot", "xls", "xlsx", "xlsm", "xlsb", "ppt", "pptx", "pptm", "pps",
+    "ppsx", "pot", "odt", "ods", "odp", "psd", "mp3", "m4a", "aac", "ogg", "wma", "wav", "flac",
+    "mp4", "m4v", "mkv", "avi", "mov", "wmv", "flv", "webm", "mpg", "mpeg", "db", "sqlite", "ttf",
+    "otf", "woff", "woff2", "m2ts", "mts", "m2v", "3gp", "vob", "opus", "mid", "aiff", "ape",
+    "epub", "mobi", "azw", "azw3", "parquet", "sqlite3", "msu", "whl", "nupkg", "crx", "xpi",
+    "appimage", "snap", "pkg", "esd", "swm",
+];
+
+/// 遠端文字只抓開頭這麼多。
+pub const REMOTE_TEXT: u64 = 256 * 1024;
+/// 遠端圖片這麼大以內自動抓。
+pub const REMOTE_IMAGE: u64 = 20 * 1024 * 1024;
+/// 使用者按了「抓來看」也不超過這麼多（全部放在記憶體裡）。
+pub const REMOTE_MOST: u64 = 256 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Remote {
+    Image,
+    Text,
+}
+
+/// 遠端的檔案要不要抓、當什麼看；`None` 是不抓。網頁當文字。
+pub fn remote(name: &Path) -> Option<Remote> {
+    let extension = extension(name);
+    if IMAGES.contains(&extension.as_str()) {
+        Some(Remote::Image)
+    } else {
+        (!NOT_REMOTE.contains(&extension.as_str())).then_some(Remote::Text)
+    }
+}
+
 /// 文字與圖片以外、有自己預覽方式的種類。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RichKind {
@@ -249,6 +291,22 @@ pub fn table(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn remote_files_are_fetched_only_when_they_can_be_shown() {
+        for (name, want) in [
+            ("a.JPG", Some(Remote::Image)),
+            ("a.log", Some(Remote::Text)),
+            ("a.html", Some(Remote::Text)),
+            ("README", Some(Remote::Text)),
+            ("a.pdf", None),
+            ("a.xlsx", None),
+            ("a.mp4", None),
+            ("a.tar.gz", None),
+        ] {
+            assert_eq!(remote(Path::new(name)), want, "{name}");
+        }
+    }
+
     use super::*;
 
     #[test]

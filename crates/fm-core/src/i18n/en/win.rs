@@ -4,6 +4,9 @@ pub fn thumbnail_pixels() -> &'static str {
     "Can't read the thumbnail's pixels."
 }
 
+pub fn ssh_missing() -> &'static str {
+    "This computer has no ssh. Add \"OpenSSH Client\" in Windows Optional features."
+}
 pub fn unsupported_path() -> &'static str {
     "This kind of path isn't supported."
 }

@@ -996,3 +996,7 @@ pub fn reconnecting() -> &'static str {
 pub fn name_not_local() -> &'static str {
     "This name can't be used on this PC."
 }
+
+pub fn preview_needs_login() -> &'static str {
+    "The connection was closed after being idle. Press F5 to reconnect."
+}

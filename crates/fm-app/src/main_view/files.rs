@@ -1046,6 +1046,11 @@ impl Main {
                 NewFolder => folder,
                 Download => some,
                 EditRemote => some && self.edits.store.is_some(),
+                Terminal => {
+                    remote.live
+                        && self.shell.is_some()
+                        && self.ssh_place(menu.pane, remote).is_some()
+                }
                 _ => false,
             };
         }
@@ -1442,6 +1447,11 @@ impl Main {
                 }
             }
             MenuCommand::Rename => self.rename_remote(window, cx),
+            MenuCommand::Terminal => {
+                if let Some((site, folder)) = self.ssh_place(pane, &menu) {
+                    self.open_ssh_terminal(&site, &folder, cx);
+                }
+            }
             MenuCommand::Recycle => self.delete_remote(cx),
             MenuCommand::NewFolder => self.new_remote_folder(window, cx),
             MenuCommand::CopyPath => {

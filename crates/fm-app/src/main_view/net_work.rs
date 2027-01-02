@@ -181,6 +181,27 @@ pub(super) fn describe(work: &Work) -> String {
 }
 
 /// 做完的彙總。
+/// 這件工作會寫到的遠端位置。
+fn written(work: &Work) -> Vec<RemotePath> {
+    match work {
+        Work::Upload { items, into } => items
+            .iter()
+            .filter_map(|item| into.join(&item.file_name()?.to_string_lossy()))
+            .collect(),
+        Work::Rename { item, name } => item
+            .path
+            .parent()
+            .and_then(|folder| folder.join(name))
+            .into_iter()
+            .collect(),
+        Work::Move { items, into } => items
+            .iter()
+            .filter_map(|item| into.join(item.path.name()?))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn done_line(work: &Work, done: u32) -> String {
     match work {
         Work::CreateFolder { .. } => fm_core::t!(app_remote::done_created(done)),
@@ -636,6 +657,9 @@ impl Main {
         let Some(job) = self.drop_job(id) else {
             return;
         };
+        // 被蓋掉、取代的遠端檔：大小與時間可能一模一樣，記著的預覽直接作廢。
+        let written = written(&job.work);
+        self.remote_preview_forget(&job.site, |p| written.iter().any(|w| p.is_under(w)));
         if let Work::Download { into, .. } = &job.work {
             self.own_changed(vec![into.clone()], cx);
         }

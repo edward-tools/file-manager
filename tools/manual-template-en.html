@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>File Manager FM 1.7.1 user guide</title>
+<title>File Manager FM 1.7.2 user guide</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath fill='%230d7580' d='M32 48H122L144 24H224Q240 24 240 40V200H16V64Q16 48 32 48Z'/%3E%3Crect x='8' y='76' width='240' height='156' rx='20' fill='%231fb5a8'/%3E%3Crect x='44' y='112' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='112' width='124' height='32' rx='10' fill='%23fff'/%3E%3Crect x='44' y='170' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='170' width='92' height='32' rx='10' fill='%23fff'/%3E%3C/svg%3E">
 <style>
 :root{color-scheme:light dark;--bg:#fdfeff;--side:#f3f6fa;--card:#f7f9fc;--fg:#1b2430;--dim:#56627a;--line:#dfe4ec;--accent:#1f66d8;--soft:#dbe9ff;--warn:#fdf3dd;--warnline:#b36b00;--mark:#d6336c}
@@ -97,11 +97,11 @@ dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;b
 <div class="layout">
 <nav aria-label="Contents">
 <p class="brand">File Manager FM</p>
-<small>Version 1.7.1 user guide</small>
+<small>Version 1.7.2 user guide</small>
 <input id="q" type="search" placeholder="Search the guide" aria-label="Search the guide" autocomplete="off">
 <div id="hits" aria-live="polite"></div>
 <ol>
-<li><a href="#new">What's new (1.7.1)</a></li>
+<li><a href="#new">What's new (1.7.2)</a></li>
 <li><a href="#install">1&ensp;Install, upgrade, remove</a></li>
 <li class="sub"><a href="#upgrade">Upgrade</a></li>
 <li class="sub"><a href="#portable">Portable version</a></li>
@@ -162,19 +162,18 @@ dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;b
 </nav>
 <main>
 <h1>File Manager FM user guide</h1>
-<p class="lead">Version 1.7.1. A file manager that can take the place of Windows File Explorer. Click a picture to enlarge it. Files, servers and connections in the pictures are sample data.</p>
-<h2 id="new">What's new (1.7.1)</h2>
+<p class="lead">Version 1.7.2. A file manager that can take the place of Windows File Explorer. Click a picture to enlarge it. Files, servers and connections in the pictures are sample data.</p>
+<h2 id="new">What's new (1.7.2)</h2>
 <ul>
-<li><b>This PC shows drive space and hardware:</b> how full, free and total space, format and disk model; press Space for connection, capacity and health. <a href="#drives">Details</a></li>
-<li><b>Drives in the sidebar:</b> hover to see how much is free.</li>
-<li><b>Archives and disc images fetched from a server</b> are marked as from the internet too, and so is what you extract from them. <a href="#safety-download">Details</a></li>
+<li><b>Terminals for remote tabs:</b> right-click a folder or empty space in an SFTP tab and choose <b class="ui">Open in Terminal</b>. <a href="#remote-terminal">Details</a></li>
+<li><b>Preview pictures and text on servers</b> without downloading them first. <a href="#remote-preview">Details</a></li>
 </ul>
 
 <h2 id="install">1&ensp;Install, upgrade, remove</h2>
 <ol start="0">
 <li><b>Check the file first.</b> Open PowerShell in the folder that holds the installer and type:
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.7.1-x64.msi | Format-List</pre></div>
-The <code>Hash</code> shown must be exactly the same as the line for <code>file-manager-fm-1.7.1-x64.msi</code> in <code>SHA256SUMS.txt</code> on the GitHub release page (upper or lower case doesn't matter). If it isn't, don't install.</li>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.7.2-x64.msi | Format-List</pre></div>
+The <code>Hash</code> shown must be exactly the same as the line for <code>file-manager-fm-1.7.2-x64.msi</code> in <code>SHA256SUMS.txt</code> on the GitHub release page (upper or lower case doesn't matter). If it isn't, don't install.</li>
 <li>Double-click the <code>.msi</code> file. The first screen asks for the language.</li>
 <li>When it finishes, "File Manager FM" is in the Start menu and on the desktop.</li>
 </ol>
@@ -194,10 +193,10 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <h4 id="attest">Optional: confirm where the installer was built</h4>
 <p>Since 1.4.2, the installer and portable version on the release page are built by GitHub's machines from the public source code and come with a provenance attestation. To check it you need GitHub CLI, installed and signed in; the command is on the project's GitHub page under "How to verify a download". It only proves where the file came from. It isn't a Windows digital signature, so the warnings above still appear.</p>
 <h3 id="upgrade">Upgrade</h3>
-<p>Just run the 1.7.1 installer over the old version; there's no need to remove it first, and your settings, pins, tabs and remote connections are kept (only a very old copy under <code>C:\Program Files\FileManagerFm\</code> has to be removed first). You can install <b>while File Manager FM is open</b>; it isn't forced to close. <b>Close every window and open it again</b> to get the new version. Installing an older version is blocked.</p>
+<p>Just run the 1.7.2 installer over the old version; there's no need to remove it first, and your settings, pins, tabs and remote connections are kept (only a very old copy under <code>C:\Program Files\FileManagerFm\</code> has to be removed first). You can install <b>while File Manager FM is open</b>; it isn't forced to close. <b>Close every window and open it again</b> to get the new version. Installing an older version is blocked.</p>
 <p>If an old window later shows a line asking you to reopen File Manager, close it and open it again. To check the version, select the help button on the toolbar, then <b class="ui">About</b>. Upgrading from 1.4.2 or earlier, you're asked for the language once.</p>
 <h3 id="portable">Portable version</h3>
-<p>Extract the whole <code>file-manager-fm-1.7.1-x64-portable.zip</code> and run <code>fm.exe</code>. Nothing is installed. The first time it starts, it asks which language to use.</p>
+<p>Extract the whole <code>file-manager-fm-1.7.2-x64-portable.zip</code> and run <code>fm.exe</code>. Nothing is installed. The first time it starts, it asks which language to use.</p>
 <div class="box warn"><b>Keep it in a folder of its own,</b> for example <code>Downloads\FM</code>. AI isn't allowed to write into the folder the program is in (see <a href="#ai-keepout">places AI can't write to</a>), so if you put the files straight into <b class="ui">Downloads</b>, AI can't save anything anywhere under Downloads. A folder of its own also keeps other downloaded files away from the program.</div>
 <!--shot:lang-first|A small window titled Language with choices for Same as Windows, Traditional Chinese and English|The question the portable version asks on first start.-->
 <h3 id="language">Language</h3>
@@ -1057,6 +1056,25 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 </ul>
 <div class="box warn"><b>Deleting on a server can't be undone.</b> There's no Recycle Bin, folders go with everything inside, and <kbd>Ctrl</kbd>+<kbd>Z</kbd> doesn't help. Check the list before confirming.</div>
 <!--shot:remote-delete|Prompt to permanently delete 1 item from a server with no Recycle Bin|Always asked first.-->
+<h3 id="remote-preview">Preview remote files</h3>
+<p>Press <kbd>Space</kbd> as for local files. Works with SFTP, FTP and FTPS. Fetching starts after you stay on a file for a moment, is cancelled when you move on, and doesn't appear in the transfer list. What's fetched stays in memory only.</p>
+<table>
+<tr><th>File</th><th>What you see</th></tr>
+<tr><td>Pictures</td><td>Shown up to 20 MB; larger ones show their size and are fetched when you press <b class="ui">Fetch and show</b> (you can cancel); files over 256 MB must be downloaded first.</td></tr>
+<tr><td>Text, code, CSV, logs, web page source</td><td>Only the first 256 KB is fetched. Web pages are shown as text: nothing runs and nothing is loaded from the network.</td></tr>
+<tr><td>PDF, Office, audio, video, archives and so on</td><td>Not fetched; name, size and time only.</td></tr>
+</table>
+<!--shot:remote-preview|A text file selected in a remote folder, its content shown on the right|A remote text file, shown without downloading it first.-->
+<h3 id="remote-terminal">Open a terminal on a server</h3>
+<p>In an SFTP tab, right-click a folder or empty space and choose <b class="ui">Open in Terminal</b>: Windows' built-in <code>ssh</code> connects to that server and starts in that folder (in a plain console window if Windows Terminal isn't installed).</p>
+<!--shot:remote-terminal|The right-click menu of a remote folder with Open in Terminal|Right-click a folder and choose Open in Terminal.-->
+<ul>
+<li><b>You type the password in the terminal.</b> File Manager never hands a saved password to another program. Connections that use a key file pass the same file.</li>
+<li>The first time, <code>ssh</code> asks whether to trust the server (it keeps its own record).</li>
+<li>If the folder can't be entered, or the server runs Windows, you're still connected, in your home folder.</li>
+<li>Windows' <code>ssh</code> can't read PuTTY (PPK) keys: the terminal still opens and asks for a password; convert the key to OpenSSH format.</li>
+<li>FTP and FTPS have no terminal, so the item isn't shown. If the computer has no <code>ssh</code>, add "OpenSSH Client" in Windows Optional features.</li>
+</ul>
 <h3 id="remote-edit">Edit, copy, delete connections</h3>
 <ul>
 <li>Point at a connection for <b class="ui">Disconnect</b> (when connected), <b class="ui">Edit</b>, <b class="ui">Copy</b> and <b class="ui">Delete</b>.</li>
@@ -1431,7 +1449,7 @@ omit_skill_descriptions = false</pre></div>
 <li><b>Disk space and folder summary</b> skip online-only files and shortcut-like links; "possible duplicates" compares name and size only.</li>
 <li><b>No digital signature</b>, so installing shows warnings.</li>
 <li><b>No automatic updates.</b></li>
-<li><b>Remote folders have no</b> preview, thumbnails, PC search, size totals, <kbd>Ctrl</kbd>+<kbd>Z</kbd> or Windows clipboard; double-clicking a file doesn't open it (download it, or use <a href="#remote-editfile">Edit</a>).</li>
+<li><b>Remote folders have no</b> PDF or Office preview, thumbnails, PC search, size totals, <kbd>Ctrl</kbd>+<kbd>Z</kbd> or Windows clipboard; double-clicking a file doesn't open it (download it, or use <a href="#remote-editfile">Edit</a>).</li>
 <li><b>Direct uploads</b> can't resume and overwrite in place.</li>
 <li><b>No direct transfer between two servers</b>; within a server, move only.</li>
 <li><b>FTP and FTPS use passive mode only</b> and password sign-in.</li>
@@ -1548,15 +1566,16 @@ omit_skill_descriptions = false</pre></div>
 </table>
 <h2 id="version">13&ensp;Version and license</h2>
 <ul>
-<li><b>Current version: 1.7.1</b>. Help button, then <b class="ui">About</b>, shows it and can copy version info for whoever helps you.</li>
+<li><b>Current version: 1.7.2</b>. Help button, then <b class="ui">About</b>, shows it and can copy version info for whoever helps you.</li>
 <li><b>License: MIT.</b> The other packages used and their licenses are listed from the <b class="ui">About</b> window and in the <code>docs</code> folder of the installation.</li>
 <li>There are no automatic updates; install new versions yourself. The installer isn't digitally signed yet.</li>
 </ul>
 <p><kbd>F1</kbd> opens the user guide directly. The question mark button on the far right opens the user guide, What's new, About and Settings (Language).</p>
 <!--shot:help|The help button menu with User guide, What's new, About and Settings (Language)|The help button.-->
-<!--shot:about|The About window shows version 1.7.1, the install and settings locations, and the license|The About window.-->
+<!--shot:about|The About window shows version 1.7.2, the install and settings locations, and the license|The About window.-->
 <table>
 <tr><th style="white-space:nowrap">Version</th><th>Highlights</th></tr>
+<tr><td style="white-space:nowrap">1.7.2</td><td>Terminals for SFTP tabs; preview of pictures and text on servers.</td></tr>
 <tr><td style="white-space:nowrap">1.7.1</td><td>This PC shows how full each drive is, free space, format and disk; drive preview and free space in the sidebar; archives and disc images fetched from a server are marked as from the internet.</td></tr>
 <tr><td style="white-space:nowrap">1.7.0</td><td>Search inside PDF files; command search; Date created, Date taken, Dimensions and Length columns; Ctrl+wheel view size, invert selection, synced browsing; custom right-click commands; AI compares disk space with last time.</td></tr>
 <tr><td style="white-space:nowrap">1.6.0</td><td>Jump to and from Task Manager TM; AI plans with one OK, disk space and folder summaries, undoing AI actions, two ready-made requests, shared ids in the log.</td></tr>

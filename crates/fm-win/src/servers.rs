@@ -56,6 +56,7 @@ impl Pending {
         match event {
             Event::Listed { id, .. }
             | Event::Prepared { id, .. }
+            | Event::Previewed { id, .. }
             | Event::Failed { id, .. }
             | Event::Finished { id, .. } => {
                 self.0.remove(id);
@@ -186,7 +187,9 @@ impl Drop for WindowsServers {
 impl Servers for WindowsServers {
     fn send(&self, command: Command) {
         match &command {
-            Command::List { id, .. } | Command::Prepare { id, .. } => {
+            Command::List { id, .. }
+            | Command::Prepare { id, .. }
+            | Command::Preview { id, .. } => {
                 lock(&self.shared.pending).0.insert(*id, Waiting::Check);
             }
             Command::Start { id, .. } => {

@@ -237,6 +237,10 @@ pub mod shell {
         format!("{what}：{why}")
     }
 
+    pub fn putty_key() -> &'static str {
+        "PPK 金鑰 Windows 的 ssh 讀不了，請轉成 OpenSSH 格式。"
+    }
+
     pub fn terminal() -> &'static str {
         "開不了終端機"
     }

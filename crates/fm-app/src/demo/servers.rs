@@ -18,6 +18,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use base64::Engine as _;
+
 use fm_core::api::Receiver;
 use fm_core::net::{
     Answer, Clash, Command, Decision, Event, Facts, FailKind, Inside, ItemReport, ItemState, Login,
@@ -908,6 +910,40 @@ impl Servers for DemoServers {
         let mut world = shared.lock().unwrap();
         world.commands.push(command.clone());
         match command {
+            Command::Preview {
+                id,
+                site,
+                path,
+                limit,
+            } => {
+                let size = world
+                    .trees
+                    .get(&site)
+                    .and_then(|tree| tree.get(&path))
+                    .map(|node| node.size);
+                let Some(size) = size.filter(|_| world.connected.contains(&site)) else {
+                    self.emit(Event::Failed {
+                        id,
+                        kind: FailKind::Unreachable,
+                        message: d("連線中斷了。", "The connection was lost.").into(),
+                    });
+                    return;
+                };
+                let line = format!("{path}\n");
+                let head: Vec<u8> = line
+                    .bytes()
+                    .cycle()
+                    .take(size.min(limit).min(2000) as usize)
+                    .collect();
+                self.emit(Event::PreviewData {
+                    id,
+                    data: base64::engine::general_purpose::STANDARD.encode(head),
+                });
+                self.emit(Event::Previewed {
+                    id,
+                    more: size > limit,
+                });
+            }
             Command::Site { site } => {
                 world.connected.remove(&site.id);
                 world.sites.insert(site.id.clone(), *site);

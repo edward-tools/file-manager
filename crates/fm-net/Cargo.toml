@@ -6,6 +6,7 @@ description = "檔案總管：遠端連線引擎（獨立執行檔，SFTP、FTPS
 publish = false
 
 [dependencies]
+base64 = "0.22"
 fm-core = { path = "../fm-core" }
 # 本機被取代的舊檔進資源回收筒，用同一套檢查。
 fm-win = { path = "../fm-win" }

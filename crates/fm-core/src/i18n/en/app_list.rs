@@ -1571,8 +1571,32 @@ pub mod preview {
         "Location"
     }
 
+    pub fn remote_large(size: &str) -> String {
+        format!("This picture is {size} and wasn't fetched automatically.")
+    }
+
+    pub fn fetch() -> &'static str {
+        "Fetch and show"
+    }
+
+    pub fn stop() -> &'static str {
+        "Cancel"
+    }
+
+    pub fn offline() -> &'static str {
+        "Not connected, so there's no preview."
+    }
+
+    pub fn no_kind() -> &'static str {
+        "There's no preview for this kind of file."
+    }
+
+    pub fn too_large() -> &'static str {
+        "Larger than 256 MB. Download it to view it."
+    }
+
     pub fn no_remote() -> &'static str {
-        "Preview isn't available for remote locations."
+        "Open the folder that holds this file to preview it."
     }
 
     pub fn no_folder() -> &'static str {

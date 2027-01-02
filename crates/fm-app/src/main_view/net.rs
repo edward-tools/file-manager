@@ -393,6 +393,9 @@ impl Main {
     }
 
     fn server_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(event) = self.remote_preview_event(event, cx) else {
+            return;
+        };
         let Some(event) = self.ai_server_event(event, window, cx) else {
             return;
         };
@@ -473,14 +476,17 @@ impl Main {
                 {
                     self.net.homes.insert(request.site.clone(), path.clone());
                 }
-                self.entries_arrived(id, path, Vec::new(), window, cx);
+                self.entries_arrived(id, path.clone(), Vec::new(), window, cx);
                 if let Some(request) = self.net.requests.remove(&id) {
                     let _ = request.sender.try_send(ListEvent::Done);
                     // 使用者自己打開並連上了：AI 之後用它不用再問。
                     self.vouch_site(&request.site, cx);
+                    self.remote_preview_listed(&request.site, cx);
                 }
             }
             Event::Failed { id, kind, message } => self.failed(id, kind, message, window, cx),
+            // `remote_preview_event` 已經收掉。
+            Event::PreviewData { .. } | Event::Previewed { .. } => {}
             Event::Prepared {
                 id,
                 ready,
@@ -604,6 +610,7 @@ impl Main {
     ) {
         self.net.live.remove(at);
         let message = message.unwrap_or_else(|| fm_core::t!(app_remote::disconnected).to_owned());
+        self.remote_preview_lost(at, &message, cx);
         self.ai_site_lost(at, kind);
         let panes: Vec<u64> = self
             .ws

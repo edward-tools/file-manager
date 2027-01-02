@@ -7,12 +7,13 @@ use std::path::Path;
 
 use encoding_rs::{BIG5, Encoding, UTF_8, UTF_16BE, UTF_16LE};
 use fm_core::api::{Bitmap, ErrorKind, FmError, Preview};
+use fm_core::preview::IMAGES;
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICBitmapFrameDecode,
-    IWICBitmapSource, IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant,
-    WICBitmapPaletteTypeCustom, WICBitmapTransformFlipHorizontal, WICBitmapTransformFlipVertical,
-    WICBitmapTransformOptions, WICBitmapTransformRotate90, WICBitmapTransformRotate180,
-    WICBitmapTransformRotate270, WICDecodeMetadataCacheOnDemand,
+    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICBitmapDecoder,
+    IWICBitmapFrameDecode, IWICBitmapSource, IWICImagingFactory, WICBitmapDitherTypeNone,
+    WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom, WICBitmapTransformFlipHorizontal,
+    WICBitmapTransformFlipVertical, WICBitmapTransformOptions, WICBitmapTransformRotate90,
+    WICBitmapTransformRotate180, WICBitmapTransformRotate270, WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PropVariantClear};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
@@ -24,10 +25,6 @@ use crate::{error, far, link, link_target, meta, path, thumbnail};
 const TEXT_LIMIT: u64 = 2 * 1024 * 1024;
 const PIXEL_LIMIT: u64 = 200_000_000;
 
-const IMAGES: &[&str] = &[
-    "png", "jpg", "jpeg", "jpe", "jfif", "gif", "bmp", "dib", "tif", "tiff", "ico", "webp", "heic",
-    "heif", "avif", "jxr", "wdp",
-];
 /// 開頭可能全是可讀字元，但內容不是給人看的。
 const BINARY: &[&str] = &[
     "exe", "dll", "sys", "msi", "zip", "7z", "rar", "gz", "iso", "pdf", "doc", "docx", "xls",
@@ -70,6 +67,30 @@ pub(crate) fn load(file: &Path, max_pixels: u32) -> Result<Preview, FmError> {
     } else {
         text(opened)
     }
+}
+
+/// 記憶體裡的內容（遠端抓下來的）：圖片照同一套解碼與限制，其他當文字。
+pub(crate) fn load_data(
+    name: &Path,
+    data: &[u8],
+    truncated: bool,
+    max_pixels: u32,
+) -> Result<Preview, FmError> {
+    let extension = name.file_name().map(meta::extension).unwrap_or_default();
+    if !IMAGES.contains(&extension.as_str()) {
+        let (text, encoding) = decode(data, truncated).ok_or_else(unsupported)?;
+        return Ok(Preview::Text {
+            text,
+            encoding,
+            truncated,
+        });
+    }
+    // SAFETY: 串流只指向 `data`，`data` 活到解碼結束。
+    failed(decode_image(max_pixels.max(1), |factory| unsafe {
+        let stream = factory.CreateStream()?;
+        stream.InitializeFromMemory(data)?;
+        factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)
+    }))
 }
 
 /// 捷徑看它寫了什麼。目標只看字面與本機的連線表，不連過去。
@@ -150,7 +171,18 @@ fn with(encoding: &'static Encoding, bytes: &[u8], truncated: bool) -> String {
 }
 
 fn image(file: &File, max_pixels: u32) -> Result<Preview, FmError> {
-    decode_image(file, max_pixels.max(1)).map_err(|failure| match failure {
+    // SAFETY: file handle 在 decoder 用完之前都開著。
+    failed(decode_image(max_pixels.max(1), |factory| unsafe {
+        factory.CreateDecoderFromFileHandle(
+            file.as_raw_handle() as usize,
+            std::ptr::null(),
+            WICDecodeMetadataCacheOnDemand,
+        )
+    }))
+}
+
+fn failed(result: Result<Preview, Failure>) -> Result<Preview, FmError> {
+    result.map_err(|failure| match failure {
         Failure::Fm(e) => e,
         Failure::Windows(e) => FmError {
             kind: ErrorKind::Unsupported,
@@ -171,17 +203,16 @@ impl From<windows::core::Error> for Failure {
     }
 }
 
-fn decode_image(file: &File, max_side: u32) -> Result<Preview, Failure> {
+fn decode_image(
+    max_side: u32,
+    open: impl FnOnce(&IWICImagingFactory) -> windows::core::Result<IWICBitmapDecoder>,
+) -> Result<Preview, Failure> {
     // SAFETY: 本執行緒已初始化 COM。以下 WIC 呼叫的指標都指向呼叫期間有效的區域變數；
-    // file handle 在 decoder 用完（函式結束）之前都開著。
+    // decoder 的來源由 `open` 的呼叫端保證活到函式結束。
     unsafe {
         let factory: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-        let decoder = factory.CreateDecoderFromFileHandle(
-            file.as_raw_handle() as usize,
-            std::ptr::null(),
-            WICDecodeMetadataCacheOnDemand,
-        )?;
+        let decoder = open(&factory)?;
         let frame = decoder.GetFrame(0)?;
         let (mut width, mut height) = (0, 0);
         frame.GetSize(&mut width, &mut height)?;
@@ -308,5 +339,44 @@ mod tests {
         assert!(decode(&[0, 1, 2, 3, 0, 0, 9, 0], false).is_none());
         assert!(decode(&[1, 2, 3, 4, 5, 6, 7, 8], false).is_none());
         assert_eq!(decode(b"", false).unwrap(), (String::new(), "UTF-8"));
+    }
+
+    /// 遠端抓下來的內容只在記憶體裡解。
+    #[test]
+    fn downloaded_bytes_are_decoded_without_a_file() {
+        use fm_core::api::Backend as _;
+        // 2×1 的 24 位元 BMP。
+        let mut bmp = b"BM".to_vec();
+        for n in [62u32, 0, 54, 40, 2, 1] {
+            bmp.extend(n.to_le_bytes());
+        }
+        bmp.extend([1, 0, 24, 0]);
+        bmp.extend([0; 24]);
+        bmp.extend([0, 0, 255, 0, 255, 0, 0, 0]);
+        let backend = crate::WindowsBackend::new();
+        let show = |name: &str, data: Vec<u8>| {
+            backend
+                .preview_bytes(Path::new(name), data, false, 100)
+                .recv_blocking()
+                .unwrap()
+        };
+        let got = show("a.bmp", bmp);
+        assert!(
+            matches!(
+                got,
+                Ok(Preview::Image {
+                    original: (2, 1),
+                    ..
+                })
+            ),
+            "{got:?}"
+        );
+        assert!(show("a.png", b"not a picture".to_vec()).is_err());
+        let (big5, _, _) = BIG5.encode("中文");
+        let got = show("a.txt", big5.into_owned());
+        assert!(
+            matches!(&got, Ok(Preview::Text { text, .. }) if text == "中文"),
+            "{got:?}"
+        );
     }
 }

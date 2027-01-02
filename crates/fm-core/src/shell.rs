@@ -42,6 +42,8 @@ pub struct Holder {
 pub trait Shell: Send + Sync + 'static {
     /// 在這個資料夾開終端機。
     fn open_terminal(&self, folder: &Path) -> Reply<()>;
+    /// 在終端機裡跑 Windows 內建的 `ssh`；參數來自 `net::ssh_arguments`。
+    fn open_ssh(&self, args: Vec<OsString>) -> Reply<()>;
     /// 另開一個檔案總管視窗。`beside` 是目前視窗的左上角，新視窗錯開一點。
     fn open_window(&self, folder: &Path, beside: Option<(f32, f32)>) -> Reply<()>;
     /// Windows 的「選擇應用程式」。

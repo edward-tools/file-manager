@@ -245,6 +245,10 @@ pub mod shell {
         format!("{what}: {why}")
     }
 
+    pub fn putty_key() -> &'static str {
+        "Windows' ssh can't read PPK keys. Convert the key to OpenSSH format."
+    }
+
     pub fn terminal() -> &'static str {
         "Couldn't open the terminal"
     }

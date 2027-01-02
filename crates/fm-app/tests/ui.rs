@@ -367,6 +367,15 @@ impl Backend for Fake {
         self.thumbs.lock().unwrap().push((file.to_owned(), sender));
         receiver
     }
+    fn preview_bytes(
+        &self,
+        name: &Path,
+        data: Vec<u8>,
+        truncated: bool,
+        max_pixels: u32,
+    ) -> Reply<Preview> {
+        self.demo.preview_bytes(name, data, truncated, max_pixels)
+    }
     fn preview(&self, file: &Path, max_pixels: u32) -> Reply<Preview> {
         self.previews.lock().unwrap().push(file.to_owned());
         if self.long_line.load(Ordering::SeqCst) {

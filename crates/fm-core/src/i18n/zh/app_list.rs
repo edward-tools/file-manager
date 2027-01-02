@@ -1492,8 +1492,32 @@ pub mod preview {
         "位置"
     }
 
+    pub fn remote_large(size: &str) -> String {
+        format!("圖片有 {size}，沒有自動抓下來。")
+    }
+
+    pub fn fetch() -> &'static str {
+        "抓來看"
+    }
+
+    pub fn stop() -> &'static str {
+        "取消"
+    }
+
+    pub fn offline() -> &'static str {
+        "連線中斷了，沒辦法預覽。"
+    }
+
+    pub fn no_kind() -> &'static str {
+        "這種檔案沒有預覽。"
+    }
+
+    pub fn too_large() -> &'static str {
+        "超過 256 MB，請下載後看。"
+    }
+
     pub fn no_remote() -> &'static str {
-        "遠端位置不支援預覽。"
+        "到檔案所在的資料夾就能預覽。"
     }
 
     pub fn no_folder() -> &'static str {

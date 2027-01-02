@@ -350,6 +350,9 @@ impl Main {
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.notice = None;
+        if let Some((site, folder)) = self.remote_folder(self.active_id()) {
+            self.remote_preview_forget(&site, |p| p.parent().as_ref() == Some(&folder));
+        }
         self.want(&self.ws.pane().location.clone());
         self.images.retry_failed();
         self.refresh_tree(cx);

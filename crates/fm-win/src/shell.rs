@@ -380,6 +380,47 @@ fn powershell_terminal(folder: &Path) -> Result<(), FmError> {
     })
 }
 
+/// Windows 內建的 OpenSSH 用戶端。用完整路徑，不靠 `PATH`。
+fn ssh(args: &[OsString]) -> Result<(), FmError> {
+    ssh_with(
+        system32(r"OpenSSH\ssh.exe"),
+        args,
+        windows_terminal(),
+        crate::custom::run_ssh_in_console,
+    )
+}
+
+fn ssh_with(
+    program: PathBuf,
+    args: &[OsString],
+    wt: Option<PathBuf>,
+    fallback: impl FnOnce(&Path, &[OsString]) -> Result<(), FmError>,
+) -> Result<(), FmError> {
+    if !program.is_file() {
+        return Err(unsupported(fm_core::t!(win::ssh_missing)));
+    }
+    if let Some(wt) = wt {
+        let launch = wt_ssh(wt, &program, args);
+        if Command::new(launch.program)
+            .args(launch.args)
+            .spawn()
+            .is_ok()
+        {
+            return Ok(());
+        }
+    }
+    fallback(&program, args)
+}
+
+fn wt_ssh(wt: PathBuf, ssh: &Path, args: &[OsString]) -> Launch {
+    let mut all = vec![OsString::from("new-tab"), wt_escaped(ssh.as_os_str())];
+    all.extend(args.iter().map(|a| wt_escaped(a)));
+    Launch {
+        program: wt,
+        args: all,
+    }
+}
+
 fn new_window(
     folder: &Path,
     extra: &[OsString],
@@ -565,6 +606,10 @@ impl Shell for WindowsShell {
         with_messages(move || terminal(&folder))
     }
 
+    fn open_ssh(&self, args: Vec<OsString>) -> Reply<()> {
+        with_messages(move || ssh(&args))
+    }
+
     fn open_window(&self, folder: &Path, beside: Option<(f32, f32)>) -> Reply<()> {
         let (folder, extra) = (folder.to_path_buf(), self.window_args.clone());
         reply::on_own_thread(move || new_window(&folder, &extra, beside))
@@ -702,6 +747,48 @@ mod tests {
         assert_eq!(launch.args[0], "-d");
         assert_eq!(launch.args[1], r"D:\a b\;c & d'e\中文\;");
         assert_eq!(launch.args.len(), 2);
+    }
+
+    #[test]
+    fn ssh_arguments_survive_windows_terminal_and_the_command_line() {
+        let args: Vec<OsString> = ["-l", "a;b", "--", "h", "cd 'x;y' 2>/dev/null; exec sh"]
+            .iter()
+            .map(Into::into)
+            .collect();
+        let launch = wt_ssh("wt.exe".into(), Path::new(r"C:\W\ssh.exe"), &args);
+        assert_eq!(launch.args[..2], ["new-tab", r"C:\W\ssh.exe"]);
+        assert_eq!(
+            launch.args[2..],
+            ["-l", r"a\;b", "--", "h", r"cd 'x\;y' 2>/dev/null\; exec sh"]
+        );
+    }
+
+    #[test]
+    fn a_computer_without_ssh_is_told_where_to_get_it() {
+        let missing = std::env::temp_dir().join("fm-no-such-ssh").join("ssh.exe");
+        let error = ssh_with(missing, &[], None, |_, _| panic!("不該啟動")).unwrap_err();
+        assert!(error.message.contains("OpenSSH"), "{}", error.message);
+    }
+
+    /// 用真的 `ssh -G`（只印設定、不連線）確認參數讀成什麼。
+    #[test]
+    fn the_real_ssh_reads_the_account_and_host_as_meant() {
+        let program = system32(r"OpenSSH\ssh.exe");
+        if !program.is_file() {
+            return;
+        }
+        let out = Command::new(program)
+            .args(["-G", "-F", "NUL", "-p", "2222", "-l", "a b", "-t", "--"])
+            .args([
+                "example.invalid",
+                "cd '/x' 2>/dev/null; exec ${SHELL:-sh} -l",
+            ])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in ["user a b", "hostname example.invalid", "port 2222"] {
+            assert!(text.lines().any(|l| l == line), "{line}\n{text}");
+        }
     }
 
     #[test]

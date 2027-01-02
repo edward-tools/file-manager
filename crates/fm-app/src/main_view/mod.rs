@@ -45,6 +45,7 @@ pub mod quick;
 mod recent;
 pub(crate) mod recycle;
 mod remote;
+mod remote_preview;
 mod rename;
 pub mod search;
 pub mod shelf;
@@ -272,6 +273,9 @@ pub struct Main {
     /// 視窗放不下，預覽暫時收著。
     pub(crate) preview_folded: bool,
     pub preview: Option<PreviewState>,
+    /// 最近看過的遠端檔案內容（只在記憶體裡）。
+    remote_seen: std::collections::VecDeque<remote_preview::Seen>,
+    remote_wanted: Option<(String, fm_core::net::RemotePath)>,
     /// 分頁列放不下時的捲動位置。
     pub(crate) tab_scroll: ScrollHandle,
     /// 上次自動捲到作用中分頁時的（第幾個、幾個、視窗寬）；沒變就不打擾使用者自己捲。
@@ -564,6 +568,8 @@ impl Main {
             preview_open: false,
             preview_folded: false,
             preview: None,
+            remote_seen: Default::default(),
+            remote_wanted: None,
             tab_scroll: ScrollHandle::new(),
             tabs_shown: (0, 0, px(0.)),
             preview_columns: 56,

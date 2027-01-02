@@ -7,6 +7,7 @@
 //! - 遠端路徑只用 `RemotePath`，不放進 `PathBuf`。
 //! - 改名、刪除、搬移斷線後不自動重送；不確定就回 `ItemState::Uncertain`。
 
+use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
 
@@ -130,6 +131,109 @@ impl Site {
             Protocol::Ftp | Protocol::FtpsExplicit | Protocol::FtpsImplicit
         ) && (self.user.is_empty() || self.user.eq_ignore_ascii_case("anonymous"))
     }
+}
+
+/// 「在終端機開啟」交給 `ssh` 的參數；`folder` 是要停的資料夾，`home` 是這條連線的家目錄。
+/// 密碼不在裡面（`Site` 本來就沒有）。主機名稱怪到可能被當成選項的是 `None`。
+pub fn ssh_arguments(
+    site: &Site,
+    folder: Option<&RemotePath>,
+    home: Option<&RemotePath>,
+) -> Option<Vec<OsString>> {
+    let host = site.host.trim();
+    let host = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    if host.is_empty()
+        || host.starts_with('-')
+        || host.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return None;
+    }
+    // `/C:/…` 是 Windows 主機：那邊沒有 `sh`，停在家目錄就好。`/` 在那種主機上是磁碟清單，
+    // 要知道家目錄不是那種形式才送（家目錄記成 `/` 的也分不出來）。
+    let windows = |path: &RemotePath| {
+        let bytes = path.as_str().as_bytes();
+        bytes.len() >= 3 && bytes[1].is_ascii_alphabetic() && bytes[2] == b':'
+    };
+    let command = folder
+        .filter(|f| {
+            let unix = home.is_some_and(|h| h.as_str() != "/" && !windows(h));
+            !windows(f) && !home.is_some_and(windows) && (f.as_str() != "/" || unix)
+        })
+        .and_then(|f| remote_command(f.as_str(), site.encoding));
+    let mut args: Vec<OsString> = Vec::new();
+    if site.port != 0 {
+        args.extend(["-p".into(), site.port.to_string().into()]);
+    }
+    if !site.user.is_empty() {
+        args.extend(["-l".into(), site.user.as_str().into()]);
+    }
+    if let Login::Key(file) = &site.login {
+        args.extend(["-i".into(), file.clone().into_os_string()]);
+    }
+    if command.is_some() {
+        args.push("-t".into());
+    }
+    args.extend(["--".into(), host.into()]);
+    args.extend(command.map(OsString::from));
+    Some(args)
+}
+
+/// 金鑰檔是 PuTTY 的格式：Windows 的 `ssh` 讀不了。
+pub fn is_putty_key(file: &std::path::Path) -> bool {
+    use std::io::Read as _;
+    const HEAD: &[u8] = b"PuTTY-User-Key-File";
+    let mut head = [0; HEAD.len()];
+    std::fs::File::open(file).is_ok_and(|mut f| f.read_exact(&mut head).is_ok() && head == HEAD)
+}
+
+/// 在遠端換到那個資料夾再開登入殼層；換不過去就留在家目錄。用 `sh` 跑，登入殼層是
+/// `fish` 之類的主機也一樣。
+///
+/// 整句不含雙引號與 `%`（Windows Terminal 重組命令列時不會幫忙跳脫雙引號，
+/// 也會展開 `%名稱%`）：路徑裡有的話讓遠端的 `printf` 生出來。
+fn remote_command(path: &str, encoding: NameEncoding) -> Option<String> {
+    let script = stay_in(path, encoding)?;
+    Some(format!("sh -c '{}'", script.replace('\'', r"'\''")))
+}
+
+fn stay_in(path: &str, encoding: NameEncoding) -> Option<String> {
+    let shell = "2>/dev/null; exec ${SHELL:-sh} -l";
+    let charset = match encoding {
+        NameEncoding::Utf8 => None,
+        NameEncoding::Big5 => Some(encoding_rs::BIG5),
+        NameEncoding::Gbk => Some(encoding_rs::GBK),
+    };
+    if let Some(charset) = charset.filter(|_| !path.is_ascii()) {
+        // 伺服器上的名稱是那個編碼的位元組：整條路徑用八進位生出來。
+        let (bytes, _, unmappable) = charset.encode(path);
+        if unmappable {
+            return None;
+        }
+        let octal: String = bytes.iter().map(|b| format!("\\{b:03o}")).collect();
+        return Some(format!(
+            "d=$(printf '{octal}'); IFS=; set -f; cd $d {shell}"
+        ));
+    }
+    let mut quoted = String::from("'");
+    for c in path.chars() {
+        match c {
+            '\'' => quoted.push_str(r"'\''"),
+            '"' => quoted.push_str("'$q'"),
+            '%' => quoted.push_str("'$p'"),
+            other => quoted.push(other),
+        }
+    }
+    quoted.push('\'');
+    let mut set = String::new();
+    for (character, name, code) in [('"', "q", "042"), ('%', "p", "045")] {
+        if path.contains(character) {
+            set.push_str(&format!("{name}=$(printf '\\{code}'); "));
+        }
+    }
+    Some(format!("{set}cd {quoted} {shell}"))
 }
 
 /// 一筆連線給 AI 的限制。沒有這個欄位（1.4.1 以前存的）就是可以用、不限資料夾。
@@ -443,6 +547,14 @@ pub enum Command {
         #[serde(default)]
         exact: Vec<(String, String)>,
     },
+    /// 預覽：從頭讀一個檔案，最多 `limit` 位元組。只用已經連著的連線（不會跳出詢問），
+    /// 走自己的一條線，不進傳輸清單。回一串 `PreviewData`，最後 `Previewed` 或 `Failed`。
+    Preview {
+        id: u64,
+        site: String,
+        path: RemotePath,
+        limit: u64,
+    },
     /// `id` 是 `Prepare` 的那個，只能用一次；`decisions` 與 `clashes` 一一對應，少的當作略過。
     Start { id: u64, decisions: Vec<Decision> },
     /// 停止列出、檢查或動作。
@@ -599,6 +711,16 @@ pub enum Event {
     Listed {
         id: u64,
         path: RemotePath,
+    },
+    /// 預覽讀到的一段（base64），照順序接起來。
+    PreviewData {
+        id: u64,
+        data: String,
+    },
+    /// 預覽讀完；`more` 表示檔案比要的上限還長。
+    Previewed {
+        id: u64,
+        more: bool,
     },
     Prepared {
         id: u64,
@@ -765,6 +887,84 @@ mod tests {
 
     fn path(text: &str) -> RemotePath {
         RemotePath::parse(text).unwrap()
+    }
+
+    fn ssh_site(host: &str, user: &str) -> Site {
+        let mut site: Site = serde_json::from_str(
+            r#"{"id":"a","name":"a","protocol":"sftp","host":"h","port":2222,"user":""}"#,
+        )
+        .unwrap();
+        (site.host, site.user) = (host.into(), user.into());
+        site
+    }
+
+    fn words(site: &Site, folder: Option<&str>) -> Vec<String> {
+        ssh_arguments(site, folder.map(path).as_ref(), None)
+            .unwrap()
+            .into_iter()
+            .map(|a| a.into_string().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn ssh_gets_the_account_and_host_as_values_never_as_options() {
+        let mut site = ssh_site("[::1]", "-oProxyCommand=x");
+        let got = words(&site, None);
+        assert_eq!(got, ["-p", "2222", "-l", "-oProxyCommand=x", "--", "::1"]);
+        site.login = Login::Key(r"C:\keys\my key".into());
+        site.port = 0;
+        site.user = String::new();
+        let got = words(&site, None);
+        assert_eq!(got, ["-i", r"C:\keys\my key", "--", "::1"]);
+        for bad in ["", "-V", "a b", "a\nb"] {
+            assert_eq!(
+                ssh_arguments(&ssh_site(bad, "u"), None, None),
+                None,
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ssh_stays_in_the_folder_and_quotes_it() {
+        let site = ssh_site("h", "u");
+        let got = words(&site, Some("/a b/中文 it's;$x"));
+        assert_eq!(got[..7], ["-p", "2222", "-l", "u", "-t", "--", "h"]);
+        assert_eq!(
+            got[7],
+            r"sh -c 'cd '\''/a b/中文 it'\''\'\'''\''s;$x'\'' 2>/dev/null; exec ${SHELL:-sh} -l'"
+        );
+        let got = words(&site, Some(r#"/say "hi" 100%"#));
+        assert!(!got[7].contains(['"', '%']), "{}", got[7]);
+        // Windows 主機與「/」：不帶指令。
+        for none in ["/", "/C:", "/d:/Users"] {
+            assert_eq!(
+                words(&site, Some(none)),
+                ["-p", "2222", "-l", "u", "--", "h"]
+            );
+        }
+        let home = path("/C:/Users/u");
+        for folder in ["/x", "/"] {
+            let got = ssh_arguments(&site, Some(&path(folder)), Some(&home)).unwrap();
+            assert_eq!(got.len(), 6, "{got:?}");
+        }
+        // Unix 主機的 `/` 照常進去。
+        let got = ssh_arguments(&site, Some(&path("/")), Some(&path("/home/u"))).unwrap();
+        assert_eq!(
+            got.last().unwrap().to_str().unwrap(),
+            r"sh -c 'cd '\''/'\'' 2>/dev/null; exec ${SHELL:-sh} -l'"
+        );
+    }
+
+    #[test]
+    fn ssh_sends_the_folder_in_the_encoding_of_the_connection() {
+        let mut site = ssh_site("h", "u");
+        site.encoding = NameEncoding::Big5;
+        let got = words(&site, Some("/中"));
+        assert_eq!(
+            got[7],
+            r"sh -c 'd=$(printf '\''\057\244\244'\''); IFS=; set -f; cd $d 2>/dev/null; exec ${SHELL:-sh} -l'"
+        );
     }
 
     #[test]

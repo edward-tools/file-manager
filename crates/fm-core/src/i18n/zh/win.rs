@@ -4,6 +4,9 @@ pub fn thumbnail_pixels() -> &'static str {
     "無法讀取縮圖的像素。"
 }
 
+pub fn ssh_missing() -> &'static str {
+    "這台電腦沒有 ssh。請到 Windows 的「選用功能」加裝「OpenSSH 用戶端」。"
+}
 pub fn unsupported_path() -> &'static str {
     "不支援這種路徑。"
 }

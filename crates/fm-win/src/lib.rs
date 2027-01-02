@@ -252,6 +252,20 @@ impl Backend for WindowsBackend {
         self.file_job(&file.clone(), move |_| preview::load(&file, max_pixels))
     }
 
+    fn preview_bytes(
+        &self,
+        name: &Path,
+        data: Vec<u8>,
+        truncated: bool,
+        max_pixels: u32,
+    ) -> Reply<Preview> {
+        let name = name.to_path_buf();
+        // 只在記憶體裡解碼：排在本機的那一組執行緒。
+        self.file_job(Path::new(r"C:\"), move |_| {
+            preview::load_data(&name, &data, truncated, max_pixels)
+        })
+    }
+
     fn document(&self, file: &Path, request: DocumentRequest) -> Reply<Document> {
         match fm_core::preview::rich_kind(file) {
             Some(kind) => preview_session::start(&self.preview, file, kind, request),

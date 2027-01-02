@@ -965,3 +965,7 @@ pub fn reconnecting() -> &'static str {
 pub fn name_not_local() -> &'static str {
     "這個名稱不能用在本機。"
 }
+
+pub fn preview_needs_login() -> &'static str {
+    "閒置太久，連線已收掉，按 F5 重新連線。"
+}

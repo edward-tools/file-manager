@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use fm_core::api::{EntryKind, FmError, Reply};
 use fm_core::format::error_text;
+use fm_core::net::{Login, RemotePath, is_putty_key, ssh_arguments};
 use fm_core::shell::{CANCELLED, HashEvent, Holder, SendTarget, sha256_in};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
@@ -106,6 +107,33 @@ impl Main {
     pub(crate) fn open_terminal(&mut self, folder: &Path, cx: &mut Context<Self>) {
         if let Some(shell) = self.shell.clone() {
             let reply = shell.open_terminal(folder);
+            self.shell_reply(
+                fm_core::t!(app_tools::shell::terminal),
+                reply,
+                |()| None,
+                cx,
+            );
+        }
+    }
+
+    /// 遠端分頁：用 `ssh` 連到那台主機，停在 `folder`。密碼在終端機裡自己打。
+    pub(crate) fn open_ssh_terminal(
+        &mut self,
+        site: &str,
+        folder: &RemotePath,
+        cx: &mut Context<Self>,
+    ) {
+        let home = self.net.homes.get(site).cloned();
+        let mut found = self.site(site).cloned();
+        if let Some(site) = &mut found
+            && matches!(&site.login, Login::Key(file) if is_putty_key(file))
+        {
+            site.login = Login::Agent;
+            self.say(fm_core::t!(app_tools::shell::putty_key).to_owned(), cx);
+        }
+        let args = found.and_then(|site| ssh_arguments(&site, Some(folder), home.as_ref()));
+        if let (Some(shell), Some(args)) = (self.shell.clone(), args) {
+            let reply = shell.open_ssh(args);
             self.shell_reply(
                 fm_core::t!(app_tools::shell::terminal),
                 reply,

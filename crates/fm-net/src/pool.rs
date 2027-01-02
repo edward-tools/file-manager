@@ -1,16 +1,16 @@
 //! 一台主機的連線：一條登入好的 `Link`，上面一條瀏覽線、最多兩條傳輸線。
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use fm_core::net::{Event, FailKind, Protocol, RemotePath, Site};
+use fm_core::net::{Answer, Event, FailKind, Protocol, Question, RemotePath, Site};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 use crate::engine::Shared;
-use crate::login::Login;
+use crate::login::{Login, Ui};
 use crate::resume::tag;
 use crate::session::{Fail, Link, Result, Session};
 
@@ -27,11 +27,31 @@ struct Current {
     failed: Option<(u64, Fail)>,
 }
 
+/// 預覽重連時的「畫面」：什麼都不問，只記下「本來要問」。
+struct Quiet {
+    inner: Arc<dyn Ui>,
+    asked: Arc<AtomicBool>,
+}
+
+#[async_trait::async_trait]
+impl Ui for Quiet {
+    async fn ask(&self, _: &str, _: Question) -> Answer {
+        self.asked.store(true, Ordering::SeqCst);
+        Answer::Cancel
+    }
+
+    fn site_changed(&self, site: &Site) {
+        self.inner.site_changed(site);
+    }
+}
+
 pub struct Host {
     site: Arc<Mutex<Site>>,
     current: tokio::sync::Mutex<Current>,
     attempts: AtomicU64,
     pub browse: tokio::sync::Mutex<Lane>,
+    /// 預覽自己的一條線，跟瀏覽、傳輸分開。
+    pub preview: tokio::sync::Mutex<Option<Box<dyn Session>>>,
     slots: Arc<Semaphore>,
     idle: Mutex<Vec<(u64, Box<dyn Session>)>>,
     working: AtomicUsize,
@@ -50,6 +70,7 @@ impl Host {
             current: Default::default(),
             attempts: AtomicU64::new(1),
             browse: Default::default(),
+            preview: Default::default(),
             slots: Arc::new(Semaphore::new(TRANSFER_LINES)),
             idle: Default::default(),
             working: AtomicUsize::new(0),
@@ -65,6 +86,16 @@ impl Host {
 
     /// 目前的連線；沒有或斷了就重新連。
     async fn link(&self, shared: &Shared) -> Result<(u64, Arc<dyn Link>)> {
+        self.link_asking(shared, shared.ui(), None).await
+    }
+
+    /// `quiet`：不准問使用者的那一次（預覽）。它要問就失敗，而且不讓排在後面的沿用這個失敗。
+    async fn link_asking(
+        &self,
+        shared: &Shared,
+        ui: Arc<dyn Ui>,
+        quiet: Option<&AtomicBool>,
+    ) -> Result<(u64, Arc<dyn Link>)> {
         let before = self.attempts.load(Ordering::SeqCst);
         let mut current = self.current.lock().await;
         if let Some((number, link)) = &current.link {
@@ -79,7 +110,7 @@ impl Host {
             return Err(fail.clone());
         }
         let number = self.attempts.fetch_add(1, Ordering::SeqCst);
-        let mut login = Login::new(self.site(), shared.ui(), shared.vault.clone());
+        let mut login = Login::new(self.site(), ui, shared.vault.clone());
         // 認出的類型當場記下：連到一半被取消，下次也不再判斷。
         login.mirror = Some(self.site.clone());
         let connected = shared.connect.connect(&mut login).await;
@@ -99,10 +130,16 @@ impl Host {
                 current.failed = None;
                 Ok((number, link))
             }
-            Err(fail) => {
-                current.failed = Some((number, fail.clone()));
-                Err(fail)
-            }
+            Err(fail) => match quiet {
+                Some(asked) if asked.load(Ordering::SeqCst) => {
+                    Err(Fail::other(fm_core::t!(net::preview_needs_login)))
+                }
+                Some(_) => Err(fail),
+                None => {
+                    current.failed = Some((number, fail.clone()));
+                    Err(fail)
+                }
+            },
         }
     }
 
@@ -182,6 +219,28 @@ impl Host {
         }
     }
 
+    /// 預覽用的一條線。連線收掉了就用記住的密碼、金鑰、agent 重連，但什麼都不問。
+    /// 開線時不握著共用的鎖，傳輸不用跟著等。
+    pub async fn preview_line(&self, shared: &Shared) -> Result<Box<dyn Session>> {
+        let asked = Arc::new(AtomicBool::new(false));
+        let mut again = true;
+        loop {
+            let ui = Arc::new(Quiet {
+                inner: shared.ui(),
+                asked: asked.clone(),
+            });
+            let (number, link) = self.link_asking(shared, ui, Some(&asked)).await?;
+            match link.open().await {
+                // 有傳輸在做就不動它們的連線。
+                Err(fail) if fail.lost && again && self.working.load(Ordering::SeqCst) == 0 => {
+                    again = false;
+                    self.drop_link(number).await;
+                }
+                other => return other,
+            }
+        }
+    }
+
     /// 閒著的線只有在它那條連線還活著時才能再用。
     async fn alive(&self, number: u64) -> bool {
         let current = self.current.lock().await;
@@ -222,6 +281,13 @@ impl Host {
                 Err(fail) if !fail.lost && fail.kind == FailKind::Other => fail,
                 other => return other,
             };
+            // 預覽讓給傳輸。
+            if let Ok(mut preview) = self.preview.try_lock()
+                && preview.take().is_some()
+            {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                continue;
+            }
             // 有傳輸在做的話是真的只能開這麼多，由呼叫端少開一條。
             if self.working.load(Ordering::SeqCst) > 0 || tries == 6 {
                 return Err(refused);
@@ -255,6 +321,9 @@ impl Host {
         let link = self.current.lock().await.link.take();
         if let Ok(mut browse) = self.browse.try_lock() {
             browse.session = None;
+        }
+        if let Ok(mut preview) = self.preview.try_lock() {
+            *preview = None;
         }
         if let Some((_, link)) = link {
             link.close().await;

@@ -455,6 +455,8 @@ impl Main {
         let tools = state.doc.as_ref().and_then(|d| controls(d, colors, cx));
         let page = state.doc.as_ref().map_or(0, |d| d.page);
         let ask = state.doc.as_ref().is_some_and(|d| d.ask);
+        let fetch = state.remote.as_ref().is_some_and(|r| r.ask);
+        let stoppable = state.remote.as_ref().is_some_and(|r| r.large);
         let images = state
             .doc
             .as_ref()
@@ -535,7 +537,27 @@ impl Main {
                 false,
             ),
             PreviewBody::Loading => (
-                centered(fm_core::t!(app_list::preview::loading).into_any_element()),
+                centered(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_2()
+                        .child(fm_core::t!(app_list::preview::loading))
+                        .when(stoppable, |this| {
+                            this.child(
+                                text_button(
+                                    "preview-stop",
+                                    fm_core::t!(app_list::preview::stop),
+                                    false,
+                                    colors,
+                                )
+                                .test_support()
+                                .on_click(cx.listener(|m, _, _, cx| m.preview_stop(cx))),
+                            )
+                        })
+                        .into_any_element(),
+                ),
                 false,
             ),
             PreviewBody::Lines { lines, numbered } => {
@@ -620,6 +642,18 @@ impl Main {
                                 )
                                 .test_support()
                                 .on_click(cx.listener(|m, _, _, cx| m.preview_load_large(cx))),
+                            )
+                        })
+                        .when(fetch, |this| {
+                            this.child(
+                                text_button(
+                                    "preview-fetch",
+                                    fm_core::t!(app_list::preview::fetch),
+                                    false,
+                                    colors,
+                                )
+                                .test_support()
+                                .on_click(cx.listener(|m, _, _, cx| m.preview_fetch(cx))),
                             )
                         })
                         .into_any_element(),

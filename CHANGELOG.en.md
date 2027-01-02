@@ -2,7 +2,16 @@
 
 [繁體中文](CHANGELOG.md)
 
-## 1.7.1 (2027-01-01)
+## 1.7.2 (2027-01-02)
+
+- **Open a terminal in a remote folder** (SFTP): right-click a folder or empty space and choose "Open in Terminal". It connects with the `ssh` built into Windows and starts in that folder. You type the password in the terminal yourself; File Manager never hands a saved password to another program.
+- **Preview remote pictures and text directly** (SFTP, FTPS, FTP): press Space, no download needed. Pictures up to 20 MB show automatically, larger ones after you press "Fetch and show"; only the first 256 KB of a text file is fetched; PDF, Office, audio, video and archives are not fetched and show only size and time. The content stays in memory.
+
+**Please note**
+
+- FTP and FTPS servers have no terminal to connect to, so the menu item isn't there. Windows `ssh` can't read PuTTY (PPK) keys; convert them to OpenSSH format first.
+- On a Windows server the terminal starts in the home folder.
+
 
 - This PC (Details view) now shows how full each drive is, free and total space, format and disk model; every column sorts.
 - Select a drive on This PC and press Space: model, SSD or HDD, connection, capacity, other drive letters on the same disk, and the health Windows reports.
