@@ -128,6 +128,26 @@ pub struct Faults {
     pub offline: bool,
     /// 開這個新檔時：別人剛好放了同名檔，回覆沒收到就斷線。
     pub lose_open: HashSet<String>,
+    /// 結尾是這些字的改動做完之後斷線（各一次）。
+    pub lose_on: Vec<String>,
+    /// `lose_on` 斷線之後就連不上了。
+    pub lose_on_offline: bool,
+    /// 這些檔 `stat` 問不到大小。
+    pub no_size: HashSet<String>,
+    /// 關掉一條線之後，接著幾次開線會被拒（伺服器還沒收掉舊的）。
+    pub busy_after_drop: usize,
+    /// 這些動作第一次不回覆（`rename to 路徑`）。
+    pub hang_once: Vec<String>,
+    /// 改名蓋得掉既有的檔（很多 FTP 伺服器這樣）。
+    pub rename_overwrites: bool,
+    /// 斷過線之後，第一次查左邊那個路徑時，有人把右邊那個檔寫成這個內容。
+    pub appear: Option<(String, String, Vec<u8>)>,
+    /// 查這個路徑時回沒有權限，同時整條連線斷掉（一次）。
+    pub drop_on_stat: Option<String>,
+    /// 捷徑解開之後的實際位置。
+    pub real: HashMap<String, String>,
+    /// 列一個資料夾要多久。
+    pub slow_list: Option<Duration>,
 }
 
 #[derive(Default)]
@@ -145,6 +165,8 @@ pub struct State {
     /// 卡住過幾次。
     pub hung: usize,
     generation: usize,
+    /// 還要拒絕幾次開線。
+    busy: usize,
 }
 
 #[derive(Clone, Default)]
@@ -226,6 +248,10 @@ impl Link for FakeLink {
         if state.faults.most_lines > 0 && state.lines >= state.faults.most_lines {
             return Err(Fail::other("too many connections"));
         }
+        if state.busy > 0 {
+            state.busy -= 1;
+            return Err(Fail::other("too many connections"));
+        }
         state.lines += 1;
         drop(state);
         Ok(Box::new(Line {
@@ -250,6 +276,7 @@ impl Drop for Line {
     fn drop(&mut self) {
         let mut state = self.server.state();
         state.lines = state.lines.saturating_sub(1);
+        state.busy = state.faults.busy_after_drop;
     }
 }
 
@@ -268,7 +295,9 @@ impl Line {
     async fn hang(&self, what: &str) {
         let hangs = {
             let mut state = self.server.state();
-            let hangs = state.faults.hang.contains(what);
+            let once = state.faults.hang_once.iter().position(|h| h == what);
+            let hangs = once.map(|at| state.faults.hang_once.remove(at)).is_some()
+                || state.faults.hang.contains(what);
             state.hung += usize::from(hangs);
             hangs
         };
@@ -289,7 +318,14 @@ impl Line {
     }
 
     fn changed(state: &mut State, what: String) -> Result<()> {
+        let cut = state.faults.lose_on.iter().position(|s| what.ends_with(s));
         state.log.push(what);
+        if let Some(at) = cut {
+            state.faults.lose_on.remove(at);
+            state.generation += 1;
+            state.faults.offline = state.faults.lose_on_offline;
+            return Err(Fail::lost("連線中斷了。"));
+        }
         if state.faults.lose_changes > 0 {
             state.faults.lose_changes -= 1;
             state.generation += 1;
@@ -324,7 +360,17 @@ impl Session for Line {
         Ok(RemotePath::parse("/home").unwrap())
     }
 
+    async fn real_path(&mut self, path: &RemotePath) -> Result<Option<RemotePath>> {
+        let state = self.enter(path.as_str())?;
+        let real = state.faults.real.get(path.as_str());
+        Ok(real.and_then(|r| RemotePath::parse(r)))
+    }
+
     async fn list(&mut self, folder: &RemotePath, sink: &mut Sink<'_>) -> Result<()> {
+        let slow = self.server.state().faults.slow_list;
+        if let Some(slow) = slow {
+            tokio::time::sleep(slow).await;
+        }
         let mut entries: Vec<RemoteEntry> = {
             let state = self.enter(folder.as_str())?;
             if !state.items.contains_key(folder.as_str()) {
@@ -370,13 +416,35 @@ impl Session for Line {
 
     async fn stat(&mut self, path: &RemotePath) -> Result<Option<Stat>> {
         self.hang(&format!("stat {path}")).await;
-        let state = self.enter(path.as_str())?;
+        let mut state = self.enter(path.as_str())?;
+        if state.faults.drop_on_stat.as_deref() == Some(path.as_str()) {
+            state.faults.drop_on_stat = None;
+            state.generation += 1;
+            return Err(Fail::new(FailKind::Denied, "沒有權限。"));
+        }
+        if state.generation > 0
+            && state
+                .faults
+                .appear
+                .as_ref()
+                .is_some_and(|a| a.0 == path.as_str())
+            && let Some((_, target, data)) = state.faults.appear.take()
+        {
+            state.items.insert(
+                target,
+                Item {
+                    kind: RemoteKind::File,
+                    data,
+                    modified: 1_700_000_000,
+                },
+            );
+        }
         if state.faults.deny_stat.contains(path.as_str()) {
             return Err(Fail::new(FailKind::Denied, "沒有權限。"));
         }
         Ok(state.items.get(path.as_str()).map(|item| Stat {
             kind: item.kind,
-            size: Some(item.data.len() as u64),
+            size: (!state.faults.no_size.contains(path.as_str())).then_some(item.data.len() as u64),
             modified: Some(item.modified),
         }))
     }
@@ -402,13 +470,14 @@ impl Session for Line {
         if let Some(slow) = slow {
             tokio::time::sleep(slow).await;
         }
+        self.hang(&format!("rename to {to}")).await;
         let mut state = self.enter(to.as_str())?;
         if state.faults.no_rename.contains(parent(from.as_str()))
             && (!state.faults.probe_passes || state.items.contains_key(from.as_str()))
         {
             return Err(Fail::new(FailKind::Denied, "沒有權限。"));
         }
-        if state.items.contains_key(to.as_str()) {
+        if state.items.contains_key(to.as_str()) && !state.faults.rename_overwrites {
             return Err(Fail::other("目的地已經有了"));
         }
         Self::moved(&mut state, from.as_str(), to.as_str())?;

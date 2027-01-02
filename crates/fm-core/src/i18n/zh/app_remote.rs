@@ -121,6 +121,10 @@ pub fn close_other() -> &'static str {
     "其他"
 }
 
+pub fn close_copying() -> &'static str {
+    "在主機上複製的停下來：複製好的留著，沒寫完的檔案會刪掉，不能接著傳。"
+}
+
 pub fn close_changing() -> &'static str {
     "正在刪除（搬移、改名）的會停在一半，已經做完的不會復原。"
 }
@@ -294,7 +298,7 @@ pub fn cut_count(count: usize) -> String {
 }
 
 pub fn copied_count(count: usize) -> String {
-    format!("已複製 {count} 個，貼到本機資料夾就是下載")
+    format!("已複製 {count} 個，貼到同一台主機是複製，貼到本機資料夾就是下載")
 }
 
 pub fn upload_copies() -> &'static str {
@@ -307,10 +311,6 @@ pub fn not_pasted(error: impl std::fmt::Display) -> String {
 
 pub fn clipboard_empty() -> &'static str {
     "剪貼簿裡沒有檔案。"
-}
-
-pub fn same_server_move() -> &'static str {
-    "同一台主機內只能搬移（剪下再貼上），不能複製。"
 }
 
 pub fn download_copies() -> &'static str {
@@ -855,4 +855,20 @@ pub fn edit_fetching(name: impl std::fmt::Display) -> String {
 
 pub fn edit_no_site(name: impl std::fmt::Display) -> String {
     format!("「{name}」已修改，但原本的連線已經刪掉了。")
+}
+
+pub fn copy_to(what: impl std::fmt::Display, into: impl std::fmt::Display) -> String {
+    format!("複製{}到 {}", what, into)
+}
+
+pub fn done_copied(n: u32) -> String {
+    format!("已複製 {n} 個")
+}
+
+pub fn via_this_pc() -> &'static str {
+    "經過這台電腦"
+}
+
+pub fn links_skipped_tail(n: usize) -> String {
+    format!("，捷徑與類型不明的略過 {n} 個")
 }

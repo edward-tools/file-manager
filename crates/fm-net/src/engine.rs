@@ -1,5 +1,6 @@
 //! 指令分派、詢問、取消、閒置與結束。
 
+use fm_core::search::UnderQuery;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -406,6 +407,53 @@ impl Engine {
                     }
                 });
             }
+            Command::Search {
+                id,
+                site,
+                folder,
+                text,
+                kind,
+                size,
+                after,
+                before,
+                show_hidden,
+            } => {
+                let name = site.clone();
+                let query = UnderQuery {
+                    text,
+                    kind,
+                    size,
+                    after,
+                    before,
+                    show_hidden,
+                    ..UnderQuery::default()
+                };
+                self.spawn(id, &name, |shared, cancel, _| async move {
+                    match shared.host(&site) {
+                        Ok(host) => {
+                            crate::walk::search(shared, host, id, folder, query, cancel).await;
+                        }
+                        Err(fail) => shared.send(Event::Failed {
+                            id,
+                            kind: fail.kind,
+                            message: fail.message,
+                        }),
+                    }
+                });
+            }
+            Command::Size { id, site, folder } => {
+                let name = site.clone();
+                self.spawn(id, &name, |shared, cancel, _| async move {
+                    match shared.host(&site) {
+                        Ok(host) => crate::walk::size(shared, host, id, folder, cancel).await,
+                        Err(fail) => shared.send(Event::Failed {
+                            id,
+                            kind: fail.kind,
+                            message: fail.message,
+                        }),
+                    }
+                });
+            }
             Command::Cancel { id } => {
                 lock(&shared.plans).remove(&id);
                 if let Some(job) = lock(&shared.jobs).get(&id) {
@@ -493,7 +541,7 @@ async fn preview(
         // 先拿出來：取消或出錯時這條線就丟掉。
         let (mut session, reused) = match held.take() {
             Some(session) => (session, true),
-            None => (host.preview_line(shared).await?, false),
+            None => (host.preview_wait(shared).await?, false),
         };
         let mut sent = false;
         match send_head(shared, session.as_mut(), id, path, limit, &mut sent).await {

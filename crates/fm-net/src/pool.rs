@@ -15,6 +15,8 @@ use crate::resume::tag;
 use crate::session::{Fail, Link, Result, Session};
 
 pub const TRANSFER_LINES: usize = 2;
+/// 搜尋與算大小同時最多幾條連線。
+const BACKGROUND_LINES: usize = 2;
 
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
@@ -53,6 +55,14 @@ pub struct Host {
     /// 預覽自己的一條線，跟瀏覽、傳輸分開。
     pub preview: tokio::sync::Mutex<Option<Box<dyn Session>>>,
     slots: Arc<Semaphore>,
+    /// 搜尋、算大小的背景連線名額。
+    background: Arc<Semaphore>,
+    /// 開著的背景連線。
+    behind: AtomicUsize,
+    /// 瀏覽或傳輸正在等連線：背景的要讓出來。
+    wanted: AtomicUsize,
+    /// 伺服器不肯開、收掉的名額。
+    dropped: AtomicUsize,
     idle: Mutex<Vec<(u64, Box<dyn Session>)>>,
     working: AtomicUsize,
     /// 暫停中、把名額讓出去的傳輸線有幾條。
@@ -72,6 +82,10 @@ impl Host {
             browse: Default::default(),
             preview: Default::default(),
             slots: Arc::new(Semaphore::new(TRANSFER_LINES)),
+            background: Arc::new(Semaphore::new(BACKGROUND_LINES)),
+            behind: AtomicUsize::new(0),
+            wanted: AtomicUsize::new(0),
+            dropped: AtomicUsize::new(0),
             idle: Default::default(),
             working: AtomicUsize::new(0),
             parked: AtomicUsize::new(0),
@@ -219,6 +233,89 @@ impl Host {
         }
     }
 
+    /// 有人在等連線。
+    pub fn wanted(&self) -> bool {
+        self.wanted.load(Ordering::SeqCst) > 0
+    }
+
+    /// 背景連線：最多兩條，開不出第二條就用一條，都開不出來就等。
+    /// 不占傳輸名額，也不關別人的連線。
+    pub async fn background(self: &Arc<Self>, shared: &Shared) -> Result<Background> {
+        let permit = self
+            .background
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| Fail::other(fm_core::t!(net::connection_closed)))?;
+        loop {
+            if !self.wanted() {
+                match self.preview_line(shared).await {
+                    Ok(session) => {
+                        self.behind.fetch_add(1, Ordering::SeqCst);
+                        return Ok(Background {
+                            host: self.clone(),
+                            session,
+                            _permit: permit,
+                        });
+                    }
+                    // 要重新登入不是「主機不給開」：背景的等下去也不會好。
+                    Err(fail) if fail.message == fm_core::t!(net::preview_needs_login) => {
+                        return Err(Fail::new(FailKind::Login, fail.message));
+                    }
+                    Err(fail) if !fail.lost && fail.kind == FailKind::Other => self.lend(),
+                    Err(fail) => return Err(fail),
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    }
+
+    /// 只准一條連線的主機：背景一條都沒有、沒有傳輸、也沒有人在等時，把閒著的線收掉讓給背景。
+    /// 正在用的拿不到鎖，不會被關。使用者一瀏覽，[`Host::open`] 會叫背景讓回來。
+    fn lend(&self) {
+        if self.behind.load(Ordering::SeqCst) > 0
+            || self.working.load(Ordering::SeqCst) > 0
+            || self.wanted()
+        {
+            return;
+        }
+        self.drop_idle_lines();
+    }
+
+    /// 閒著的線（備用的傳輸線、沒在用的瀏覽與預覽）收掉；正在用的拿不到鎖。
+    pub fn drop_idle_lines(&self) {
+        lock(&self.idle).clear();
+        if let Ok(mut browse) = self.browse.try_lock() {
+            browse.session = None;
+        }
+        if let Ok(mut preview) = self.preview.try_lock() {
+            *preview = None;
+        }
+    }
+
+    /// 前景預覽要一條線：被背景占著時等它做完手上那個資料夾（等的期間背景不再拿）。
+    pub async fn preview_wait(&self, shared: &Shared) -> Result<Box<dyn Session>> {
+        let mut wanting = None;
+        // 背景收掉之後，伺服器可能還要一點時間才肯開。
+        let mut after = 0;
+        loop {
+            match self.preview_line(shared).await {
+                Err(fail)
+                    if !fail.lost
+                        && fail.kind == FailKind::Other
+                        && fail.message != fm_core::t!(net::preview_needs_login)
+                        && (self.behind.load(Ordering::SeqCst) > 0
+                            || (wanting.is_some() && after < 6)) =>
+                {
+                    after += u32::from(self.behind.load(Ordering::SeqCst) == 0);
+                    wanting.get_or_insert_with(|| Wanting::new(&self.wanted));
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
+                other => return other,
+            }
+        }
+    }
+
     /// 預覽用的一條線。連線收掉了就用記住的密碼、金鑰、agent 重連，但什麼都不問。
     /// 開線時不握著共用的鎖，傳輸不用跟著等。
     pub async fn preview_line(&self, shared: &Shared) -> Result<Box<dyn Session>> {
@@ -276,6 +373,8 @@ impl Host {
             return Ok(found);
         }
         let mut tries = 0;
+        // 等背景讓出來的期間一直掛著，背景才不會趁重試的空檔又開一條。
+        let mut wanting = None;
         loop {
             let refused = match self.open_new(shared).await {
                 Err(fail) if !fail.lost && fail.kind == FailKind::Other => fail,
@@ -285,6 +384,12 @@ impl Host {
             if let Ok(mut preview) = self.preview.try_lock()
                 && preview.take().is_some()
             {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                continue;
+            }
+            // 背景的讓給瀏覽與傳輸：它們做完手上那個資料夾就收掉。
+            if self.behind.load(Ordering::SeqCst) > 0 {
+                wanting.get_or_insert_with(|| Wanting::new(&self.wanted));
                 tokio::time::sleep(Duration::from_millis(300)).await;
                 continue;
             }
@@ -344,15 +449,7 @@ impl Host {
             match lane.session(self, shared).await.map(|_| ()) {
                 Ok(()) => {
                     self.working.fetch_add(1, Ordering::SeqCst);
-                    return Ok(TransferLane {
-                        host: self.clone(),
-                        lane,
-                        stop: CancellationToken::new(),
-                        slot: Arc::new(Slot {
-                            host: self.clone(),
-                            permit: Mutex::new(Some(permit)),
-                        }),
-                    });
+                    return Ok(self.held(lane, Lane::default(), permit, 1));
                 }
                 Err(fail) if fail.lost || fail.kind != FailKind::Other => return Err(fail),
                 // 暫停中的傳輸還開著它的線：等它做完，名額不可以就此收掉。
@@ -360,7 +457,10 @@ impl Host {
                     drop(permit);
                     tokio::time::sleep(Duration::from_millis(500)).await;
                 }
-                Err(_) if self.working.load(Ordering::SeqCst) > 0 => permit.forget(),
+                Err(_) if self.working.load(Ordering::SeqCst) > 0 => {
+                    self.dropped.fetch_add(1, Ordering::SeqCst);
+                    permit.forget();
+                }
                 // 只准一條線的伺服器：把瀏覽那條讓出來。
                 Err(fail) => match self.browse.try_lock() {
                     Ok(mut browse) if !freed && browse.session.is_some() => {
@@ -371,6 +471,71 @@ impl Host {
                 },
             }
         }
+    }
+
+    fn held(
+        self: &Arc<Self>,
+        lane: Lane,
+        second: Lane,
+        permit: OwnedSemaphorePermit,
+        count: u32,
+    ) -> TransferLane {
+        TransferLane {
+            host: self.clone(),
+            lane,
+            second,
+            stop: CancellationToken::new(),
+            slot: Arc::new(Slot {
+                host: self.clone(),
+                permit: Mutex::new(Some(permit)),
+                count,
+            }),
+        }
+    }
+
+    /// FTP 在主機上複製要一邊讀一邊寫：兩個名額一次拿齊，兩個工作才不會各占一條互等。
+    pub async fn transfer_pair(self: &Arc<Self>, shared: &Shared) -> Result<TransferLane> {
+        let only_one = || Fail::new(FailKind::Unsupported, fm_core::t!(net::copy_one_connection));
+        let (permit, lane, second) = loop {
+            let acquire = self.slots.clone().acquire_many_owned(TRANSFER_LINES as u32);
+            tokio::pin!(acquire);
+            let permit = loop {
+                // 之前開不出第二條而收掉的名額還回來：那可能只是一時的，再試一次。
+                let back = self.dropped.swap(0, Ordering::SeqCst);
+                if back > 0 {
+                    self.slots.add_permits(back);
+                }
+                tokio::select! {
+                    permit = &mut acquire => {
+                        break permit
+                            .map_err(|_| Fail::other(fm_core::t!(net::connection_closed)))?;
+                    }
+                    () = tokio::time::sleep(Duration::from_millis(500)) => {}
+                }
+            };
+            let mut lane = Lane::default();
+            let mut second = Lane::default();
+            let opened = match lane.session(self, shared).await.map(|_| ()) {
+                Ok(()) => second.session(self, shared).await.map(|_| ()),
+                Err(fail) => Err(fail),
+            };
+            match opened {
+                Ok(()) => break (permit, lane, second),
+                Err(fail) if fail.lost || fail.kind != FailKind::Other => return Err(fail),
+                // 暫停中的傳輸還開著它的線，繼續時要名額：名額和已開的線都放掉，從頭再拿。
+                Err(_) if self.parked.load(Ordering::SeqCst) > 0 => {
+                    if let Some(session) = lane.session.take() {
+                        lock(&self.idle).push((lane.number, session));
+                    }
+                    drop(permit);
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+                Err(fail) if lane.session.is_none() => return Err(fail),
+                Err(_) => return Err(only_one()),
+            }
+        };
+        self.working.fetch_add(TRANSFER_LINES, Ordering::SeqCst);
+        Ok(self.held(lane, second, permit, TRANSFER_LINES as u32))
     }
 }
 
@@ -405,9 +570,39 @@ impl Lane {
     }
 }
 
+/// 一條背景連線，丟掉就收掉。
+pub struct Background {
+    host: Arc<Host>,
+    pub session: Box<dyn Session>,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        self.host.behind.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+struct Wanting<'a>(&'a AtomicUsize);
+
+impl<'a> Wanting<'a> {
+    fn new(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count)
+    }
+}
+
+impl Drop for Wanting<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 pub struct TransferLane {
     host: Arc<Host>,
     pub lane: Lane,
+    /// 只有 FTP 的同機複製用得到（[`Host::transfer_pair`]）：讀來源的那一條。
+    second: Lane,
     /// 工作的取消旗標：重新連線（可能正在問使用者）要停得下來。
     pub stop: CancellationToken,
     pub slot: Arc<Slot>,
@@ -417,6 +612,8 @@ pub struct TransferLane {
 pub struct Slot {
     host: Arc<Host>,
     permit: Mutex<Option<OwnedSemaphorePermit>>,
+    /// 占幾個名額。
+    count: u32,
 }
 
 impl Slot {
@@ -435,7 +632,7 @@ impl Slot {
         if !self.parked() {
             return true;
         }
-        match self.host.slots.clone().try_acquire_owned() {
+        match self.host.slots.clone().try_acquire_many_owned(self.count) {
             Ok(permit) => {
                 self.keep(permit);
                 true
@@ -447,7 +644,7 @@ impl Slot {
     /// 排隊等空位。
     pub async fn resume(&self) {
         // 這個 semaphore 不會關。
-        if let Ok(permit) = self.host.slots.clone().acquire_owned().await {
+        if let Ok(permit) = self.host.slots.clone().acquire_many_owned(self.count).await {
             self.keep(permit);
         }
     }
@@ -464,9 +661,34 @@ impl Slot {
 impl TransferLane {
     /// 兩個檔之間暫停：線先放回閒置區，只准一條線的伺服器上別的傳輸才用得到。
     pub fn yield_session(&mut self) {
-        if let Some(session) = self.lane.session.take() {
-            lock(&self.host.idle).push((self.lane.number, session));
+        for lane in [&mut self.lane, &mut self.second] {
+            if let Some(session) = lane.session.take() {
+                lock(&self.host.idle).push((lane.number, session));
+            }
         }
+    }
+
+    /// 寫的那一條與讀的那一條。
+    pub async fn pair(
+        &mut self,
+        shared: &Shared,
+    ) -> Result<(&mut Box<dyn Session>, &mut Box<dyn Session>)> {
+        let open = async {
+            let first = self.lane.session(&self.host, shared).await?;
+            let second = self.second.session(&self.host, shared).await?;
+            Ok((first, second))
+        };
+        tokio::select! {
+            biased;
+            () = self.stop.cancelled() => Err(Fail::cancelled()),
+            both = open => both,
+        }
+    }
+
+    /// 傳到一半出錯的線可能還有沒收完的回覆：都不再用。
+    pub fn discard(&mut self) {
+        self.lane.discard();
+        self.second.discard();
     }
 }
 
@@ -480,19 +702,20 @@ impl TransferLane {
     }
 
     pub async fn reset(&mut self) {
+        self.second.discard();
         self.lane.reset(&self.host).await;
     }
 }
 
 impl Drop for TransferLane {
     fn drop(&mut self) {
-        self.host.working.fetch_sub(1, Ordering::SeqCst);
+        self.host
+            .working
+            .fetch_sub(self.slot.count as usize, Ordering::SeqCst);
         if self.slot.parked() {
             self.host.parked.fetch_sub(1, Ordering::SeqCst);
         }
-        if let Some(session) = self.lane.session.take() {
-            lock(&self.host.idle).push((self.lane.number, session));
-        }
+        self.yield_session();
     }
 }
 

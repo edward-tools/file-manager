@@ -78,6 +78,15 @@ pub trait Writer: Send {
     async fn finish(self: Box<Self>) -> Result<()>;
 }
 
+/// 主機自己抄一個檔（SFTP 的 `copy-data`）。目的檔在開的時候就建好了。
+#[async_trait]
+pub trait ServerCopy: Send {
+    /// 抄這一段。`false`＝主機說不支援。
+    async fn step(&mut self, offset: u64, length: u64) -> Result<bool>;
+    /// 兩個檔都關好。
+    async fn finish(self: Box<Self>) -> Result<()>;
+}
+
 /// 收到一批列出的項目；回 `false` 就停止列出（`list` 回 `Ok`）。
 pub type Sink<'a> = dyn FnMut(Vec<RemoteEntry>) -> bool + Send + 'a;
 
@@ -159,6 +168,20 @@ pub trait Session: Send {
     /// 做不到的（FTP）不用寫，回 `None`。
     fn fork(&self) -> Option<Box<dyn Session>> {
         None
+    }
+
+    /// 捷徑解開之後的實際位置；查不出來（FTP）是 `None`。
+    async fn real_path(&mut self, _path: &RemotePath) -> Result<Option<RemotePath>> {
+        Ok(None)
+    }
+
+    /// 主機自己把 `from` 抄到新檔 `to`；沒有這個功能是 `None`（什麼都沒建）。
+    async fn server_copy(
+        &mut self,
+        _from: &RemotePath,
+        _to: &RemotePath,
+    ) -> Result<Option<Box<dyn ServerCopy>>> {
+        Ok(None)
     }
 }
 

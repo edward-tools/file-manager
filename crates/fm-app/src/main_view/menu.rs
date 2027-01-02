@@ -542,6 +542,48 @@ impl Main {
                 })
                 .collect()
         };
+        // 遠端搜尋結果：另有一份（下載、改名、刪除、開啟所在資料夾）。
+        if let Some(remote) = menu.remote.as_ref().filter(|_| menu.results) {
+            let mut groups = build(&[
+                &[
+                    (Open, fm_core::t!(app_menu::menu::open), "Enter"),
+                    (
+                        OpenContaining,
+                        fm_core::t!(app_menu::menu::open_location),
+                        "",
+                    ),
+                ],
+                &[
+                    (Copy, fm_core::t!(app_menu::menu::copy), "Ctrl+C"),
+                    (
+                        CopyPath,
+                        fm_core::t!(app_menu::menu::copy_path),
+                        "Ctrl+Shift+C",
+                    ),
+                ],
+            ]);
+            if !remote.items.is_empty() {
+                groups.extend(build(&[
+                    &[
+                        (
+                            Download,
+                            fm_core::t!(app_menu::menu::download_downloads),
+                            "",
+                        ),
+                        (AddToShelf, fm_core::t!(app_main::shelf::add), ""),
+                    ],
+                    &[
+                        (Rename, fm_core::t!(app_menu::menu::rename), "F2"),
+                        (
+                            Recycle,
+                            fm_core::t!(app_menu::menu::delete_forever),
+                            "Delete",
+                        ),
+                    ],
+                ]));
+            }
+            return groups;
+        }
         let Some(remote) = menu.remote.as_ref().filter(|_| !menu.results) else {
             // 搜尋結果只能開啟與複製。
             return build(&[
@@ -591,7 +633,11 @@ impl Main {
         if menu.dual {
             groups.extend(build(&[&[(
                 CopyToOther,
-                fm_core::t!(app_menu::menu::download_other),
+                if remote.copy_other {
+                    fm_core::t!(app_menu::menu::copy_other)
+                } else {
+                    fm_core::t!(app_menu::menu::download_other)
+                },
                 "",
             )]]));
         }
@@ -620,6 +666,16 @@ impl Main {
         ];
         if terminal && remote.items.is_empty() {
             change.push(terminal_row);
+        }
+        let mut sizes = Vec::new();
+        if remote.items.iter().any(|i| i.kind == RemoteKind::Folder) {
+            sizes.push((CalcSize, fm_core::t!(app_menu::menu::calc_size), ""));
+        }
+        if self.sizes.running() {
+            sizes.push((StopSizes, fm_core::t!(app_menu::menu::stop_sizes), ""));
+        }
+        if !sizes.is_empty() {
+            groups.extend(build(&[&sizes[..]]));
         }
         groups.extend(build(&[
             &change[..],

@@ -220,6 +220,12 @@ impl Main {
             .is_some_and(|id| !self.net.live.contains(&id))
     }
 
+    /// 這台現在沒有在讀任何資料夾：還沒讀過的欄要給「按這裡連線」，不能一直寫載入中。
+    pub(crate) fn is_unasked(&self, pane: u64) -> bool {
+        self.remote_pane(pane)
+            .is_some_and(|site| !self.net.requests.values().any(|r| r.site == site))
+    }
+
     /// 改連線清單。有設定資料夾時是「鎖住、重讀、只改那一筆、換檔」，別的視窗的改動不會被蓋掉。
     pub fn change_sites(&mut self, change: impl Fn(&mut Vec<SiteConfig>), cx: &mut Context<Self>) {
         self.reload_sites(cx);
@@ -396,6 +402,13 @@ impl Main {
         let Some(event) = self.remote_preview_event(event, cx) else {
             return;
         };
+        let Some(event) = self.remote_search_event(event, cx) else {
+            cx.notify();
+            return;
+        };
+        let Some(event) = self.remote_size_event(event, cx) else {
+            return;
+        };
         let Some(event) = self.ai_server_event(event, window, cx) else {
             return;
         };
@@ -482,11 +495,16 @@ impl Main {
                     // 使用者自己打開並連上了：AI 之後用它不用再問。
                     self.vouch_site(&request.site, cx);
                     self.remote_preview_listed(&request.site, cx);
+                    self.read_waiting(&request.site, cx);
                 }
             }
             Event::Failed { id, kind, message } => self.failed(id, kind, message, window, cx),
             // `remote_preview_event` 已經收掉。
             Event::PreviewData { .. } | Event::Previewed { .. } => {}
+            // `remote_search_event` 已經收掉。
+            Event::Hits { .. } | Event::Searching { .. } | Event::Searched { .. } => {}
+            // `remote_size_event` 已經收掉。
+            Event::Sized { .. } => {}
             Event::Prepared {
                 id,
                 ready,
@@ -516,6 +534,8 @@ impl Main {
                 message,
             } => {
                 self.close_remote_dialogs(&site, window, cx);
+                self.stop_remote_sizes(&site);
+                self.stop_remote_searches(&site, cx);
                 self.disconnected(&site, kind, message, cx);
             }
             Event::Trouble { message } => self.notice = Some(message.into()),
@@ -595,8 +615,34 @@ impl Main {
             self.net.live.remove(&at);
             self.close_remote_dialogs(&at, window, cx);
         }
+        // 資料夾不在了或沒權限：主機有連上，另一欄照樣可以讀。
+        if matches!(kind, FailKind::NotFound | FailKind::Denied) && self.net.live.contains(&at) {
+            self.read_waiting(&at, cx);
+        }
         if kind == FailKind::IdentityChanged {
             self.identity_changed(at, message, window, cx);
+        }
+    }
+
+    /// 這台連上了：其他顯示它、還沒讀過的欄一起讀（看不到的分頁回來時再讀）。
+    fn read_waiting(&mut self, site: &str, cx: &mut Context<Self>) {
+        let waiting: Vec<u64> = self
+            .ws
+            .tabs()
+            .iter()
+            .flat_map(|t| &t.panes)
+            .filter(|p| remote_site(&p.location) == Some(site))
+            .filter(|p| matches!(p.state, LoadState::Idle))
+            .map(|p| p.id)
+            .filter(|id| !self.finder.results.contains_key(id))
+            .filter(|id| !self.net.requests.values().any(|r| r.pane == *id))
+            .collect();
+        for id in waiting {
+            if self.is_visible(id) {
+                self.reload(id, cx);
+            } else if let Some(ui) = self.panes.get_mut(&id) {
+                ui.stale = true;
+            }
         }
     }
 

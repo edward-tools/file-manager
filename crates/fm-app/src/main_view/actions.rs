@@ -348,8 +348,16 @@ impl Main {
         }
     }
 
-    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.notice = None;
+        // 遠端搜尋因為要重新登入而停下：「重新整理」回到資料夾重新連線（那句話就是這樣寫的）。
+        // 回資料夾時就讀一次了，下面不再讀那一欄。
+        let mut reread = None;
+        if self.search_needs_login(self.active_id()) {
+            self.want(&self.ws.pane().location.clone());
+            self.closes_results(window, cx);
+            reread = Some(self.active_id());
+        }
         if let Some((site, folder)) = self.remote_folder(self.active_id()) {
             self.remote_preview_forget(&site, |p| p.parent().as_ref() == Some(&folder));
         }
@@ -371,7 +379,9 @@ impl Main {
             if let Some(folder) = folder {
                 self.images.drop_folder(&folder, cx);
             }
-            self.reload(id, cx);
+            if reread != Some(id) {
+                self.reload(id, cx);
+            }
         }
         // 預覽也重讀，即使時間與大小看起來沒變。
         self.drop_preview(cx);

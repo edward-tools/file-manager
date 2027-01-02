@@ -7,6 +7,7 @@ use std::time::SystemTime;
 
 use fm_core::api::EntryKind;
 use fm_core::format::size_text;
+use fm_core::net::{Command, Event, RemoteKind, RemotePath, RemoteTarget};
 use fm_core::search::{FolderSize, SizeEvent, Sizes};
 use gpui_kit::*;
 
@@ -14,6 +15,8 @@ use super::Main;
 
 pub enum SizeState {
     Running,
+    /// 遠端的被停掉了：算到多少留著。
+    Stopped,
     Done,
     Failed,
 }
@@ -26,6 +29,15 @@ pub struct Measured {
     /// 開始算時資料夾的修改時間，重新列出後比對。
     modified: Option<SystemTime>,
     task: Option<Task<()>>,
+    remote: Option<Remote>,
+}
+
+/// 遠端資料夾：交給引擎算。
+struct Remote {
+    site: String,
+    path: RemotePath,
+    /// 正在算的那一次。
+    job: Option<u64>,
 }
 
 impl Measured {
@@ -41,6 +53,10 @@ impl Measured {
             }
             SizeState::Running => format!("{}…", size_text(self.size.bytes)),
             SizeState::Done => format!("{at_least}{}", size_text(self.size.bytes)),
+            SizeState::Stopped => fm_core::t!(app_list::sizes::incomplete(&format!(
+                "{at_least}{}",
+                size_text(self.size.bytes)
+            ))),
             SizeState::Failed => fm_core::t!(app_list::sizes::failed).into(),
         }
     }
@@ -117,6 +133,7 @@ impl Main {
                 stale: false,
                 modified,
                 task: Some(task),
+                remote: None,
             };
             self.sizes.measured.insert(folder, measured);
             self.sizes.version += 1;
@@ -124,8 +141,143 @@ impl Main {
         cx.notify();
     }
 
-    /// 丟掉工作就丟掉 `Receiver`，後端停止計算。算到一半的不留。
+    /// 遠端資料夾的「計算大小」。
+    pub(crate) fn measure_remote(
+        &mut self,
+        pane: u64,
+        items: &[RemoteTarget],
+        cx: &mut Context<Self>,
+    ) {
+        let Some(site) = self.remote_pane(pane) else {
+            return;
+        };
+        if !self.ready_remote(&site, cx) {
+            return;
+        }
+        for item in items.iter().filter(|i| i.kind == RemoteKind::Folder) {
+            let key = fm_core::site::key(&site, &item.path);
+            let modified = self
+                .ws
+                .pane_by_id(pane)
+                .and_then(|p| p.listing.all_entries().iter().find(|e| e.location == key))
+                .and_then(|e| e.modified);
+            let job = self.net.next_id();
+            let measured = Measured {
+                size: FolderSize::default(),
+                state: SizeState::Running,
+                stale: false,
+                modified,
+                task: None,
+                remote: Some(Remote {
+                    site: site.clone(),
+                    path: item.path.clone(),
+                    job: Some(job),
+                }),
+            };
+            if let Some(old) = self.sizes.measured.insert(key, measured)
+                && let Some(job) = old.remote.and_then(|r| r.job)
+            {
+                self.net.send(Command::Cancel { id: job });
+            }
+            self.sizes.version += 1;
+            if self.define(&site) {
+                self.net.send(Command::Size {
+                    id: job,
+                    site: site.clone(),
+                    folder: item.path.clone(),
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    /// 引擎送來的大小。不是算大小的回 `Some`。
+    pub(crate) fn remote_size_event(
+        &mut self,
+        event: Event,
+        cx: &mut Context<Self>,
+    ) -> Option<Event> {
+        let id = match &event {
+            Event::Sized { id, .. } | Event::Failed { id, .. } => *id,
+            _ => return Some(event),
+        };
+        let found = self
+            .sizes
+            .measured
+            .iter_mut()
+            .find(|(_, m)| m.remote.as_ref().is_some_and(|r| r.job == Some(id)));
+        let Some((key, measured)) = found else {
+            // 停掉之後晚到的丟掉；別的 `Failed` 照舊處理。
+            return matches!(event, Event::Failed { .. }).then_some(event);
+        };
+        let key = key.clone();
+        let over = !matches!(event, Event::Sized { done: false, .. });
+        if over && let Some(remote) = measured.remote.as_mut() {
+            remote.job = None;
+        }
+        match event {
+            Event::Sized { size, done, .. } => {
+                let event = match done {
+                    true => SizeEvent::Done(size),
+                    false => SizeEvent::Progress(size),
+                };
+                self.size_event(&key, event, cx);
+            }
+            Event::Failed { message, .. } => {
+                measured.state = SizeState::Failed;
+                let name = measured
+                    .remote
+                    .as_ref()
+                    .and_then(|r| r.path.name())
+                    .unwrap_or_default()
+                    .to_owned();
+                self.sizes.version += 1;
+                self.notice = Some(fm_core::t!(app_list::sizes::cannot(&name, &message)).into());
+                cx.notify();
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// 這台斷線了：正在算的停掉。
+    pub(crate) fn stop_remote_sizes(&mut self, site: &str) {
+        self.stop_remote(Some(site));
+    }
+
+    fn stop_remote(&mut self, site: Option<&str>) {
+        for measured in self.sizes.measured.values_mut() {
+            let Some(remote) = measured
+                .remote
+                .as_mut()
+                .filter(|r| site.is_none_or(|s| s == r.site))
+            else {
+                continue;
+            };
+            if let Some(job) = remote.job.take() {
+                self.net.send(Command::Cancel { id: job });
+                measured.state = SizeState::Stopped;
+                self.sizes.version += 1;
+            }
+        }
+    }
+
+    /// FM 自己改過伺服器上的東西：包著它的資料夾大小舊了。
+    pub(crate) fn remote_changed(&mut self, site: &str, changed: &[RemotePath]) {
+        for measured in self.sizes.measured.values_mut() {
+            if let Some(remote) = &measured.remote
+                && remote.site == site
+                && changed.iter().any(|c| c.is_under(&remote.path))
+            {
+                measured.stale = true;
+                self.sizes.version += 1;
+            }
+        }
+    }
+
+    /// 丟掉工作就丟掉 `Receiver`，後端停止計算。算到一半的本機不留，遠端標「未完成」。
     pub fn stop_measuring(&mut self, cx: &mut Context<Self>) {
+        self.stop_remote(None);
         self.sizes
             .measured
             .retain(|_, m| !matches!(m.state, SizeState::Running));

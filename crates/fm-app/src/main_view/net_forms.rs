@@ -673,6 +673,10 @@ impl Main {
                 Work::Rename { .. } | Work::Move { .. } | Work::Delete { .. }
             )
         });
+        // 複製也沒有：沒寫完的暫存檔會刪掉。
+        let copying = all
+            .clone()
+            .any(|(work, _)| matches!(work, Work::Copy { .. }));
         let running = all
             .filter(|(work, _)| matches!(work, Work::Upload { .. } | Work::Download { .. }))
             .map(|(work, p)| (matches!(work, Work::Upload { .. }), p));
@@ -700,11 +704,14 @@ impl Main {
         if others && !what.is_empty() {
             what.push_str(fm_core::t!(app_remote::close_other));
         }
-        if others || (what.is_empty() && !changing) {
+        if others || (what.is_empty() && !changing && !copying) {
             what.push_str(fm_core::t!(app_remote::close_kept(others)));
         }
         if changing {
             what.push_str(fm_core::t!(app_remote::close_changing));
+        }
+        if copying {
+            what.push_str(fm_core::t!(app_remote::close_copying));
         }
         fm_core::t!(app_remote::close_body(self.transfers_running(), &what))
     }

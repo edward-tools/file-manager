@@ -2,6 +2,7 @@
 //! 結果借用作用欄原本的清單元件顯示：原本的清單先收起來，離開搜尋再放回去。
 
 use super::groups::week_start;
+use fm_core::net::{Command, Event, RemotePath};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,8 +15,8 @@ use fm_core::listing::Listing;
 use fm_core::pane::{LoadState, ThumbSize, ViewMode};
 use fm_core::path;
 use fm_core::search::{
-    ContentHit, ContentSkips, Found, IndexStatus, KindFilter, Place, Query, Scope, Search,
-    SizeFilter, UNDER_LIMIT, UnderEvent, UnderQuery,
+    ContentHit, ContentSkips, Found, IndexStatus, KindFilter, Place, Query, REMOTE_LIMIT, Scope,
+    Search, SizeFilter, UNDER_LIMIT, UnderEvent, UnderQuery,
 };
 use gpui_kit::*;
 
@@ -152,6 +153,18 @@ pub struct Under {
     fresh: bool,
     /// `Some`：找的是檔案內容。
     pub content: Option<Contents>,
+    /// `Some`：找的是遠端資料夾。
+    pub remote: Option<RemoteRun>,
+}
+
+/// 遠端含子資料夾搜尋。
+pub struct RemoteRun {
+    pub site: String,
+    pub folder: RemotePath,
+    /// 正在跑的那一次；`None` 是停了或找完了。
+    pub job: Option<u64>,
+    /// 停下來是因為要重新登入：「重新整理」要回資料夾重新連線。
+    needs_login: bool,
 }
 
 /// 找內容多記的事。
@@ -210,7 +223,16 @@ fn empty_results(current: &Listing, show_hidden: bool) -> Listing {
 fn show_places(entries: &mut [Entry]) {
     let mut last: Option<(PathBuf, Arc<str>)> = None;
     for entry in entries {
-        let folder = entry.location.parent().unwrap_or(&entry.location);
+        // 遠端項目的鍵看不出資料夾。
+        let remote = entry
+            .remote
+            .as_ref()
+            .and_then(|r| r.path.parent())
+            .map(|p| PathBuf::from(p.as_str()));
+        let folder = match &remote {
+            Some(folder) => folder.as_path(),
+            None => entry.location.parent().unwrap_or(&entry.location),
+        };
         let text = match &last {
             Some((seen, text)) if seen == folder => text.clone(),
             _ => {
@@ -298,10 +320,11 @@ impl Main {
         }
     }
 
-    /// 可以「含子資料夾」搜尋的起點：本機與 `\\伺服器\共用`。
+    /// 可以「含子資料夾」搜尋的起點：本機、`\\伺服器\共用` 與遠端資料夾（清單的鍵）。
     fn under_folder(&self, pane: u64) -> Option<PathBuf> {
         if self.remote_pane(pane).is_some() {
-            return None;
+            let (at, path) = self.remote_folder(pane)?;
+            return Some(fm_core::site::key(&at, &path));
         }
         let location = &self.ws.pane_by_id(pane)?.location;
         match location {
@@ -363,8 +386,15 @@ impl Main {
             SearchScope::Computer if self.remote_pane(id).is_some() => {
                 return self.say(super::net::not_here(), cx);
             }
-            SearchScope::Under | SearchScope::Content if self.remote_pane(id).is_some() => {
+            SearchScope::Content if self.remote_pane(id).is_some() => {
                 return self.say(under_remote(), cx);
+            }
+            SearchScope::Under
+                if self
+                    .remote_pane(id)
+                    .is_some_and(|at| !self.ready_remote(&at, cx)) =>
+            {
+                return;
             }
             SearchScope::Under | SearchScope::Content if self.under_folder(id).is_none() => {
                 return self.say(under_nowhere(), cx);
@@ -405,6 +435,14 @@ impl Main {
     }
 
     /// 回原本的資料夾，範圍也切回「這個資料夾」。
+    pub(crate) fn search_needs_login(&self, id: u64) -> bool {
+        self.finder
+            .results
+            .get(&id)
+            .and_then(|r| r.under.as_ref()?.remote.as_ref())
+            .is_some_and(|run| run.needs_login)
+    }
+
     pub(crate) fn leave_search(&mut self, id: u64, cx: &mut Context<Self>) {
         self.restore_listing(id, cx);
         self.finder.computer.remove(&id);
@@ -415,6 +453,7 @@ impl Main {
 
     /// 關掉的分頁不留搜尋狀態。
     pub(crate) fn forget_search(&mut self, id: u64) {
+        self.cancel_remote_search(id);
         self.finder.results.remove(&id);
         self.finder.computer.remove(&id);
         self.finder.under.remove(&id);
@@ -451,6 +490,12 @@ impl Main {
             .then(|| self.under_folder(id))
             .flatten();
         let content = self.finder.content.contains(&id);
+        let remote = self.remote_folder(id).map(|(site, folder)| RemoteRun {
+            site,
+            folder,
+            job: None,
+            needs_login: false,
+        });
         let show_hidden = self.ws.show_hidden();
         let (Some(pane), Some(ui)) = (self.ws.pane_by_id_mut(id), self.panes.get_mut(&id)) else {
             return;
@@ -486,6 +531,7 @@ impl Main {
                 stopped: false,
                 fresh: false,
                 content: content.then(Contents::default),
+                remote,
             }),
             task: None,
         };
@@ -497,6 +543,7 @@ impl Main {
 
     /// 放回原本的清單（選取、游標、捲動位置都還在），並補上離開期間的變化。
     fn restore_listing(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.cancel_remote_search(id);
         let Some(results) = self.finder.results.remove(&id) else {
             return;
         };
@@ -597,8 +644,271 @@ impl Main {
         cx.notify();
     }
 
+    /// 停掉這一欄正在跑的遠端搜尋。
+    fn cancel_remote_search(&mut self, id: u64) {
+        let running = self
+            .finder
+            .results
+            .get_mut(&id)
+            .and_then(|r| r.under.as_mut()?.remote.as_mut()?.job.take());
+        if let Some(job) = running {
+            self.net.send(Command::Cancel { id: job });
+        }
+    }
+
+    /// 這一欄顯示的是遠端搜尋結果：可以下載、改名、刪除、開啟所在資料夾。
+    pub(crate) fn remote_results(&self, pane: u64) -> bool {
+        self.finder
+            .results
+            .get(&pane)
+            .and_then(|r| r.under.as_ref())
+            .is_some_and(|u| u.remote.is_some())
+    }
+
+    /// 這台斷線了：正在找的停掉，找到的留著。
+    pub(crate) fn stop_remote_searches(&mut self, site: &str, cx: &mut Context<Self>) {
+        let running: Vec<u64> = self
+            .finder
+            .results
+            .iter()
+            .filter(|(_, r)| {
+                r.under
+                    .as_ref()
+                    .and_then(|u| u.remote.as_ref())
+                    .is_some_and(|run| run.job.is_some() && run.site == site)
+            })
+            .map(|(&pane, _)| pane)
+            .collect();
+        for pane in running {
+            self.stop_search(pane, cx);
+        }
+    }
+
+    /// 遠端搜尋結果目前是照哪個字找的。
+    pub(crate) fn remote_query(&self, pane: u64) -> Option<&str> {
+        let results = self.finder.results.get(&pane)?;
+        results.under.as_ref()?.remote.as_ref()?;
+        Some(&results.text)
+    }
+
+    fn run_remote_under(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.cancel_remote_search(id);
+        let filters = self.finder.filters(id);
+        let show_hidden = self.ws.show_hidden();
+        let today = Local::now().date_naive();
+        let job = self.net.next_id();
+        let Some(results) = self.finder.results.get_mut(&id) else {
+            return;
+        };
+        let Some(under) = results.under.as_mut() else {
+            return;
+        };
+        let Some(run) = under.remote.as_mut() else {
+            return;
+        };
+        run.job = Some(job);
+        run.needs_login = false;
+        let (site, folder) = (run.site.clone(), run.folder.clone());
+        (under.folders, under.skipped, under.truncated) = (0, 0, false);
+        under.running = true;
+        under.stopped = false;
+        under.fresh = false;
+        results.pending = true;
+        results.stale = true;
+        results.error = None;
+        results.task = None;
+        let (after, before) = filters.date.range(today);
+        let command = Command::Search {
+            id: job,
+            site: site.clone(),
+            folder,
+            text: results.text.clone(),
+            kind: filters.kind,
+            size: filters.size,
+            after,
+            before,
+            show_hidden,
+        };
+        if self.define(&site) {
+            self.net.send(command);
+        }
+        cx.notify();
+    }
+
+    /// 引擎送來的遠端搜尋事件。不是搜尋的回 `Some`。
+    pub(crate) fn remote_search_event(
+        &mut self,
+        event: Event,
+        cx: &mut Context<Self>,
+    ) -> Option<Event> {
+        let (id, done) = match &event {
+            Event::Hits { id, .. } | Event::Searching { id, .. } => (*id, false),
+            Event::Searched { id, .. } | Event::Failed { id, .. } => (*id, true),
+            _ => return Some(event),
+        };
+        let found = self.finder.results.iter_mut().find_map(|(&pane, r)| {
+            let run = r.under.as_mut()?.remote.as_mut()?;
+            if run.job != Some(id) {
+                return None;
+            }
+            if done {
+                run.job = None;
+            }
+            if let Event::Failed { kind, .. } = &event {
+                run.needs_login = *kind == fm_core::net::FailKind::Login;
+            }
+            Some((pane, run.site.clone(), r.total))
+        });
+        let Some((pane, site, total)) = found else {
+            // 停掉之後晚到的丟掉；別的 `Failed` 照舊處理。
+            return matches!(event, Event::Failed { .. }).then_some(event);
+        };
+        let event = match event {
+            Event::Hits { entries, .. } => UnderEvent::Found(
+                entries
+                    .iter()
+                    .enumerate()
+                    .map(|(at, e)| fm_core::site::entry(&site, e, at))
+                    .collect(),
+            ),
+            Event::Searching { folders, .. } => UnderEvent::Progress(folders),
+            Event::Searched {
+                folders,
+                skipped,
+                truncated,
+                ..
+            } => UnderEvent::Done {
+                folders,
+                skipped,
+                truncated,
+            },
+            Event::Failed { message, .. } => {
+                // 找到一半斷線：找到的留著。
+                if total > 0 {
+                    self.stop_search(pane, cx);
+                    self.say(message, cx);
+                } else {
+                    self.search_failed(pane, message, cx);
+                }
+                return None;
+            }
+            _ => return None,
+        };
+        self.under_events(pane, vec![event], cx);
+        None
+    }
+
+    /// 改名、刪除之後，遠端搜尋結果裡的那幾列跟著改。
+    pub(crate) fn update_remote_results(
+        &mut self,
+        site: &str,
+        done: &[(Option<RemotePath>, Option<RemotePath>)],
+        cx: &mut Context<Self>,
+    ) {
+        let show_hidden = self.ws.show_hidden();
+        let ids: Vec<u64> = self
+            .finder
+            .results
+            .iter()
+            .filter(|(_, r)| {
+                r.under
+                    .as_ref()
+                    .and_then(|u| u.remote.as_ref())
+                    .is_some_and(|run| run.site == site)
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        for id in ids {
+            let (Some(pane), Some(results)) =
+                (self.ws.pane_by_id_mut(id), self.finder.results.get_mut(&id))
+            else {
+                continue;
+            };
+            let mut selected = pane.listing.selected_paths();
+            let mut entries = Vec::new();
+            for entry in pane.listing.all_entries() {
+                let mut entry = entry.clone();
+                let Some(target) = entry.remote.as_deref() else {
+                    entries.push(entry);
+                    continue;
+                };
+                let moved = done.iter().find_map(|(from, to)| {
+                    let from = from.as_ref()?;
+                    target
+                        .path
+                        .is_under(from)
+                        .then(|| (from.clone(), to.clone()))
+                });
+                let Some((from, to)) = moved else {
+                    entries.push(entry);
+                    continue;
+                };
+                let rest = &target.path.as_str()[from.as_str().len()..];
+                let Some(path) = to.and_then(|to| RemotePath::parse(&format!("{to}{rest}"))) else {
+                    continue;
+                };
+                let key = fm_core::site::key(site, &path);
+                selected.iter_mut().for_each(|s| {
+                    if *s == entry.location {
+                        s.clone_from(&key);
+                    }
+                });
+                if let Some(name) = path.name() {
+                    entry.name = name.into();
+                    entry.display = name.into();
+                    entry.sort_key = fm_core::site::sort_key(name).into();
+                }
+                entry.location = key;
+                if let Some(target) = entry.remote.as_mut() {
+                    target.path = path;
+                }
+                entries.push(entry);
+            }
+            show_places(&mut entries);
+            results.total = entries.len();
+            let mut listing = empty_results(&pane.listing, show_hidden);
+            listing.append(entries);
+            listing.refresh();
+            if !selected.is_empty() {
+                listing.select_paths(&selected);
+            }
+            pane.listing = listing;
+        }
+        self.sync_preview(cx);
+        cx.notify();
+    }
+
+    /// 「開啟所在資料夾」：遠端結果走到那個資料夾並選取。
+    fn open_containing_remote(&mut self, item: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.active_id();
+        let Some(run) = self
+            .finder
+            .results
+            .get(&id)
+            .and_then(|r| r.under.as_ref()?.remote.as_ref())
+        else {
+            return;
+        };
+        let site = run.site.clone();
+        let parent = self
+            .ws
+            .pane()
+            .listing
+            .all_entries()
+            .iter()
+            .find(|e| e.location == item)
+            .and_then(|e| e.remote.as_ref()?.path.parent());
+        if let Some(parent) = parent {
+            let location = fm_core::site::location(&site, Some(parent));
+            self.go_reveal(location, Some(item.to_path_buf()), window, cx);
+        }
+    }
+
     /// 在資料夾和子資料夾裡重新找一次。
     fn run_under(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.remote_results(id) {
+            return self.run_remote_under(id, cx);
+        }
         let filters = self.finder.filters(id);
         let show_hidden = self.ws.show_hidden();
         let today = Local::now().date_naive();
@@ -747,6 +1057,9 @@ impl Main {
         let Some(under) = results.under.as_mut().filter(|u| u.running) else {
             return;
         };
+        if let Some(job) = under.remote.as_mut().and_then(|r| r.job.take()) {
+            self.net.send(Command::Cancel { id: job });
+        }
         under.running = false;
         under.stopped = true;
         // 這一輪還沒找到任何東西：畫面上是舊的字找到的，清掉。
@@ -840,7 +1153,7 @@ impl Main {
     /// 「開啟所在資料夾」：走過去並選取它。
     pub fn open_containing(&mut self, item: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if fm_core::site::is_key(&item) {
-            return;
+            return self.open_containing_remote(&item, window, cx);
         }
         let Some(parent) = item.parent().map(Path::to_path_buf) else {
             return;
@@ -975,8 +1288,12 @@ fn under_text(under: &Under, total: usize, shown: usize) -> String {
         text.push_str(fm_core::t!(app_list::search::stopped_incomplete));
     }
     if under.truncated {
+        let limit = match under.remote {
+            Some(_) => REMOTE_LIMIT,
+            None => UNDER_LIMIT,
+        };
         text.push_str(&fm_core::t!(app_list::search::over_limit(&group_digits(
-            UNDER_LIMIT as u64
+            limit as u64
         ))));
     }
     if under.skipped > 0 {

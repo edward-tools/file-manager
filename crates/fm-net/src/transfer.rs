@@ -25,6 +25,7 @@ use tokio_util::sync::CancellationToken;
 use crate::engine::Shared;
 use crate::local;
 use crate::plan::{Node, Origin, Plan, Task, Top};
+mod copy;
 use crate::pool::{Host, Slot, TRANSFER_LINES, TransferLane, lock};
 use crate::resume::{Claim, Record, copies_of, copy_key, key, tag};
 use crate::run::{Left, Problem, as_seen, free_name, numbered, put_in_place, sure};
@@ -253,6 +254,8 @@ struct Job {
     id: u64,
     site: String,
     upload: bool,
+    /// 同一台主機內複製（`upload` 也是真：目的地在伺服器上）。
+    copy: bool,
     into: String,
     cancel: CancellationToken,
     paused: watch::Receiver<bool>,
@@ -275,6 +278,10 @@ struct Job {
     direct_used: AtomicBool,
     /// 正在直接蓋掉原檔的有幾個。
     overwriting: AtomicUsize,
+    /// 同機複製改成經過這台電腦了。
+    relayed: AtomicBool,
+    /// 同機複製略過的捷徑與類型不明的項目。
+    links: usize,
     /// 寫好了、還沒記進續傳紀錄的另一份。
     copies: Mutex<Vec<(String, Record)>>,
 }
@@ -380,7 +387,13 @@ impl Job {
     }
 
     fn direction(&self) -> &'static str {
-        if self.upload { "up" } else { "down" }
+        if self.copy {
+            "copy"
+        } else if self.upload {
+            "up"
+        } else {
+            "down"
+        }
     }
 
     fn top_key(&self, source: &str) -> String {
@@ -423,6 +436,8 @@ impl Job {
                 note: lock(&self.note).clone(),
                 direct: self.direct_used.load(Ordering::Relaxed),
                 overwriting: self.overwriting.load(Ordering::Relaxed) > 0,
+                relayed: self.relayed.load(Ordering::Relaxed),
+                skipped_links: self.links,
             },
         });
     }
@@ -627,7 +642,16 @@ impl Job {
         // 第一個改名之前還可以取消；舊檔改名之後要做到底。
         let busy = self.shared.committing();
         let mut refused = false;
-        let placed = put_in_place(session, &part, dest, file.replace, cancel, &mut refused).await;
+        let placed = put_in_place(
+            session,
+            &part,
+            dest,
+            file.replace,
+            cancel,
+            &mut refused,
+            &mut None,
+        )
+        .await;
         let problem = match placed {
             Ok(kept) => {
                 self.shared.resume.remove(&record_key);
@@ -1193,6 +1217,16 @@ impl Job {
             (Origin::Remote(source), Place::Local(dest)) => {
                 self.download(session, file, source, dest, &mut sent).await
             }
+            (Origin::Remote(source), Place::Remote(dest)) => {
+                match self
+                    .copy_one(session, None, file, source, dest, &mut sent)
+                    .await
+                {
+                    Ok(()) => Ok(()),
+                    Err((problem, Some(part))) => Err(self.cleared(session, problem, &part).await),
+                    Err((problem, None)) => Err(problem),
+                }
+            }
             _ => Err(Fail::other(fm_core::t!(net::wrong_direction)).into()),
         };
         result.map_err(|problem| (problem, sent))
@@ -1318,7 +1352,21 @@ async fn worker(job: Arc<Job>, small_first: bool) -> Result<()> {
     if !job.waiting() {
         return Ok(());
     }
-    let mut lane = cancellable(&job.cancel, job.host.transfer(&job.shared)).await?;
+    let mut lane = {
+        let opening = cancellable(&job.cancel, job.host.transfer(&job.shared));
+        tokio::pin!(opening);
+        loop {
+            tokio::select! {
+                lane = &mut opening => break lane?,
+                // 等名額的時候檔案都有人傳了：不用等到別的工作讓出名額。
+                () = tokio::time::sleep(Duration::from_millis(200)) => {
+                    if !job.waiting() {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    };
     lane.stop = job.cancel.clone();
     let slot = lane.slot.clone();
     SLOT.scope(slot, files(&job, &mut lane, small_first)).await
@@ -1529,7 +1577,11 @@ impl Walk<'_> {
         if self.job.cancel.is_cancelled() {
             return Err(Fail::cancelled());
         }
-        let decision = self.decision(node);
+        let decision = if node.fresh {
+            Some(Decision::KeepBoth)
+        } else {
+            self.decision(node)
+        };
         if decision == Some(Decision::Skip) {
             lock(&self.job.outcomes)[top].skipped += 1;
             return Ok(());
@@ -1546,7 +1598,7 @@ impl Walk<'_> {
                     outcome.now = Some(place.shown());
                     outcome.name = name;
                     // 做到一半當掉，下次也認得這個資料夾或改過的名字。
-                    if node.folder || keep_both {
+                    if (node.folder || keep_both) && !self.job.copy {
                         self.job.remember_top(outcome);
                     }
                 }
@@ -1576,7 +1628,7 @@ impl Walk<'_> {
                 return Ok(());
             }
         };
-        let copy = if keep_both && !root {
+        let copy = if keep_both && !root && !self.job.copy {
             let top_source = lock(&self.job.outcomes)[top].source.clone();
             Some((
                 copy_key(
@@ -1648,9 +1700,19 @@ pub async fn run(
     cancel: CancellationToken,
     paused: watch::Receiver<bool>,
 ) {
+    let mut links = 0;
+    let mut copy = false;
     let (items, parent, upload) = match plan.task {
         Task::Upload { items, into } => (items, Place::Remote(into), true),
         Task::Download { items, into } => (items, Place::Local(into), false),
+        Task::Copy {
+            items,
+            into,
+            links: skipped,
+        } => {
+            (copy, links) = (true, skipped);
+            (items, Place::Remote(into), true)
+        }
         _ => return,
     };
     let outcomes = items
@@ -1689,6 +1751,7 @@ pub async fn run(
         host: host.clone(),
         id,
         upload,
+        copy,
         into: parent.shown(),
         cancel: cancel.clone(),
         paused,
@@ -1709,6 +1772,8 @@ pub async fn run(
             .map(Mutex::new),
         direct_used: AtomicBool::new(false),
         overwriting: AtomicUsize::new(0),
+        relayed: AtomicBool::new(false),
+        links,
         copies: Default::default(),
     });
     let progress = tokio::spawn(ticker(job.clone()));
@@ -1730,7 +1795,17 @@ pub async fn run(
             }
         }
     };
-    match cancellable(&cancel, host.transfer(&shared)).await {
+    // FTP 的同機複製要兩條線，先拿齊再建資料夾：只准一條的主機什麼都不動。
+    let pair = copy && job.ftp;
+    let opened = async {
+        if pair {
+            host.transfer_pair(&shared).await
+        } else {
+            host.transfer(&shared).await
+        }
+    };
+    let mut paired = None;
+    match cancellable(&cancel, opened).await {
         Ok(mut lane) => {
             // 中途重新連線、正在問密碼時也停得下來。
             lane.stop = cancel.clone();
@@ -1749,6 +1824,9 @@ pub async fn run(
                 }
             })
             .await;
+            if pair {
+                paired = Some(lane);
+            }
         }
         Err(fail) => {
             failure = Some(fail);
@@ -1760,13 +1838,20 @@ pub async fn run(
         for file in walk.files {
             job.queue(file, false);
         }
-        let mut workers = JoinSet::new();
-        for at in 0..TRANSFER_LINES {
-            workers.spawn(worker(job.clone(), at % 2 == 1));
-        }
-        while let Some(result) = workers.join_next().await {
-            if let Ok(Err(fail)) = result {
+        if let Some(mut lane) = paired.take() {
+            let slot = lane.slot.clone();
+            if let Err(fail) = SLOT.scope(slot, copy::pairs(&job, &mut lane)).await {
                 failure = Some(fail);
+            }
+        } else {
+            let mut workers = JoinSet::new();
+            for at in 0..TRANSFER_LINES {
+                workers.spawn(worker(job.clone(), at % 2 == 1));
+            }
+            while let Some(result) = workers.join_next().await {
+                if let Ok(Err(fail)) = result {
+                    failure = Some(fail);
+                }
             }
         }
     }
@@ -1787,9 +1872,11 @@ pub async fn run(
         }
     }
     let outcomes = std::mem::take(&mut *lock(&job.outcomes));
-    let resumable = outcomes
-        .iter()
-        .any(|o| o.refused.is_none() && (o.first.is_some() || o.pending > 0));
+    // 複製不做續傳。
+    let resumable = !copy
+        && outcomes
+            .iter()
+            .any(|o| o.refused.is_none() && (o.first.is_some() || o.pending > 0));
     for outcome in outcomes.iter().filter(|o| !o.name.is_empty()) {
         if resumable {
             job.remember_top(outcome);
@@ -1819,7 +1906,9 @@ pub async fn run(
         cancelled,
         resumable,
         left: Vec::new(),
-        from_start: upload && (job.direct_used.load(Ordering::Relaxed) || host.site().direct),
+        from_start: upload
+            && !copy
+            && (job.direct_used.load(Ordering::Relaxed) || host.site().direct),
     });
 }
 

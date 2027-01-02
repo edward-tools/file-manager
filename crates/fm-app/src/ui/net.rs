@@ -152,10 +152,12 @@ fn status_text(cancelling: bool, running: bool, p: &WorkProgress) -> String {
     }
     parts.extend(remaining(p));
     if parts.is_empty() {
-        fm_core::t!(app_remote::in_progress).into()
-    } else {
-        parts.join(fm_core::t!(app_remote::part_gap))
+        parts.push(fm_core::t!(app_remote::in_progress).into());
     }
+    if p.relayed {
+        parts.push(fm_core::t!(app_remote::via_this_pc).into());
+    }
+    parts.join(fm_core::t!(app_remote::part_gap))
 }
 
 /// 「未加密」「匿名」小標與它們占掉的寬度。文字小標會讓名稱被截斷就換成小圖示。

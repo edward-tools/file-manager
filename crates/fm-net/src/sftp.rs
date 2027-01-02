@@ -26,13 +26,16 @@ use russh::{ChannelMsg, MethodKind, Preferred, kex, mac};
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::fs::File;
 use russh_sftp::client::{Config, RawSftpSession, SftpSession};
-use russh_sftp::protocol::{FileAttributes, FileType, OpenFlags, SftpString, StatusCode};
+use russh_sftp::protocol::{
+    FileAttributes, FileType, OpenFlags, Packet, SftpHandle, SftpString, StatusCode,
+};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+use tokio::sync::OnceCell;
 use tokio::time::timeout;
 use zeroize::Zeroizing;
 
 use crate::login::Login;
-use crate::session::{Codec, Fail, Link, Reader, Result, Session, Sink, Stat, Writer};
+use crate::session::{Codec, Fail, Link, Reader, Result, ServerCopy, Session, Sink, Stat, Writer};
 use crate::stall::Stall;
 
 const CONNECT_WAIT: Duration = Duration::from_secs(30);
@@ -629,16 +632,24 @@ fn settings() -> Config {
     }
 }
 
-/// 列目錄用的低階工作階段：可以一批一批拿。
-async fn open_raw(handle: &Handle, gone: &Arc<AtomicBool>) -> Result<(RawSftpSession, bool)> {
+/// 伺服器在握手時宣告的擴充。
+#[derive(Clone, Copy)]
+struct Extensions {
+    posix: bool,
+    copy: bool,
+}
+
+/// 列目錄與 `copy-data` 用的低階工作階段。
+async fn open_raw(handle: &Handle, gone: &Arc<AtomicBool>) -> Result<(RawSftpSession, Extensions)> {
     let stream = open_channel(handle, gone).await?;
     let raw = RawSftpSession::new_with_config(stream, settings());
     let version = raw.init().await.map_err(|e| translate(&e))?;
-    let posix = version
-        .extensions
-        .get("posix-rename@openssh.com")
-        .is_some_and(|v| v == "1");
-    Ok((raw, posix))
+    let has = |name: &str| version.extensions.get(name).is_some_and(|v| v == "1");
+    let extensions = Extensions {
+        posix: has("posix-rename@openssh.com"),
+        copy: has("copy-data"),
+    };
+    Ok((raw, extensions))
 }
 
 pub async fn connect(login: &mut Login) -> Result<Arc<dyn Link>> {
@@ -649,8 +660,8 @@ pub async fn connect(login: &mut Login) -> Result<Arc<dyn Link>> {
         Method::Agent => with_agent(&mut handle, login).await?,
     }
     let gone = Arc::default();
-    let posix = match open_raw(&handle, &gone).await {
-        Ok((_, posix)) => posix,
+    let extensions = match open_raw(&handle, &gone).await {
+        Ok((_, extensions)) => extensions,
         // 通道被關掉、連線還在：子程式根本不存在（Dropbear 沒有 sftp-server 會先回成功）。
         // 只有第一次連線這樣判斷；之後開的線被關不算沒開 SFTP。
         Err(_) if gone.load(Ordering::SeqCst) && still_there(&handle).await => {
@@ -661,14 +672,14 @@ pub async fn connect(login: &mut Login) -> Result<Arc<dyn Link>> {
     Ok(Arc::new(SftpLink {
         handle: Arc::new(handle),
         codec: Codec(login.site.encoding),
-        posix,
+        extensions,
     }))
 }
 
 struct SftpLink {
     handle: Arc<Handle>,
     codec: Codec,
-    posix: bool,
+    extensions: Extensions,
 }
 
 #[async_trait]
@@ -681,9 +692,9 @@ impl Link for SftpLink {
         Ok(Box::new(SftpLine {
             handle: self.handle.clone(),
             sftp: Arc::new(sftp),
-            listing: None,
+            raw: Arc::default(),
             codec: self.codec,
-            posix: self.posix,
+            extensions: self.extensions,
         }))
     }
 
@@ -702,13 +713,22 @@ impl Link for SftpLink {
 struct SftpLine {
     handle: Arc<Handle>,
     sftp: Arc<SftpSession>,
-    /// 第一次列目錄才開。
-    listing: Option<RawSftpSession>,
+    /// 第一次列目錄或 `copy-data` 才開；`fork` 出來的共用同一個。
+    raw: Arc<OnceCell<Arc<RawSftpSession>>>,
     codec: Codec,
-    posix: bool,
+    extensions: Extensions,
 }
 
 impl SftpLine {
+    async fn raw(&self) -> Result<Arc<RawSftpSession>> {
+        self.raw
+            .get_or_try_init(|| async {
+                Ok(Arc::new(open_raw(&self.handle, &Arc::default()).await?.0))
+            })
+            .await
+            .cloned()
+    }
+
     fn wire(&self, path: &RemotePath) -> Result<SftpString> {
         self.codec
             .encode(path.as_str())
@@ -742,13 +762,8 @@ impl Session for SftpLine {
 
     async fn list(&mut self, folder: &RemotePath, sink: &mut Sink<'_>) -> Result<()> {
         let wire = self.wire(folder)?;
-        if self.listing.is_none() {
-            self.listing = Some(open_raw(&self.handle, &Arc::default()).await?.0);
-        }
+        let raw = self.raw().await?;
         let codec = self.codec;
-        let Some(raw) = &self.listing else {
-            return Err(lost());
-        };
         let handle = raw.opendir(wire).await.map_err(|e| translate(&e))?.handle;
         let result = loop {
             match raw.readdir(handle.clone()).await {
@@ -802,7 +817,7 @@ impl Session for SftpLine {
     }
 
     fn can_replace(&self) -> bool {
-        self.posix
+        self.extensions.posix
     }
 
     async fn replace(&mut self, from: &RemotePath, to: &RemotePath) -> Result<()> {
@@ -916,10 +931,104 @@ impl Session for SftpLine {
         Some(Box::new(SftpLine {
             handle: self.handle.clone(),
             sftp: self.sftp.clone(),
-            listing: None,
+            raw: self.raw.clone(),
             codec: self.codec,
-            posix: self.posix,
+            extensions: self.extensions,
         }))
+    }
+
+    async fn real_path(&mut self, path: &RemotePath) -> Result<Option<RemotePath>> {
+        let real = self
+            .sftp
+            .canonicalize(self.wire(path)?)
+            .await
+            .map_err(|e| translate(&e))?;
+        Ok(self
+            .codec
+            .decode(real.as_bytes())
+            .and_then(|text| RemotePath::parse(&text)))
+    }
+
+    async fn server_copy(
+        &mut self,
+        from: &RemotePath,
+        to: &RemotePath,
+    ) -> Result<Option<Box<dyn ServerCopy>>> {
+        if !self.extensions.copy {
+            return Ok(None);
+        }
+        let (from, to) = (self.wire(from)?, self.wire(to)?);
+        let raw = match self.raw().await {
+            Ok(raw) => raw,
+            // 伺服器不肯再開一個通道：照舊邊讀邊寫。
+            Err(fail) if !fail.lost => return Ok(None),
+            Err(fail) => return Err(fail),
+        };
+        let read = raw
+            .open(from, OpenFlags::READ, FileAttributes::empty())
+            .await
+            .map_err(|e| translate(&e))?
+            .handle;
+        let flags = OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE;
+        match raw.open(to, flags, FileAttributes::empty()).await {
+            Ok(write) => Ok(Some(Box::new(CopyData {
+                raw,
+                read,
+                write: write.handle,
+            }))),
+            Err(e) => {
+                let _ = raw.close(read).await;
+                Err(translate(&e))
+            }
+        }
+    }
+}
+
+struct CopyData {
+    raw: Arc<RawSftpSession>,
+    read: SftpHandle,
+    write: SftpHandle,
+}
+
+/// `copy-data` 的內容：讀的把手、起點、長度、寫的把手、起點。
+fn copy_data_request(read: &[u8], write: &[u8], offset: u64, length: u64) -> Vec<u8> {
+    let mut data = Vec::with_capacity(read.len() + write.len() + 32);
+    let text = |data: &mut Vec<u8>, bytes: &[u8]| {
+        data.extend((bytes.len() as u32).to_be_bytes());
+        data.extend(bytes);
+    };
+    text(&mut data, read);
+    data.extend(offset.to_be_bytes());
+    data.extend(length.to_be_bytes());
+    text(&mut data, write);
+    data.extend(offset.to_be_bytes());
+    data
+}
+
+#[async_trait]
+impl ServerCopy for CopyData {
+    async fn step(&mut self, offset: u64, length: u64) -> Result<bool> {
+        let data = copy_data_request(self.read.as_bytes(), self.write.as_bytes(), offset, length);
+        match self.raw.extended("copy-data", data).await {
+            Ok(Packet::Status(status)) => match status.status_code {
+                StatusCode::Ok => Ok(true),
+                StatusCode::OpUnsupported => Ok(false),
+                // 起點已經在檔尾之後：來源變短了。
+                StatusCode::Eof => Err(Fail::other(fm_core::t!(net::copy_source_changed))),
+                _ => Err(translate(&SftpError::Status(status))),
+            },
+            Ok(_) => Err(lost()),
+            Err(e) => Err(translate(&e)),
+        }
+    }
+
+    async fn finish(self: Box<Self>) -> Result<()> {
+        let Self { raw, read, write } = *self;
+        let _ = raw.close(read).await;
+        raw.close(write)
+            .await
+            .map(|_| ())
+            .map_err(|e| translate(&e))
     }
 }
 

@@ -10,6 +10,7 @@
 //! 登入方式是密碼的要先輸入密碼（打 `wrong` 會被退回）；`otp.` 開頭再問一次驗證碼。
 
 use super::words::{d, path as localized, zh};
+use fm_core::search::{FolderSize, UnderQuery};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -132,6 +133,32 @@ fn children(tree: &Tree, folder: &RemotePath) -> Vec<RemoteEntry> {
         .collect()
 }
 
+/// 含子資料夾搜尋：一次找完。回傳符合的、看過與略過的資料夾數。
+fn search(tree: &Tree, folder: &RemotePath, query: &UnderQuery) -> (Vec<RemoteEntry>, u64, u64) {
+    let matches = query.matcher();
+    let (mut found, mut folders, mut skipped) = (Vec::new(), 0, 0);
+    let mut queue = vec![folder.clone()];
+    while let Some(folder) = queue.pop() {
+        if folder.name().map(zh).as_deref() == Some("沒有權限") {
+            skipped += 1;
+            continue;
+        }
+        folders += 1;
+        for (at, entry) in children(tree, &folder).into_iter().enumerate() {
+            if entry.kind == RemoteKind::Folder
+                && (query.show_hidden || !entry.name.starts_with('.'))
+                && let Some(path) = &entry.path
+            {
+                queue.push(path.clone());
+            }
+            if matches(&fm_core::site::entry("", &entry, at)) {
+                found.push(entry);
+            }
+        }
+    }
+    (found, folders, skipped)
+}
+
 fn facts(at: &RemotePath, node: &Node) -> Facts {
     Facts {
         path: at.to_string(),
@@ -249,6 +276,36 @@ fn apply(
                 };
                 let to = into.join(&name)?;
                 relocate(tree, &item.path, &to);
+                Some(done(source, Some(&to)))
+            })
+            .collect(),
+        Work::Copy { items, into } => items
+            .iter()
+            .filter_map(|item| {
+                let source = item.path.to_string();
+                let name = item.path.name()?;
+                let name = if item.path.parent().as_ref() == Some(into) {
+                    free_name(tree, into, name)
+                } else {
+                    match decide(&source) {
+                        Some(Decision::Skip) => {
+                            return Some(report(source, ItemState::Skipped));
+                        }
+                        Some(Decision::KeepBoth) => free_name(tree, into, name),
+                        _ => name.to_owned(),
+                    }
+                };
+                let to = into.join(&name)?;
+                let copied: Vec<_> = tree
+                    .iter()
+                    .filter(|(at, _)| at.is_under(&item.path))
+                    .filter_map(|(at, node)| {
+                        let rest = &at.as_str()[item.path.as_str().len()..];
+                        let at = RemotePath::parse(&format!("{to}{rest}"))?;
+                        Some((at, node.clone()))
+                    })
+                    .collect();
+                tree.extend(copied);
                 Some(done(source, Some(&to)))
             })
             .collect(),
@@ -396,6 +453,22 @@ fn prepare(
         }
         Work::Move { items, into } => {
             for item in items {
+                let to = item.path.name().and_then(|n| into.join(n));
+                if let (Some((to, node)), Some(from)) = (
+                    to.and_then(|p| tree.get_key_value(&p)),
+                    tree.get(&item.path),
+                ) {
+                    clashes.push(clash(facts(&item.path, from), to, node));
+                }
+            }
+            items.len()
+        }
+        Work::Copy { items, into } => {
+            for item in items {
+                bytes += item.size.unwrap_or_default();
+                if item.path.parent().as_ref() == Some(into) {
+                    continue;
+                }
                 let to = item.path.name().and_then(|n| into.join(n));
                 if let (Some((to, node)), Some(from)) = (
                     to.and_then(|p| tree.get_key_value(&p)),
@@ -784,7 +857,10 @@ impl DemoServers {
         let Some((at, work, exact, clashes)) = world.prepared.remove(&id) else {
             return;
         };
-        let transfer = matches!(work, Work::Upload { .. } | Work::Download { .. });
+        let transfer = matches!(
+            work,
+            Work::Upload { .. } | Work::Download { .. } | Work::Copy { .. }
+        );
         let cancel = Arc::new(AtomicBool::new(false));
         world.running.insert(id, cancel.clone());
         if world.hold {
@@ -828,12 +904,16 @@ impl DemoServers {
             });
         }
         let total: u64 = match &work {
-            Work::Download { items, .. } => items.iter().filter_map(|i| i.size).sum(),
+            Work::Download { items, .. } | Work::Copy { items, .. } => {
+                items.iter().filter_map(|i| i.size).sum()
+            }
             Work::Upload { items, .. } => items.len() as u64 * 2_000_000,
             _ => 0,
         };
         let names: Vec<String> = match &work {
-            Work::Download { items, .. } => items.iter().map(|i| i.path.to_string()).collect(),
+            Work::Download { items, .. } | Work::Copy { items, .. } => {
+                items.iter().map(|i| i.path.to_string()).collect()
+            }
             Work::Upload { items, .. } => items
                 .iter()
                 .map(|i| i.to_string_lossy().into_owned())
@@ -865,6 +945,8 @@ impl DemoServers {
                     note: None,
                     direct: false,
                     overwriting: false,
+                    relayed: false,
+                    skipped_links: 0,
                 };
                 let _ = events.try_send(Event::Progress { id, progress });
             }
@@ -984,6 +1066,61 @@ impl Servers for DemoServers {
             }
             Command::Pause { id, paused: false } => {
                 world.paused.remove(&id);
+            }
+            Command::Search {
+                id,
+                site,
+                folder,
+                text,
+                kind,
+                size,
+                after,
+                before,
+                show_hidden,
+            } => {
+                let tree = world.trees.entry(site).or_insert_with(sample_tree);
+                let query = UnderQuery {
+                    text,
+                    kind,
+                    size,
+                    after,
+                    before,
+                    show_hidden,
+                    ..UnderQuery::default()
+                };
+                let (entries, folders, skipped) = search(tree, &folder, &query);
+                self.emit(Event::Hits { id, entries });
+                // 「先停著」：找到的送了，但還沒找完。
+                if !world.hold {
+                    self.emit(Event::Searched {
+                        id,
+                        folders,
+                        skipped,
+                        truncated: false,
+                    });
+                }
+            }
+            Command::Size { id, site, folder } => {
+                let tree = world.trees.entry(site).or_insert_with(sample_tree);
+                let all = UnderQuery {
+                    show_hidden: true,
+                    ..UnderQuery::default()
+                };
+                let (entries, folders, skipped) = search(tree, &folder, &all);
+                let mut size = FolderSize {
+                    folders,
+                    unreadable: skipped,
+                    ..FolderSize::default()
+                };
+                for entry in entries.iter().filter(|e| e.kind == RemoteKind::File) {
+                    size.bytes += entry.size.unwrap_or(0);
+                    size.files += 1;
+                }
+                self.emit(Event::Sized {
+                    id,
+                    size,
+                    done: !world.hold,
+                });
             }
             Command::Cancel { id } => {
                 world.prepared.remove(&id);

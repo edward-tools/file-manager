@@ -350,7 +350,7 @@ fn actions(root: Div, cx: &mut Context<Main>) -> Div {
                 m.keyboard_menu(w, cx);
             }
         }))
-        .on_action(cx.listener(|m, _: &Refresh, _, cx| m.refresh(cx)))
+        .on_action(cx.listener(|m, _: &Refresh, window, cx| m.refresh(window, cx)))
         .on_action(cx.listener(|m, _: &GoBack, w, cx| m.go_back(w, cx)))
         .on_action(cx.listener(|m, _: &FocusSidebar, w, cx| {
             if m.files.dialog.is_some() || m.files.menu.is_some() {

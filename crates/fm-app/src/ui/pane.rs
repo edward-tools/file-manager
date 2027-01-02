@@ -556,7 +556,7 @@ impl Main {
         });
         let offline = self.is_offline(id);
         // 還原的遠端分頁不會自己連。
-        let waiting = offline && matches!(pane.state, LoadState::Idle);
+        let waiting = matches!(pane.state, LoadState::Idle) && (offline || self.is_unasked(id));
         let state = match found {
             Some(found) => found,
             None if recent => (

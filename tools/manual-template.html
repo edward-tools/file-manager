@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>檔案總管 FM 1.7.2 安裝與使用說明</title>
+<title>檔案總管 FM 1.8.0 安裝與使用說明</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath fill='%230d7580' d='M32 48H122L144 24H224Q240 24 240 40V200H16V64Q16 48 32 48Z'/%3E%3Crect x='8' y='76' width='240' height='156' rx='20' fill='%231fb5a8'/%3E%3Crect x='44' y='112' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='112' width='124' height='32' rx='10' fill='%23fff'/%3E%3Crect x='44' y='170' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='170' width='92' height='32' rx='10' fill='%23fff'/%3E%3C/svg%3E">
 <style>
 :root{color-scheme:light dark;--bg:#fdfeff;--side:#f3f6fa;--card:#f7f9fc;--fg:#1b2430;--dim:#56627a;--line:#dfe4ec;--accent:#1f66d8;--soft:#dbe9ff;--warn:#fdf3dd;--warnline:#b36b00;--mark:#d6336c}
@@ -97,11 +97,11 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <div class="layout">
 <nav aria-label="目錄">
 <p class="brand">檔案總管 FM</p>
-<small>版本 1.7.2 安裝與使用說明</small>
+<small>版本 1.8.0 安裝與使用說明</small>
 <input id="q" type="search" placeholder="搜尋說明" aria-label="搜尋說明" autocomplete="off">
 <div id="hits" aria-live="polite"></div>
 <ol>
-<li><a href="#new">這一版更新了什麼（1.7.2）</a></li>
+<li><a href="#new">這一版更新了什麼（1.8.0）</a></li>
 <li><a href="#install">1　安裝、升級、移除</a></li>
 <li class="sub"><a href="#upgrade">升級</a></li>
 <li class="sub"><a href="#portable">免安裝版</a></li>
@@ -162,20 +162,21 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 </nav>
 <main>
 <h1>檔案總管 FM 安裝與使用說明</h1>
-<p class="lead">版本 1.7.2。取代 Windows 檔案總管的檔案管理程式。圖片點一下可以放大。圖裡的檔案、主機與連線都是示範資料。</p>
-<h2 id="new">這一版更新了什麼（1.7.2）</h2>
+<p class="lead">版本 1.8.0。取代 Windows 檔案總管的檔案管理程式。圖片點一下可以放大。圖裡的檔案、主機與連線都是示範資料。</p>
+<h2 id="new">這一版更新了什麼（1.8.0）</h2>
 <ul>
-<li><b>遠端分頁也能開終端機：</b>SFTP 的資料夾或空白處按右鍵<b class="ui">在終端機開啟</b>。<a href="#remote-terminal">說明</a></li>
-<li><b>遠端的圖片和文字直接預覽：</b>不用先下載。<a href="#remote-preview">說明</a></li>
+<li><b>遠端同一台主機內可以複製：</b>複製再貼上、按住 Ctrl 拖曳，或雙欄的<b class="ui">複製到另一欄</b>。<a href="#remote-copy">說明</a></li>
+<li><b>遠端資料夾可以搜尋子資料夾：</b>打字後按 <kbd>Enter</kbd>。<a href="#remote-search">說明</a></li>
+<li><b>遠端資料夾可以計算大小：</b>右鍵<b class="ui">計算大小</b>。<a href="#remote-size">說明</a></li>
 </ul>
 
 <h2 id="install">1　安裝、升級、移除</h2>
 <ol start="0">
 <li><b>先核對檔案。</b>在安裝檔所在的資料夾開 PowerShell，打：
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.7.2-x64.msi | Format-List</pre></div>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.8.0-x64.msi | Format-List</pre></div>
 拿到的是中文檔名的安裝檔，改打這一行：
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\檔案總管FM-1.7.2-x64.msi | Format-List</pre></div>
-畫面的 <code>Hash</code> 要跟 GitHub 發佈頁上 <code>SHA256SUMS.txt</code> 裡 <code>file-manager-fm-1.7.2-x64.msi</code> 那一串一模一樣（大小寫不拘）。中文檔名只是名字不同，比對同一串。不一樣就不要裝。</li>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\檔案總管FM-1.8.0-x64.msi | Format-List</pre></div>
+畫面的 <code>Hash</code> 要跟 GitHub 發佈頁上 <code>SHA256SUMS.txt</code> 裡 <code>file-manager-fm-1.8.0-x64.msi</code> 那一串一模一樣（大小寫不拘）。中文檔名只是名字不同，比對同一串。不一樣就不要裝。</li>
 <li>點兩下那個 <code>.msi</code> 安裝檔。第一個畫面會問要用哪種語言。</li>
 <li>裝完後，開始功能表和桌面會有「檔案總管 FM」。</li>
 </ol>
@@ -195,10 +196,10 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <h4 id="attest">想再確認安裝檔是哪裡編出來的（選做）</h4>
 <p>從 1.4.2 起，發佈頁上的安裝檔與免安裝版是 GitHub 的機器從公開的原始碼編譯的，附有「來源證明」。要核對的話，需要另外裝 GitHub CLI 並登入，指令寫在 GitHub 專案首頁的「怎麼驗證安裝檔」。它只證明檔案從哪裡來，不是 Windows 的數位簽章，上面的警告還是會出現。</p>
 <h3 id="upgrade">升級</h3>
-<p>從舊版直接執行 1.7.2 的安裝檔就好，不用先移除，設定、圖釘、分頁、遠端連線都會留著（只有很早以前裝在 <code>C:\Program Files\FileManagerFm\</code> 的那種要先移除）。檔案總管<b>開著也能裝</b>，不會被強制關掉；<b>全部關掉再開</b>，才會用到新版。裝舊版會被擋下。</p>
+<p>從舊版直接執行 1.8.0 的安裝檔就好，不用先移除，設定、圖釘、分頁、遠端連線都會留著（只有很早以前裝在 <code>C:\Program Files\FileManagerFm\</code> 的那種要先移除）。檔案總管<b>開著也能裝</b>，不會被強制關掉；<b>全部關掉再開</b>，才會用到新版。裝舊版會被擋下。</p>
 <p>升級後如果舊的視窗某一列寫「請重新開啟檔案總管」，把視窗關掉再開就好。要確認是不是新版，按工具列的說明 → <b class="ui">關於</b>。從 1.4.2 以前的版本升級，會問一次要用哪種語言。</p>
 <h3 id="portable">免安裝版</h3>
-<p>把 <code>file-manager-fm-1.7.2-x64-portable.zip</code> 整個解壓縮，執行裡面的 <code>fm.exe</code>，不用安裝。第一次打開會問要用哪種語言。</p>
+<p>把 <code>file-manager-fm-1.8.0-x64-portable.zip</code> 整個解壓縮，執行裡面的 <code>fm.exe</code>，不用安裝。第一次打開會問要用哪種語言。</p>
 <div class="box warn"><b>請放在自己的一個資料夾裡</b>，例如 <code>下載\FM</code>。AI 不能寫進程式所在的資料夾（見<a href="#ai-keepout">AI 不能寫進的位置</a>），所以如果直接把檔案放在「下載」裡，AI 就不能存檔到整個「下載」資料夾。自己的資料夾旁邊也不會混進別處下載的檔案。</div>
 <!--shot:lang-first|標題是語言的小視窗，有跟 Windows 一樣、繁體中文、English 三個選項|免安裝版第一次打開時的詢問。-->
 <h3 id="language">語言</h3>
@@ -345,7 +346,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li>檢視、排序改了之後，這個資料夾會<a href="#remember">記住</a>；想全部資料夾都一樣，在空白處按右鍵 → <b class="ui">所有資料夾都用這個顯示方式</b>。</li>
 <li>隱藏檔：按右下角的 <b class="ui">隱藏檔</b>，或 <kbd>Ctrl</kbd>+<kbd>H</kbd>，顯示或收起。</li>
 <li>過濾：按 <kbd>Ctrl</kbd>+<kbd>F</kbd> 打字，清單只留下名字符合的。</li>
-<li>資料夾大小：按右鍵 → <b class="ui">工具 → 計算大小</b> 或 <b class="ui">工具 → 計算這裡所有資料夾的大小</b>。讀不到的部分會寫「至少」。算出來以後，「大小」欄多一條長條，一眼看出誰佔最多。</li>
+<li>資料夾大小：按右鍵 → <b class="ui">工具 → 計算大小</b> 或 <b class="ui">工具 → 計算這裡所有資料夾的大小</b>。讀不到的部分會寫「至少」。算出來以後，「大小」欄多一條長條，一眼看出誰佔最多。遠端資料夾見<a href="#remote-size">遠端資料夾的大小</a>。</li>
 </ul>
 <h4 id="columns">欄位</h4>
 <ul>
@@ -482,7 +483,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <p>工具列不夠寬時，範圍是一顆下拉按鈕，寫 <b class="ui">資料夾</b>、<b class="ui">子資料夾</b>、<b class="ui">整台</b> 或 <b class="ui">內容</b>。用鍵盤選範圍：<kbd>Tab</kbd> 走到範圍按鈕，按 <kbd>Enter</kbd>。</p>
 <h4 id="under">含子資料夾</h4>
 <ul>
-<li>本機資料夾和 <code>\\伺服器\共用</code> 可以用。遠端（SFTP、FTP）、「最近」、「本機」和伺服器清單不行，點了會告訴你原因。</li>
+<li>本機資料夾、<code>\\伺服器\共用</code> 和遠端（SFTP、FTP）資料夾可以用（遠端的見<a href="#remote-search">搜尋遠端資料夾</a>）。「最近」、「本機」和伺服器清單不行，點了會告訴你原因。</li>
 <li>邊找邊列，下方寫找到幾個、看了幾個資料夾。按 <b class="ui">停止</b>，找到的留著；按 <kbd>Esc</kbd> 離開搜尋、回原本的資料夾。</li>
 <li>空格表示「都要有」，不分大小寫；有 <code>*</code> 或 <code>?</code> 的詞要符合整個名稱（例如 <code>*.pdf</code>）。只比對名稱；要找檔案裡的字，用 <a href="#content-search">檔案內容</a>。</li>
 <li>上方三個下拉再縮小範圍：類型、修改日期、大小（大小的分法跟<a href="#group">分組</a>一樣，一週從哪天開始照 Windows 的地區設定）。選了大小就不列資料夾。下拉和 <b class="ui">停止</b> 也可以用 <kbd>Tab</kbd> 走過去按 <kbd>Enter</kbd>，在按鈕上按 <kbd>Esc</kbd> 回清單。</li>
@@ -678,7 +679,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <tr><td>來源或目的地是 NAS、網路磁碟</td><td colspan="3">只能複製</td></tr>
 <tr><td>搜尋結果、「最近」裡拖出來</td><td colspan="3">只能複製（「最近」的遠端項目不能拖）</td></tr>
 <tr><td>本機到遠端、遠端到本機</td><td colspan="3">上傳、下載（都是複製）</td></tr>
-<tr><td>同一台遠端主機裡</td><td colspan="3">只能搬移（主機內不能複製）</td></tr>
+<tr><td>同一台遠端主機裡</td><td>搬移</td><td>複製</td><td>搬移</td></tr>
 <tr><td>兩台遠端主機之間</td><td colspan="3">不能放</td></tr>
 </table>
 <p><b>可以放的地方：</b></p>
@@ -1021,6 +1022,7 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <tr><td><b>上傳</b>（本機到遠端）</td><td><b>併進去</b>，跟 Windows 一樣：遠端沒有的傳上去，遠端多出來的不動；裡面同名的<b>檔案</b>照樣一個一個問。</td></tr>
 <tr><td>下載（遠端到本機）</td><td>不併。只能 <b class="ui">略過</b> 或 <b class="ui">兩個都留</b>。</td></tr>
 <tr><td>同一台遠端主機裡搬移</td><td>不併，也不能取代。只能 <b class="ui">略過</b> 或 <b class="ui">兩個都留</b>。</td></tr>
+<tr><td>同一台遠端主機裡<b>複製</b></td><td><b>併進去</b>：目的地多出來的不動；裡面同名的<b>檔案</b>一個一個問。</td></tr>
 </table>
 <p>一邊是檔案、另一邊同名的是資料夾時，不會取代。同一個資料夾上次上傳沒傳完，再傳到同一個地方，大小和修改時間一樣的檔案當作已經傳好、不再重傳。</p>
 <!--shot:remote-conflict|有 1 個同名的項目：略過、兩個都留、取代|下載時遇到同名。-->
@@ -1049,16 +1051,37 @@ dialog .bar button{font:14px "Segoe UI","Microsoft JhengHei",sans-serif;padding:
 <li>同一個目的地同時只能有一個工作在寫；另一個會直接告訴你，不會互相蓋掉。</li>
 <li>看到 <code>&lt;檔名&gt;.fmold1</code> 這種檔，是取代途中斷線留下的舊檔：確認新檔沒問題再刪掉它，或把名字改回來。</li>
 <li>改名、刪除、搬移斷線後不會自己重送；不確定有沒有完成時會直說，請重新整理看一下。</li>
-<li>關視窗時還在傳，會先問 <b class="ui">停止並關閉</b> 或 <b class="ui">不關了</b>。視窗上寫明停下來會怎樣：一般傳到一半的檔案會留著、下次可以接著傳；直接上傳的會試著刪掉傳到一半的檔案，連線斷了刪不掉就會留在伺服器上（正在蓋掉的原檔會不完整或不見）；剛開始上傳的還不確定能不能接著傳；正在刪除、改名、搬移的會停在一半，已經做完的不會復原。</li>
+<li>關視窗時還在傳，會先問 <b class="ui">停止並關閉</b> 或 <b class="ui">不關了</b>。視窗上寫明停下來會怎樣：一般傳到一半的檔案會留著、下次可以接著傳；直接上傳的會試著刪掉傳到一半的檔案，連線斷了刪不掉就會留在伺服器上（正在蓋掉的原檔會不完整或不見）；剛開始上傳的還不確定能不能接著傳；正在刪除、改名、搬移的會停在一半，已經做完的不會復原；在主機上複製的，複製好的留著，沒寫完的檔案會刪掉，不能接著傳。</li>
 </ul>
 <!--shot:remote-report|下方提示：已取消下載，旁邊有繼續按鈕|取消後可以按「繼續」。-->
 <h3>改名、搬移、新增資料夾、刪除</h3>
 <ul>
 <li><b>改名</b> <kbd>F2</kbd>（一次一個）。<b>新增資料夾</b> <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>。</li>
-<li><b>搬移</b>（同一台主機內）：剪下再貼上，或直接拖到另一個資料夾。主機內不能複製，兩台遠端主機之間也不能直接傳（先下載再上傳）。</li>
+<li><b>搬移</b>（同一台主機內）：剪下再貼上，或直接拖到另一個資料夾。</li>
+<li id="remote-copy"><b>複製</b>（同一台主機內）：<kbd>Ctrl</kbd>+<kbd>C</kbd> 再 <kbd>Ctrl</kbd>+<kbd>V</kbd>、按住 <kbd>Ctrl</kbd> 拖曳，或雙欄的<b class="ui">複製到另一欄</b>。兩台遠端主機之間不能直接傳（先下載再上傳）。
+<ul>
+<li>主機支援時（新版 OpenSSH 的 SFTP）由主機自己複製；不支援時資料會讀回電腦再寫上去，進度寫<b class="ui">經過這台電腦</b>，檔案大時比較久。</li>
+<li>同名會先問；在同一個資料夾貼上會自動另取新名。資料夾裡的捷徑與類型不明的項目不複製，完成訊息寫略過幾個。</li>
+<li>先寫成暫存檔，完整了才取代原本的檔案；取消或斷線時原本的檔案不變。斷線後暫存檔可能留在主機上，訊息會寫它的位置。</li>
+<li>不准改名的伺服器沒辦法在主機上複製任何檔案（不只同名的），結果會寫原因。只准一條連線的 FTP 主機也沒辦法在主機上複製。複製不能從一半接著做。</li>
+</ul></li>
+<li id="remote-search"><b>搜尋子資料夾</b>：在搜尋框打字只過濾這一層；按 <kbd>Enter</kbd> 或<b class="ui">搜尋子資料夾</b>才往下找。
+<ul>
+<li>只找名稱；萬用字元與類型、日期、大小篩選跟本機一樣。找到一個列一個，寫所在資料夾。</li>
+<li>結果可以點兩下、下載、改名、刪除，右鍵<b class="ui">開啟所在資料夾</b>。改字、換資料夾或關分頁就停止。</li>
+<li>不跟著捷徑走，進不去的資料夾略過並寫幾個；最多列 10,000 筆。</li>
+<li>不占傳輸名額。主機只准一條連線時（部分 FTP），用瀏覽閒著的那一條找；你一瀏覽就先讓給瀏覽，有傳輸在做時要等傳完。可以按<b class="ui">停止</b>。</li>
+</ul></li>
+<li id="remote-size"><b>資料夾大小</b>：在遠端資料夾上按右鍵 → <b class="ui">計算大小</b>，結果填在「大小」欄；<b class="ui">停止計算大小</b>停掉的寫「未完成」。
+<ul>
+<li>算的是裡面檔案大小加總，不是主機實際占用。有進不去的資料夾或查不到大小的檔，寫「至少」。</li>
+<li>在這個程式裡改過裡面的東西，或重新整理時看到資料夾時間變了，數字變淡。別人在主機上改深層的內容看不出來，要再算一次。</li>
+</ul></li>
 <li><b>刪除</b> <kbd>Delete</kbd>（右鍵叫 <b class="ui">永久刪除</b>）：先問一次。</li>
 </ul>
 <div class="box warn"><b>遠端刪除救不回來。</b>遠端沒有資源回收筒，資料夾連裡面的東西一起刪，<kbd>Ctrl</kbd>+<kbd>Z</kbd> 也沒有用。確認清單再按。</div>
+<!--shot:remote-copy|雙欄開同一台主機，資料夾的右鍵選單有複製到另一欄與計算大小|雙欄同一台主機：右鍵 → 複製到另一欄。計算大小也在這裡。-->
+<!--shot:remote-search|遠端子資料夾搜尋的結果，右鍵選單有開啟所在資料夾、下載、改名、永久刪除|搜尋子資料夾的結果，右鍵可以下載、改名、開啟所在資料夾。-->
 <!--shot:remote-delete|確認視窗：永久刪除 1 個項目，遠端沒有資源回收筒|刪除前一定問。-->
 <h3 id="remote-preview">預覽遠端的檔案</h3>
 <p>跟本機一樣按 <kbd>空白鍵</kbd>。SFTP、FTP、FTPS 都可以；停在同一個檔一下子才開始抓，換檔就取消，不進傳輸清單。抓下來的內容只放在記憶體。</p>
@@ -1430,7 +1453,7 @@ omit_skill_descriptions = false</pre></div>
 <li><b>跟別的程式互拖</b>還沒用滑鼠實際拖到郵件軟體、瀏覽器試過；遠端檔案不能拖出去；有些程式的大附件要等一下（可以取消）。拖到別的程式的搬移由對方做，不能在檔案總管裡復原。</li>
 <li>複製到網路位置（或從那裡複製）時網路中途斷線，可能留下半個檔案。</li>
 <li><b>分組</b>的標題只能用滑鼠點（鍵盤用右鍵的分組方式）；收合狀態不會記住。</li>
-<li><b>含子資料夾搜尋、路徑自動完成</b>不支援遠端（SFTP、FTP）；路徑列箭頭也只用在本機與網路位置。</li>
+<li><b>路徑自動完成</b>不支援遠端（SFTP、FTP）；路徑列箭頭也只用在本機與網路位置。遠端資料夾不能搜尋檔案內容。</li>
 <li><b>清除「最近」</b>不會清掉改過顯示方式的資料夾紀錄（<code>settings.json</code> 裡有那些資料夾的路徑）。</li>
 <li><b>連線網路磁碟機</b>的按鈕還沒有接真的伺服器試過。</li>
 <li><b>退出</b>只給 USB 裝置、記憶卡和掛載的光碟；多槽硬碟座沒有。</li>
@@ -1453,9 +1476,9 @@ omit_skill_descriptions = false</pre></div>
 <li><b>查空間、總覽</b>不算只在雲端的檔案與捷徑式連結；總覽的「可能重複」只比名稱與大小。</li>
 <li><b>沒有數位簽章</b>，安裝時會有警告。</li>
 <li><b>沒有自動更新</b>，新版要自己裝。</li>
-<li><b>遠端資料夾沒有</b> PDF、Office 預覽、縮圖、整台電腦搜尋、大小統計、<kbd>Ctrl</kbd>+<kbd>Z</kbd> 復原、Windows 剪貼簿；遠端檔案點兩下不會直接打開（要下載，或用右鍵的<a href="#remote-editfile">編輯</a>）。</li>
+<li><b>遠端資料夾沒有</b> PDF、Office 預覽、縮圖、整台電腦搜尋、<kbd>Ctrl</kbd>+<kbd>Z</kbd> 復原、Windows 剪貼簿；遠端檔案點兩下不會直接打開（要下載，或用右鍵的<a href="#remote-editfile">編輯</a>）。</li>
 <li><b>直接用正式名稱上傳</b>的連線沒有續傳；取代時直接蓋掉原檔。</li>
-<li><b>兩台遠端主機之間不能直接傳</b>；同一台主機內只能搬移、不能複製。</li>
+<li><b>兩台遠端主機之間不能直接傳</b>。</li>
 <li><b>FTP／FTPS 只有被動模式</b>，只能用密碼登入。</li>
 <li>FTP 的檔案清單格式看不懂的行只顯示、不能操作，含這種項目的資料夾不能整個刪。比較舊的 FTP 伺服器（不支援 <code>MLSD</code>），顯示的時間只是大概。</li>
 <li>不支援舊的不安全加密（SSH 的 SHA-1、CBC、DSA；TLS 1.0／1.1）。</li>
@@ -1569,15 +1592,16 @@ omit_skill_descriptions = false</pre></div>
 </table>
 <h2 id="version">13　版本與授權</h2>
 <ul>
-<li><b>目前版本：1.7.2</b>。在工具列的說明 → <b class="ui">關於</b> 看得到版本，也可以複製版本資訊給協助你的人。</li>
+<li><b>目前版本：1.8.0</b>。在工具列的說明 → <b class="ui">關於</b> 看得到版本，也可以複製版本資訊給協助你的人。</li>
 <li><b>授權：MIT。</b>程式用到的其他套件與它們的授權，在 <b class="ui">關於</b> 視窗可以打開清單，也放在安裝資料夾的 <code>docs</code> 裡。</li>
 <li>沒有自動更新，新版要自己裝。安裝檔還沒有數位簽章，安裝時會有警告。</li>
 </ul>
 <p><kbd>F1</kbd> 直接打開使用說明；最右邊的問號按鈕可以打開使用說明、這一版更新了什麼、關於、設定（Language）。</p>
 <!--shot:help|按下說明按鈕出現使用說明、這一版更新了什麼、關於、設定（Language）|說明按鈕。-->
-<!--shot:about|關於視窗顯示版本 1.7.2、安裝位置、設定與紀錄位置和授權|關於視窗。-->
+<!--shot:about|關於視窗顯示版本 1.8.0、安裝位置、設定與紀錄位置和授權|關於視窗。-->
 <table>
 <tr><th style="white-space:nowrap">版本</th><th>重點</th></tr>
+<tr><td style="white-space:nowrap">1.8.0</td><td>遠端：同一台主機內複製、搜尋子資料夾、資料夾大小。</td></tr>
 <tr><td style="white-space:nowrap">1.7.2</td><td>SFTP 分頁可以直接開終端機；遠端的圖片和文字直接預覽。</td></tr>
 <tr><td style="white-space:nowrap">1.7.1</td><td>「本機」頁看得到使用比例、可用空間、格式與硬碟；磁碟預覽與側欄剩餘空間；遠端抓的壓縮檔與映像加「來自網際網路」標記。</td></tr>
 <tr><td style="white-space:nowrap">1.7.0</td><td>搜尋 PDF 裡的字；功能搜尋框；建立日期、拍攝日期、圖片尺寸、影片長度欄位；Ctrl＋滾輪換檢視大小、反向選取、同步瀏覽；自訂右鍵指令；AI 查空間跟上次比。</td></tr>

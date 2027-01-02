@@ -7,6 +7,9 @@
 //! - 遠端路徑只用 `RemotePath`，不放進 `PathBuf`。
 //! - 改名、刪除、搬移斷線後不自動重送；不確定就回 `ItemState::Uncertain`。
 
+use std::time::SystemTime;
+
+use crate::search::{FolderSize, KindFilter, SizeFilter};
 use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
@@ -458,6 +461,11 @@ pub enum Work {
         items: Vec<RemoteTarget>,
         into: RemotePath,
     },
+    /// 同一台主機內複製（主機自己抄，不行就經過這台電腦）。來源只讀。
+    Copy {
+        items: Vec<RemoteTarget>,
+        into: RemotePath,
+    },
     /// 永久刪除，不能復原。資料夾連內容一起。
     Delete {
         items: Vec<RemoteTarget>,
@@ -554,6 +562,27 @@ pub enum Command {
         site: String,
         path: RemotePath,
         limit: u64,
+    },
+    /// 在遠端資料夾和子資料夾裡找名稱：回 `Hits`、`Searching`，最後 `Searched`
+    /// 或 `Failed`。`Cancel` 停止。
+    Search {
+        id: u64,
+        site: String,
+        folder: RemotePath,
+        text: String,
+        kind: KindFilter,
+        size: SizeFilter,
+        /// 修改時間在 `[after, before)`。
+        after: Option<SystemTime>,
+        before: Option<SystemTime>,
+        show_hidden: bool,
+    },
+    /// 加總遠端資料夾裡的檔案大小：回一串 `Sized`，最後一個 `done`；或 `Failed`。
+    /// `Cancel` 停止。
+    Size {
+        id: u64,
+        site: String,
+        folder: RemotePath,
     },
     /// `id` 是 `Prepare` 的那個，只能用一次；`decisions` 與 `clashes` 一一對應，少的當作略過。
     Start { id: u64, decisions: Vec<Decision> },
@@ -742,6 +771,30 @@ pub enum Event {
         progress: WorkProgress,
     },
     /// 這個 `id` 的最後一個事件。
+    /// 一批搜尋到的項目。
+    Hits {
+        id: u64,
+        entries: Vec<RemoteEntry>,
+    },
+    /// 搜尋已經看過幾個資料夾。
+    Searching {
+        id: u64,
+        folders: u64,
+    },
+    Searched {
+        id: u64,
+        folders: u64,
+        /// 進不去而略過的資料夾數。
+        skipped: u64,
+        /// 還有更多，只列前面這些。
+        truncated: bool,
+    },
+    /// 目前累計；`unreadable` 是進不去的資料夾與查不到大小的檔案數。
+    Sized {
+        id: u64,
+        size: FolderSize,
+        done: bool,
+    },
     Finished {
         id: u64,
         items: Vec<ItemReport>,
@@ -794,6 +847,12 @@ pub struct WorkProgress {
     /// 正在直接蓋掉原檔。
     #[serde(default)]
     pub overwriting: bool,
+    /// 同機複製走的是「讀回來再寫回去」。
+    #[serde(default)]
+    pub relayed: bool,
+    /// 同機複製略過的捷徑與類型不明的項目。
+    #[serde(default)]
+    pub skipped_links: usize,
 }
 
 /// 直接上傳留下東西時訊息裡固定的字，畫面靠它決定標題與要不要自動關窗。

@@ -1,4 +1,4 @@
-# 檔案總管 FM（自製）1.7.2：給 IT 的說明
+# 檔案總管 FM（自製）1.8.0：給 IT 的說明
 
 給公司 IT／資安看的。只寫查證過的事；還不知道的列在最後。只有一個版本，有安裝檔與免安裝版兩種。
 
@@ -100,6 +100,7 @@ Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（
 | 開終端機 | 使用者按「在終端機開啟」時啟動 Windows 終端機，沒有的話啟動 Windows PowerShell |
 | 遠端終端機（1.7.2） | 使用者在 SFTP 分頁按「在終端機開啟」時，啟動 Windows 內建的 `%SystemRoot%\System32\OpenSSH\ssh.exe`（裝了 Windows 終端機就在它裡面）。參數只有埠、帳號、主機、金鑰檔路徑（用金鑰檔的連線）與「換到該資料夾」的指令；不帶密碼。主機身分由 `ssh` 自己確認、記在 `%USERPROFILE%\.ssh\known_hosts` |
 | 遠端預覽（1.7.2） | 預覽窗格開著時，`fm-net.exe` 用遠端連線（閒置收掉的話用記住的密碼、金鑰或 ssh-agent 接回，不跳視窗詢問）讀選到的圖片（20 MB 以內，更大的要按按鈕，最多 256 MB）或文字檔開頭 256 KB，只放在記憶體、不寫檔；不連其他主機 |
+| 遠端同機複製、子資料夾搜尋、資料夾大小（1.8.0） | 使用者按下時才做，由 `fm-net.exe` 透過已設定的遠端連線進行，不連其他主機。複製：先在目的資料夾寫 `名稱.<短雜湊>.fmpart`，大小核對過才改成正式名稱；主機支援 SFTP `copy-data` 就由主機自己複製，否則讀進這台的記憶體再寫回主機，不在本機硬碟留檔。搜尋與算大小只列目錄，不讀檔案內容 |
 | 以系統管理員身分執行 | 使用者按下時才做，由 Windows 跳 UAC 詢問；`.bat`、`.cmd` 經由 `cmd.exe`。程式本身平常不提高權限（`asInvoker`） |
 | 掛載 ISO | 用 Windows 內建的虛擬光碟功能，唯讀 |
 | 解壓縮、壓縮 | 程式自己做。要壓成 RAR 時，呼叫使用者已安裝的 WinRAR（沒裝就沒有這個選項） |
@@ -257,15 +258,15 @@ Windows 10、11（x64）的檔案總管替代品，Rust 寫的，有安裝檔（
 
 每次發佈附 `SHA256SUMS.txt`：安裝檔與免安裝版的 SHA-256。目前**沒有簽章**，Windows 可能顯示「不明的發行者」。收到檔案先核對：
 
-`Get-FileHash -LiteralPath .\file-manager-fm-1.7.2-x64.msi | Format-List`
+`Get-FileHash -LiteralPath .\file-manager-fm-1.8.0-x64.msi | Format-List`
 
-中文檔名的安裝檔改用 `Get-FileHash -LiteralPath .\檔案總管FM-1.7.2-x64.msi | Format-List`。
+中文檔名的安裝檔改用 `Get-FileHash -LiteralPath .\檔案總管FM-1.8.0-x64.msi | Format-List`。
 
 比對的依據是 GitHub 發佈頁的 `SHA256SUMS.txt`（裡面的檔名是 `file-manager-fm-<版本>-x64.msi`）；中文檔名的 `檔案總管FM-<版本>-x64.msi` 只是名字不同，比對同一串。
 
 1.4.2 起，GitHub 發佈頁上的安裝檔與免安裝版是 GitHub 的機器從公開的原始碼編譯的，附有來源證明（build provenance attestation）。裝好 GitHub CLI 並登入後可以核對（四個執行檔也可以同樣核對）：
 
-`gh attestation verify .\file-manager-fm-1.7.2-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.7.2 --deny-self-hosted-runners`
+`gh attestation verify .\file-manager-fm-1.8.0-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.8.0 --deny-self-hosted-runners`
 
 它證明檔案從哪裡來，不是數位簽章，也不代表程式沒有問題。
 

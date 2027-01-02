@@ -90,7 +90,7 @@ impl Main {
 
     /// F2：剛好選一個時改游標那一個。
     pub fn rename_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_showing_results() {
+        if self.active_showing_results() && !self.remote_results(self.active_id()) {
             return self.say(self.no_changes_here(), cx);
         }
         if self.active_remote().is_some() {

@@ -16,6 +16,7 @@ pub mod session;
 mod sftp;
 mod stall;
 mod transfer;
+mod walk;
 
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;

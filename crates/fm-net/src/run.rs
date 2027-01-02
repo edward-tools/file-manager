@@ -165,6 +165,7 @@ pub fn as_seen(there: &Stat, seen: (Option<u64>, Option<i64>)) -> Result<()> {
 /// （呼叫端不可以從外面把它切斷）。
 /// `refused`：第一個改名或一步取代的指令沒做成（查詢目的地失敗不算）。
 /// 回 `Some`：新檔就位了，但舊檔的備份刪不掉，還留在那裡。
+/// `aside`：兩次改名的取代途中斷線時，舊檔的備份名（舊檔可能在那裡）。
 pub async fn put_in_place(
     session: &mut Box<dyn Session>,
     from: &RemotePath,
@@ -172,6 +173,7 @@ pub async fn put_in_place(
     replace: Option<(Option<u64>, Option<i64>)>,
     cancel: &CancellationToken,
     refused: &mut bool,
+    aside: &mut Option<RemotePath>,
 ) -> std::result::Result<Option<RemotePath>, Problem> {
     let there = match cancellable(cancel, session.taken_for_case_rename(from, dest)).await? {
         Some(false) => None,
@@ -217,9 +219,10 @@ pub async fn put_in_place(
     if cancel.is_cancelled() {
         return Err(Fail::cancelled().into());
     }
-    let swapping = swap(session, from, dest, &backup, &kept, refused);
+    let swapping = swap(session, from, dest, &backup, &kept, refused, aside);
     let swapped = tokio::time::timeout(SWAP_WAIT, swapping).await;
     swapped.unwrap_or_else(|_| {
+        *aside = Some(backup.clone());
         Err(Problem::Uncertain(fm_core::t!(net::replace_timeout_old(
             SWAP_WAIT.as_secs(),
             &kept
@@ -234,10 +237,12 @@ async fn swap(
     backup: &RemotePath,
     kept: &str,
     refused: &mut bool,
+    aside: &mut Option<RemotePath>,
 ) -> std::result::Result<Option<RemotePath>, Problem> {
     session.rename(dest, backup).await.map_err(|fail| {
         *refused = true;
         if fail.lost {
+            *aside = Some(backup.clone());
             Problem::Uncertain(fm_core::t!(net::lost_old_maybe_renamed(&kept)))
         } else {
             Problem::Failed(fail)
@@ -250,7 +255,10 @@ async fn swap(
                 || matches!(session.stat(backup).await, Ok(None));
             Ok((!gone).then(|| backup.clone()))
         }
-        Err(fail) if fail.lost => Err(Problem::Uncertain(fm_core::t!(net::lost_new_unsure(&kept)))),
+        Err(fail) if fail.lost => {
+            *aside = Some(backup.clone());
+            Err(Problem::Uncertain(fm_core::t!(net::lost_new_unsure(&kept))))
+        }
         Err(fail) => match session.rename(backup, dest).await {
             Ok(()) => Err(fail.into()),
             Err(_) => Err(Fail::other(fm_core::t!(net::replace_failed_rename_back(&kept))).into()),
@@ -333,7 +341,16 @@ impl Run {
         let shared = self.shared.clone();
         let session = self.lane.session(&shared).await?;
         let _busy = shared.committing();
-        put_in_place(session, &item.path, to, None, &self.cancel, &mut false).await?;
+        put_in_place(
+            session,
+            &item.path,
+            to,
+            None,
+            &self.cancel,
+            &mut false,
+            &mut None,
+        )
+        .await?;
         Ok(Some(to.to_string()))
     }
 
@@ -386,6 +403,7 @@ impl Run {
             replace,
             &self.cancel,
             &mut false,
+            &mut None,
         )
         .await?;
         if let Some(kept) = kept {
@@ -653,7 +671,7 @@ async fn changes(run: &mut Run, plan: Plan, decisions: &[Decision]) -> Vec<ItemR
                 reports.push(report);
             }
         }
-        Task::Upload { .. } | Task::Download { .. } => {}
+        Task::Upload { .. } | Task::Download { .. } | Task::Copy { .. } => {}
     }
     reports
 }
@@ -667,7 +685,10 @@ pub async fn run(
     cancel: CancellationToken,
     paused: watch::Receiver<bool>,
 ) {
-    if matches!(plan.task, Task::Upload { .. } | Task::Download { .. }) {
+    if matches!(
+        plan.task,
+        Task::Upload { .. } | Task::Download { .. } | Task::Copy { .. }
+    ) {
         transfer::run(shared, host, id, plan, decisions, cancel, paused).await;
         return;
     }

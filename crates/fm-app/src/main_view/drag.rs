@@ -46,6 +46,8 @@ pub struct Drag {
     later: Option<OnRelease>,
     /// 按到沒選取的列：只拖它，起拖時選取也收成這一個。
     only_row: bool,
+    /// 從遠端搜尋結果拖的：跟本機搜尋一樣只能複製。
+    copy_only: bool,
     /// 已經超過起拖距離。
     pub(super) active: bool,
     /// 游標在系統的拖放手上時的位置與按鍵（畫面收不到滑鼠事件）。
@@ -77,6 +79,7 @@ impl Drag {
             what,
             later: None,
             only_row: false,
+            copy_only: false,
             active: true,
             pointer: Some((super::external::away(), Keys::default())),
             outside: false,
@@ -89,8 +92,16 @@ impl Drag {
 
     /// 現在游標在哪、按著什麼。
     fn now(&self, window: &Window) -> (Point<Pixels>, Keys) {
-        self.pointer
-            .unwrap_or_else(|| (window.mouse_position(), keys_of(window.modifiers())))
+        let (at, keys) = self
+            .pointer
+            .unwrap_or_else(|| (window.mouse_position(), keys_of(window.modifiers())));
+        (at, self.held(keys))
+    }
+
+    /// 只能複製的拖曳：游標上那句話與放開時做的事要用同一套按鍵。
+    fn held(&self, mut keys: Keys) -> Keys {
+        keys.ctrl |= self.copy_only;
+        keys
     }
 }
 
@@ -219,6 +230,7 @@ impl Main {
             what,
             later,
             only_row: !was_selected,
+            copy_only: self.remote_results(pane),
             active: false,
             pointer: None,
             outside: false,
@@ -320,7 +332,7 @@ impl Main {
         let Some(place) = self.place_at(event.position) else {
             return;
         };
-        let keys = keys_of(event.modifiers);
+        let keys = drag.held(keys_of(event.modifiers));
         let Some(action) = drag::decide(&drag.what, &place, keys, &self.mapped_drives()) else {
             return;
         };
@@ -362,7 +374,10 @@ impl Main {
                 DropPlace::Remote {
                     path: Some(into), ..
                 },
-            ) => self.remote_move(site, items, into, cx),
+            ) => match action {
+                Action::Move => self.remote_move(site, items, into, cx),
+                Action::Copy => self.remote_copy(site, items, into, cx),
+            },
             (what, DropPlace::Folder { path: into, .. }) => {
                 if self.ready(cx).is_none() {
                     return;
@@ -468,10 +483,7 @@ impl Main {
             return None;
         }
         let allowed = place.and_then(|p| drag::decide(&drag.what, p, keys, &self.mapped_drives()));
-        let mut text = drag::label(&drag.what, place, allowed);
-        if allowed.is_some() && place.is_some_and(|p| drag::cannot_copy(&drag.what, p, keys)) {
-            text.push_str(fm_core::t!(app_list::drag::no_copy_in_host));
-        }
+        let text = drag::label(&drag.what, place, allowed);
         Some(DragView {
             at,
             text: text.into(),

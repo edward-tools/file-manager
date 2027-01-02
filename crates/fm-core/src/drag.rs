@@ -1,8 +1,8 @@
 //! 視窗內拖放的規則：放下去是搬移、複製，還是不能放，以及游標旁邊那句話。
 //! 只看路徑字串與清單給的磁碟序號，不碰硬碟。
 //!
-//! 本機到遠端是上傳、遠端到本機是下載（都是複製）；同一台主機內只能搬移；
-//! 兩台主機之間不能放。遠端的東西只會走這三條，不會變成本機的檔案操作。
+//! 本機到遠端是上傳、遠端到本機是下載（都是複製）；同一台主機內是搬移，
+//! 按 Ctrl 是複製；兩台主機之間不能放。遠端的東西只會走這三條，不會變成本機的檔案操作。
 
 use std::path::{Component, Path, PathBuf, Prefix};
 
@@ -207,6 +207,11 @@ pub fn decide(
                 ..
             },
         ) if site == to => {
+            if keys.ctrl {
+                // 複製可以放回原資料夾（自動取新名字）。
+                let inside = items.iter().any(|i| into.is_under(&i.path));
+                return (!inside).then_some(Action::Copy);
+            }
             let there = items.iter().all(|i| i.path.parent().as_ref() == Some(into));
             let inside = items.iter().any(|i| into.is_under(&i.path));
             return (!there && !inside).then_some(Action::Move);
@@ -300,13 +305,6 @@ pub fn label(dragged: &Dragged, place: Option<&DropPlace>, action: Option<Action
         (_, _, Action::Copy) => crate::t!(core::drag::copy_verb),
     };
     crate::t!(core::drag::to(verb, count, &name))
-}
-
-/// 按著 Ctrl 想在同一台主機內複製：做不到，要說明。
-pub fn cannot_copy(dragged: &Dragged, place: &DropPlace, keys: Keys) -> bool {
-    keys.ctrl
-        && matches!(dragged, Dragged::Remote { .. })
-        && matches!(place, DropPlace::Remote { .. })
 }
 
 #[cfg(test)]
@@ -476,8 +474,13 @@ mod tests {
         };
         let text = |d: &Dragged, p: &DropPlace| label(d, Some(p), act(d, p, NONE));
         let other = place("a", "/z", true);
-        assert_eq!(act(&dragged, &other, CTRL), Some(Action::Move));
-        assert!(cannot_copy(&dragged, &other, CTRL));
+        assert_eq!(act(&dragged, &other, CTRL), Some(Action::Copy));
+        assert_eq!(
+            act(&dragged, &place("a", "/x", true), CTRL),
+            Some(Action::Copy)
+        );
+        assert_eq!(act(&dragged, &place("a", "/x/y/z", true), CTRL), None);
+        assert_eq!(act(&dragged, &place("b", "/z", true), CTRL), None);
         assert_eq!(text(&dragged, &other), "搬移 1 個項目到 備份");
         assert_eq!(act(&dragged, &place("a", "/x", true), NONE), None);
         assert_eq!(act(&dragged, &place("a", "/x/y/z", true), NONE), None);

@@ -27,7 +27,7 @@
 - **退出隨身碟、外接硬碟、記憶卡**：側欄按右鍵。
 - **預覽**：圖片、文字、Markdown、CSV、PDF、Word、Excel、PowerPoint（含舊的 .doc、.xls、.ppt）與網頁，不用裝 Office。
 - **安全提示**：偽裝成文件的程式與捷徑、捷徑指到哪裡、未加密與匿名的連線、AI 大量上傳、資料夾被大量改名時提醒你。只提示，不擋也不鎖，不能代替防毒。
-- **遠端連線**：SFTP、FTPS、FTP，類型可以自動判斷；斷線可以接著傳（不准改名的伺服器除外）；遠端檔案可以直接編輯，存檔後按「上傳」傳回去。遠端的圖片和文字直接預覽；SFTP 的資料夾可以直接開終端機。
+- **遠端連線**：SFTP、FTPS、FTP，類型可以自動判斷；斷線可以接著傳（不准改名的伺服器除外）；遠端檔案可以直接編輯，存檔後按「上傳」傳回去。遠端的圖片和文字直接預覽；SFTP 的資料夾可以直接開終端機。同一台主機裡可以直接複製，也能搜尋子資料夾、計算資料夾大小。
 - **下載**：多條連線、暫停與接續、定時、下載完解壓、限速、一次多個網址、貼 Cookie 下載要登入的檔案。
 - **壓縮與解壓**、掛載 ISO。
 - **小工具**：找重複檔案、比較資料夾與文字、圖片轉檔、文字編碼、分割與合併、Git 狀態、誰占用檔案。
@@ -203,7 +203,7 @@ claude mcp add --scope user fm -- "$env:LOCALAPPDATA\Programs\FileManagerFm\fm-a
 2. 用發佈頁上的 SHA-256 核對檔案，一樣才往下裝（想確認檔案是哪裡編出來的，看下面「[怎麼驗證安裝檔](#怎麼驗證安裝檔)」）（使用說明裡寫的中文檔名「檔案總管FM-…」是同一個檔案）：
 
    ```
-   Get-FileHash -LiteralPath .\file-manager-fm-1.7.1-x64.msi
+   Get-FileHash -LiteralPath .\file-manager-fm-1.8.0-x64.msi
    ```
 
 3. 點兩下安裝。支援 Windows 10、11（x64），只裝給目前的使用者，不需要系統管理員。
@@ -216,18 +216,18 @@ claude mcp add --scope user fm -- "$env:LOCALAPPDATA\Programs\FileManagerFm\fm-a
 
 ## 怎麼驗證安裝檔
 
-從 1.4.2 起，發佈頁上的 `.msi` 與 `-portable.zip` 是 GitHub 的機器從這裡的原始碼編譯的，並附有「來源證明」。裝好 [GitHub CLI](https://cli.github.com/)、用 `gh auth login` 登入後，在下載的資料夾開 PowerShell（把 `1.7.1` 換成你下載的版本）：
+從 1.4.2 起，發佈頁上的 `.msi` 與 `-portable.zip` 是 GitHub 的機器從這裡的原始碼編譯的，並附有「來源證明」。裝好 [GitHub CLI](https://cli.github.com/)、用 `gh auth login` 登入後，在下載的資料夾開 PowerShell（把 `1.8.0` 換成你下載的版本）：
 
 ```powershell
-gh attestation verify .\file-manager-fm-1.7.1-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.7.1 --deny-self-hosted-runners
+gh attestation verify .\file-manager-fm-1.8.0-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.8.0 --deny-self-hosted-runners
 ```
 
-顯示驗證成功，代表這個檔案是這個專案的發佈流程從標籤 `v1.7.1` 的原始碼編出來的，之後沒有被改過。失敗就不要安裝。
+顯示驗證成功，代表這個檔案是這個專案的發佈流程從標籤 `v1.8.0` 的原始碼編出來的，之後沒有被改過。失敗就不要安裝。
 
 裝好（或解開）後的四個程式 `fm.exe`、`fm-ai.exe`、`fm-dl.exe`、`fm-net.exe` 也有來源證明，可以直接核對，例如：
 
 ```powershell
-gh attestation verify "$env:LOCALAPPDATA\Programs\FileManagerFm\fm.exe" --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.7.1 --deny-self-hosted-runners
+gh attestation verify "$env:LOCALAPPDATA\Programs\FileManagerFm\fm.exe" --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.8.0 --deny-self-hosted-runners
 ```
 
 它證明的是「檔案從哪裡來」，不代表程式沒有問題，也不是 Windows 的數位簽章，所以安裝時仍可能顯示「已保護您的電腦」。
@@ -235,23 +235,23 @@ gh attestation verify "$env:LOCALAPPDATA\Programs\FileManagerFm\fm.exe" --repo e
 不想裝 GitHub CLI，可以只核對 SHA-256（跟同一頁的 `SHA256SUMS.txt` 比對，只能確認下載過程沒有壞掉，不能證明檔案從哪裡來）：
 
 ```powershell
-Get-FileHash .\file-manager-fm-1.7.1-x64.msi
+Get-FileHash .\file-manager-fm-1.8.0-x64.msi
 ```
 
 ## How to verify a download
 
-Starting with 1.4.2, the `.msi` and `-portable.zip` on the Releases page are built from the source in this repository on GitHub's own machines, and come with a build provenance attestation. Install the [GitHub CLI](https://cli.github.com/), sign in with `gh auth login`, then run this in PowerShell from your download folder (replace `1.7.1` with the version you downloaded):
+Starting with 1.4.2, the `.msi` and `-portable.zip` on the Releases page are built from the source in this repository on GitHub's own machines, and come with a build provenance attestation. Install the [GitHub CLI](https://cli.github.com/), sign in with `gh auth login`, then run this in PowerShell from your download folder (replace `1.8.0` with the version you downloaded):
 
 ```powershell
-gh attestation verify .\file-manager-fm-1.7.1-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.7.1 --deny-self-hosted-runners
+gh attestation verify .\file-manager-fm-1.8.0-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.8.0 --deny-self-hosted-runners
 ```
 
-A successful check means this project's release workflow built that exact file from the source at tag `v1.7.1`, and it has not been changed since. If the check fails, do not install it.
+A successful check means this project's release workflow built that exact file from the source at tag `v1.8.0`, and it has not been changed since. If the check fails, do not install it.
 
 The four programs inside (`fm.exe`, `fm-ai.exe`, `fm-dl.exe`, `fm-net.exe`) are attested too, so you can also check an installed or unzipped copy, for example:
 
 ```powershell
-gh attestation verify "$env:LOCALAPPDATA\Programs\FileManagerFm\fm.exe" --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.7.1 --deny-self-hosted-runners
+gh attestation verify "$env:LOCALAPPDATA\Programs\FileManagerFm\fm.exe" --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.8.0 --deny-self-hosted-runners
 ```
 
 It proves where the file came from. It does not prove the program is free of problems, and it is not a Windows code signature, so Windows may still warn you when you run the installer.
@@ -259,7 +259,7 @@ It proves where the file came from. It does not prove the program is free of pro
 Without the GitHub CLI you can compare the SHA-256 with `SHA256SUMS.txt` on the same page (this only shows that the download is not damaged, not where the file came from):
 
 ```powershell
-Get-FileHash .\file-manager-fm-1.7.1-x64.msi
+Get-FileHash .\file-manager-fm-1.8.0-x64.msi
 ```
 
 ## 自己編譯

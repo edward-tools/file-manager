@@ -685,7 +685,7 @@ impl Main {
             work,
             Work::Rename { .. } | Work::Move { .. } | Work::Delete { .. }
         ) {
-            self.follow_moved(&job.site, &done)
+            self.follow_moved(&job.site, &done, cx)
         } else {
             Vec::new()
         };
@@ -704,6 +704,7 @@ impl Main {
                 .collect(),
             _ => return,
         };
+        self.remote_changed(&job.site, &folders);
         let looking: Vec<_> = folders
             .into_iter()
             .map(|folder| site::location(&job.site, Some(folder)))

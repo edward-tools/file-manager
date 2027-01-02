@@ -665,6 +665,22 @@ fn new_folder_rename_and_delete(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn two_panes_on_one_host_copy_to_the_other(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.connect("a");
+    net.dual("a");
+    net.app.submit("/home/demo/照片");
+    net.focus(0);
+    net.pick("報告.pdf");
+    let at = net.app.center("報告.pdf");
+    net.app.press(at, MouseButton::Right, 1);
+    net.app.click("複製到另一欄");
+    assert!(matches!(net.works().last(), Some(Work::Copy { .. })));
+    assert!(net.servers.has("a", "/home/demo/照片/報告.pdf"));
+    assert!(net.servers.has("a", "/home/demo/報告.pdf"), "來源還在");
+}
+
+#[gpui_kit::test]
 fn copying_between_panes_is_upload_and_download_with_clashes(cx: &mut TestAppContext) {
     let mut net = open_net(cx);
     net.servers.add("a", "/home/demo/README.md", 5);
@@ -706,6 +722,17 @@ fn ctrl_c_and_v_work_inside_the_app_and_not_across_hosts(cx: &mut TestAppContext
     assert!(net.servers.has("a", "/home/demo/照片/報告.pdf"));
     net.pick("海邊.jpg");
     net.app.keys("ctrl-c");
+    net.app.keys("ctrl-v");
+    assert!(
+        net.servers.has("a", "/home/demo/照片/海邊 (2).jpg"),
+        "同一個資料夾自動取名"
+    );
+    net.app.keys("ctrl-v");
+    assert!(
+        net.servers.has("a", "/home/demo/照片/海邊 (3).jpg"),
+        "剪貼簿留著"
+    );
+    assert!(net.servers.has("a", "/home/demo/照片/海邊.jpg"));
     net.connect("e");
     net.app.keys("ctrl-v");
     assert!(
@@ -713,7 +740,7 @@ fn ctrl_c_and_v_work_inside_the_app_and_not_across_hosts(cx: &mut TestAppContext
         "{}",
         net.app.notice()
     );
-    assert_eq!(net.works().len(), 1);
+    assert_eq!(net.works().len(), 3);
     assert_eq!(net.app.ops.log.lock().unwrap().clipboard, 0);
 }
 
@@ -879,7 +906,7 @@ fn dragging_uploads_downloads_and_moves(cx: &mut TestAppContext) {
     let before = net.works().len();
     net.app.up(other, none);
     assert_eq!(net.works().len(), before);
-    // 同一台主機：搬移；按 Ctrl 也只能搬移。
+    // 同一台主機：按 Ctrl 是複製，來源還在。
     let ctrl = Modifiers {
         control: true,
         ..none
@@ -887,13 +914,11 @@ fn dragging_uploads_downloads_and_moves(cx: &mut TestAppContext) {
     let from = net.app.at(1, "Readme.txt");
     let to = net.app.at(1, "備份");
     net.app.hold_drag(from, to, ctrl);
-    assert_eq!(
-        net.app.drag_text().unwrap(),
-        "搬移 1 個項目到 備份（主機內不能複製）"
-    );
+    assert_eq!(net.app.drag_text().unwrap(), "複製 1 個項目到 備份");
     net.app.up(to, ctrl);
-    assert!(matches!(net.works().last(), Some(Work::Move { .. })));
+    assert!(matches!(net.works().last(), Some(Work::Copy { .. })));
     assert!(net.servers.has("a", "/home/demo/備份/Readme.txt"));
+    assert!(net.servers.has("a", "/home/demo/Readme.txt"), "來源還在");
     assert!(net.app.requests().is_empty(), "沒有一次走到本機的檔案操作");
 }
 
@@ -1420,6 +1445,8 @@ fn closing_says_what_stopping_does_to_a_direct_upload(cx: &mut TestAppContext) {
             progress: WorkProgress {
                 direct,
                 overwriting,
+                relayed: false,
+                skipped_links: 0,
                 bytes_done: 1,
                 ..Default::default()
             },
@@ -2188,4 +2215,482 @@ fn a_putty_key_is_not_passed_to_ssh(cx: &mut TestAppContext) {
     };
     assert!(!args.iter().any(|a| a == "-i"), "{args:?}");
     assert!(net.app.notice().contains("PPK"), "{}", net.app.notice());
+}
+
+fn search_box(net: &mut Net, text: &str) {
+    net.app.keys("ctrl-f");
+    net.app.type_text(text);
+}
+
+#[gpui_kit::test]
+fn searching_below_lists_results_that_can_be_renamed_deleted_and_opened(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.servers.add("a", "/home/demo/照片/找我.txt", 5);
+    net.servers.add("a", "/home/demo/找我看看.md", 7);
+    net.connect("a");
+    search_box(&mut net, "找我");
+    assert_eq!(net.app.names(), ["找我看看.md"], "打字只過濾這一層");
+    assert!(
+        net.servers
+            .commands()
+            .iter()
+            .all(|c| !matches!(c, Command::Search { .. }))
+    );
+    net.app.keys("enter");
+    let mut names = net.app.names();
+    names.sort();
+    assert_eq!(names, ["找我.txt", "找我看看.md"]);
+
+    // 改名、刪除後那一列跟著改。
+    net.pick("找我.txt");
+    net.app.keys("f2");
+    net.app.type_text("找我改過");
+    net.app.keys("enter");
+    assert!(
+        net.servers.has("a", "/home/demo/照片/找我改過.txt"),
+        "在原本的資料夾改名"
+    );
+    assert!(
+        net.app.names().contains(&"找我改過.txt".to_owned()),
+        "{:?}",
+        net.app.names()
+    );
+    net.pick("找我看看.md");
+    net.app.keys("delete");
+    net.app.click("dialog-continue");
+    assert!(!net.servers.has("a", "/home/demo/找我看看.md"));
+    assert_eq!(net.app.names(), ["找我改過.txt"]);
+
+    // 開啟所在資料夾並選取那一項。
+    let at = net.app.center("找我改過.txt");
+    net.app.press(at, MouseButton::Right, 1);
+    net.app.click("開啟所在資料夾");
+    assert!(
+        net.app.names().contains(&"海邊.jpg".to_owned()),
+        "{:?}",
+        net.app.names()
+    );
+    let selected = net.app.read(|m| m.ws.pane().listing.selected_paths().len());
+    assert_eq!(selected, 1);
+}
+
+#[gpui_kit::test]
+fn a_remote_search_stops_when_asked_or_when_the_text_changes(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.servers.add("a", "/home/demo/照片/找我.txt", 5);
+    net.connect("a");
+    net.servers.hold();
+    search_box(&mut net, "找我");
+    net.app.keys("enter");
+    assert_eq!(net.app.names(), ["找我.txt"]);
+    let cancels = |net: &Net| {
+        net.servers
+            .commands()
+            .iter()
+            .filter(|c| matches!(c, Command::Cancel { .. }))
+            .count()
+    };
+    let before = cancels(&net);
+    // 回到搜尋框改字：停掉，回到過濾這一層。
+    search_box(&mut net, "海");
+    assert!(cancels(&net) > before);
+    assert!(!net.app.read(|m| m.showing_results(m.active_id())));
+}
+
+#[gpui_kit::test]
+fn a_remote_folder_size_fills_the_column_and_fades_after_a_change(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.servers
+        .add("a", "/home/demo/照片/大.bin", 3 * 1024 * 1024);
+    net.connect("a");
+    let at = net.app.center("照片");
+    net.app.press(at, MouseButton::Right, 1);
+    net.app.click("計算大小");
+    let measured = |net: &mut Net| {
+        net.app.read(|m| {
+            let (_, size) = m.sizes.measured.iter().next().unwrap();
+            (size.text(), size.stale)
+        })
+    };
+    assert_eq!(measured(&mut net), ("6.2 MB".to_owned(), false));
+
+    // 在裡面刪掉東西：變淡。
+    net.pick("照片");
+    net.app.keys("enter");
+    net.pick("大.bin");
+    net.app.keys("delete");
+    net.app.click("dialog-continue");
+    net.app.keys("alt-up");
+    assert_eq!(measured(&mut net), ("6.2 MB".to_owned(), true));
+
+    // 停掉的標未完成。
+    net.servers.hold();
+    let at = net.app.center("照片");
+    net.app.press(at, MouseButton::Right, 1);
+    net.app.click("計算大小");
+    let at = net.app.center("照片");
+    net.app.press(at, MouseButton::Right, 1);
+    net.app.click("停止計算大小");
+    assert!(
+        measured(&mut net).0.ends_with("（未完成）"),
+        "{:?}",
+        measured(&mut net)
+    );
+    assert!(
+        net.servers
+            .commands()
+            .iter()
+            .any(|c| matches!(c, Command::Cancel { .. }))
+    );
+}
+
+/// 第 0 欄裡，這個遠端路徑那一列的中心。
+fn row_at(net: &mut Net, path: &str) -> Point<Pixels> {
+    let row = net.app.read(|m| {
+        let listing = &m.ws.tab().panes[0].listing;
+        (0..listing.len())
+            .find(|&row| {
+                let remote = listing.entry(row).unwrap().remote.as_deref();
+                remote.is_some_and(|r| r.path.as_str() == path)
+            })
+            .unwrap_or_else(|| panic!("沒有 {path}"))
+    });
+    net.app
+        .bounds_of(gpui_kit::SharedString::from(format!("item-0-{row}")))
+        .center()
+}
+
+#[gpui_kit::test]
+fn dragging_remote_search_results_without_ctrl_copies(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.servers.add("a", "/home/demo/照片/找我.txt", 5);
+    net.dual("a");
+    net.focus(0);
+    net.connect("a");
+    search_box(&mut net, "找我");
+    net.app.keys("enter");
+    let none = Modifiers::default();
+    // 拖到另一欄。沒選取的要從名稱上拖，先點選。
+    let from = net.app.at(0, "找我.txt");
+    net.app.press(from, MouseButton::Left, 1);
+    net.app.up(from, none);
+    let to = net.app.blank(1);
+    net.app.hold_drag(from, to, none);
+    assert!(
+        net.app.drag_text().unwrap().starts_with("複製 1 個項目到 "),
+        "{:?}",
+        net.app.drag_text()
+    );
+    net.app.up(to, none);
+    assert!(
+        matches!(net.works().last(), Some(Work::Copy { .. })),
+        "{:?}",
+        net.works()
+    );
+    assert!(net.servers.has("a", "/home/demo/照片/找我.txt"), "來源還在");
+    // 拖到側欄。
+    let from = net.app.at(0, "找我.txt");
+    let to = net
+        .app
+        .bounds_of(gpui_kit::SharedString::from("site-0"))
+        .center();
+    let before = net.works().len();
+    net.app.drag_drop(from, to, none);
+    assert_eq!(net.works().len(), before + 1);
+    assert!(
+        matches!(net.works().last(), Some(Work::Copy { .. })),
+        "{:?}",
+        net.works()
+    );
+    assert!(net.servers.has("a", "/home/demo/照片/找我.txt"), "來源還在");
+}
+
+#[gpui_kit::test]
+fn the_menu_on_a_remote_search_result_acts_on_that_file(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.servers.add("a", "/home/demo/照片/找我.txt", 5);
+    net.servers.add("a", "/home/demo/備份/找我.txt", 9);
+    net.connect("a");
+    search_box(&mut net, "找我");
+    net.app.keys("enter");
+    let menu = |net: &mut Net, path: &str, item: &str| {
+        let at = row_at(net, path);
+        net.app.press(at, MouseButton::Right, 1);
+        net.app.settle();
+        net.app.click(item);
+    };
+    menu(&mut net, "/home/demo/備份/找我.txt", "下載到「下載」資料夾");
+    assert!(
+        net.dialog(|d| matches!(d, Some(Dialog::Fetch(_)))),
+        "下載按不下去"
+    );
+    net.app.click("fetch-ok");
+    let Some(Work::Download { items, .. }) = net.works().pop() else {
+        panic!("應該是下載");
+    };
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].path.as_str(), "/home/demo/備份/找我.txt");
+
+    menu(&mut net, "/home/demo/備份/找我.txt", "改名");
+    assert!(
+        net.dialog(|d| matches!(d, Some(Dialog::RemoteName(_)))),
+        "改名按不下去"
+    );
+    net.app.type_text("改過");
+    net.app.keys("enter");
+    assert!(net.servers.has("a", "/home/demo/備份/改過.txt"));
+    assert!(net.servers.has("a", "/home/demo/照片/找我.txt"));
+
+    menu(&mut net, "/home/demo/照片/找我.txt", "永久刪除");
+    net.app.click("dialog-continue");
+    assert!(!net.servers.has("a", "/home/demo/照片/找我.txt"));
+    assert!(net.servers.has("a", "/home/demo/備份/改過.txt"));
+}
+
+#[gpui_kit::test]
+fn f5_after_a_search_that_needs_a_login_reconnects(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.connect("a");
+    net.servers.hold();
+    search_box(&mut net, "沒有這個");
+    net.app.keys("enter");
+    let id = net
+        .servers
+        .commands()
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            Command::Search { id, .. } => Some(*id),
+            _ => None,
+        })
+        .unwrap();
+    net.servers.emit(Event::Failed {
+        id,
+        kind: FailKind::Login,
+        message: fm_core::t!(net::preview_needs_login).into(),
+    });
+    net.app.settle();
+    let before = net.lists();
+    net.app.keys("f5");
+    assert!(!net.app.read(|m| m.showing_results(m.active_id())));
+    assert_eq!(net.lists(), before + 1, "讀一次資料夾（才會問密碼）");
+}
+
+#[gpui_kit::test]
+fn closing_while_copying_on_the_server_does_not_promise_to_continue(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.connect("a");
+    net.dual("a");
+    net.app.submit("/home/demo/照片");
+    net.focus(0);
+    net.servers.hold();
+    net.pick("報告.pdf");
+    let at = net.app.center("報告.pdf");
+    net.app.press(at, MouseButton::Right, 1);
+    net.app.click("複製到另一欄");
+    let text = net.app.read(|m| m.closing_remote_text());
+    assert!(text.contains("不能接著傳"), "{text}");
+    assert!(!text.contains("下次可以接著傳"), "{text}");
+}
+
+#[gpui_kit::test]
+fn a_finished_copy_rereads_only_the_destination(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.connect("a");
+    net.dual("a");
+    net.app.submit("/home/demo/照片");
+    net.focus(0);
+    net.pick("報告.pdf");
+    let at = net.app.center("報告.pdf");
+    net.app.press(at, MouseButton::Right, 1);
+    let before = net.servers.commands().len();
+    net.app.click("複製到另一欄");
+    let listed: Vec<String> = net.servers.commands()[before..]
+        .iter()
+        .filter_map(|c| match c {
+            Command::List { path, .. } => path.as_ref().map(ToString::to_string),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(listed, ["/home/demo/照片"]);
+}
+
+/// 雙欄開同一台主機，左欄按連線，右欄要跟著讀。
+fn connect_left_then_right_is_read(cx: &mut TestAppContext, config: &str, left: &str) {
+    let config = seed(config, sites());
+    let mut settings = Settings::default();
+    let pane = |path: &str| SavedPane {
+        columns: None,
+        group: None,
+        location: SavedLocation::Remote {
+            site: "a".into(),
+            path: RemotePath::parse(path),
+        },
+        sort: Sort::default(),
+        view: ViewMode::Details,
+        thumb: ThumbSize::default(),
+        list: false,
+    };
+    settings.tabs = vec![SavedTab {
+        panes: [pane(left), pane("/home/demo/照片")],
+        dual: true,
+        active: 0,
+    }];
+    Store::new(config.clone()).save(&settings).unwrap();
+    // 從存著的分頁開（`open_net_at` 指定了起始資料夾，不會還原）。
+    let servers = Arc::new(DemoServers::new(true));
+    let backend = servers.clone();
+    let ops_fake = fake();
+    let ops = Arc::new(files::FakeOps::new(ops_fake.demo.file_ops()));
+    let app = open_tuned(cx, ops_fake, ops, true, None, Some(config), |_, options| {
+        options.servers = Some(backend);
+    });
+    let mut net = Net { app, servers };
+    assert_eq!(net.lists(), 0);
+    net.tap(("retry", 0));
+    let other = net.app.read(|m| m.ws.tab().panes[1].listing.len());
+    assert_eq!(other, 1, "另一欄停在載入中");
+}
+
+#[gpui_kit::test]
+fn connecting_one_pane_also_reads_the_other_on_the_same_host(cx: &mut TestAppContext) {
+    connect_left_then_right_is_read(cx, "ui-net-both", "/home/demo/文件");
+}
+
+#[gpui_kit::test]
+fn a_missing_folder_on_one_side_does_not_leave_the_other_loading(cx: &mut TestAppContext) {
+    connect_left_then_right_is_read(cx, "ui-net-both-gone", "/home/demo/不在了");
+}
+
+#[gpui_kit::test]
+fn a_folder_without_access_does_not_leave_the_other_loading(cx: &mut TestAppContext) {
+    connect_left_then_right_is_read(cx, "ui-net-both-denied", "/home/demo/沒有權限");
+}
+
+#[gpui_kit::test]
+fn f5_after_a_partial_search_that_needs_a_login_reconnects(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.connect("a");
+    net.servers.hold();
+    search_box(&mut net, "找我");
+    net.app.keys("enter");
+    let id = net
+        .servers
+        .commands()
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            Command::Search { id, .. } => Some(*id),
+            _ => None,
+        })
+        .unwrap();
+    net.servers.emit(Event::Hits {
+        id,
+        entries: vec![fm_core::net::RemoteEntry {
+            name: "找我.txt".into(),
+            path: RemotePath::parse("/home/demo/找我.txt"),
+            kind: fm_core::net::RemoteKind::File,
+            size: Some(1),
+            modified: Some(1),
+            approximate_time: false,
+        }],
+    });
+    net.app.settle();
+    net.servers.emit(Event::Failed {
+        id,
+        kind: FailKind::Login,
+        message: fm_core::t!(net::preview_needs_login).into(),
+    });
+    net.app.settle();
+    let before = net.lists();
+    net.app.keys("f5");
+    assert!(!net.app.read(|m| m.showing_results(m.active_id())));
+    assert_eq!(net.lists(), before + 1);
+}
+
+#[gpui_kit::test]
+fn f5_keeps_the_results_once_a_new_search_has_worked(cx: &mut TestAppContext) {
+    let mut net = open_net(cx);
+    net.connect("a");
+    net.servers.hold();
+    search_box(&mut net, "找我");
+    net.app.keys("enter");
+    let last = |net: &Net| {
+        net.servers
+            .commands()
+            .iter()
+            .rev()
+            .find_map(|c| match c {
+                Command::Search { id, .. } => Some(*id),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let first = last(&net);
+    net.servers.emit(Event::Failed {
+        id: first,
+        kind: FailKind::Login,
+        message: fm_core::t!(net::preview_needs_login).into(),
+    });
+    net.app.settle();
+    net.tap(("retry", 0));
+    net.app.settle();
+    assert_ne!(last(&net), first);
+    net.app.keys("f5");
+    assert!(net.app.read(|m| m.showing_results(m.active_id())));
+}
+
+#[gpui_kit::test]
+fn a_failed_connection_does_not_try_again_for_the_other_pane(cx: &mut TestAppContext) {
+    let mut list = sites();
+    // `slow.` 的主機一直不回應，失敗由測試自己送。
+    list[0].host = "slow.example".into();
+    let config = seed("ui-net-both-fail", list);
+    let mut settings = Settings::default();
+    let pane = |path: &str| SavedPane {
+        columns: None,
+        group: None,
+        location: SavedLocation::Remote {
+            site: "a".into(),
+            path: RemotePath::parse(path),
+        },
+        sort: Sort::default(),
+        view: ViewMode::Details,
+        thumb: ThumbSize::default(),
+        list: false,
+    };
+    settings.tabs = vec![SavedTab {
+        panes: [pane("/home/demo/文件"), pane("/home/demo/照片")],
+        dual: true,
+        active: 0,
+    }];
+    Store::new(config.clone()).save(&settings).unwrap();
+    let servers = Arc::new(DemoServers::new(true));
+    let backend = servers.clone();
+    let ops_fake = fake();
+    let ops = Arc::new(files::FakeOps::new(ops_fake.demo.file_ops()));
+    let app = open_tuned(cx, ops_fake, ops, true, None, Some(config), |_, options| {
+        options.servers = Some(backend);
+    });
+    let mut net = Net { app, servers };
+    net.tap(("retry", 0));
+    let id = net
+        .servers
+        .commands()
+        .iter()
+        .find_map(|c| match c {
+            Command::List { id, .. } => Some(*id),
+            _ => None,
+        })
+        .unwrap();
+    net.servers.emit(Event::Failed {
+        id,
+        kind: FailKind::Other,
+        message: "too many connections".into(),
+    });
+    net.app.settle();
+    assert_eq!(net.lists(), 1);
+    // 另一欄不能停在載入中：要有「按這裡連線」。
+    net.tap(("retry", 1));
+    assert_eq!(net.lists(), 2);
 }

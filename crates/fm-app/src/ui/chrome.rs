@@ -531,7 +531,7 @@ impl Main {
                     fm_core::t!(app_list::chrome::refresh),
                     true,
                 )
-                .on_click(cx.listener(|m, _, _, cx| m.refresh(cx))),
+                .on_click(cx.listener(|m, _, window, cx| m.refresh(window, cx))),
             )
             .child(self.new_folder_button(colors, cx))
             .child(self.undo_button(colors, cx))
@@ -759,15 +759,18 @@ impl Main {
         let scope = self.search_scope(id);
         let remote = self.active_remote().is_some();
         // 「本機」、伺服器清單這類地方沒有「子資料夾」可以搜。
-        let folder = !remote && path::folder(&self.ws.pane().location).is_some();
-        let tip = match (remote, folder) {
-            (true, _) => under_remote(),
-            (false, false) => under_nowhere(),
-            (false, true) => fm_core::t!(app_list::chrome::search_under_tip),
+        let folder = match remote {
+            true => self.remote_folder(id).is_some(),
+            false => path::folder(&self.ws.pane().location).is_some(),
+        };
+        let tip = match folder {
+            false => under_nowhere(),
+            true => fm_core::t!(app_list::chrome::search_under_tip),
         };
         let content_tip = match (remote, folder) {
+            (true, _) => under_remote(),
             (false, true) => fm_core::t!(app_list::chrome::search_content_tip),
-            _ => tip,
+            (false, false) => under_nowhere(),
         };
         // 要有資料夾才能往下找的兩個範圍。
         let below = |value| matches!(value, SearchScope::Under | SearchScope::Content);
@@ -780,10 +783,11 @@ impl Main {
                         .border_color(transparent_black())
                 })
                 .when(scope == value, |this| this.bg(colors.selected))
-                // 遠端資料夾只能過濾目前這一層。
-                .when(remote && value != SearchScope::Folder, |this| {
-                    this.opacity(0.4)
-                })
+                // 遠端資料夾不能找內容，也沒有整台電腦。
+                .when(
+                    remote && matches!(value, SearchScope::Content | SearchScope::Computer),
+                    |this| this.opacity(0.4),
+                )
                 .when(!folder && below(value), |this| this.opacity(0.4))
                 .when(value == SearchScope::Under, |this| {
                     this.tooltip(super::tip(tip))
@@ -814,7 +818,10 @@ impl Main {
             ))
             .child(pick(
                 "scope-under",
-                fm_core::t!(app_list::chrome::scope_under),
+                match remote {
+                    true => fm_core::t!(app_list::chrome::search_under_remote),
+                    false => fm_core::t!(app_list::chrome::scope_under),
+                },
                 SearchScope::Under,
             ))
             .child(pick(

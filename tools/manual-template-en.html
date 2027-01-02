@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>File Manager FM 1.7.2 user guide</title>
+<title>File Manager FM 1.8.0 user guide</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath fill='%230d7580' d='M32 48H122L144 24H224Q240 24 240 40V200H16V64Q16 48 32 48Z'/%3E%3Crect x='8' y='76' width='240' height='156' rx='20' fill='%231fb5a8'/%3E%3Crect x='44' y='112' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='112' width='124' height='32' rx='10' fill='%23fff'/%3E%3Crect x='44' y='170' width='32' height='32' rx='8' fill='%23ffb02e'/%3E%3Crect x='92' y='170' width='92' height='32' rx='10' fill='%23fff'/%3E%3C/svg%3E">
 <style>
 :root{color-scheme:light dark;--bg:#fdfeff;--side:#f3f6fa;--card:#f7f9fc;--fg:#1b2430;--dim:#56627a;--line:#dfe4ec;--accent:#1f66d8;--soft:#dbe9ff;--warn:#fdf3dd;--warnline:#b36b00;--mark:#d6336c}
@@ -97,11 +97,11 @@ dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;b
 <div class="layout">
 <nav aria-label="Contents">
 <p class="brand">File Manager FM</p>
-<small>Version 1.7.2 user guide</small>
+<small>Version 1.8.0 user guide</small>
 <input id="q" type="search" placeholder="Search the guide" aria-label="Search the guide" autocomplete="off">
 <div id="hits" aria-live="polite"></div>
 <ol>
-<li><a href="#new">What's new (1.7.2)</a></li>
+<li><a href="#new">What's new (1.8.0)</a></li>
 <li><a href="#install">1&ensp;Install, upgrade, remove</a></li>
 <li class="sub"><a href="#upgrade">Upgrade</a></li>
 <li class="sub"><a href="#portable">Portable version</a></li>
@@ -162,18 +162,19 @@ dialog .bar button{font:14px "Segoe UI","Segoe UI",sans-serif;padding:3px 14px;b
 </nav>
 <main>
 <h1>File Manager FM user guide</h1>
-<p class="lead">Version 1.7.2. A file manager that can take the place of Windows File Explorer. Click a picture to enlarge it. Files, servers and connections in the pictures are sample data.</p>
-<h2 id="new">What's new (1.7.2)</h2>
+<p class="lead">Version 1.8.0. A file manager that can take the place of Windows File Explorer. Click a picture to enlarge it. Files, servers and connections in the pictures are sample data.</p>
+<h2 id="new">What's new (1.8.0)</h2>
 <ul>
-<li><b>Terminals for remote tabs:</b> right-click a folder or empty space in an SFTP tab and choose <b class="ui">Open in Terminal</b>. <a href="#remote-terminal">Details</a></li>
-<li><b>Preview pictures and text on servers</b> without downloading them first. <a href="#remote-preview">Details</a></li>
+<li><b>Copy within one server:</b> copy and paste, hold Ctrl while dragging, or <b class="ui">Copy to other pane</b>. <a href="#remote-copy">Details</a></li>
+<li><b>Search subfolders on servers:</b> type and press <kbd>Enter</kbd>. <a href="#remote-search">Details</a></li>
+<li><b>Folder sizes on servers:</b> right-click, then <b class="ui">Calculate size</b>. <a href="#remote-size">Details</a></li>
 </ul>
 
 <h2 id="install">1&ensp;Install, upgrade, remove</h2>
 <ol start="0">
 <li><b>Check the file first.</b> Open PowerShell in the folder that holds the installer and type:
-<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.7.2-x64.msi | Format-List</pre></div>
-The <code>Hash</code> shown must be exactly the same as the line for <code>file-manager-fm-1.7.2-x64.msi</code> in <code>SHA256SUMS.txt</code> on the GitHub release page (upper or lower case doesn't matter). If it isn't, don't install.</li>
+<div class="cmd"><pre>Get-FileHash -LiteralPath .\file-manager-fm-1.8.0-x64.msi | Format-List</pre></div>
+The <code>Hash</code> shown must be exactly the same as the line for <code>file-manager-fm-1.8.0-x64.msi</code> in <code>SHA256SUMS.txt</code> on the GitHub release page (upper or lower case doesn't matter). If it isn't, don't install.</li>
 <li>Double-click the <code>.msi</code> file. The first screen asks for the language.</li>
 <li>When it finishes, "File Manager FM" is in the Start menu and on the desktop.</li>
 </ol>
@@ -193,10 +194,10 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <h4 id="attest">Optional: confirm where the installer was built</h4>
 <p>Since 1.4.2, the installer and portable version on the release page are built by GitHub's machines from the public source code and come with a provenance attestation. To check it you need GitHub CLI, installed and signed in; the command is on the project's GitHub page under "How to verify a download". It only proves where the file came from. It isn't a Windows digital signature, so the warnings above still appear.</p>
 <h3 id="upgrade">Upgrade</h3>
-<p>Just run the 1.7.2 installer over the old version; there's no need to remove it first, and your settings, pins, tabs and remote connections are kept (only a very old copy under <code>C:\Program Files\FileManagerFm\</code> has to be removed first). You can install <b>while File Manager FM is open</b>; it isn't forced to close. <b>Close every window and open it again</b> to get the new version. Installing an older version is blocked.</p>
+<p>Just run the 1.8.0 installer over the old version; there's no need to remove it first, and your settings, pins, tabs and remote connections are kept (only a very old copy under <code>C:\Program Files\FileManagerFm\</code> has to be removed first). You can install <b>while File Manager FM is open</b>; it isn't forced to close. <b>Close every window and open it again</b> to get the new version. Installing an older version is blocked.</p>
 <p>If an old window later shows a line asking you to reopen File Manager, close it and open it again. To check the version, select the help button on the toolbar, then <b class="ui">About</b>. Upgrading from 1.4.2 or earlier, you're asked for the language once.</p>
 <h3 id="portable">Portable version</h3>
-<p>Extract the whole <code>file-manager-fm-1.7.2-x64-portable.zip</code> and run <code>fm.exe</code>. Nothing is installed. The first time it starts, it asks which language to use.</p>
+<p>Extract the whole <code>file-manager-fm-1.8.0-x64-portable.zip</code> and run <code>fm.exe</code>. Nothing is installed. The first time it starts, it asks which language to use.</p>
 <div class="box warn"><b>Keep it in a folder of its own,</b> for example <code>Downloads\FM</code>. AI isn't allowed to write into the folder the program is in (see <a href="#ai-keepout">places AI can't write to</a>), so if you put the files straight into <b class="ui">Downloads</b>, AI can't save anything anywhere under Downloads. A folder of its own also keeps other downloaded files away from the program.</div>
 <!--shot:lang-first|A small window titled Language with choices for Same as Windows, Traditional Chinese and English|The question the portable version asks on first start.-->
 <h3 id="language">Language</h3>
@@ -343,7 +344,7 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <li>A folder <a href="#remember">remembers</a> the view and sorting you give it. To use the same for all folders, right-click the empty area and choose <b class="ui">Apply view to all folders</b>.</li>
 <li>Show or hide hidden files with <b class="ui">Hidden</b> or <kbd>Ctrl</kbd>+<kbd>H</kbd>.</li>
 <li>Filter: press <kbd>Ctrl</kbd>+<kbd>F</kbd> and type; only matching names stay.</li>
-<li>Folder sizes: right-click, then <b class="ui">Tools &gt; Calculate size</b> or <b class="ui">Calculate folder sizes</b>. If part can't be read, the result says "At least". Once calculated, a bar in the Size column shows at a glance which takes the most.</li>
+<li>Folder sizes: right-click, then <b class="ui">Tools &gt; Calculate size</b> or <b class="ui">Calculate folder sizes</b>. If part can't be read, the result says "At least". Once calculated, a bar in the Size column shows at a glance which takes the most. For folders on servers see <a href="#remote-size">Folder sizes on a server</a>.</li>
 </ul>
 <h4 id="columns">Columns</h4>
 <ul>
@@ -478,7 +479,7 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <p>When the toolbar is narrow, the scope is a drop-down button showing <b class="ui">Folder</b>, <b class="ui">Subfolders</b>, <b class="ui">This PC</b> or <b class="ui">Contents</b>. With the keyboard, <kbd>Tab</kbd> to it and press <kbd>Enter</kbd>.</p>
 <h4 id="under">Include subfolders</h4>
 <ul>
-<li>Works in local folders and <code>\\server\share</code>. Not in remote (SFTP, FTP) folders, Recent, This PC or server lists; you're told why.</li>
+<li>Works in local folders, <code>\\server\share</code> and remote (SFTP, FTP) folders (see <a href="#remote-search">Search a folder on a server</a>). Not in Recent, This PC or server lists; you're told why.</li>
 <li>Results appear as they're found, with counts below. <b class="ui">Stop</b> keeps what was found; <kbd>Esc</kbd> leaves the search.</li>
 <li>Words separated by spaces must all match, ignoring case; a word containing <code>*</code> or <code>?</code> must match the whole name (for example <code>*.pdf</code>). Only names are searched; for words inside files use <a href="#content-search">File contents</a>.</li>
 <li>Three drop-downs narrow it down: type, date modified and size (sizes as in <a href="#group">grouping</a>). Choosing a size leaves folders out. Use <kbd>Tab</kbd> and <kbd>Enter</kbd> to reach them; <kbd>Esc</kbd> returns to the list.</li>
@@ -673,7 +674,7 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <tr><td>From or to a NAS or network drive</td><td colspan="3">Copy only</td></tr>
 <tr><td>From search results or Recent</td><td colspan="3">Copy only (remote items in Recent can't be dragged)</td></tr>
 <tr><td>Local to remote, remote to local</td><td colspan="3">Upload, download (both copy)</td></tr>
-<tr><td>Within one remote server</td><td colspan="3">Move only (no copying inside a server)</td></tr>
+<tr><td>Within one remote server</td><td>Move</td><td>Copy</td><td>Move</td></tr>
 <tr><td>Between two remote servers</td><td colspan="3">Not allowed</td></tr>
 </table>
 <p><b>Where you can drop:</b></p>
@@ -1017,6 +1018,7 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <tr><td><b>Upload</b></td><td><b>Merged</b>, as in Windows: missing files are added, extra files on the server stay, and each duplicate <b>file</b> is asked about.</td></tr>
 <tr><td>Download</td><td>Not merged: <b class="ui">Skip</b> or <b class="ui">Keep both</b> only.</td></tr>
 <tr><td>Move within a server</td><td>Not merged or replaced: <b class="ui">Skip</b> or <b class="ui">Keep both</b> only.</td></tr>
+<tr><td><b>Copy</b> within a server</td><td><b>Merged</b>: extra files at the destination stay, and each duplicate <b>file</b> is asked about.</td></tr>
 </table>
 <p>A file never replaces a folder of the same name. If an upload of a folder didn't finish, sending it to the same place again skips files with the same size and time.</p>
 <!--shot:remote-conflict|1 item has the same name: Skip, Keep both, Replace|A duplicate name while downloading.-->
@@ -1045,16 +1047,37 @@ The <code>Hash</code> shown must be exactly the same as the line for <code>file-
 <li>Only one job can write a destination at a time.</li>
 <li>A <code>name.fmold1</code> file is an old copy left by a disconnection during replacing: check the new file, then delete it or rename it back.</li>
 <li>Rename, delete and move aren't resent after a disconnection; if unsure, you're told to refresh and check.</li>
-<li>Closing the window during transfers asks <b class="ui">Stop and close</b> or <b class="ui">Keep open</b>, and explains what stopping does: partial files are kept for resuming; partial direct uploads are removed if possible (an original being overwritten will be incomplete or lost); renames, deletes and moves stop partway and what's done isn't undone.</li>
+<li>Closing the window during transfers asks <b class="ui">Stop and close</b> or <b class="ui">Keep open</b>, and explains what stopping does: partial files are kept for resuming; partial direct uploads are removed if possible (an original being overwritten will be incomplete or lost); renames, deletes and moves stop partway and what's done isn't undone; copies on the server keep finished files, delete the unfinished one and can't be resumed.</li>
 </ul>
 <!--shot:remote-report|Notice that the download was canceled, with a Resume button|Resume after canceling.-->
 <h3>Rename, move, new folder, delete</h3>
 <ul>
 <li><b>Rename</b> <kbd>F2</kbd> (one at a time). <b>New folder</b> <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>.</li>
-<li><b>Move</b> (within one server): cut and paste, or drag onto a folder. No copying inside a server, and no direct transfer between two servers (download, then upload).</li>
+<li><b>Move</b> (within one server): cut and paste, or drag onto another folder.</li>
+<li id="remote-copy"><b>Copy</b> (within one server): <kbd>Ctrl</kbd>+<kbd>C</kbd> then <kbd>Ctrl</kbd>+<kbd>V</kbd>, hold <kbd>Ctrl</kbd> while dragging, or <b class="ui">Copy to other pane</b> with two panes. Two servers can't transfer to each other directly (download, then upload).
+<ul>
+<li>When the server supports it (SFTP on a recent OpenSSH) it copies by itself; otherwise the data is read to this PC and written back, progress says <b class="ui">through this PC</b>, and large files take longer.</li>
+<li>Same names are asked about first; pasting into the same folder picks a new name. Links and items of unknown type inside folders aren't copied, and the finished message says how many were skipped.</li>
+<li>A temporary file is written first and replaces the old file only when complete; cancelling or losing the connection leaves the old file unchanged. After a lost connection the temporary file may stay on the server; the message says where.</li>
+<li>A server that doesn't allow renaming can't copy any file on the server (not just ones with the same name), and the result says why. An FTP server that allows only one connection can't copy either. A copy can't be resumed halfway.</li>
+</ul></li>
+<li id="remote-search"><b>Search a folder on a server</b>: typing in the search box filters this level only; press <kbd>Enter</kbd> or <b class="ui">Search subfolders</b> to look further down.
+<ul>
+<li>Names only; wildcards and the type, date and size filters work as for local folders. Results appear as they're found, with their folder.</li>
+<li>You can double-click, download, rename or delete a result, or right-click &gt; <b class="ui">Open file location</b>. Changing the text, the folder or closing the tab stops the search.</li>
+<li>Links aren't followed; unreadable folders are skipped and counted; up to 10,000 results.</li>
+<li>It doesn't take a transfer slot. If the server allows only one connection (some FTP servers), the search borrows the idle browsing connection; browsing takes it back first, and during transfers it waits until they finish. You can press <b class="ui">Stop</b>.</li>
+</ul></li>
+<li id="remote-size"><b>Folder sizes on a server</b>: right-click a folder &gt; <b class="ui">Calculate size</b>; the result goes in the Size column. One stopped with <b class="ui">Stop calculating sizes</b> says "incomplete".
+<ul>
+<li>It is the sum of the file sizes, not the space used on the server. It says "At least" when a folder can't be entered or a file has no size.</li>
+<li>The number fades when this program changes something inside, or a refresh shows the folder's time has changed. Changes others make deeper down aren't noticed; calculate again.</li>
+</ul></li>
 <li><b>Delete</b> <kbd>Delete</kbd> (<b class="ui">Delete permanently</b> in the menu): asks first.</li>
 </ul>
 <div class="box warn"><b>Deleting on a server can't be undone.</b> There's no Recycle Bin, folders go with everything inside, and <kbd>Ctrl</kbd>+<kbd>Z</kbd> doesn't help. Check the list before confirming.</div>
+<!--shot:remote-copy|Two panes on the same server; the folder menu has Copy to other pane and Calculate size|Both panes on one server: right-click and choose Copy to other pane. Calculate size is here too.-->
+<!--shot:remote-search|Results from remote subfolders, with Open file location, Download, Rename and Delete in the menu|Results from subfolders: right-click to download, rename or open the folder.-->
 <!--shot:remote-delete|Prompt to permanently delete 1 item from a server with no Recycle Bin|Always asked first.-->
 <h3 id="remote-preview">Preview remote files</h3>
 <p>Press <kbd>Space</kbd> as for local files. Works with SFTP, FTP and FTPS. Fetching starts after you stay on a file for a moment, is cancelled when you move on, and doesn't appear in the transfer list. What's fetched stays in memory only.</p>
@@ -1426,7 +1449,7 @@ omit_skill_descriptions = false</pre></div>
 <li><b>Dragging to other programs</b> hasn't been tried with mail programs or browsers; remote files can't be dragged out; large attachments may take a while. A move by another program can't be undone here.</li>
 <li>A network drop while copying to or from a network location may leave half a file.</li>
 <li><b>Group headers</b> are mouse-only (keyboard: the Group by menu); collapsing isn't remembered.</li>
-<li><b>Subfolder search and path autocomplete</b> don't work on remote folders; address bar arrows only on local and network folders.</li>
+<li><b>Path autocomplete</b> doesn't work on remote folders; address bar arrows only on local and network folders. File contents can't be searched on a server.</li>
 <li><b>Clearing Recent</b> doesn't clear the paths in remembered views.</li>
 <li><b>Map network drive</b> hasn't been tried with a real server.</li>
 <li><b>Eject</b> is only for USB devices, memory cards and mounted discs, not multi-bay enclosures.</li>
@@ -1449,9 +1472,9 @@ omit_skill_descriptions = false</pre></div>
 <li><b>Disk space and folder summary</b> skip online-only files and shortcut-like links; "possible duplicates" compares name and size only.</li>
 <li><b>No digital signature</b>, so installing shows warnings.</li>
 <li><b>No automatic updates.</b></li>
-<li><b>Remote folders have no</b> PDF or Office preview, thumbnails, PC search, size totals, <kbd>Ctrl</kbd>+<kbd>Z</kbd> or Windows clipboard; double-clicking a file doesn't open it (download it, or use <a href="#remote-editfile">Edit</a>).</li>
+<li><b>Remote folders have no</b> PDF or Office preview, thumbnails, PC search, <kbd>Ctrl</kbd>+<kbd>Z</kbd> or Windows clipboard; double-clicking a file doesn't open it (download it, or use <a href="#remote-editfile">Edit</a>).</li>
 <li><b>Direct uploads</b> can't resume and overwrite in place.</li>
-<li><b>No direct transfer between two servers</b>; within a server, move only.</li>
+<li><b>No direct transfer between two servers</b>.</li>
 <li><b>FTP and FTPS use passive mode only</b> and password sign-in.</li>
 <li>FTP listing lines that can't be understood are shown but not usable, and folders containing them can't be deleted whole. Old FTP servers without <code>MLSD</code> give approximate times.</li>
 <li>Old insecure encryption isn't supported (SSH SHA-1, CBC, DSA; TLS 1.0 and 1.1).</li>
@@ -1566,15 +1589,16 @@ omit_skill_descriptions = false</pre></div>
 </table>
 <h2 id="version">13&ensp;Version and license</h2>
 <ul>
-<li><b>Current version: 1.7.2</b>. Help button, then <b class="ui">About</b>, shows it and can copy version info for whoever helps you.</li>
+<li><b>Current version: 1.8.0</b>. Help button, then <b class="ui">About</b>, shows it and can copy version info for whoever helps you.</li>
 <li><b>License: MIT.</b> The other packages used and their licenses are listed from the <b class="ui">About</b> window and in the <code>docs</code> folder of the installation.</li>
 <li>There are no automatic updates; install new versions yourself. The installer isn't digitally signed yet.</li>
 </ul>
 <p><kbd>F1</kbd> opens the user guide directly. The question mark button on the far right opens the user guide, What's new, About and Settings (Language).</p>
 <!--shot:help|The help button menu with User guide, What's new, About and Settings (Language)|The help button.-->
-<!--shot:about|The About window shows version 1.7.2, the install and settings locations, and the license|The About window.-->
+<!--shot:about|The About window shows version 1.8.0, the install and settings locations, and the license|The About window.-->
 <table>
 <tr><th style="white-space:nowrap">Version</th><th>Highlights</th></tr>
+<tr><td style="white-space:nowrap">1.8.0</td><td>On servers: copy within one server, search subfolders, folder sizes.</td></tr>
 <tr><td style="white-space:nowrap">1.7.2</td><td>Terminals for SFTP tabs; preview of pictures and text on servers.</td></tr>
 <tr><td style="white-space:nowrap">1.7.1</td><td>This PC shows how full each drive is, free space, format and disk; drive preview and free space in the sidebar; archives and disc images fetched from a server are marked as from the internet.</td></tr>
 <tr><td style="white-space:nowrap">1.7.0</td><td>Search inside PDF files; command search; Date created, Date taken, Dimensions and Length columns; Ctrl+wheel view size, invert selection, synced browsing; custom right-click commands; AI compares disk space with last time.</td></tr>

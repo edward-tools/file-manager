@@ -665,13 +665,27 @@ impl Main {
                 |this, filter, event, window, cx| match event {
                     InputEvent::Change => {
                         let text = filter.read(cx).value();
-                        if this.search_scope(this.active_id()) != SearchScope::Folder {
+                        // 遠端：改字就停掉正在找的，回到過濾這一層。
+                        if this
+                            .remote_query(this.active_id())
+                            .is_some_and(|q| q != text.as_str())
+                        {
+                            this.set_scope(SearchScope::Folder, window, cx);
+                        } else if this.search_scope(this.active_id()) != SearchScope::Folder {
                             this.search_input(&text, cx);
                         } else {
                             this.apply_filter(&text, cx);
                         }
                     }
                     InputEvent::PressEnter { .. } => {
+                        // 遠端：Enter 才往子資料夾找。
+                        let id = this.active_id();
+                        if this.remote_pane(id).is_some()
+                            && this.search_scope(id) == SearchScope::Folder
+                            && !filter.read(cx).value().trim().is_empty()
+                        {
+                            this.set_scope(SearchScope::Under, window, cx);
+                        }
                         this.focus_pane(window, cx);
                         if this.ws.pane().listing.cursor_row().is_none() {
                             this.move_cursor(1, false, cx);

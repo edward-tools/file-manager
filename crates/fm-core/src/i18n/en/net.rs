@@ -1000,3 +1000,45 @@ pub fn name_not_local() -> &'static str {
 pub fn preview_needs_login() -> &'static str {
     "The connection was closed after being idle. Press F5 to reconnect."
 }
+
+pub fn copy_into_self() -> &'static str {
+    "A folder can't be copied into itself."
+}
+
+pub fn copy_one_connection() -> &'static str {
+    "This server allows only one connection, so it can't copy on the server."
+}
+
+pub fn copy_same_file() -> &'static str {
+    "The source and the destination are the same file, so nothing was replaced."
+}
+
+pub fn copy_no_rename() -> &'static str {
+    "This server doesn't allow renaming, so this file wasn't copied. The existing file is unchanged."
+}
+
+pub fn copy_source_changed() -> &'static str {
+    "The source changed while it was being copied, so nothing was written."
+}
+
+pub fn copy_into_source() -> &'static str {
+    "This file is also part of what you're copying, so it can't be replaced."
+}
+
+pub fn copy_size_mismatch() -> &'static str {
+    "The temporary file on the server doesn't match the source size, so the original file wasn't replaced."
+}
+
+pub fn copy_not_renamed() -> &'static str {
+    "The connection dropped while renaming. After reconnecting: the rename didn't happen and the existing file is unchanged."
+}
+
+pub fn copy_temp_left(part: impl std::fmt::Display) -> String {
+    format!("A temporary file may remain on the server: {part}")
+}
+
+pub fn copy_backup_stays(kept: impl std::fmt::Display) -> String {
+    format!(
+        "The file was copied, but the backup of the old file couldn't be deleted and is still on the server: {kept}"
+    )
+}

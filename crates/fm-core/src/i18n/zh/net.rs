@@ -969,3 +969,43 @@ pub fn name_not_local() -> &'static str {
 pub fn preview_needs_login() -> &'static str {
     "閒置太久，連線已收掉，按 F5 重新連線。"
 }
+
+pub fn copy_into_self() -> &'static str {
+    "資料夾不能複製到自己裡面。"
+}
+
+pub fn copy_one_connection() -> &'static str {
+    "這台主機只准一條連線，沒辦法在主機上複製。"
+}
+
+pub fn copy_same_file() -> &'static str {
+    "來源和目的是同一個檔案，沒有取代。"
+}
+
+pub fn copy_no_rename() -> &'static str {
+    "這台主機不准改名，這個檔沒有複製，原本的檔案沒有動。"
+}
+
+pub fn copy_source_changed() -> &'static str {
+    "複製途中來源改變了，沒有寫上去。"
+}
+
+pub fn copy_into_source() -> &'static str {
+    "這個檔也在這次要複製的來源裡，不能取代。"
+}
+
+pub fn copy_size_mismatch() -> &'static str {
+    "伺服器上暫存檔的大小跟來源對不上，沒有換掉原本的檔案。"
+}
+
+pub fn copy_not_renamed() -> &'static str {
+    "連線在改名時中斷；重新連上看過，改名沒有做成，原本的檔案沒有變。"
+}
+
+pub fn copy_temp_left(part: impl std::fmt::Display) -> String {
+    format!("暫存檔可能還留在伺服器上：{part}")
+}
+
+pub fn copy_backup_stays(kept: impl std::fmt::Display) -> String {
+    format!("檔案已經複製好了，但舊檔的備份刪不掉，伺服器上還留著：{kept}")
+}

@@ -30,12 +30,6 @@ pub mod actions {
     }
 }
 
-pub mod drag {
-    pub fn no_copy_in_host() -> &'static str {
-        "（主機內不能複製）"
-    }
-}
-
 pub mod external {
     pub fn and_more(count: usize) -> String {
         format!("等 {count} 個項目")
@@ -246,7 +240,7 @@ pub mod search {
     }
 
     pub fn under_remote() -> &'static str {
-        "遠端（SFTP、FTP）資料夾不能搜尋子資料夾，只能過濾目前這一層。"
+        "遠端（SFTP、FTP）資料夾不能搜尋檔案內容。"
     }
 
     pub fn under_nowhere() -> &'static str {
@@ -400,6 +394,10 @@ pub mod sizes {
         "至少 "
     }
 
+    pub fn incomplete(size: &str) -> String {
+        format!("{size}（未完成）")
+    }
+
     pub fn calculating() -> &'static str {
         "計算中…"
     }
@@ -494,6 +492,10 @@ pub mod chrome {
 
     pub fn scope_tip() -> &'static str {
         "搜尋範圍"
+    }
+
+    pub fn search_under_remote() -> &'static str {
+        "搜尋子資料夾"
     }
 
     pub fn search_under_tip() -> &'static str {

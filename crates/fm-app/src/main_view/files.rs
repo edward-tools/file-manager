@@ -1,5 +1,6 @@
 //! 檔案操作的指令：按鍵、選單、剪貼簿、視窗開關。對象一律在按下的當下固定。
 
+use fm_core::net::RemoteKind;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -208,6 +209,8 @@ pub struct RemoteMenu {
     pub clicked: Option<Entry>,
     /// 現在是連著的。
     pub live: bool,
+    /// 另一欄是同一台主機的資料夾：可以「複製到另一欄」。
+    pub copy_other: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -667,6 +670,9 @@ impl Main {
         if self.active_in_bin() {
             return self.ask_purge(window, cx);
         }
+        if self.remote_results(self.active_id()) {
+            return self.delete_remote(cx);
+        }
         if self.refused_in_results(cx) {
             return;
         }
@@ -876,6 +882,8 @@ impl Main {
                     .and_then(|row| pane.listing.entry(row))
                     .cloned(),
                 live: self.net.live.contains(&at),
+                copy_other: other_shown
+                    && self.remote_folder(other.id).is_some_and(|(to, _)| to == at),
             });
         let other_remote = other_shown && self.remote_folder(other.id).is_some();
         // 打開的那一刻就要知道：「貼上」晚一點才插進來會讓下面的列移位。
@@ -1004,10 +1012,12 @@ impl Main {
                 }
             };
         }
-        // 排序與分組只動畫面，結果與「最近」也可以用。
+        let below = self.remote_results(menu.pane);
+        // 排序與分組只動畫面，結果與「最近」也可以用。遠端搜尋結果另外可以下載、改名、刪除。
         if menu.results
             && !command.arranges()
             && !matches!(command, Open | OpenContaining | Copy | CopyPath)
+            && !(below && matches!(command, Download | Rename | Recycle))
         {
             return false;
         }
@@ -1019,8 +1029,8 @@ impl Main {
         if command.arranges() {
             return true;
         }
-        // 「最近」裡的遠端項目沒有本機路徑：開所在資料夾、複製都不能。
-        let key = |path: &Path| fm_core::site::is_key(path);
+        // 「最近」裡的遠端項目沒有本機路徑：開所在資料夾、複製都不能（遠端搜尋結果可以）。
+        let key = |path: &Path| fm_core::site::is_key(path) && !below;
         if command == OpenContaining && menu.clicked.as_ref().is_some_and(|(p, _)| key(p))
             || command == Copy && menu.results && some && menu.targets.iter().all(|t| key(&t.path))
         {
@@ -1034,12 +1044,14 @@ impl Main {
             let some = remote.live && !remote.items.is_empty();
             let folder = remote.live && self.remote_folder(menu.pane).is_some();
             return match command {
-                Open => remote.clicked.is_some(),
+                Open | OpenContaining => remote.clicked.is_some(),
                 CopyPath => true,
+                CalcSize => some && remote.items.iter().any(|i| i.kind == RemoteKind::Folder),
+                StopSizes => self.sizes.running(),
                 Copy => some,
-                Cut => some,
-                Paste => folder && (menu.can_paste || self.net.clip.is_some()),
-                CopyToOther => some && menu.other.is_some(),
+                Cut => some && !menu.results,
+                Paste => folder && !menu.results && (menu.can_paste || self.net.clip.is_some()),
+                CopyToOther => some && (menu.other.is_some() || remote.copy_other),
                 MoveToOther => false,
                 Rename => some && remote.items.len() == 1,
                 Recycle => some,
@@ -1453,6 +1465,13 @@ impl Main {
                 }
             }
             MenuCommand::Recycle => self.delete_remote(cx),
+            MenuCommand::CalcSize => self.measure_remote(pane, &menu.items, cx),
+            MenuCommand::StopSizes => self.stop_measuring(cx),
+            MenuCommand::OpenContaining => {
+                if let Some(entry) = menu.clicked {
+                    self.open_containing(entry.location, window, cx);
+                }
+            }
             MenuCommand::NewFolder => self.new_remote_folder(window, cx),
             MenuCommand::CopyPath => {
                 let paths: Vec<_> = menu.items.into_iter().map(|i| i.path).collect();

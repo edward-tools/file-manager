@@ -125,6 +125,10 @@ pub fn close_other() -> &'static str {
     "For the others, "
 }
 
+pub fn close_copying() -> &'static str {
+    "Copies on the server: finished files are kept, the unfinished one is deleted, and they can't be resumed."
+}
+
 pub fn close_changing() -> &'static str {
     "Deletes (moves, renames) in progress stop partway; what's already done isn't undone."
 }
@@ -303,7 +307,9 @@ pub fn cut_count(count: usize) -> String {
 
 pub fn copied_count(count: usize) -> String {
     let count_0 = if count == 1 { "" } else { "s" };
-    format!("Copied {count} item{count_0}. Paste into a local folder to download.")
+    format!(
+        "Copied {count} item{count_0}. Paste on the same server to copy, or into a local folder to download."
+    )
 }
 
 pub fn upload_copies() -> &'static str {
@@ -316,10 +322,6 @@ pub fn not_pasted(error: impl std::fmt::Display) -> String {
 
 pub fn clipboard_empty() -> &'static str {
     "There are no files on the clipboard."
-}
-
-pub fn same_server_move() -> &'static str {
-    "Within one server you can only move (cut and paste), not copy."
 }
 
 pub fn download_copies() -> &'static str {
@@ -875,4 +877,22 @@ pub fn edit_fetching(name: impl std::fmt::Display) -> String {
 
 pub fn edit_no_site(name: impl std::fmt::Display) -> String {
     format!("“{name}” was changed, but its connection has been deleted.")
+}
+
+pub fn copy_to(what: impl std::fmt::Display, into: impl std::fmt::Display) -> String {
+    format!("Copy {what} to {into}")
+}
+
+pub fn done_copied(n: u32) -> String {
+    let s = if n == 1 { "" } else { "s" };
+    format!("Copied {n} item{s}")
+}
+
+pub fn via_this_pc() -> &'static str {
+    "through this PC"
+}
+
+pub fn links_skipped_tail(n: usize) -> String {
+    let s = if n == 1 { "" } else { "s" };
+    format!(", skipped {n} link{s} or unknown item{s}")
 }

@@ -51,7 +51,10 @@ pub struct Transfer {
 
 impl Transfer {
     pub(crate) fn moves_files(&self) -> bool {
-        matches!(self.work, Work::Upload { .. } | Work::Download { .. })
+        matches!(
+            self.work,
+            Work::Upload { .. } | Work::Download { .. } | Work::Copy { .. }
+        )
     }
 
     /// 只是問遠端那份現在的樣子：清單上不列。
@@ -171,6 +174,7 @@ pub(super) fn describe(work: &Work) -> String {
         }
         Work::Move { items, into } => fm_core::t!(app_remote::move_to(what(items), &into)),
         Work::Delete { items } => fm_core::t!(app_remote::delete_what(what(items))),
+        Work::Copy { items, into } => fm_core::t!(app_remote::copy_to(what(items), &into)),
         Work::Upload { items, into } => {
             fm_core::t!(app_remote::upload_to(local_what(items), &into))
         }
@@ -194,12 +198,33 @@ fn written(work: &Work) -> Vec<RemotePath> {
             .and_then(|folder| folder.join(name))
             .into_iter()
             .collect(),
-        Work::Move { items, into } => items
+        Work::Move { items, into } | Work::Copy { items, into } => items
             .iter()
             .filter_map(|item| into.join(item.path.name()?))
             .collect(),
         _ => Vec::new(),
     }
+}
+
+/// 伺服器上哪些位置可能變了（下載不算）。
+pub(crate) fn changed(work: &Work, items: &[ItemReport]) -> Vec<RemotePath> {
+    if matches!(work, Work::Download { .. }) {
+        return Vec::new();
+    }
+    let moves = matches!(
+        work,
+        Work::Rename { .. } | Work::Move { .. } | Work::Delete { .. }
+    );
+    let mut all = written(work);
+    for item in items {
+        if moves {
+            all.extend(RemotePath::parse(&item.source));
+        }
+        if let ItemState::Done { now: Some(now) } = &item.state {
+            all.extend(RemotePath::parse(now));
+        }
+    }
+    all
 }
 
 fn done_line(work: &Work, done: u32) -> String {
@@ -208,6 +233,7 @@ fn done_line(work: &Work, done: u32) -> String {
         Work::Rename { .. } => fm_core::t!(app_remote::done_renamed(done)),
         Work::Move { .. } => fm_core::t!(app_remote::done_moved(done)),
         Work::Delete { .. } => fm_core::t!(app_remote::done_deleted(done)),
+        Work::Copy { .. } => fm_core::t!(app_remote::done_copied(done)),
         Work::Upload { .. } => fm_core::t!(app_remote::done_uploaded(done)),
         Work::Download { .. } => fm_core::t!(app_remote::done_downloaded(done)),
     }
@@ -660,6 +686,7 @@ impl Main {
         // 被蓋掉、取代的遠端檔：大小與時間可能一模一樣，記著的預覽直接作廢。
         let written = written(&job.work);
         self.remote_preview_forget(&job.site, |p| written.iter().any(|w| p.is_under(w)));
+        self.remote_changed(&job.site, &changed(&job.work, &items));
         if let Work::Download { into, .. } = &job.work {
             self.own_changed(vec![into.clone()], cx);
         }
@@ -680,6 +707,7 @@ impl Main {
             }
         }
         let ok = !cancelled && !items.is_empty() && done as usize == items.len();
+        let links = job.progress.skipped_links;
         match job.edit.clone() {
             Some(Purpose::Fetch(edit)) if ok => {
                 self.fetched(*edit, cx);
@@ -707,6 +735,9 @@ impl Main {
             };
             if skipped > 0 {
                 text.push_str(&fm_core::t!(app_remote::skipped_tail(skipped)));
+            }
+            if links > 0 {
+                text.push_str(&fm_core::t!(app_remote::links_skipped_tail(links)));
             }
             self.show_toast(text, None, cx);
         } else {
@@ -739,9 +770,26 @@ impl Main {
                 again,
             });
         }
-        self.after_work(&job, &items);
+        self.after_work(&job, &items, cx);
         self.shelf_transferred(id, &job.site, &items, cx);
-        self.reload_all(cx);
+        if let Work::Copy {
+            items: sources,
+            into,
+        } = &job.work
+        {
+            let now = items.iter().filter_map(|item| match &item.state {
+                ItemState::Done { now: Some(now) } => RemotePath::parse(now),
+                _ => None,
+            });
+            let changed: Vec<RemotePath> = sources
+                .iter()
+                .filter_map(|s| into.join(s.path.name()?))
+                .chain(now)
+                .collect();
+            self.reload_copied(&job.site, &changed, into, cx);
+        } else {
+            self.reload_all(cx);
+        }
         if left_behind {
             self.stay_open();
         }
@@ -798,7 +846,7 @@ impl Main {
     }
 
     /// 看的資料夾被改名、搬走或刪掉就跟過去；新建與改名的選起來。
-    fn after_work(&mut self, job: &Transfer, items: &[ItemReport]) {
+    fn after_work(&mut self, job: &Transfer, items: &[ItemReport], cx: &mut Context<Self>) {
         let done: Vec<(Option<RemotePath>, Option<RemotePath>)> = items
             .iter()
             .filter_map(|item| match &item.state {
@@ -813,7 +861,7 @@ impl Main {
             job.work,
             Work::Rename { .. } | Work::Move { .. } | Work::Delete { .. }
         ) {
-            self.follow_moved(&job.site, &done);
+            self.follow_moved(&job.site, &done, cx);
         }
         if matches!(job.work, Work::Rename { .. } | Work::CreateFolder { .. }) {
             let keys: Vec<PathBuf> = done
@@ -835,7 +883,9 @@ impl Main {
         &mut self,
         site: &str,
         done: &[(Option<RemotePath>, Option<RemotePath>)],
+        cx: &mut Context<Self>,
     ) -> Vec<u64> {
+        self.update_remote_results(site, done, cx);
         let mut followed = Vec::new();
         let ids: Vec<u64> = self
             .ws
@@ -864,6 +914,9 @@ impl Main {
                     None => from.parent(),
                 }
             });
+            if moved.is_some() {
+                self.leave_search(id, cx);
+            }
             if let (Some(to), Some(pane)) = (moved, self.ws.pane_by_id_mut(id)) {
                 pane.relocate(site::location(&at, Some(to)));
                 followed.push(id);
@@ -967,6 +1020,8 @@ impl Main {
             [item] => {
                 if self.ready_remote(&at, cx) {
                     let old = name_of(&item.path).to_owned();
+                    // 搜尋結果裡的項目不一定在目前這一層。
+                    let parent = item.path.parent().unwrap_or(parent);
                     self.show_name_form(at, Some(item.clone()), parent, &old, window, cx);
                 }
             }
@@ -1114,7 +1169,7 @@ impl Main {
         self.say(text, cx);
     }
 
-    /// Ctrl+V 貼到遠端資料夾：遠端來源是同主機搬移；本機檔案是上傳。
+    /// Ctrl+V 貼到遠端資料夾：遠端來源是同主機搬移或複製；本機檔案是上傳。
     pub(crate) fn paste_to_remote(
         &mut self,
         pane: u64,
@@ -1159,10 +1214,11 @@ impl Main {
         if clip.site != at {
             return main.say(fm_core::t!(app_remote::two_servers), cx);
         }
-        if !clip.cut {
-            return main.say(fm_core::t!(app_remote::same_server_move), cx);
-        }
         let items = clip.items.clone();
+        // 複製的留著，可以再貼一次。
+        if !clip.cut {
+            return main.remote_copy(at, items, into, cx);
+        }
         main.net.clip = None;
         main.remote_move(at, items, into, cx);
     }
@@ -1239,7 +1295,20 @@ impl Main {
         .detach();
     }
 
-    /// 「複製到另一欄」在本機與遠端之間就是上傳、下載。
+    /// 同一台主機內複製。拖放直接呼叫這個。
+    pub fn remote_copy(
+        &mut self,
+        at: String,
+        items: Vec<RemoteTarget>,
+        into: RemotePath,
+        cx: &mut Context<Self>,
+    ) {
+        if !items.is_empty() {
+            self.submit_work(at, Work::Copy { items, into }, cx);
+        }
+    }
+
+    /// 「複製到另一欄」：同一台主機是複製，本機與遠端之間是上傳、下載。
     pub(crate) fn send_to_pane(
         &mut self,
         move_it: bool,
@@ -1249,8 +1318,12 @@ impl Main {
         cx: &mut Context<Self>,
     ) {
         if let Some((at, into)) = self.remote_folder(other) {
-            if at == from && move_it {
-                self.remote_move(from, items, into, cx);
+            if at == from {
+                if move_it {
+                    self.remote_move(from, items, into, cx);
+                } else {
+                    self.remote_copy(from, items, into, cx);
+                }
             }
         } else if !move_it
             && let Some(into) = self

@@ -1,4 +1,4 @@
-# File Manager FM 1.7.2: notes for IT
+# File Manager FM 1.8.0: notes for IT
 
 For your IT and security team. Only verified facts are stated; what is still open is listed at the end. There is one edition, offered as an installer and as a portable ZIP.
 
@@ -98,6 +98,7 @@ No automatic updates and no usage data sent back. FTPS certificates are checked 
 | Opens a terminal | "Open in Terminal" starts Windows Terminal, or Windows PowerShell |
 | Remote terminal (1.7.2) | "Open in Terminal" in an SFTP tab starts Windows' built-in `%SystemRoot%\System32\OpenSSH\ssh.exe` (inside Windows Terminal if installed). Arguments are only the port, user, host, key file path (for key sign-in) and a command that changes to the folder; no password. `ssh` checks the host key itself and records it in `%USERPROFILE%\.ssh\known_hosts` |
 | Remote preview (1.7.2) | With the preview pane open, `fm-net.exe` reads the selected picture (up to 20 MB; larger ones only on a button press, at most 256 MB) or the first 256 KB of a text file over the remote connection (reopened after an idle close with the saved password, key or ssh-agent, never prompting), into memory only; no other hosts are contacted |
+| Copy on the same host, subfolder search, folder size (1.8.0) | Only when the user asks; done by `fm-net.exe` over the remote connection already set up, no other hosts are contacted. Copy: writes `name.<short hash>.fmpart` in the destination folder first and renames it only after the size checks out; a host that supports SFTP `copy-data` copies by itself, otherwise the data is read into this PC's memory and written back, with no file left on the local disk. Search and size only list folders, they never read file contents |
 | Run as administrator | Only when the user chooses it, with the UAC prompt; `.bat` and `.cmd` via `cmd.exe`. The program itself doesn't elevate (`asInvoker`) |
 | Mounts ISO | Windows' built-in virtual disc, read-only |
 | Extract and compress | Done by the program. RAR compression calls the user's installed WinRAR (no option without it) |
@@ -257,13 +258,13 @@ All other writes are results the user (or an AI tool with "AI access") asked for
 
 Each release comes with `SHA256SUMS.txt`: SHA-256 of the installer and the portable ZIP. The files are currently **not signed**, so Windows may show "Unknown publisher". Check what you receive:
 
-`Get-FileHash -LiteralPath .\file-manager-fm-1.7.2-x64.msi | Format-List`
+`Get-FileHash -LiteralPath .\file-manager-fm-1.8.0-x64.msi | Format-List`
 
 The reference is `SHA256SUMS.txt` on the GitHub release page.
 
 Since 1.4.2 the installer and portable version on the GitHub release page are built by GitHub's machines from the public source and carry a build provenance attestation. With GitHub CLI installed and signed in (the four executables can be checked the same way):
 
-`gh attestation verify .\file-manager-fm-1.7.2-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.7.2 --deny-self-hosted-runners`
+`gh attestation verify .\file-manager-fm-1.8.0-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.8.0 --deny-self-hosted-runners`
 
 It proves where the file came from. It isn't a digital signature and doesn't show the program is free of problems.
 

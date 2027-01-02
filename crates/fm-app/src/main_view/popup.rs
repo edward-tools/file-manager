@@ -306,7 +306,10 @@ impl Main {
                     ),
                     (
                         SearchScope::Under,
-                        fm_core::t!(app_menu::popup::scope_under),
+                        match self.active_remote() {
+                            Some(_) => fm_core::t!(app_list::chrome::search_under_remote),
+                            None => fm_core::t!(app_menu::popup::scope_under),
+                        },
                     ),
                     (
                         SearchScope::Content,

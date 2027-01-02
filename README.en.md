@@ -25,7 +25,7 @@ A home-grown file manager for Windows, written in Rust (the interface uses [GPUI
 - **Map network drive** with Windows' own dialog, and **eject** USB drives and memory cards.
 - **Preview**: pictures, text, Markdown, CSV, PDF, Word, Excel, PowerPoint (including old .doc, .xls, .ppt) and web pages, without Office.
 - **Safety notices**: programs and shortcuts posing as documents, where a shortcut points, unencrypted and anonymous connections, bulk uploads by AI, many files renamed at once. They only inform, block nothing and don't replace antivirus.
-- **Remote connections**: SFTP, FTPS, FTP, with automatic type detection; interrupted transfers resume (except on servers that block renaming). Edit a remote file directly, then press Upload to send it back. Preview remote pictures and text directly, and open a terminal in an SFTP folder.
+- **Remote connections**: SFTP, FTPS, FTP, with automatic type detection; interrupted transfers resume (except on servers that block renaming). Edit a remote file directly, then press Upload to send it back. Preview remote pictures and text directly, and open a terminal in an SFTP folder. Copy within the same server, search its subfolders and calculate folder sizes.
 - **Downloads** with multiple connections, pause and resume, scheduling, extracting when done, speed limit, many addresses at once, and a cookie for files behind a sign-in.
 - **Archives** (extract and compress) and ISO mounting.
 - **Tools**: find duplicates, compare folders and text, convert images and text encodings, split and join, Git status, what's using a file.
@@ -131,7 +131,7 @@ For the portable version use the folder you extracted to. For Codex and Antigrav
 2. Check it against the SHA-256 on the release page before installing (see also [How to verify a download](#how-to-verify-a-download)):
 
    ```powershell
-   Get-FileHash -LiteralPath .\file-manager-fm-1.7.1-x64.msi
+   Get-FileHash -LiteralPath .\file-manager-fm-1.8.0-x64.msi
    ```
 
 3. Double-click to install. Windows 10 or 11 (x64), current user only, no administrator rights. The first screen asks for the language; for silent installs use `FMLANG=en` or `FMLANG=zh`.
@@ -144,13 +144,13 @@ See the [user guide](docs/user-guide.html) (download and open in a browser; afte
 
 ## How to verify a download
 
-Starting with 1.4.2, the `.msi` and `-portable.zip` on the Releases page are built from the source in this repository on GitHub's own machines, and come with a build provenance attestation. Install the [GitHub CLI](https://cli.github.com/), sign in with `gh auth login`, then run this in PowerShell from your download folder (replace `1.7.1` with the version you downloaded):
+Starting with 1.4.2, the `.msi` and `-portable.zip` on the Releases page are built from the source in this repository on GitHub's own machines, and come with a build provenance attestation. Install the [GitHub CLI](https://cli.github.com/), sign in with `gh auth login`, then run this in PowerShell from your download folder (replace `1.8.0` with the version you downloaded):
 
 ```powershell
-gh attestation verify .\file-manager-fm-1.7.1-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.7.1 --deny-self-hosted-runners
+gh attestation verify .\file-manager-fm-1.8.0-x64.msi --repo edward-tools/file-manager --signer-workflow edward-tools/file-manager/.github/workflows/release.yml --source-ref refs/tags/v1.8.0 --deny-self-hosted-runners
 ```
 
-A successful check means this project's release workflow built that exact file from the source at tag `v1.7.1`, and it has not been changed since. If the check fails, do not install it. The four programs inside (`fm.exe`, `fm-ai.exe`, `fm-dl.exe`, `fm-net.exe`) are attested too.
+A successful check means this project's release workflow built that exact file from the source at tag `v1.8.0`, and it has not been changed since. If the check fails, do not install it. The four programs inside (`fm.exe`, `fm-ai.exe`, `fm-dl.exe`, `fm-net.exe`) are attested too.
 
 It proves where the file came from. It does not prove the program is free of problems, and it is not a Windows code signature. Without the GitHub CLI you can compare the SHA-256 with `SHA256SUMS.txt` on the same page (this only shows that the download is not damaged).
 

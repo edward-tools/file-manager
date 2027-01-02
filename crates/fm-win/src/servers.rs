@@ -58,6 +58,8 @@ impl Pending {
             | Event::Prepared { id, .. }
             | Event::Previewed { id, .. }
             | Event::Failed { id, .. }
+            | Event::Searched { id, .. }
+            | Event::Sized { id, done: true, .. }
             | Event::Finished { id, .. } => {
                 self.0.remove(id);
             }
@@ -188,6 +190,8 @@ impl Servers for WindowsServers {
     fn send(&self, command: Command) {
         match &command {
             Command::List { id, .. }
+            | Command::Search { id, .. }
+            | Command::Size { id, .. }
             | Command::Prepare { id, .. }
             | Command::Preview { id, .. } => {
                 lock(&self.shared.pending).0.insert(*id, Waiting::Check);

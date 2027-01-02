@@ -33,12 +33,6 @@ pub mod actions {
     }
 }
 
-pub mod drag {
-    pub fn no_copy_in_host() -> &'static str {
-        " (can't copy within a host)"
-    }
-}
-
 pub mod external {
     pub fn and_more(count: usize) -> String {
         match count {
@@ -269,7 +263,7 @@ pub mod search {
     }
 
     pub fn under_remote() -> &'static str {
-        "Remote (SFTP, FTP) folders can't search subfolders. You can only filter this level."
+        "Remote (SFTP, FTP) folders can't search file contents."
     }
 
     pub fn under_nowhere() -> &'static str {
@@ -431,6 +425,10 @@ pub mod sizes {
         "At least "
     }
 
+    pub fn incomplete(size: &str) -> String {
+        format!("{size} (incomplete)")
+    }
+
     pub fn calculating() -> &'static str {
         "Calculating…"
     }
@@ -525,6 +523,10 @@ pub mod chrome {
 
     pub fn scope_tip() -> &'static str {
         "Search scope"
+    }
+
+    pub fn search_under_remote() -> &'static str {
+        "Search subfolders"
     }
 
     pub fn search_under_tip() -> &'static str {

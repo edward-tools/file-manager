@@ -59,7 +59,7 @@ pub trait Search: Send + Sync + 'static {
     fn forget(&self, path: &Path);
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FolderSize {
     pub bytes: u64,
     pub files: u64,
@@ -81,8 +81,11 @@ pub trait Sizes: Send + Sync + 'static {
     fn folder_size(&self, folder: &Path) -> Receiver<SizeEvent>;
 }
 
+/// 遠端含子資料夾搜尋最多列這麼多筆。
+pub const REMOTE_LIMIT: usize = 10_000;
+
 /// 「這個資料夾和子資料夾」的類型篩選。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum KindFilter {
     #[default]
     Any,
@@ -166,7 +169,7 @@ impl KindFilter {
 }
 
 /// 大小篩選，照 Windows 檔案總管的分段。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SizeFilter {
     #[default]
     Any,

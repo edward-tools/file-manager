@@ -2,6 +2,18 @@
 
 [繁體中文](CHANGELOG.md)
 
+## 1.8.0 (2027-01-02)
+
+- **Copy within the same server** (SFTP, FTPS, FTP): copy and paste, drag while holding `Ctrl`, or "Copy to other pane" in dual pane; files and folders both work. On recent OpenSSH the server does the copying itself; on other servers the data is read and written back as it goes, with no temporary file on your PC. You're asked about name conflicts, and an old file is replaced only once the new one is complete.
+- **Search remote subfolders**: type in the search box, then press `Enter` or "Search subfolders". Results appear as they are found and can be downloaded, renamed, deleted or shown in their folder. Searching doesn't use up transfer slots.
+- **Folder sizes on servers**: right-click a folder and choose "Calculate size". The result goes in the Size column, and you can stop part-way.
+
+**Please note**
+
+- Remote search looks at names only, not file contents.
+- FTP servers that allow only one connection can't copy within the server; the screen says so.
+- Files still can't go straight from one server to another: download first, then upload.
+
 ## 1.7.2 (2027-01-02)
 
 - **Open a terminal in a remote folder** (SFTP): right-click a folder or empty space and choose "Open in Terminal". It connects with the `ssh` built into Windows and starts in that folder. You type the password in the terminal yourself; File Manager never hands a saved password to another program.
@@ -12,6 +24,7 @@
 - FTP and FTPS servers have no terminal to connect to, so the menu item isn't there. Windows `ssh` can't read PuTTY (PPK) keys; convert them to OpenSSH format first.
 - On a Windows server the terminal starts in the home folder.
 
+## 1.7.1 (2027-01-01)
 
 - This PC (Details view) now shows how full each drive is, free and total space, format and disk model; every column sorts.
 - Select a drive on This PC and press Space: model, SSD or HDD, connection, capacity, other drive letters on the same disk, and the health Windows reports.

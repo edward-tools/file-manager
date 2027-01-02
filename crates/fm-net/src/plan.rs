@@ -60,6 +60,8 @@ pub struct Node {
     pub merge: bool,
     /// 下載時改過名（Windows 放不下原名）；撞名就加編號，不詢問。
     pub renamed: bool,
+    /// 在同一個資料夾裡複製：自動取新名字，不詢問。
+    pub fresh: bool,
 }
 
 impl Node {
@@ -76,6 +78,7 @@ impl Node {
             same: false,
             merge: false,
             renamed: false,
+            fresh: false,
         }
     }
 
@@ -118,6 +121,13 @@ pub enum Task {
         into: RemotePath,
     },
     Delete(Vec<Top<Delete>>),
+    /// 同一台主機內複製。
+    Copy {
+        items: Vec<Top<Node>>,
+        into: RemotePath,
+        /// 略過的捷徑與類型不明的項目。
+        links: usize,
+    },
     Upload {
         items: Vec<Top<Node>>,
         into: RemotePath,
@@ -817,6 +827,173 @@ impl Look<'_> {
         Ok(())
     }
 
+    /// 捷徑解開之後的實際位置；查不出來是 `None`。
+    async fn real(&mut self, path: &RemotePath) -> Result<Option<RemotePath>> {
+        retry!(self.lane, self.host, self.shared, s => s.real_path(path))
+    }
+
+    /// 同一台主機內複製：名稱照主機原樣，捷徑與類型不明的略過、數一數。
+    async fn copy(
+        &mut self,
+        items: Vec<RemoteTarget>,
+        into: &RemotePath,
+    ) -> Result<(Vec<Top<Node>>, usize)> {
+        self.folder(into).await?;
+        let real_into = self.real(into).await?;
+        let mut tops = Vec::new();
+        let mut taken = HashSet::new();
+        let mut links = 0;
+        // 直接選到的捷徑：整批只有它們的話要講原因，不能什麼都沒發生。
+        let mut skipped = Vec::new();
+        for item in items {
+            let source = item.path.to_string();
+            let now = match self.same_item(&item).await? {
+                Ok(now) => now,
+                Err(message) => {
+                    tops.push(self.refuse(source, message));
+                    continue;
+                }
+            };
+            let folder = match now.kind {
+                RemoteKind::Folder => true,
+                RemoteKind::File => false,
+                RemoteKind::Link => {
+                    skipped.push((source, fm_core::t!(net::link_skipped)));
+                    continue;
+                }
+                RemoteKind::Other => {
+                    skipped.push((source, fm_core::t!(net::not_regular_skipped)));
+                    continue;
+                }
+            };
+            let (Some(parent), Some(name)) = (item.path.parent(), item.path.name()) else {
+                tops.push(self.refuse(source, fm_core::t!(net::copy_into_self)));
+                continue;
+            };
+            let name = name.to_owned();
+            let Some(dest) = into.join(&name) else {
+                tops.push(self.refuse(source, fm_core::t!(net::name_not_on_server)));
+                continue;
+            };
+            let same_folder =
+                parent == *into || (real_into.is_some() && self.real(&parent).await? == real_into);
+            if folder {
+                let mut inside = into.is_under(&item.path);
+                if !inside && let Some(real_into) = &real_into {
+                    inside = self
+                        .real(&item.path)
+                        .await?
+                        .is_some_and(|real| real_into.is_under(&real));
+                }
+                if inside {
+                    tops.push(self.refuse(source, fm_core::t!(net::copy_into_self)));
+                    continue;
+                }
+            }
+            let mut node = Node::new(
+                Origin::Remote(item.path.clone()),
+                name,
+                folder,
+                now.size.unwrap_or(0),
+                now.modified,
+            );
+            if folder {
+                self.scan_copy(&mut node, &item.path, 0, &mut links).await?;
+            }
+            if same_folder {
+                node.fresh = true;
+            } else if !taken.insert(node.name.clone()) {
+                tops.push(self.refuse(source, fm_core::t!(net::dup_first_only)));
+                continue;
+            } else {
+                let existing = self.existing(&dest).await?;
+                self.against_remote(&mut node, &dest, existing, false)
+                    .await?;
+            }
+            tops.push(Top::Ready(node));
+        }
+        // 併下去會寫到這批來源自己裡面的同名檔：不能取代（還沒複製到的會被蓋掉）。
+        // 只算確定會複製的：略過的捷徑不算。
+        let mut sources = Vec::new();
+        for top in &tops {
+            if let Top::Ready(node) = top
+                && let Origin::Remote(path) = &node.from
+            {
+                sources.push(path.clone());
+                if let Some(real) = self.real(path).await?
+                    && real != *path
+                {
+                    sources.push(real);
+                }
+            }
+        }
+        for top in &tops {
+            if let Top::Ready(node) = top {
+                for base in [Some(into), real_into.as_ref()].into_iter().flatten() {
+                    if let Some(dest) = base.join(&node.name) {
+                        keep_sources(node, &dest, &sources, &mut self.clashes);
+                    }
+                }
+            }
+        }
+        if tops.is_empty() {
+            for (source, why) in skipped {
+                tops.push(self.refuse(source, why));
+            }
+        } else {
+            links += skipped.len();
+        }
+        Ok((tops, links))
+    }
+
+    /// 要複製的資料夾裡面有什麼。不跟著捷徑走。
+    async fn scan_copy(
+        &mut self,
+        node: &mut Node,
+        path: &RemotePath,
+        depth: usize,
+        links: &mut usize,
+    ) -> Result<()> {
+        if depth > DEEPEST {
+            return Err(Fail::other(fm_core::t!(net::too_deep_stop)));
+        }
+        let mut entries = self.list(path).await?;
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        for entry in entries {
+            let found = entry
+                .path
+                .as_ref()
+                .and_then(|p| Some((p.clone(), p.name()?.to_owned())));
+            let folder = match entry.kind {
+                RemoteKind::Folder => true,
+                RemoteKind::File => false,
+                RemoteKind::Link | RemoteKind::Other => {
+                    *links += 1;
+                    continue;
+                }
+            };
+            let Some((child_path, name)) = found else {
+                self.note(
+                    format!("{path}/{}", entry.name),
+                    fm_core::t!(net::bad_name_skipped),
+                );
+                continue;
+            };
+            let mut child = Node::new(
+                Origin::Remote(child_path.clone()),
+                name,
+                folder,
+                entry.size.unwrap_or(0),
+                entry.modified.filter(|_| !entry.approximate_time),
+            );
+            if folder {
+                Box::pin(self.scan_copy(&mut child, &child_path, depth + 1, links)).await?;
+            }
+            node.children.push(child);
+        }
+        Ok(())
+    }
+
     async fn download(&mut self, items: Vec<RemoteTarget>, into: &Path) -> Result<Vec<Top<Node>>> {
         if !tokio::fs::metadata(into).await.is_ok_and(|m| m.is_dir()) {
             return Err(Fail::other(fm_core::t!(net::local_target_gone)));
@@ -1224,6 +1401,23 @@ fn scan_local(
     Ok(node)
 }
 
+/// `node` 會寫到 `dest`：落在來源底下的同名檔標成不能取代。
+fn keep_sources(node: &Node, dest: &RemotePath, sources: &[RemotePath], clashes: &mut [Clash]) {
+    if !node.folder
+        && let Some(clash) = node.clash.and_then(|at| clashes.get_mut(at))
+        && sources.iter().any(|source| dest.is_under(source))
+    {
+        clash
+            .cannot_replace
+            .get_or_insert_with(|| fm_core::t!(net::copy_into_source).to_owned());
+    }
+    for child in &node.children {
+        if let Some(dest) = dest.join(&child.name) {
+            keep_sources(child, &dest, sources, clashes);
+        }
+    }
+}
+
 pub async fn prepare(
     shared: &Arc<Shared>,
     host: &Arc<Host>,
@@ -1286,6 +1480,12 @@ pub async fn prepare(
             let items = look.delete(items).await?;
             let ready = count(&items);
             (Task::Delete(items), ready)
+        }
+        Work::Copy { items, into } => {
+            let (items, links) = look.copy(items, &into).await?;
+            bytes = total(&items);
+            let ready = count(&items);
+            (Task::Copy { items, into, links }, ready)
         }
         Work::Upload { items, into } => {
             let items = look.upload(items, into.clone()).await?;

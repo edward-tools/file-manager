@@ -992,6 +992,37 @@ impl Main {
         self.sync_preview(cx);
     }
 
+    /// 在主機上複製完：只有顯示目的資料夾（含併進去的那些）的欄重讀，來源欄不動。
+    pub(crate) fn reload_copied(
+        &mut self,
+        site: &str,
+        changed: &[fm_core::net::RemotePath],
+        into: &fm_core::net::RemotePath,
+        cx: &mut Context<Self>,
+    ) {
+        let ids: Vec<u64> = self.panes.keys().copied().collect();
+        for id in ids {
+            let shows = self.ws.pane_by_id(id).is_some_and(|p| {
+                matches!(&p.location, Location::Site { id, path: Some(path) }
+                    if id == site
+                        && (path == into || changed.iter().any(|top| path.is_under(top))))
+            });
+            if !shows {
+                continue;
+            }
+            if self.is_visible(id) {
+                self.reload(id, cx);
+            } else if let Some(ui) = self.panes.get_mut(&id) {
+                ui.stale = true;
+                ui.load = None;
+                if let Some(pane) = self.ws.pane_by_id_mut(id) {
+                    pane.abandon_load();
+                }
+            }
+        }
+        self.sync_preview(cx);
+    }
+
     /// 剪下的東西全部貼成功才清掉。
     fn settle_clipboard(&mut self, op: &Op, outcome: &Outcome, cx: &mut Context<Self>) {
         let (Some(sequence), Some(ops)) = (op.paste, &self.files.ops) else {
